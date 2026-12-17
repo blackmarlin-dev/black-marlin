@@ -32,6 +32,9 @@ Guidance for AI coding agents working in this Black Marlin project.
   `if (user.id().equals(...))` in code. `marlin routes --json` shows each route's
   access; after changing access, run `marlin security diff` and explain any route that became more
   open. Tests sign in with `@WithUser` or `client.as(TestUser.of("id").roles(...))`, not real tokens.
+- Passwords and sign-in belong to `Accounts` (marlin-accounts, `marlin add accounts`): never hash
+  passwords, compare them or mint tokens yourself, and never return `Account` (it holds the hash)
+  from a route; map it to a view record. Service API keys come from `IssuedApiKeys.issue`.
 - Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never
   edit it: change the module and rebuild.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.

@@ -317,8 +317,9 @@ echo "sha256:$(printf %s "$KEY" | shasum -a 256 | cut -d' ' -f1)"
 ```
 
 Give the key to the caller once and keep only the hash. Keys can expire (`new ApiKey(hash,
-principal, expiresAt)`), and `store(...)` looks up keys issued at runtime, such as from a
-database table. Passing a key where a hash is expected fails at startup.
+principal, expiresAt)`), and `store(...)` looks up keys issued at runtime: `IssuedApiKeys`
+from marlin-accounts keeps them in a table (see [Accounts and passwords](#accounts-and-passwords)).
+Passing a key where a hash is expected fails at startup.
 
 ### Your own authenticator
 
@@ -350,6 +351,67 @@ public class DeviceAuthenticator implements Authenticator {
 
 With several authenticators, the first that recognises the caller wins. If an app has protected
 routes but no authenticator, it doesn't start, and the error says which route needs one.
+
+## Accounts and passwords
+
+When the app keeps its own users instead of using an identity provider, `marlin add accounts`
+(after `marlin add postgres` and `marlin add security`) adds `marlin-accounts`, a migration with
+the `marlin_accounts`, `marlin_refresh_tokens` and `marlin_api_keys` tables, and an
+`accounts/AccountsController`:
+
+| Route | Does |
+| --- | --- |
+| `POST /auth/register` | Creates an account from `email` and `password`; 409 when the email is taken |
+| `POST /auth/sign-in` | Returns `accessToken`, `refreshToken`, `tokenType` and `expiresIn` |
+| `POST /auth/refresh` | Swaps a refresh token for a new pair |
+| `POST /auth/sign-out` | Revokes the refresh token's sign-in |
+| `GET /auth/me` | The signed-in account |
+| `POST /auth/me/password` | Changes the password and signs out every device |
+
+The controller is yours to change; the rules are in `Accounts`:
+
+- **Passwords** are hashed with Argon2id, at OWASP's minimum by default (19 MiB, 2
+  iterations). Raise it with `marlin.accounts.argon2.memory-kib` and `.iterations`; existing
+  hashes are upgraded the next time each user signs in. Passwords need 8 to 256 characters
+  (`marlin.accounts.min-password-length`), and emails are trimmed and lower-cased.
+- **Sign-in** answers `401 Wrong email or password.` whether the email is unknown or the
+  password is wrong, and takes about as long either way, so it doesn't reveal who has an
+  account. After 5 wrong passwords in a row (`lockout-after`) sign-in answers 429 for 15
+  minutes (`lockout-for`).
+- **Access tokens** are HS256 JWTs signed with `auth.jwt-secret`, so the `JwtAuthenticator` from
+  `marlin add security` accepts them. They carry `sub` (the account id), `email` and `roles`,
+  and last 15 minutes (`access-token-ttl`, an hour at most), because a JWT can't be revoked
+  before it expires.
+- **Refresh tokens** are random, stored as SHA-256 hashes and last 30 days
+  (`refresh-token-ttl`). Each refresh replaces the token. If a replaced token is presented
+  again, someone has a copy, so every token from that sign-in is revoked and both the thief and
+  the user must sign in again. Other devices stay signed in.
+
+```java
+accounts.setRoles(accountId, Set.of("ADMIN"));     // in the next access token
+accounts.setDisabled(accountId, true);             // can't sign in; refresh tokens revoked
+accounts.signOutEverywhere(accountId);
+```
+
+Roles on the account go into its tokens. To manage roles and permissions in the database
+instead, use `marlin add access`: the account id is the subject `AccessAdmin` grants to.
+
+**Issued API keys.** `AccountsModule` also provides `IssuedApiKeys` and an
+`ApiKeyAuthenticator` that reads them, so services can call with `X-Api-Key`:
+
+```java
+@Post("/api-keys")
+@Roles("ADMIN")
+@Status(201)
+public Map<String, String> issue(@Body IssueKey request) {
+    IssuedApiKeys.Issued issued = keys.issue(request.name(),
+        new Principal("service:" + request.service(), Set.of("SERVICE"), Set.of(), Map.of()), null);
+    return Map.of("id", issued.id(), "key", issued.key());      // shown once; only the hash is kept
+}
+```
+
+`keys.revoke(id)` stops a key at once, and `keys.issuedTo(subject)` lists a subject's keys
+without the keys themselves. Keys start with `mk_` so secret scanners can spot leaked ones.
 
 ## The caller in a handler
 
