@@ -166,6 +166,13 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
 
     let mut registered = Vec::new();
     let mut notes = plan.notes.clone();
+    if !project.architecture_set && kind != Kind::Migration {
+        notes.push(
+            "marlin.yml has no `architecture`, so this used the flat feature layout. Add `architecture: layer` \
+             (or hexagonal, modular) to marlin.yml for layout folders."
+                .into(),
+        );
+    }
     if !args.dry_run {
         for (path, content) in &plan.files {
             if let Some(parent) = path.parent() {
