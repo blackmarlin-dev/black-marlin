@@ -3,21 +3,31 @@ package dev.blackmarlin.core;
 import dev.blackmarlin.core.spi.RunningServer;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.IntSupplier;
 
 /** A started app. */
 public final class RunningApp {
 
+    private static final System.Logger LOG = System.getLogger("dev.blackmarlin");
+
     private final RunningServer server;
     private final String host;
+    private final Duration grace;
+    private final Duration drainDelay;
+    private final Runnable markStopping;
+    private final IntSupplier inFlight;
     private final Runnable onStop;
     private final CountDownLatch stopped = new CountDownLatch(1);
-    private final Duration grace;
     private volatile boolean stopping;
 
-    RunningApp(RunningServer server, String host, Duration grace, Runnable onStop) {
+    RunningApp(RunningServer server, String host, Duration grace, Duration drainDelay, Runnable markStopping,
+               IntSupplier inFlight, Runnable onStop) {
         this.server = server;
         this.host = host;
         this.grace = grace;
+        this.drainDelay = drainDelay;
+        this.markStopping = markStopping;
+        this.inFlight = inFlight;
         this.onStop = onStop;
     }
 
@@ -31,15 +41,45 @@ public final class RunningApp {
         return "http://" + h + ":" + port();
     }
 
-    /** Stops gracefully: no new requests, in-flight ones finish within the grace period. */
+    /**
+     * Stops gracefully, as on Ctrl+C or SIGTERM:
+     *
+     * <ol>
+     *   <li>{@code /health/ready} starts answering 503, so load balancers stop sending traffic.</li>
+     *   <li>After {@code marlin.server.drain-delay} (default 0), the server stops accepting
+     *       connections.</li>
+     *   <li>Requests in progress get up to {@code marlin.server.shutdown-grace} (default 10 s) to
+     *       finish.</li>
+     *   <li>Providers' {@link Lifecycle#onStop()} run, in reverse order, closing pools and clients.</li>
+     * </ol>
+     */
     public synchronized void stop() {
         if (stopping) {
             return;
         }
         stopping = true;
+        long start = System.nanoTime();
         try {
+            markStopping.run();
+            if (!drainDelay.isZero() && !drainDelay.isNegative()) {
+                LOG.log(System.Logger.Level.INFO, "Shutting down: waiting " + human(drainDelay)
+                    + " (marlin.server.drain-delay) for load balancers to see /health/ready go down");
+                sleep(drainDelay);
+            }
+            int busy = inFlight.getAsInt();
+            if (busy > 0) {
+                LOG.log(System.Logger.Level.INFO, "Shutting down: finishing " + busy + (busy == 1 ? " request" : " requests")
+                    + " (up to " + human(grace) + ")");
+            }
             server.stop(grace);
+            int cut = inFlight.getAsInt();
+            if (cut > 0) {
+                LOG.log(System.Logger.Level.WARNING, cut + (cut == 1 ? " request was" : " requests were")
+                    + " still running when the " + human(grace) + " grace period ended. Raise marlin.server.shutdown-grace"
+                    + " if requests need longer to finish.");
+            }
             onStop.run();
+            LOG.log(System.Logger.Level.INFO, "Stopped in " + (System.nanoTime() - start) / 1_000_000 + " ms");
         } finally {
             stopped.countDown();
         }
@@ -48,5 +88,18 @@ public final class RunningApp {
     /** Blocks until the app stops. */
     public void await() throws InterruptedException {
         stopped.await();
+    }
+
+    private static void sleep(Duration d) {
+        try {
+            Thread.sleep(d);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String human(Duration d) {
+        long ms = d.toMillis();
+        return ms % 1000 == 0 ? ms / 1000 + " s" : ms + " ms";
     }
 }

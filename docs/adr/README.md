@@ -15,3 +15,4 @@ Short records of decisions and why they were made. Add one per decision: copy th
 | [0008](0008-slf4j-api-with-marlins-own-console.md) | SLF4J as the logging API, rendered by Marlin's own console backend; core stays on System.Logger | Accepted |
 | [0009](0009-transactional-through-generated-subclasses.md) | @Transactional through generated subclasses; inject an interface from its one provider | Accepted |
 | [0010](0010-project-layouts-chosen-at-creation.md) | Project layouts (layer, feature, hexagonal, modular) chosen with `marlin new --arch`; generators follow them | Accepted |
+| [0011](0011-operations-basics.md) | Flyway in its own module, three health endpoints, readiness-first graceful shutdown, text or JSON logs chosen by the team | Accepted |

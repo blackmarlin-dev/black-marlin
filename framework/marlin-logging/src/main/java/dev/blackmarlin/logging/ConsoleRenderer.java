@@ -25,7 +25,7 @@ import java.util.Set;
  * <p>Not thread-safe: the name column widens as longer names appear, so callers render under a
  * lock.
  */
-final class ConsoleRenderer {
+final class ConsoleRenderer implements Renderer {
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.ROOT);
     private static final int LABEL_WIDTH = 7;
@@ -61,13 +61,30 @@ final class ConsoleRenderer {
     }
 
     /** A renderer with new settings that keeps the current column width. */
-    ConsoleRenderer with(LogSettings newSettings) {
+    @Override
+    public ConsoleRenderer with(LogSettings newSettings) {
         return new ConsoleRenderer(newSettings, zone, nameWidth);
+    }
+
+    @Override
+    public String request(Level level, RequestLog r, Instant time) {
+        return request(r, time);
+    }
+
+    @Override
+    public String banner(StartupBanner b, Instant time) {
+        return banner(b);
+    }
+
+    @Override
+    public String unformattable(String fallback, RuntimeException error) {
+        return fallback + "  [marlin-logging couldn't format this line: " + error + "]\n";
     }
 
     // ------------------------------------------------------------------ log lines
 
-    String event(LogEvent e) {
+    @Override
+    public String event(LogEvent e) {
         StringBuilder out = new StringBuilder();
         out.append(paint(TIME.format(e.time().atZone(zone)), DIM)).append("  ")
             .append(paint(pad(e.level().name(), LABEL_WIDTH), levelStyle(e.level()))).append(' ')

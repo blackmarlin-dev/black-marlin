@@ -225,9 +225,27 @@ public final class Config {
         }).orElse(defaultValue);
     }
 
+    /**
+     * A duration written as {@code 500ms}, {@code 10s}, {@code 2m}, {@code 1h}, or in ISO-8601
+     * ({@code PT10S}).
+     */
     public java.time.Duration getDuration(String key, java.time.Duration defaultValue) {
-        return get(key).map(v -> parse(key, v, java.time.Duration::parse, "an ISO-8601 duration such as PT10S"))
+        return get(key).map(v -> parse(key, v, Config::duration, "a duration such as 500ms, 10s, 2m or PT10S"))
             .orElse(defaultValue);
+    }
+
+    private static java.time.Duration duration(String text) {
+        var m = java.util.regex.Pattern.compile("(\\d+)\\s*(ms|s|m|h)").matcher(text.trim().toLowerCase(java.util.Locale.ROOT));
+        if (!m.matches()) {
+            return java.time.Duration.parse(text.trim());
+        }
+        long n = Long.parseLong(m.group(1));
+        return switch (m.group(2)) {
+            case "ms" -> java.time.Duration.ofMillis(n);
+            case "s" -> java.time.Duration.ofSeconds(n);
+            case "m" -> java.time.Duration.ofMinutes(n);
+            default -> java.time.Duration.ofHours(n);
+        };
     }
 
     /** Returns the value or fails with a message naming the key and the variable that sets it. */

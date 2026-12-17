@@ -55,7 +55,7 @@ public final class MarlinLoggerFinder extends System.LoggerFinder {
                 return;
             }
             switch (obj) {
-                case RequestLog request -> Logging.request(request);
+                case RequestLog request -> Logging.request(dev.blackmarlin.logging.Level.of(level), request);
                 case StartupBanner banner -> Logging.banner(banner);
                 case null, default ->
                     Logging.log(dev.blackmarlin.logging.Level.of(level), name, String.valueOf(obj), null, List.of());

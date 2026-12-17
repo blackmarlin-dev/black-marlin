@@ -25,17 +25,31 @@ import java.util.function.Function;
  * @param unicode    whether the output can show symbols such as {@code ◆}
  * @param allFrames  whether to print every stack frame instead of folding library frames
  * @param appPackage the app's base package, so its frames stand out; empty when unknown
+ * @param json       whether to write one JSON object per line instead of text, from {@code marlin.log.format}
  */
 record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean unicode, boolean allFrames,
-                   String appPackage) {
+                   String appPackage, boolean json) {
 
     static final String LEVEL = "marlin.log.level";
     static final String LEVELS = "marlin.log.levels.";
     static final String COLOR = "marlin.log.color";
     static final String FRAMES = "marlin.log.frames";
+    static final String FORMAT = "marlin.log.format";
+
+    /**
+     * Libraries that log routine detail at INFO, quieted unless the app sets a level for them or
+     * a package above them. Flyway, for example, prints its edition and release notes link.
+     */
+    static final Map<String, Level> QUIET_LIBRARIES = Map.of("org.flywaydb", Level.WARN);
 
     LogSettings {
         levels = Map.copyOf(levels);
+    }
+
+    /** Text settings. */
+    LogSettings(Level root, Map<String, Level> levels, boolean color, boolean unicode, boolean allFrames,
+                String appPackage) {
+        this(root, levels, color, unicode, allFrames, appPackage, false);
     }
 
     /** The level for a logger: its longest configured prefix, or the root level. */
@@ -99,6 +113,20 @@ record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean
             }
         }
 
+        QUIET_LIBRARIES.forEach((library, level) -> {
+            boolean configured = levels.keySet().stream()
+                .anyMatch(p -> library.equals(p) || library.startsWith(p + "."));
+            if (!configured) {
+                levels.put(library, level);
+            }
+        });
+
+        String format = lookup.apply(FORMAT).orElse("text").trim().toLowerCase(Locale.ROOT);
+        if (!format.equals("text") && !format.equals("json")) {
+            throw new ConfigException(FORMAT + " must be text or json, but is '" + format
+                + "'. Use text for readable console lines, or json for one JSON object per line.");
+        }
+
         String colorMode = lookup.apply(COLOR).orElse("auto").trim().toLowerCase(Locale.ROOT);
         boolean color = switch (colorMode) {
             case "always" -> true;
@@ -113,7 +141,7 @@ record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean
             throw new ConfigException(FRAMES + " must be yours or all, but is '" + frames
                 + "'. Use yours to fold library frames, or all to print every frame.");
         }
-        return new LogSettings(root, levels, color, utf8, frames.equals("all"), appPackage);
+        return new LogSettings(root, levels, color, utf8, frames.equals("all"), appPackage, format.equals("json"));
     }
 
     /** Colour for a terminal, following the NO_COLOR and FORCE_COLOR conventions. */

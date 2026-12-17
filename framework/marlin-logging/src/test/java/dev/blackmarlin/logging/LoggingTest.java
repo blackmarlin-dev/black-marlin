@@ -40,6 +40,17 @@ class LoggingTest {
     }
 
     @Test
+    void jsonFormatWritesOneObjectPerLine() {
+        Logging.configure(new LogSettings(Level.INFO, Map.of(), false, true, false, "com.example", true));
+        LoggerFactory.getLogger("com.example.orders.OrdersService").atInfo()
+            .addKeyValue("orderId", 7).log("Placed order");
+        String line = output();
+        assertTrue(line.startsWith("{\"time\":\""), line);
+        assertTrue(line.contains("\"level\":\"INFO\",\"logger\":\"com.example.orders.OrdersService\",\"thread\":\""), line);
+        assertTrue(line.endsWith("\"message\":\"Placed order\",\"orderId\":7}\n"), line);
+    }
+
+    @Test
     void slf4jUsesMarlin() {
         Logger log = LoggerFactory.getLogger("com.example.orders.OrdersService");
         assertInstanceOf(MarlinServiceProvider.Slf4jLogger.class, log);

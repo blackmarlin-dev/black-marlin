@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -27,6 +28,7 @@ public final class HttpPipeline implements RequestDispatcher {
     private final ErrorHandler errorHandler;
     private final Config config;
     private final boolean exposeErrors;
+    private final AtomicInteger inFlight = new AtomicInteger();
 
     public HttpPipeline(Router router, List<Middleware> global, ErrorHandler errorHandler, Config config,
                         boolean exposeErrors) {
@@ -43,17 +45,32 @@ public final class HttpPipeline implements RequestDispatcher {
         this.exposeErrors = exposeErrors;
     }
 
+    /**
+     * Requests being handled right now. Graceful shutdown reports it, and warns about any still
+     * running when the grace period ends.
+     *
+     * @return the number of requests in progress
+     */
+    public int inFlight() {
+        return inFlight.get();
+    }
+
     @Override
     public void dispatch(Exchange exchange) {
-        DefaultContext ctx = new DefaultContext(exchange, config);
-        ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> {
-            process(ctx);
-            logRequest(ctx);
-        });
+        inFlight.incrementAndGet();
         try {
-            ctx.commit();
-        } catch (IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "Client went away before the response was sent", e);
+            DefaultContext ctx = new DefaultContext(exchange, config);
+            ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> {
+                process(ctx);
+                logRequest(ctx);
+            });
+            try {
+                ctx.commit();
+            } catch (IOException e) {
+                LOG.log(System.Logger.Level.DEBUG, "Client went away before the response was sent", e);
+            }
+        } finally {
+            inFlight.decrementAndGet();
         }
     }
 
@@ -68,11 +85,13 @@ public final class HttpPipeline implements RequestDispatcher {
     /** Logs the request with its final status, after errors are handled, if requestLogger() ran. */
     private static void logRequest(DefaultContext ctx) {
         Long since = ctx.attribute(Middlewares.LOG_REQUEST_SINCE);
-        if (since == null || !REQUESTS.isLoggable(System.Logger.Level.INFO)) {
+        System.Logger.Level level = Boolean.TRUE.equals(ctx.attribute(Context.QUIET))
+            ? System.Logger.Level.DEBUG : System.Logger.Level.INFO;
+        if (since == null || !REQUESTS.isLoggable(level)) {
             return;
         }
         int status = ctx.finalStatus();
-        REQUESTS.log(System.Logger.Level.INFO, (Object) new RequestLog(ctx.rawMethod(), ctx.path(), status,
+        REQUESTS.log(level, (Object) new RequestLog(ctx.rawMethod(), ctx.path(), status,
             System.nanoTime() - since, status < 500 ? ctx.problemDetail : null, ctx.requestId()));
     }
 

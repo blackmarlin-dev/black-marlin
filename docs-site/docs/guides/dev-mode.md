@@ -14,7 +14,7 @@ In the `dev` profile:
 | `/docs` | Swagger UI, bundled (no CDN), generated from compile-time route metadata |
 | `/openapi.json` | The OpenAPI 3.1 spec |
 | `/_marlin` | Dev UI: routes, effective config with sources, links |
-| `/health` | Always on: `{"status":"UP"}` |
+| `/health`, `/health/live`, `/health/ready` | Always on; see [health](health-and-shutdown.md) |
 
 Error responses include the exception detail in `dev` and `test`, never in other profiles.
 

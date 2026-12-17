@@ -31,7 +31,13 @@ Guidance for AI coding agents working in this Black Marlin project.
   environment through `${VAR}` placeholders. Never commit `.env`.
 - Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never
   `System.out`. Don't add Logback: `marlin-logging` is the backend. Levels go in
-  `marlin.log.levels.<package>` in application.yml.
+  `marlin.log.levels.<package>` in application.yml. `marlin.log.format` is text or json (one
+  object per line; key-values become fields), chosen by the team: don't change it unasked.
+- Health: `/health/live` (the process answers), `/health/ready` (started, not shutting down, and
+  every provider implementing `HealthCheck` is up; `Db` is one). Add a `HealthCheck` provider for
+  other dependencies the app can't work without.
+- Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
+  <name>`). Flyway runs it once at startup. Never edit a migration that has already run.
 - Tests: `TestApp.start(AppModule.class)` starts the app on a free port with the `test` profile.
 - Prefer `marlin g ...` over hand-writing new modules, so registration and tests stay consistent.
 

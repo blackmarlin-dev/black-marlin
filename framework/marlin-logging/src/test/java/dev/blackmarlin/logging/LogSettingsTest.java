@@ -33,6 +33,25 @@ class LogSettingsTest {
     }
 
     @Test
+    void formatIsTextUnlessJsonIsChosen() {
+        assertFalse(resolve(Map.of()).json());
+        assertTrue(resolve(Map.of("marlin.log.format", "JSON")).json());
+        assertTrue(resolve(Map.of(), Map.of("MARLIN_LOG_FORMAT", "json"), new Properties(), false).json());
+        ConfigException e = assertThrows(ConfigException.class, () -> resolve(Map.of("marlin.log.format", "logfmt")));
+        assertEquals("marlin.log.format must be text or json, but is 'logfmt'. Use text for readable console lines,"
+            + " or json for one JSON object per line.", e.getMessage());
+    }
+
+    @Test
+    void noisyLibrariesAreQuietUnlessConfigured() {
+        assertEquals(Level.WARN, resolve(Map.of()).levelFor("org.flywaydb.core.FlywayExecutor"));
+        assertEquals(Level.INFO, resolve(Map.of("marlin.log.levels.org.flywaydb", "info"))
+            .levelFor("org.flywaydb.core.FlywayExecutor"));
+        assertEquals(Level.DEBUG, resolve(Map.of("marlin.log.levels.org", "debug"))
+            .levelFor("org.flywaydb.core.FlywayExecutor"));
+    }
+
+    @Test
     void theLongestMatchingPrefixDecides() {
         LogSettings s = resolve(Map.of(
             "marlin.log.level", "warn",

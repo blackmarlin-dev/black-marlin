@@ -14,12 +14,18 @@ import java.util.Map;
  * @param error     the exception logged with it, or {@code null}
  * @param keyValues SLF4J key-value pairs, in order
  * @param requestId the id of the request it was logged in, or {@code null} outside a request
+ * @param thread    the name of the thread that logged it, or {@code null} when unknown
  */
 record LogEvent(Instant time, Level level, String logger, String message, Throwable error,
-                List<Map.Entry<String, Object>> keyValues, String requestId) {
+                List<Map.Entry<String, Object>> keyValues, String requestId, String thread) {
 
     LogEvent {
         message = message == null ? "" : message;
         keyValues = List.copyOf(keyValues);
+    }
+
+    LogEvent(Instant time, Level level, String logger, String message, Throwable error,
+             List<Map.Entry<String, Object>> keyValues, String requestId) {
+        this(time, level, logger, message, error, keyValues, requestId, null);
     }
 }
