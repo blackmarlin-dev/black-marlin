@@ -38,7 +38,11 @@ Guidance for AI coding agents working in this Black Marlin project.
   other dependencies the app can't work without.
 - Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
   <name>`). Flyway runs it once at startup. Never edit a migration that has already run.
-- Tests: `TestApp.start(AppModule.class)` starts the app on a free port with the `test` profile.
+- Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
+  `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
+  module instead of AppModule to start only that slice. Replace a provider with
+  `TestApp.builder(AppModule.class).override(Type.class, fake).start()`. With postgres, tests get
+  their own database in Docker (marlin-testcontainers) and migrations run on it.
 - Prefer `marlin g ...` over hand-writing new modules, so registration and tests stay consistent.
 
 ## Layout

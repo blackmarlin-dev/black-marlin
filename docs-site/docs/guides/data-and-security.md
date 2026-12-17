@@ -66,8 +66,8 @@ marlin:
     baseline-on-migrate: false          # true to adopt a database that already has tables
 ```
 
-Flyway's `clean` (drop everything) is always disabled. New projects turn migrations off in
-`application-test.yml`, since tests run without a database; Testcontainers support is planned.
+Flyway's `clean` (drop everything) is always disabled. In tests, `marlin-testcontainers` starts
+Postgres in Docker and the migrations run on it: see [testing](testing.md#a-database-in-tests).
 
 ## JWT
 

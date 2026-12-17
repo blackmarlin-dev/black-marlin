@@ -56,6 +56,12 @@ cd "$work"
 "$marlin" new agent-api --db postgres --features security,ai --log-format json >/dev/null
 grep -q "format: json" agent-api/src/main/resources/application.yml \
   || { echo "error: --log-format json wasn't written to application.yml" >&2; exit 1; }
-(cd agent-api && ./gradlew --quiet build)
+# Its tests start Postgres in Docker (marlin-testcontainers) and Flyway runs the resource's
+# migration there, so this needs Docker.
+(cd agent-api && "$marlin" g res orders >/dev/null && ./gradlew --quiet build)
+grep -q "Started Postgres for tests" agent-api/build/test-results/test/*.xml \
+  || { echo "error: the postgres app's tests didn't start Postgres" >&2; exit 1; }
+grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \
+  || { echo "error: Flyway didn't migrate the test database" >&2; exit 1; }
 
 step "OK: generated apps build and pass their tests ($work)"

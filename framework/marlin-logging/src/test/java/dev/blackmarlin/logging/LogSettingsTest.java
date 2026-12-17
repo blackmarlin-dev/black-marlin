@@ -49,6 +49,10 @@ class LogSettingsTest {
             .levelFor("org.flywaydb.core.FlywayExecutor"));
         assertEquals(Level.DEBUG, resolve(Map.of("marlin.log.levels.org", "debug"))
             .levelFor("org.flywaydb.core.FlywayExecutor"));
+        assertEquals(Level.WARN, resolve(Map.of()).levelFor("tc.postgres:17-alpine"));
+        assertEquals(Level.ERROR, resolve(Map.of()).levelFor("org.testcontainers.dockerclient.DockerClientProviderStrategy"));
+        assertEquals(Level.INFO, resolve(Map.of("marlin.log.levels.org.testcontainers", "info"))
+            .levelFor("org.testcontainers.dockerclient.DockerClientProviderStrategy"));
     }
 
     @Test

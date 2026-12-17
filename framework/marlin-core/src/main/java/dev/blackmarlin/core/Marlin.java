@@ -28,6 +28,20 @@ public final class Marlin {
      * override config ({@code --marlin.server.port=9000}).
      */
     public static MarlinApp create(Class<?> root, String... args) {
+        return create(root, app -> { }, args);
+    }
+
+    /**
+     * Like {@link #create(Class, String...)}, but runs {@code beforeWiring} once config is loaded
+     * and before any provider is created. Tests use it to replace providers with
+     * {@code app.container().override(...)}; {@code TestApp.builder(...)} does this for you.
+     *
+     * @param root         the root module
+     * @param beforeWiring runs before the modules are wired
+     * @param args         profiles and config overrides
+     * @return the app, not yet listening
+     */
+    public static MarlinApp create(Class<?> root, java.util.function.Consumer<MarlinApp> beforeWiring, String... args) {
         Config config = Config.load(args);
         MarlinApp app = new MarlinApp(config);
         Style style = ServiceLoader.load(Style.class).stream()
@@ -39,6 +53,7 @@ public final class Marlin {
                 + " (annotationProcessor(\"dev.blackmarlin:marlin-processor\")). Then rebuild."));
         app.styleName(style.name());
         app.basePackage(root.getPackageName());
+        beforeWiring.accept(app);
         style.configure(root, app);
         return app;
     }

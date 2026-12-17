@@ -378,7 +378,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                         }
                     }
                     deps.add(resolved);
-                    factory = factory.replace("%" + dep + "%", "%" + resolved + "%");
+                    // %Resolved@Wanted% expands to c.resolve(Wanted.class, resolved), so tests can override Wanted.
+                    factory = factory.replace("%" + dep + "%", "%" + (resolved.equals(dep) ? dep : resolved + "@" + dep) + "%");
                 }
                 entry.setValue(new Node(node.type(), node.var(), node.origin(), deps, factory));
             }
@@ -830,8 +831,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             s.append(String.join(", ", importWirings)).append(");\n    }\n\n");
             s.append("    @Override\n    public void wire(Container ").append(containerVar).append(", MarlinApp ").append(appVar).append(") {\n");
             for (Node node : ordered) {
-                s.append("        var ").append(node.var()).append(" = ").append(expand(node.factory(), provided)).append(";\n");
-                s.append("        ").append(containerVar).append(".register(").append(node.type()).append(".class, ").append(node.var()).append(");\n");
+                s.append("        var ").append(node.var()).append(" = ").append(containerVar).append(".provide(")
+                    .append(node.type()).append(".class, () -> ").append(expand(node.factory(), provided)).append(");\n");
             }
             if (!routeCode.isEmpty()) {
                 s.append("\n");
@@ -853,9 +854,14 @@ public final class MarlinProcessor extends AbstractProcessor {
             Matcher m = Pattern.compile("%([^%]+)%").matcher(factory);
             StringBuilder out = new StringBuilder();
             while (m.find()) {
-                String dep = m.group(1);
+                String[] parts = m.group(1).split("@");
+                String dep = parts[0];
                 Node local = provided.get(dep);
-                m.appendReplacement(out, Matcher.quoteReplacement(local != null ? local.var() : containerVar + ".get(" + dep + ".class)"));
+                String value = local != null ? local.var() : containerVar + ".get(" + dep + ".class)";
+                if (parts.length > 1) {
+                    value = containerVar + ".resolve(" + parts[1] + ".class, " + value + ")";
+                }
+                m.appendReplacement(out, Matcher.quoteReplacement(value));
             }
             m.appendTail(out);
             return out.toString();

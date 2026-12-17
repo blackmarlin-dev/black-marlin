@@ -28,6 +28,7 @@ include(
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",
+    "framework:marlin-testcontainers",
     "framework:marlin-ai",
 
     // Example applications

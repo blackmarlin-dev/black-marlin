@@ -3,6 +3,13 @@ package dev.blackmarlin.testing;
 import dev.blackmarlin.core.Marlin;
 import dev.blackmarlin.core.MarlinApp;
 import dev.blackmarlin.core.RunningApp;
+import dev.blackmarlin.core.config.Config;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.ServiceLoader;
+import java.util.stream.Collectors;
 
 /**
  * Starts an app on a free port with the {@code test} profile, for HTTP-level tests:
@@ -14,7 +21,20 @@ import dev.blackmarlin.core.RunningApp;
  * }
  * }</pre>
  *
- * <p>A JUnit 5 extension ({@code @MarlinTest}) with injection and Dev Services is planned.
+ * <p>To replace a provider or set config for one test, use the builder:
+ *
+ * <pre>{@code
+ * try (var app = TestApp.builder(AppModule.class)
+ *         .override(PaymentsGateway.class, new FakeGateway())
+ *         .property("payments.currency", "EUR")
+ *         .start()) {
+ *     ...
+ * }
+ * }</pre>
+ *
+ * <p>{@link TestResource}s on the test classpath, such as Postgres from
+ * {@code marlin-testcontainers}, start first and add their config. For one app per test class
+ * with injected parameters, see {@link MarlinTest}.
  */
 public final class TestApp implements AutoCloseable {
 
@@ -30,13 +50,23 @@ public final class TestApp implements AutoCloseable {
 
     /** Starts the root module with the {@code test} profile plus any extra profiles. */
     public static TestApp start(Class<?> rootModule, String... extraProfiles) {
-        String profiles = extraProfiles.length == 0 ? "test" : "test," + String.join(",", extraProfiles);
-        return new TestApp(Marlin.create(rootModule, "--profile=" + profiles));
+        return builder(rootModule).profiles(extraProfiles).start();
     }
 
     /** Starts an app you've already configured. */
     public static TestApp start(MarlinApp app) {
         return new TestApp(app);
+    }
+
+    /**
+     * A builder for an app with overridden providers, extra profiles or config.
+     *
+     * @param rootModule the module to start: usually {@code AppModule}; a feature module starts
+     *                   only that module and what it imports
+     * @return the builder
+     */
+    public static Builder builder(Class<?> rootModule) {
+        return new Builder(rootModule);
     }
 
     public TestClient client() {
@@ -47,12 +77,111 @@ public final class TestApp implements AutoCloseable {
         return app;
     }
 
+    /**
+     * The provider registered for {@code type}: the class listed in providers, or an interface
+     * when exactly one provider implements it.
+     */
     public <T> T get(Class<T> type) {
-        return app.container().get(type);
+        return find(app, type).orElseThrow(() -> new IllegalStateException("No provider for " + type.getName()
+            + " in this app. Start a module that provides it, or import one that exports it."));
+    }
+
+    static <T> java.util.Optional<T> find(MarlinApp app, Class<T> type) {
+        var exact = app.container().find(type);
+        if (exact.isPresent()) {
+            return exact;
+        }
+        List<Object> matches = app.container().all().values().stream().filter(type::isInstance).distinct().toList();
+        if (matches.size() > 1) {
+            throw new IllegalStateException(type.getName() + " is ambiguous: " + matches.stream()
+                .map(m -> m.getClass().getSimpleName()).collect(Collectors.joining(" and "))
+                + " both implement it. Ask for the class you want.");
+        }
+        return matches.stream().findFirst().map(type::cast);
     }
 
     @Override
     public void close() {
         running.stop();
+    }
+
+    /** Collects overrides, profiles and config, then starts the app. */
+    public static final class Builder {
+
+        private final Class<?> root;
+        private final List<String> profiles = new ArrayList<>();
+        private final Map<String, String> properties = new LinkedHashMap<>();
+        private final Map<Class<?>, Object> overrides = new LinkedHashMap<>();
+
+        private Builder(Class<?> root) {
+            this.root = root;
+        }
+
+        /** Profiles to add after {@code test}, such as {@code local}. */
+        public Builder profiles(String... names) {
+            profiles.addAll(List.of(names));
+            return this;
+        }
+
+        /**
+         * A config value for this app only, with the highest precedence. The key needs a dot,
+         * like every app setting: {@code payments.url}.
+         */
+        public Builder property(String key, String value) {
+            if (!key.contains(".")) {
+                throw new IllegalArgumentException("Config key '" + key + "' needs a dot, like payments." + key
+                    + ": app settings are grouped by prefix.");
+            }
+            properties.put(key, value);
+            return this;
+        }
+
+        /**
+         * Uses {@code instance} wherever {@code type} is provided or injected; the real provider
+         * isn't created. {@code type} is the class listed in a module's providers, or an
+         * interface a provider is injected as.
+         */
+        public <T> Builder override(Class<T> type, T instance) {
+            overrides.put(type, instance);
+            return this;
+        }
+
+        /** Starts test resources, wires the app with the overrides and listens on a free port. */
+        public TestApp start() {
+            List<String> allProfiles = new ArrayList<>(List.of("test"));
+            allProfiles.addAll(profiles);
+            Map<String, String> config = new LinkedHashMap<>();
+            String[] baseArgs = args(allProfiles, properties);
+            Config testConfig = Config.load(baseArgs);
+            for (TestResource resource : ServiceLoader.load(TestResource.class)) {
+                resource.start(testConfig).forEach((k, v) -> {
+                    if (!properties.containsKey(k)) {
+                        config.put(k, v);
+                    }
+                });
+            }
+            config.putAll(properties);
+            MarlinApp app = Marlin.create(root, a -> overrides.forEach((type, instance) -> override(a, type, instance)),
+                args(allProfiles, config));
+            List<Class<?>> unused = app.container().unusedOverrides();
+            if (!unused.isEmpty()) {
+                throw new IllegalStateException("Nothing in " + root.getSimpleName() + "'s modules is "
+                    + unused.stream().map(Class::getSimpleName).collect(Collectors.joining(" or "))
+                    + ", so the override was never used. Override the class listed in a module's providers, or the"
+                    + " interface it's injected as.");
+            }
+            return new TestApp(app);
+        }
+
+        private static <T> void override(MarlinApp app, Class<T> type, Object instance) {
+            app.container().override(type, type.cast(instance));
+        }
+
+        private static String[] args(List<String> profiles, Map<String, String> config) {
+            List<String> args = new ArrayList<>();
+            args.add("--profile=" + String.join(",", profiles));
+            config.forEach((k, v) -> args.add("--" + k + "=" + v));
+            return args.toArray(String[]::new);
+        }
     }
 }
