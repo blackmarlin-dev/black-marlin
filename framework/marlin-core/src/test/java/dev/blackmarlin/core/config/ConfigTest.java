@@ -1,7 +1,9 @@
 package dev.blackmarlin.core.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.Map;
@@ -32,7 +34,7 @@ class ConfigTest {
 
     @Test
     void readsNestedYaml() {
-        var values = MiniYaml.parse("""
+        var values = Yaml.parse("""
             marlin:
               server:
                 port: 8081   # comment
@@ -45,5 +47,85 @@ class ConfigTest {
         assertEquals("8081", values.get("marlin.server.port"));
         assertEquals("Black Marlin", values.get("app.name"));
         assertEquals("two", values.get("app.tags[1]"));
+    }
+
+    @Test
+    void keepsValuesExactlyAsWritten() {
+        var values = Yaml.parse("""
+            app:
+              version: 1.10
+              build: 0012
+              big: 1e3
+              enabled: yes
+              key: ${API_KEY:dev-only-key}
+              empty: ''
+            """, "test");
+        assertEquals("1.10", values.get("app.version"));
+        assertEquals("0012", values.get("app.build"));
+        assertEquals("1e3", values.get("app.big"));
+        assertEquals("yes", values.get("app.enabled"));
+        assertEquals("${API_KEY:dev-only-key}", values.get("app.key"));
+        assertEquals("", values.get("app.empty"));
+    }
+
+    @Test
+    void emptyAndNullValuesLeaveTheKeyUnset() {
+        var values = Yaml.parse("""
+            app:
+              a:
+              b: ~
+              c: null
+              d: "null"
+            """, "test");
+        assertFalse(values.containsKey("app.a"));
+        assertFalse(values.containsKey("app.b"));
+        assertFalse(values.containsKey("app.c"));
+        assertEquals("null", values.get("app.d"));
+    }
+
+    @Test
+    void flattensListsOfMaps() {
+        var values = Yaml.parse("""
+            routes:
+              - path: /a
+                roles: [admin, ops]
+              - path: /b
+            """, "test");
+        assertEquals("/a", values.get("routes[0].path"));
+        assertEquals("ops", values.get("routes[0].roles[1]"));
+        assertEquals("/b", values.get("routes[1].path"));
+    }
+
+    @Test
+    void laterDocumentsOverrideEarlierOnes() {
+        var values = Yaml.parse("""
+            port: 8080
+            ---
+            port: 9090
+            """, "test");
+        assertEquals("9090", values.get("port"));
+    }
+
+    @Test
+    void duplicateKeysFailWithTheLine() {
+        var error = assertThrows(ConfigException.class, () -> Yaml.parse("""
+            marlin:
+              port: 1
+              port: 2
+            """, "application.yml"));
+        assertEquals("application.yml line 3: 'marlin.port' is set twice. Keep one of them.", error.getMessage());
+    }
+
+    @Test
+    void invalidYamlNamesTheFileAndHowToFix() {
+        var error = assertThrows(ConfigException.class, () -> Yaml.parse("app: [unclosed\n", "application.yml"));
+        assertTrue(error.getMessage().startsWith("application.yml isn't valid YAML"), error.getMessage());
+        assertTrue(error.getMessage().contains("Fix the syntax"), error.getMessage());
+    }
+
+    @Test
+    void tabsInIndentationAreRejected() {
+        var error = assertThrows(ConfigException.class, () -> Yaml.parse("app:\n\tname: x\n", "application.yml"));
+        assertEquals("application.yml line 2: use spaces, not tabs, for indentation", error.getMessage());
     }
 }

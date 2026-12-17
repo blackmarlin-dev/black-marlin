@@ -107,7 +107,7 @@ public final class Config {
         boolean found = false;
         try (InputStream in = loader.getResourceAsStream(name)) {
             if (in != null) {
-                put(values, sources, MiniYaml.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8), name), name);
+                put(values, sources, Yaml.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8), name), name);
                 found = true;
             }
         } catch (IOException e) {
@@ -116,7 +116,7 @@ public final class Config {
         Path external = workingDir.resolve("config").resolve(name);
         if (Files.isRegularFile(external)) {
             try {
-                put(values, sources, MiniYaml.parse(Files.readString(external), external.toString()), "config/" + name);
+                put(values, sources, Yaml.parse(Files.readString(external), external.toString()), "config/" + name);
                 found = true;
             } catch (IOException e) {
                 throw new ConfigException("Cannot read " + external, e);
