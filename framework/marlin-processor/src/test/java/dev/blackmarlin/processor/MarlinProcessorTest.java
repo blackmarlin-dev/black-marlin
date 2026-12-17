@@ -378,7 +378,7 @@ class MarlinProcessorTest {
     @Test
     void unannotatedRouteParameter() {
         controller("@Get public String list(String filter) { return filter; }")
-            .assertError("Parameter filter of list needs @Param, @Query or @Body, or must be a Context");
+            .assertError("Parameter filter of list needs @Param, @Query, @Header or @Body");
     }
 
     // ------------------------------------------------------------------ guards

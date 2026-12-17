@@ -120,6 +120,12 @@ final class DefaultContext implements Context {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public <T> T header(String name, Class<T> type) {
+        return (T) Values.convert(header(name).orElse(null), type, "Header '" + name + "'");
+    }
+
+    @Override
     public Optional<String> header(String name) {
         List<String> values = exchange.header(name);
         return values.isEmpty() ? Optional.empty() : Optional.of(values.getFirst());

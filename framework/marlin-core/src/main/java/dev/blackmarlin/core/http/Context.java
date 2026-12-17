@@ -35,6 +35,17 @@ public interface Context {
 
     Optional<String> header(String name);
 
+    /**
+     * A request header converted to {@code type}, as {@code @Header} parameters bind it. A missing
+     * header is {@code null}, or a 400 response for a primitive type.
+     *
+     * @param <T>  the parameter type
+     * @param name header name, matched case-insensitively
+     * @param type String, UUID, a number, boolean or an enum
+     * @return the converted value, or {@code null}
+     */
+    <T> T header(String name, Class<T> type);
+
     String remoteAddress();
 
     byte[] bodyBytes();

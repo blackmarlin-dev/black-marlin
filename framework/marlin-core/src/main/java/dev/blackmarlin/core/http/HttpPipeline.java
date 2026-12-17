@@ -3,8 +3,10 @@ package dev.blackmarlin.core.http;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.spi.Exchange;
 import dev.blackmarlin.core.spi.RequestDispatcher;
+import dev.blackmarlin.core.validation.ValidationException;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -85,6 +87,14 @@ public final class HttpPipeline implements RequestDispatcher {
             }
             cause = cause.getCause();
         }
+        if (cause instanceof ValidationException invalid) {
+            Map<String, Object> problem = Problem.of(400, invalid.getMessage());
+            problem.put("errors", invalid.violations().stream()
+                .map(v -> Map.of("field", v.field(), "message", v.message()))
+                .toList());
+            send(ctx, 400, problem);
+            return;
+        }
         if (cause instanceof HttpStatusException http) {
             sendProblem(ctx, http.status(), http.getMessage());
             return;
@@ -105,8 +115,12 @@ public final class HttpPipeline implements RequestDispatcher {
     }
 
     private static void sendProblem(DefaultContext ctx, int status, String detail) {
+        send(ctx, status, Problem.of(status, detail));
+    }
+
+    private static void send(DefaultContext ctx, int status, Map<String, Object> problem) {
         ctx.status(status);
         ctx.header("Content-Type", Problem.CONTENT_TYPE);
-        ctx.json(Problem.of(status, detail));
+        ctx.json(problem);
     }
 }

@@ -1,6 +1,7 @@
 package {{pkg}};
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import {{basePkg}}.AppModule;
 import dev.blackmarlin.testing.TestApp;
@@ -28,7 +29,9 @@ class {{Plural}}ControllerTest {
     @Test
     void rejectsAMissingName() {
         try (TestApp app = TestApp.start(AppModule.class)) {
-            assertEquals(400, app.client().post("/{{path}}", Map.of()).status());
+            var response = app.client().post("/{{path}}", Map.of());
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("\"field\":\"name\""), response.body());
         }
     }
 }

@@ -3,6 +3,7 @@ package dev.blackmarlin.processor;
 import java.io.IOException;
 import java.io.Writer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -47,6 +48,10 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String A = "dev.blackmarlin.annotations.";
     private static final String CONTEXT = "dev.blackmarlin.core.http.Context";
     private static final String GUARD = "dev.blackmarlin.core.http.Guard";
+    private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
+    private static final String PROMISE = "dev.blackmarlin.core.async.Promise";
+    private static final String CHECK = "dev.blackmarlin.core.validation.Check";
+    private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
     private static final Set<String> CORE_TYPES = Set.of(
         "dev.blackmarlin.core.config.Config",
         "dev.blackmarlin.core.MarlinApp",
@@ -70,6 +75,14 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> listedControllers = new HashSet<>();
     private final Map<String, Element> seenControllers = new LinkedHashMap<>();
     private boolean finished;
+    private Validation validation;
+
+    private Validation validation() {
+        if (validation == null) {
+            validation = new Validation(processingEnv);
+        }
+        return validation;
+    }
 
     @Override
     public SourceVersion getSupportedSourceVersion() {
@@ -129,6 +142,11 @@ public final class MarlinProcessor extends AbstractProcessor {
         private String appVar = "app";
         private String ctxVar = "ctx";
         private String resultVar = "result";
+        private final Set<String> usedVars = new HashSet<>();
+        // Static fields of the wiring class: compiled @Pattern expressions and parameter resolvers.
+        private final Set<String> fieldNames = new HashSet<>();
+        private final List<String> wiringFields = new ArrayList<>();
+        private final Map<String, String> resolverFields = new HashMap<>();
 
         ModuleGenerator(TypeElement module) {
             this.module = module;
@@ -161,7 +179,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
 
             Map<String, Node> provided = new LinkedHashMap<>();
-            Set<String> usedVars = new HashSet<>(packageRoots);
+            usedVars.addAll(packageRoots);
             usedVars.addAll(List.of(containerVar, appVar, ctxVar, resultVar));
             for (TypeElement provider : providers) {
                 addNode(provided, classNode(provider, usedVars, "providers"));
@@ -385,36 +403,99 @@ public final class MarlinProcessor extends AbstractProcessor {
                     pathParams.add(matcher.group(1));
                 }
 
+                Validation v = validation();
                 List<String> args = new ArrayList<>();
+                List<String> locals = new ArrayList<>();
+                List<String> prelude = new ArrayList<>();
                 List<String> paramJson = new ArrayList<>();
+                Set<String> taken = new HashSet<>(usedVars);
+                taken.addAll(packageRoots);
+                taken.addAll(fieldNames);
+                String violations = freeLocal("violations", taken);
+                boolean paramChecks = false;
                 String bodyType = null;
                 for (VariableElement parameter : method.getParameters()) {
                     TypeMirror type = parameter.asType();
                     String literal = classLiteral(type);
                     AnnotationMirror param = annotation(parameter, A + "Param");
                     AnnotationMirror query = annotation(parameter, A + "Query");
+                    AnnotationMirror header = annotation(parameter, A + "Header");
                     AnnotationMirror body = annotation(parameter, A + "Body");
-                    if (param != null) {
-                        String name = nameOr(string(param, "value"), parameter);
-                        if (!pathParams.contains(name)) {
-                            fail(parameter, "@Param(\"" + name + "\") doesn't match the path " + path + ". Path parameters: "
+                    AnnotationMirror source = paramSource(parameter);
+                    List<Validation.Constraint> constraints = v.constraints(parameter);
+                    String local = freeLocal(parameter.getSimpleName().toString(), taken);
+                    String expr;
+                    String bound = null;
+                    String in = null;
+                    List<String> checks = new ArrayList<>();
+                    if (param != null || query != null || header != null) {
+                        AnnotationMirror binding = param != null ? param : query != null ? query : header;
+                        in = param != null ? "path" : query != null ? "query" : "header";
+                        bound = nameOr(string(binding, "value"), parameter);
+                        if (param != null && !pathParams.contains(bound)) {
+                            fail(parameter, "@Param(\"" + bound + "\") doesn't match the path " + path + ". Path parameters: "
                                 + pathParams + ". Rename the parameter or the placeholder so they match.");
                         }
-                        args.add(ctxVar + ".pathParam(" + q(name) + ", " + literal + ")");
-                        paramJson.add("{\"name\":" + q(name) + ",\"in\":\"path\",\"type\":" + q(erasureOrPrimitive(type)) + "}");
-                    } else if (query != null) {
-                        String name = nameOr(string(query, "value"), parameter);
-                        args.add(ctxVar + ".query(" + q(name) + ", " + literal + ")");
-                        paramJson.add("{\"name\":" + q(name) + ",\"in\":\"query\",\"type\":" + q(erasureOrPrimitive(type)) + "}");
+                        String getter = param != null ? "pathParam" : in;
+                        expr = ctxVar + "." + getter + "(" + q(bound) + ", " + literal + ")";
+                        String schema = v.schemaJson(type, constraints);
+                        boolean required = param != null || type.getKind().isPrimitive() || Validation.requires(constraints);
+                        paramJson.add("{\"name\":" + q(bound) + ",\"in\":" + q(in) + ",\"type\":" + q(erasureOrPrimitive(type))
+                            + ",\"required\":" + required + (schema == null ? "" : ",\"constraints\":" + schema) + "}");
+                        if (!constraints.isEmpty() && v.check(parameter, in + " parameter '" + bound + "'", type, constraints, this::fail)) {
+                            String hint = bound;
+                            checks.addAll(v.calls(CHECK, violations, q(bound), local, constraints,
+                                (h, regexp) -> wiringField("java.util.regex.Pattern", Validation.constantName(hint, fieldNames),
+                                    "java.util.regex.Pattern.compile(" + q(regexp) + ")"), hint));
+                            paramChecks = true;
+                        }
                     } else if (body != null) {
-                        args.add(ctxVar + ".body(" + literal + ")");
+                        expr = ctxVar + ".body(" + literal + ")";
                         bodyType = erasureOrPrimitive(type);
                         collectSchema(type);
+                        if (!constraints.isEmpty()) {
+                            fail(parameter, "Put constraints on the fields of " + simple(bodyType) + ", not on the @Body parameter."
+                                + " The body is always required.");
+                        }
+                        if (type instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty()) {
+                            fail(parameter, "@Body " + type + " isn't supported yet. Wrap it in a record, for example"
+                                + " `record " + capitalize(parameter.getSimpleName().toString()) + "(" + type + " items)`.");
+                        }
+                        TypeElement record = type.getKind() == TypeKind.DECLARED
+                            && ((DeclaredType) type).asElement().getKind() == ElementKind.RECORD
+                            ? (TypeElement) ((DeclaredType) type).asElement() : null;
+                        if (record == null && v.heldRecord(type) != null && v.needsValidator(v.heldRecord(type))) {
+                            fail(parameter, "Validating a @Body array isn't supported yet. Wrap the items in a record, for example"
+                                + " `record " + capitalize(parameter.getSimpleName().toString()) + "(List<"
+                                + v.heldRecord(type).getSimpleName() + "> items)`.");
+                        }
+                        if (record != null && v.needsValidator(record) && v.ensureValidator(record, parameter, this::fail)) {
+                            String validator = v.validatorName(record);
+                            checks.add(validator + ".validate(" + local + ", \"\", " + violations + ");");
+                            expr = validator + ".checked(" + expr + ")";
+                        }
+                    } else if (source != null) {
+                        expr = resolverCall(parameter, source, provided, external);
                     } else if (type.getKind() == TypeKind.DECLARED && erasure(type).equals(CONTEXT)) {
-                        args.add(ctxVar);
+                        expr = ctxVar;
                     } else {
                         fail(parameter, "Parameter " + parameter.getSimpleName() + " of " + method.getSimpleName()
-                            + " needs @Param, @Query or @Body, or must be a Context.");
+                            + " needs @Param, @Query, @Header or @Body, a parameter annotation such as @CurrentUser, or must"
+                            + " be a Context.");
+                        expr = "null";
+                    }
+                    if (bound == null && body == null && !constraints.isEmpty()) {
+                        fail(parameter, "Constraints on " + parameter.getSimpleName() + " are never checked: only @Param, @Query,"
+                            + " @Header and @Body fields are validated. Remove them.");
+                    }
+                    args.add(expr);
+                    locals.add(local);
+                    // With parameter checks, every argument is bound first so one response lists every problem.
+                    String plain = body != null && expr.endsWith(".checked(" + ctxVar + ".body(" + literal + "))")
+                        ? ctxVar + ".body(" + literal + ")" : expr;
+                    prelude.add("            var " + local + " = " + plain + ";\n");
+                    for (String check : checks) {
+                        prelude.add("            " + check + "\n");
                     }
                 }
 
@@ -423,15 +504,29 @@ public final class MarlinProcessor extends AbstractProcessor {
                 AnnotationMirror status = annotation(method, A + "Status");
                 int statusCode = status == null ? 0 : (Integer) value(status, "value").getValue();
 
-                String call = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", args) + ")";
-                String source = controller.getQualifiedName() + "#" + method.getSimpleName();
                 StringBuilder lambda = new StringBuilder();
-                boolean returnsValue = method.getReturnType().getKind() != TypeKind.VOID;
+                String call;
+                if (paramChecks) {
+                    lambda.append("            var ").append(violations).append(" = new ").append(VIOLATIONS).append("();\n");
+                    prelude.forEach(lambda::append);
+                    lambda.append("            ").append(violations).append(".throwIfAny();\n");
+                    call = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", locals) + ")";
+                } else {
+                    call = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", args) + ")";
+                }
+                String source = controller.getQualifiedName() + "#" + method.getSimpleName();
+                TypeMirror valueType = method.getReturnType();
+                TypeMirror awaited = asyncValue(valueType);
+                if (awaited != null) {
+                    call = "dev.blackmarlin.core.async.Async.await(" + call + ")";
+                    valueType = awaited;
+                }
+                boolean returnsValue = valueType.getKind() != TypeKind.VOID && !erasure(valueType).equals("java.lang.Void");
                 if (returnsValue) {
                     lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
                     lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")
                         .append(".json(").append(resultVar).append(");\n");
-                    collectSchema(method.getReturnType());
+                    collectSchema(valueType);
                 } else {
                     lambda.append("            ").append(call).append(";\n");
                     if (statusCode > 0) {
@@ -449,7 +544,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"guards\":" + qList(guardTypes(controller, method))
                     + ",\"params\":[" + String.join(",", paramJson) + "]"
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
-                    + ",\"returns\":" + (returnsValue ? q(method.getReturnType().toString()) : "null")
+                    + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
                     + "}");
             }
@@ -512,6 +607,12 @@ public final class MarlinProcessor extends AbstractProcessor {
             s.append(" */\n");
             s.append("@Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n");
             s.append("public final class ").append(wiringName).append(" implements ModuleWiring {\n\n");
+            for (String field : wiringFields) {
+                s.append("    ").append(field).append("\n");
+            }
+            if (!wiringFields.isEmpty()) {
+                s.append("\n");
+            }
             s.append("    @Override\n    public Class<?> moduleType() {\n        return ")
                 .append(module.getQualifiedName()).append(".class;\n    }\n\n");
             s.append("    @Override\n    public List<ModuleWiring> imports() {\n        return List.of(");
@@ -554,6 +655,63 @@ public final class MarlinProcessor extends AbstractProcessor {
             return out.toString();
         }
 
+        /** Registers {@code private static final type name = init;} on the wiring class. */
+        private String wiringField(String type, String name, String init) {
+            fieldNames.add(name);
+            wiringFields.add("private static final " + type + " " + name + " = " + init + ";");
+            return name;
+        }
+
+        private String freeLocal(String preferred, Set<String> taken) {
+            String base = SourceVersion.isKeyword(preferred) || taken.contains(preferred) ? preferred + "Arg" : preferred;
+            String candidate = base;
+            int i = 2;
+            while (taken.contains(candidate)) {
+                candidate = base + i++;
+            }
+            taken.add(candidate);
+            return candidate;
+        }
+
+        /** The value a parameter annotation such as {@code @CurrentUser} provides, via its {@code @ParamSource} resolver. */
+        private String resolverCall(VariableElement parameter, AnnotationMirror used, Map<String, Node> provided, Set<String> external) {
+            TypeElement annotationType = (TypeElement) used.getAnnotationType().asElement();
+            String shown = "@" + annotationType.getSimpleName();
+            List<TypeElement> resolvers = classes(annotation(annotationType, A + "ParamSource"), "value");
+            if (resolvers.isEmpty()) {
+                fail(parameter, shown + " has @ParamSource without a resolver class. Name a ParamResolver implementation.");
+                return "null";
+            }
+            TypeElement resolver = resolvers.getFirst();
+            TypeMirror gives = resolvedType(resolver.asType());
+            if (gives == null) {
+                fail(parameter, resolver.getSimpleName() + " (the @ParamSource of " + shown + ") doesn't implement ParamResolver."
+                    + " Add `implements ParamResolver<T>` with the type it provides.");
+                return "null";
+            }
+            var types = processingEnv.getTypeUtils();
+            if (!types.isAssignable(gives, parameter.asType())) {
+                fail(parameter, shown + " provides " + gives + ", but " + parameter.getSimpleName() + " is " + parameter.asType()
+                    + ". Change the parameter type to " + gives + ".");
+                return "null";
+            }
+            String type = resolver.getQualifiedName().toString();
+            String instance;
+            if (provided.containsKey(type)) {
+                instance = provided.get(type).var();
+            } else if (external.contains(type)) {
+                instance = containerVar + ".get(" + type + ".class)";
+            } else if (hasPublicNoArgConstructor(resolver)) {
+                instance = resolverFields.computeIfAbsent(type, t -> wiringField(t,
+                    Validation.constantName(resolver.getSimpleName().toString(), "", fieldNames), "new " + t + "()"));
+            } else {
+                fail(parameter, resolver.getSimpleName() + " needs a public no-argument constructor, or add it to providers"
+                    + " so it can be injected.");
+                return "null";
+            }
+            return instance + ".resolve(" + ctxVar + ")";
+        }
+
         private void chooseLocalNames(List<List<TypeElement>> lists) {
             packageRoots.addAll(List.of("java", "javax", "dev"));
             addRoot(pkg);
@@ -564,6 +722,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                         if (member instanceof ExecutableElement executable) {
                             addRoots(executable.getReturnType());
                             executable.getParameters().forEach(p -> addRoots(p.asType()));
+                            for (VariableElement p : executable.getParameters()) {
+                                AnnotationMirror source = paramSource(p);
+                                if (source != null) {
+                                    classes(annotation(source.getAnnotationType().asElement(), A + "ParamSource"), "value")
+                                        .forEach(t -> addRoots(t.asType()));
+                                }
+                            }
                         }
                     }
                     addGuardRoots(type);
@@ -646,7 +811,11 @@ public final class MarlinProcessor extends AbstractProcessor {
         schemaJson.put(name, "");
         List<String> fields = new ArrayList<>();
         for (RecordComponentElement component : ((TypeElement) element).getRecordComponents()) {
-            fields.add("{\"name\":" + q(component.getSimpleName().toString()) + ",\"type\":" + q(component.asType().toString()) + "}");
+            List<Validation.Constraint> constraints = validation().constraints(component);
+            String keywords = validation().schemaJson(component.asType(), constraints);
+            boolean required = component.asType().getKind().isPrimitive() || Validation.requires(constraints);
+            fields.add("{\"name\":" + q(component.getSimpleName().toString()) + ",\"type\":" + q(component.asType().toString())
+                + ",\"required\":" + required + (keywords == null ? "" : ",\"constraints\":" + keywords) + "}");
             collectSchema(component.asType());
         }
         schemaJson.put(name, "[" + String.join(",", fields) + "]");
@@ -697,6 +866,64 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     private static String name(AnnotationMirror mirror) {
         return ((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().toString();
+    }
+
+    /** The parameter's annotation whose type carries {@code @ParamSource}, such as {@code @CurrentUser}. */
+    private static AnnotationMirror paramSource(VariableElement parameter) {
+        for (AnnotationMirror mirror : parameter.getAnnotationMirrors()) {
+            if (annotation(mirror.getAnnotationType().asElement(), A + "ParamSource") != null) {
+                return mirror;
+            }
+        }
+        return null;
+    }
+
+    /** The {@code T} of {@code ParamResolver<T>} that {@code type} implements, or null. */
+    private TypeMirror resolvedType(TypeMirror type) {
+        for (TypeMirror supertype : processingEnv.getTypeUtils().directSupertypes(type)) {
+            if (supertype instanceof DeclaredType declared
+                && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(PARAM_RESOLVER)) {
+                return declared.getTypeArguments().isEmpty() ? null : declared.getTypeArguments().getFirst();
+            }
+            TypeMirror found = resolvedType(supertype);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /** For {@code Promise<T>} or any {@code CompletionStage<T>}, the {@code T}; otherwise null. */
+    private TypeMirror asyncValue(TypeMirror type) {
+        if (!(type instanceof DeclaredType declared)) {
+            return null;
+        }
+        var elements = processingEnv.getElementUtils();
+        var types = processingEnv.getTypeUtils();
+        TypeElement stage = elements.getTypeElement("java.util.concurrent.CompletionStage");
+        boolean async = erasure(type).equals(PROMISE)
+            || stage != null && types.isAssignable(types.erasure(type), types.erasure(stage.asType()));
+        if (!async) {
+            return null;
+        }
+        if (!declared.getTypeArguments().isEmpty()) {
+            return declared.getTypeArguments().getFirst();
+        }
+        return elements.getTypeElement("java.lang.Object").asType();
+    }
+
+    private static boolean hasPublicNoArgConstructor(TypeElement type) {
+        for (Element member : type.getEnclosedElements()) {
+            if (member.getKind() == ElementKind.CONSTRUCTOR && member.getModifiers().contains(Modifier.PUBLIC)
+                && ((ExecutableElement) member).getParameters().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String capitalize(String name) {
+        return name.isEmpty() ? name : Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
 
     private static String qualified(Element element) {
@@ -807,7 +1034,17 @@ public final class MarlinProcessor extends AbstractProcessor {
                 case '"' -> out.append("\\\"");
                 case '\\' -> out.append("\\\\");
                 case '\n' -> out.append("\\n");
-                default -> out.append(c);
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                default -> {
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
             }
         }
         return out.append('"').toString();

@@ -23,12 +23,6 @@ public class UsersService {
     }
 
     public User create(CreateUserRequest request) {
-        if (request.name() == null || request.name().isBlank()) {
-            throw HttpStatusException.badRequest("name is required");
-        }
-        if (request.email() == null || !request.email().contains("@")) {
-            throw HttpStatusException.badRequest("email must be an email address");
-        }
         if (repository.findByEmail(request.email()).isPresent()) {
             throw HttpStatusException.conflict("A user with email " + request.email() + " already exists");
         }

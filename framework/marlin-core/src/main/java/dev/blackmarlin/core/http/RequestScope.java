@@ -23,4 +23,22 @@ public final class RequestScope {
     public static Optional<Context> find() {
         return CURRENT.isBound() ? Optional.of(CURRENT.get()) : Optional.empty();
     }
+
+    /**
+     * Returns {@code task} wrapped so it runs with the current request bound, for work handed to
+     * another thread. Scoped values aren't inherited by new threads, so {@code Async.async} uses
+     * this to keep {@link Context#current()} working inside tasks. Without a current request the
+     * task is returned unchanged.
+     *
+     * @param <T>  the task's result type
+     * @param task the work to run elsewhere
+     * @return a task that binds this request while it runs
+     */
+    public static <T> java.util.concurrent.Callable<T> carry(java.util.concurrent.Callable<T> task) {
+        if (!CURRENT.isBound()) {
+            return task;
+        }
+        Context ctx = CURRENT.get();
+        return () -> ScopedValue.where(CURRENT, ctx).call(task::call);
+    }
 }

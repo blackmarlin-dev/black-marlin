@@ -1,0 +1,531 @@
+package dev.blackmarlin.processor;
+
+import java.io.IOException;
+import java.io.Writer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.PatternSyntaxException;
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.RecordComponentElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
+
+/**
+ * Compile-time validation: reads the constraint annotations in {@code dev.blackmarlin.validation},
+ * checks each fits its field's type, generates a readable {@code <Record>_Validator} per request
+ * record, and describes constraints as JSON Schema keywords for OpenAPI.
+ */
+final class Validation {
+
+    static final String PACKAGE = "dev.blackmarlin.validation.";
+    private static final String CHECK = "dev.blackmarlin.core.validation.Check";
+    private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
+    private static final List<String> ORDER = List.of(
+        "NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Positive", "PositiveOrZero", "Email", "Pattern");
+    private static final Set<String> REQUIRING = Set.of("NotNull", "NotBlank", "NotEmpty");
+
+    /** Reports a build error on an element. */
+    interface Reporter {
+        void error(Element element, String message);
+    }
+
+    /** Receives a regular expression and returns the name of a static Pattern constant for it. */
+    interface Patterns {
+        String constant(String hint, String regexp);
+    }
+
+    record Constraint(String kind, Map<String, Object> values) {
+        String message() {
+            return (String) values.getOrDefault("message", "");
+        }
+
+        long number(String key) {
+            return ((Number) values.get(key)).longValue();
+        }
+
+        String text(String key) {
+            return (String) values.get(key);
+        }
+
+        String display() {
+            return switch (kind) {
+                case "Size" -> {
+                    List<String> parts = new ArrayList<>();
+                    if (number("min") != 0) {
+                        parts.add("min = " + number("min"));
+                    }
+                    if (number("max") != Integer.MAX_VALUE) {
+                        parts.add("max = " + number("max"));
+                    }
+                    yield "@Size(" + String.join(", ", parts) + ")";
+                }
+                case "Min", "Max" -> "@" + kind + "(" + number("value") + ")";
+                case "Pattern" -> "@Pattern(" + MarlinProcessor.q(text("regexp")) + ")";
+                default -> "@" + kind;
+            };
+        }
+    }
+
+    private enum Shape { STRING, COLLECTION, MAP, ARRAY, NUMBER, OTHER }
+
+    private final ProcessingEnvironment env;
+    private final Map<String, Boolean> needs = new HashMap<>();
+    private final Set<String> generated = new HashSet<>();
+
+    Validation(ProcessingEnvironment env) {
+        this.env = env;
+    }
+
+    // ------------------------------------------------------------------ reading constraints
+
+    List<Constraint> constraints(Element element) {
+        List<Constraint> out = new ArrayList<>();
+        for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
+            String name = ((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().toString();
+            if (!name.startsWith(PACKAGE) || !ORDER.contains(name.substring(PACKAGE.length()))) {
+                continue;
+            }
+            Map<String, Object> values = new LinkedHashMap<>();
+            for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> e
+                : env.getElementUtils().getElementValuesWithDefaults(mirror).entrySet()) {
+                values.put(e.getKey().getSimpleName().toString(), e.getValue().getValue());
+            }
+            out.add(new Constraint(name.substring(PACKAGE.length()), values));
+        }
+        out.sort((a, b) -> Integer.compare(ORDER.indexOf(a.kind()), ORDER.indexOf(b.kind())));
+        return out;
+    }
+
+    static boolean requires(List<Constraint> constraints) {
+        return constraints.stream().anyMatch(c -> REQUIRING.contains(c.kind()));
+    }
+
+    // ------------------------------------------------------------------ compile-time checks
+
+    /** Checks each constraint fits {@code type}; reports errors naming the fix. */
+    boolean check(Element on, String field, TypeMirror type, List<Constraint> constraints, Reporter reporter) {
+        boolean ok = true;
+        TypeMirror target = unwrapOptional(type);
+        Shape shape = shape(target);
+        String typeName = display(type);
+        Long min = null;
+        Long max = null;
+        for (Constraint c : constraints) {
+            String problem = switch (c.kind()) {
+                case "NotNull" -> type.getKind().isPrimitive()
+                    ? "@NotNull on " + field + " never fails: a missing " + typeName + " becomes " + zero(type)
+                        + ". Use " + boxed(type) + " to require a value, or remove @NotNull."
+                    : null;
+                case "NotBlank", "Email", "Pattern" -> shape == Shape.STRING ? null
+                    : "@" + c.kind() + " goes on a String, but " + field + " is " + typeName + "."
+                        + (c.kind().equals("NotBlank") ? " Use @NotNull or @NotEmpty instead, or change the type." : " Change the type or remove @" + c.kind() + ".");
+                case "NotEmpty", "Size" -> shape == Shape.STRING || shape == Shape.COLLECTION || shape == Shape.MAP || shape == Shape.ARRAY
+                    ? null
+                    : "@" + c.kind() + " goes on a String, collection, map or array, but " + field + " is " + typeName
+                        + "." + (shape == Shape.NUMBER ? " For numbers use @Min and @Max." : " Remove it or change the type.");
+                case "Min", "Max", "Positive", "PositiveOrZero" -> shape == Shape.NUMBER ? null
+                    : "@" + c.kind() + " goes on a number, but " + field + " is " + typeName + "."
+                        + (shape == Shape.STRING ? " For text length use @Size." : " Remove it or change the type.");
+                default -> null;
+            };
+            if (problem == null && c.kind().equals("Size")) {
+                long lo = c.number("min");
+                long hi = c.number("max");
+                if (lo < 0) {
+                    problem = "@Size(min = " + lo + ") on " + field + " is negative. Use 0 or more.";
+                } else if (hi < lo) {
+                    problem = c.display() + " on " + field + " can never pass. Make max at least min.";
+                }
+            }
+            if (problem == null && c.kind().equals("Pattern")) {
+                try {
+                    java.util.regex.Pattern.compile(c.text("regexp"));
+                } catch (PatternSyntaxException e) {
+                    problem = "@Pattern on " + field + " isn't a valid regular expression: " + e.getDescription()
+                        + " near index " + e.getIndex() + ". Fix the expression.";
+                }
+            }
+            if (c.kind().equals("Min")) {
+                min = c.number("value");
+            }
+            if (c.kind().equals("Max")) {
+                max = c.number("value");
+            }
+            if (problem != null) {
+                reporter.error(on, problem);
+                ok = false;
+            }
+        }
+        if (min != null && max != null && min > max) {
+            reporter.error(on, "@Min(" + min + ") and @Max(" + max + ") on " + field + " can never both pass. Make @Max at least @Min.");
+            ok = false;
+        }
+        return ok;
+    }
+
+    // ------------------------------------------------------------------ generated checks
+
+    /** One {@code Check.x(...)} statement per constraint. */
+    List<String> calls(String check, String out, String field, String value, List<Constraint> constraints, Patterns patterns,
+                       String hint) {
+        List<String> lines = new ArrayList<>();
+        for (Constraint c : constraints) {
+            String message = MarlinProcessor.q(c.message());
+            String head = check + "." + method(c.kind()) + "(" + out + ", " + field + ", " + value;
+            lines.add(switch (c.kind()) {
+                case "Size" -> head + ", " + c.number("min") + ", " + sizeMax(c.number("max")) + ", " + message + ");";
+                case "Min", "Max" -> head + ", " + c.number("value") + "L, " + message + ");";
+                case "Pattern" -> head + ", " + patterns.constant(hint, c.text("regexp")) + ", " + message + ");";
+                default -> head + ", " + message + ");";
+            });
+        }
+        return lines;
+    }
+
+    private static String sizeMax(long max) {
+        return max == Integer.MAX_VALUE ? "Integer.MAX_VALUE" : String.valueOf(max);
+    }
+
+    private static String method(String kind) {
+        return Character.toLowerCase(kind.charAt(0)) + kind.substring(1);
+    }
+
+    // ------------------------------------------------------------------ JSON Schema for OpenAPI
+
+    /** JSON Schema keywords for the constraints, as a JSON object, or {@code null} if there are none. */
+    String schemaJson(TypeMirror type, List<Constraint> constraints) {
+        Shape shape = shape(unwrapOptional(type));
+        boolean items = shape == Shape.COLLECTION || shape == Shape.ARRAY;
+        Map<String, String> keywords = new LinkedHashMap<>();
+        for (Constraint c : constraints) {
+            switch (c.kind()) {
+                case "NotBlank" -> keywords.put("minLength", "1");
+                case "NotEmpty" -> keywords.put(items ? "minItems" : shape == Shape.MAP ? "minProperties" : "minLength", "1");
+                case "Size" -> {
+                    String prefix = items ? "Items" : shape == Shape.MAP ? "Properties" : "Length";
+                    if (c.number("min") > 0) {
+                        keywords.put("min" + prefix, String.valueOf(c.number("min")));
+                    }
+                    if (c.number("max") != Integer.MAX_VALUE) {
+                        keywords.put("max" + prefix, String.valueOf(c.number("max")));
+                    }
+                }
+                case "Min" -> keywords.put("minimum", String.valueOf(c.number("value")));
+                case "Max" -> keywords.put("maximum", String.valueOf(c.number("value")));
+                case "Positive" -> keywords.put("exclusiveMinimum", "0");
+                case "PositiveOrZero" -> keywords.put("minimum", "0");
+                case "Email" -> keywords.put("format", "\"email\"");
+                case "Pattern" -> keywords.put("pattern", MarlinProcessor.q(c.text("regexp")));
+                default -> {
+                }
+            }
+        }
+        if (keywords.isEmpty()) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>();
+        keywords.forEach((k, v) -> parts.add(MarlinProcessor.q(k) + ":" + v));
+        return "{" + String.join(",", parts) + "}";
+    }
+
+    // ------------------------------------------------------------------ which types need a validator
+
+    /** The record a value of {@code type} holds: itself, or inside Optional, a collection or an array. */
+    TypeElement heldRecord(TypeMirror type) {
+        TypeMirror t = unwrapOptional(type);
+        if (t instanceof ArrayType array) {
+            t = array.getComponentType();
+        } else if (shape(t) == Shape.COLLECTION && t instanceof DeclaredType declared && declared.getTypeArguments().size() == 1) {
+            t = declared.getTypeArguments().getFirst();
+        }
+        if (t instanceof DeclaredType declared && declared.asElement().getKind() == ElementKind.RECORD) {
+            return (TypeElement) declared.asElement();
+        }
+        return null;
+    }
+
+    /** Whether the record, or any record reachable from its components, has constraints. */
+    boolean needsValidator(TypeElement record) {
+        String name = record.getQualifiedName().toString();
+        Boolean known = needs.get(name);
+        if (known != null) {
+            return known;
+        }
+        boolean result = reachesConstraint(record, new HashSet<>());
+        needs.put(name, result);
+        return result;
+    }
+
+    private boolean reachesConstraint(TypeElement record, Set<String> seen) {
+        if (!seen.add(record.getQualifiedName().toString())) {
+            return false;
+        }
+        for (RecordComponentElement component : record.getRecordComponents()) {
+            if (!constraints(component).isEmpty()) {
+                return true;
+            }
+            TypeElement held = heldRecord(component.asType());
+            if (held != null && reachesConstraint(held, seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code com.acme.Order.Line} → {@code com.acme.Order_Line_Validator}. */
+    String validatorName(TypeElement record) {
+        String pkg = env.getElementUtils().getPackageOf(record).getQualifiedName().toString();
+        String qualified = record.getQualifiedName().toString();
+        String local = pkg.isEmpty() ? qualified : qualified.substring(pkg.length() + 1);
+        return (pkg.isEmpty() ? "" : pkg + ".") + local.replace('.', '_') + "_Validator";
+    }
+
+    /**
+     * Generates the validator for {@code record} and every record it holds, unless one already
+     * exists (in this build or on the classpath). Returns false if a constraint doesn't fit.
+     */
+    boolean ensureValidator(TypeElement record, Element origin, Reporter reporter) {
+        String name = validatorName(record);
+        if (generated.contains(name)) {
+            return true;
+        }
+        generated.add(name);
+        if (env.getElementUtils().getTypeElement(name) != null) {
+            return true;
+        }
+        boolean ok = true;
+        Map<RecordComponentElement, List<Constraint>> all = new LinkedHashMap<>();
+        Set<String> roots = new HashSet<>(List.of("java", "javax", "dev"));
+        addRoot(roots, record);
+        for (RecordComponentElement component : record.getRecordComponents()) {
+            List<Constraint> cs = constraints(component);
+            String field = record.getSimpleName() + "." + component.getSimpleName();
+            if (!check(component, field, component.asType(), cs, reporter)) {
+                ok = false;
+            }
+            all.put(component, cs);
+            TypeElement held = heldRecord(component.asType());
+            if (held != null && needsValidator(held)) {
+                addRoot(roots, held);
+                ok &= ensureValidator(held, origin, reporter);
+            }
+        }
+        if (!ok) {
+            return false;
+        }
+        write(record, name, all, roots);
+        return true;
+    }
+
+    private void write(TypeElement record, String name, Map<RecordComponentElement, List<Constraint>> all, Set<String> roots) {
+        String pkg = env.getElementUtils().getPackageOf(record).getQualifiedName().toString();
+        String simple = MarlinProcessor.simple(name);
+        String type = record.getQualifiedName().toString();
+        String value = free("value", "target", roots);
+        String path = free("path", "prefix", roots);
+        String out = free("out", "violations", roots);
+        String item = free("item", "element", roots);
+        String index = free("i", "index", roots);
+
+        Map<String, String> patternFields = new LinkedHashMap<>();
+        List<String> body = new ArrayList<>();
+        for (Map.Entry<RecordComponentElement, List<Constraint>> e : all.entrySet()) {
+            RecordComponentElement component = e.getKey();
+            String field = component.getSimpleName().toString();
+            String accessor = value + "." + field + "()";
+            String fieldPath = "Violations.at(" + path + ", " + MarlinProcessor.q(field) + ")";
+            List<Constraint> cs = e.getValue();
+            TypeElement held = heldRecord(component.asType());
+            boolean cascade = held != null && needsValidator(held);
+            if (cs.isEmpty() && !cascade) {
+                continue;
+            }
+            List<String> notes = new ArrayList<>();
+            cs.forEach(c -> notes.add(c.display()));
+            TypeMirror held0 = unwrapOptional(component.asType());
+            String each = held0 instanceof ArrayType || shape(held0) == Shape.COLLECTION ? "each " : "";
+            String summary = String.join(" ", notes);
+            if (cascade) {
+                summary += (summary.isEmpty() ? "" : "; ") + each + held.getSimpleName() + " checked";
+            }
+            body.add("        // " + field + ": " + summary);
+            Patterns patterns = (hint, regexp) -> {
+                String constant = constantName(hint, patternFields.keySet());
+                patternFields.put(constant, regexp);
+                return constant;
+            };
+            for (String call : calls("Check", out, fieldPath, accessor, cs, patterns, field)) {
+                body.add("        " + call);
+            }
+            if (cascade) {
+                String nested = validatorName(held);
+                TypeMirror t = unwrapOptional(component.asType());
+                boolean optional = !env.getTypeUtils().isSameType(t, component.asType());
+                if (t instanceof ArrayType || shape(t) == Shape.COLLECTION) {
+                    body.add("        if (" + accessor + " != null) {");
+                    body.add("            int " + index + " = 0;");
+                    body.add("            for (var " + item + " : " + accessor + ") {");
+                    body.add("                " + nested + ".validate(" + item + ", Violations.at(" + fieldPath + ", " + index + "++), " + out + ");");
+                    body.add("            }");
+                    body.add("        }");
+                } else if (optional) {
+                    body.add("        if (" + accessor + " != null) {");
+                    body.add("            " + accessor + ".ifPresent(" + item + " -> " + nested + ".validate(" + item + ", " + fieldPath + ", " + out + "));");
+                    body.add("        }");
+                } else {
+                    body.add("        " + nested + ".validate(" + accessor + ", " + fieldPath + ", " + out + ");");
+                }
+            }
+        }
+
+        StringBuilder s = new StringBuilder();
+        if (!pkg.isEmpty()) {
+            s.append("package ").append(pkg).append(";\n\n");
+        }
+        s.append("import ").append(CHECK).append(";\n");
+        s.append("import ").append(VIOLATIONS).append(";\n");
+        s.append("import javax.annotation.processing.Generated;\n\n");
+        s.append("/**\n");
+        s.append(" * Checks {@link ").append(type).append("} against its constraint annotations, generated by Black Marlin.\n");
+        s.append(" * Don't edit this file: change the annotations and rebuild.\n");
+        s.append(" */\n");
+        s.append("@Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n");
+        s.append("public final class ").append(simple).append(" {\n\n");
+        patternFields.forEach((constant, regexp) -> s.append("    private static final java.util.regex.Pattern ").append(constant)
+            .append(" = java.util.regex.Pattern.compile(").append(MarlinProcessor.q(regexp)).append(");\n"));
+        if (!patternFields.isEmpty()) {
+            s.append("\n");
+        }
+        s.append("    private ").append(simple).append("() {\n    }\n\n");
+        s.append("    /** Validates {@code ").append(value).append("} and throws a 400 ValidationException listing every invalid field. */\n");
+        s.append("    public static ").append(type).append(" checked(").append(type).append(" ").append(value).append(") {\n");
+        s.append("        Violations ").append(out).append(" = new Violations();\n");
+        s.append("        validate(").append(value).append(", \"\", ").append(out).append(");\n");
+        s.append("        ").append(out).append(".throwIfAny();\n");
+        s.append("        return ").append(value).append(";\n");
+        s.append("    }\n\n");
+        s.append("    /** Adds a violation to {@code ").append(out).append("} for each invalid field, with paths under {@code ").append(path).append("}. */\n");
+        s.append("    public static void validate(").append(type).append(" ").append(value).append(", String ").append(path)
+            .append(", Violations ").append(out).append(") {\n");
+        s.append("        if (").append(value).append(" == null) {\n            return;\n        }\n");
+        for (String line : body) {
+            s.append(line).append("\n");
+        }
+        s.append("    }\n}\n");
+
+        try {
+            var file = env.getFiler().createSourceFile(name, record);
+            try (Writer writer = file.openWriter()) {
+                writer.write(s.toString());
+            }
+        } catch (IOException e) {
+            env.getMessager().printMessage(javax.tools.Diagnostic.Kind.ERROR, "Cannot write " + name + ": " + e.getMessage(), record);
+        }
+    }
+
+    static String constantName(String hint, Set<String> taken) {
+        return constantName(hint, "_PATTERN", taken);
+    }
+
+    /** {@code lineItems} + {@code _PATTERN} → {@code LINE_ITEMS_PATTERN}, unique among {@code taken}. */
+    static String constantName(String hint, String suffix, Set<String> taken) {
+        String base = hint.replaceAll("([a-z0-9])([A-Z])", "$1_$2").replaceAll("[^A-Za-z0-9]", "_").toUpperCase() + suffix;
+        String candidate = base;
+        int i = 2;
+        while (taken.contains(candidate)) {
+            candidate = base + "_" + i++;
+        }
+        return candidate;
+    }
+
+    // ------------------------------------------------------------------ type helpers
+
+    private void addRoot(Set<String> roots, TypeElement type) {
+        String pkg = env.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+        if (!pkg.isEmpty()) {
+            int dot = pkg.indexOf('.');
+            roots.add(dot < 0 ? pkg : pkg.substring(0, dot));
+        }
+    }
+
+    private static String free(String preferred, String fallback, Set<String> taken) {
+        if (!taken.contains(preferred)) {
+            return preferred;
+        }
+        String candidate = fallback;
+        int i = 2;
+        while (taken.contains(candidate)) {
+            candidate = fallback + i++;
+        }
+        return candidate;
+    }
+
+    TypeMirror unwrapOptional(TypeMirror type) {
+        if (type instanceof DeclaredType declared
+            && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals("java.util.Optional")
+            && declared.getTypeArguments().size() == 1) {
+            return declared.getTypeArguments().getFirst();
+        }
+        return type;
+    }
+
+    private Shape shape(TypeMirror type) {
+        Types types = env.getTypeUtils();
+        if (type.getKind().isPrimitive()) {
+            return type.getKind() == TypeKind.BOOLEAN || type.getKind() == TypeKind.CHAR ? Shape.OTHER : Shape.NUMBER;
+        }
+        if (type instanceof ArrayType) {
+            return Shape.ARRAY;
+        }
+        if (!(type instanceof DeclaredType)) {
+            return Shape.OTHER;
+        }
+        TypeMirror erased = types.erasure(type);
+        if (assignable(erased, "java.lang.CharSequence")) {
+            return Shape.STRING;
+        }
+        if (assignable(erased, "java.util.Collection")) {
+            return Shape.COLLECTION;
+        }
+        if (assignable(erased, "java.util.Map")) {
+            return Shape.MAP;
+        }
+        if (assignable(erased, "java.lang.Number")) {
+            return Shape.NUMBER;
+        }
+        return Shape.OTHER;
+    }
+
+    private boolean assignable(TypeMirror erased, String target) {
+        TypeElement element = env.getElementUtils().getTypeElement(target);
+        return element != null && env.getTypeUtils().isAssignable(erased, env.getTypeUtils().erasure(element.asType()));
+    }
+
+    private static String display(TypeMirror type) {
+        return type.toString().replace("java.lang.", "").replace("java.util.", "");
+    }
+
+    private static String zero(TypeMirror type) {
+        return type.getKind() == TypeKind.BOOLEAN ? "false" : "0";
+    }
+
+    private String boxed(TypeMirror type) {
+        return type.getKind().isPrimitive()
+            ? env.getTypeUtils().boxedClass((javax.lang.model.type.PrimitiveType) type).getSimpleName().toString()
+            : display(type);
+    }
+}
