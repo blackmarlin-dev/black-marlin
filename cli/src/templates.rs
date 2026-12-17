@@ -43,6 +43,9 @@ templates! {
     SECURITY_AUTH_MODULE => "security/AuthModule.java",
     ACCESS_MODULE => "access/AccessModule.java",
     ACCESS_DATABASE_MODULE => "access/DatabaseModule.java",
+    ACCOUNTS_MODULE => "accounts/AccountsModule.java",
+    ACCOUNTS_CONTROLLER => "accounts/AccountsController.java",
+    ACCOUNTS_TEST => "accounts/AccountsControllerTest.java",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",
@@ -67,6 +70,9 @@ templates! {
 
 /// The marlin-access tables; the framework's copy, so the migration and DatabaseAccessSource agree.
 pub const ACCESS_MIGRATION: &str = include_str!("../../framework/marlin-access/src/main/resources/dev/blackmarlin/access/marlin_access.sql");
+
+/// The marlin-accounts tables; the framework's copy, so the migration and the database stores agree.
+pub const ACCOUNTS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_accounts.sql");
 
 pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
 

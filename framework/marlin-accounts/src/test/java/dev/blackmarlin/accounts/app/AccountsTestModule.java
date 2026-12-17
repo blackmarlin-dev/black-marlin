@@ -1,0 +1,57 @@
+package dev.blackmarlin.accounts.app;
+
+import dev.blackmarlin.accounts.Accounts;
+import dev.blackmarlin.accounts.DatabaseAccountStore;
+import dev.blackmarlin.accounts.DatabaseRefreshTokenStore;
+import dev.blackmarlin.accounts.IssuedApiKeys;
+import dev.blackmarlin.annotations.Module;
+import dev.blackmarlin.annotations.Provides;
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.data.Db;
+import dev.blackmarlin.security.ApiKeyAuthenticator;
+import dev.blackmarlin.security.JwtAuthenticator;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+
+/** What `marlin add accounts` generates, on an in-memory database, plus issued API keys. */
+@Module(controllers = {AccountsController.class, ApiKeysController.class})
+public final class AccountsTestModule {
+
+    @Provides
+    static Db db() {
+        Db db = Db.builder().url("jdbc:h2:mem:accounts-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1").build();
+        try (InputStream in = Accounts.class.getResourceAsStream("marlin_accounts.sql")) {
+            String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)^--.*$", "");
+            for (String statement : sql.split(";")) {
+                if (!statement.isBlank()) {
+                    db.update(statement);
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return db;
+    }
+
+    @Provides
+    static Accounts accounts(Db db, Config config) {
+        return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config).build();
+    }
+
+    @Provides
+    static JwtAuthenticator jwt(Config config) {
+        return JwtAuthenticator.builder().fromConfig(config, "auth").build();
+    }
+
+    @Provides
+    static IssuedApiKeys issuedKeys(Db db) {
+        return new IssuedApiKeys(db);
+    }
+
+    @Provides
+    static ApiKeyAuthenticator apiKeys(IssuedApiKeys keys) {
+        return ApiKeyAuthenticator.builder().store(keys).build();
+    }
+}

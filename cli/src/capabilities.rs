@@ -61,6 +61,18 @@ const CAPABILITIES: &[Capability] = &[
                (grantRole, grantPermission, inherit, addToRoleGroup).",
     },
     Capability {
+        name: "accounts",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-accounts\")"],
+        build_block: "",
+        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n",
+        test_config: "",
+        env: "",
+        note: "accounts/AccountsController serves POST /auth/register, /auth/sign-in, /auth/refresh and /auth/sign-out, and GET /auth/me. \
+               Access tokens are signed with JWT_SECRET, so set it in .env. Give accounts roles with Accounts.setRoles, \
+               and issue API keys for services with IssuedApiKeys.issue.",
+    },
+    Capability {
         name: "openapi",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-openapi\")"],
@@ -134,6 +146,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "access" && !build.contains("// marlin:postgres") {
         bail!("access keeps roles and permissions in the database. Run `marlin add postgres` first, then `marlin add access`.");
     }
+    if name == "accounts" && !build.contains("// marlin:postgres") {
+        bail!("accounts are kept in the database. Run `marlin add postgres` first, then `marlin add accounts`.");
+    }
+    if name == "accounts" && !build.contains("// marlin:security") {
+        bail!("accounts sign callers in with tokens that marlin-security checks. Run `marlin add security` first, then `marlin add accounts`.");
+    }
     let tag = format!(" // marlin:{name}");
     let mut updated = build.clone();
     let mut kept = Vec::new();
@@ -180,6 +198,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "access" {
         writes.extend(access_files(project)?);
+    }
+    if name == "accounts" {
+        writes.extend(accounts_files(project)?);
     }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
     if changed.is_empty() {
@@ -287,14 +308,7 @@ fn access_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
     if file.exists() {
         return Ok(writes);
     }
-    let (db_module, db_import) = match db_module(project) {
-        Some((pkg, class)) => (class.clone(), format!("import {pkg}.{class};\n")),
-        None => {
-            let source = crate::templates::fill(crate::templates::ACCESS_DATABASE_MODULE, &[("basePkg", project.base_package.as_str())]);
-            writes.push((base.join("database/DatabaseModule.java"), source));
-            ("DatabaseModule".to_string(), format!("import {}.database.DatabaseModule;\n", project.base_package))
-        }
-    };
+    let (db_module, db_import) = database_module(project, &mut writes);
     let source = crate::templates::fill(crate::templates::ACCESS_MODULE, &[("basePkg", project.base_package.as_str())])
         .replace("{{dbModuleImport}}\n", &db_import)
         .replace("{{dbModule}}", &db_module);
@@ -307,6 +321,64 @@ fn access_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
         }
     }
     Ok(writes)
+}
+
+/// The migration with the marlin-accounts tables, `accounts/AccountsModule`, its controller and
+/// test, and `database/DatabaseModule` when no module provides a Db yet. AccountsModule is
+/// registered in AppModule's imports. Files that exist are kept, so reruns keep edits.
+fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_accounts.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_accounts.sql")), crate::templates::ACCOUNTS_MIGRATION.to_string()));
+    }
+
+    let package = project.base_package.replace('.', "/");
+    let base = project.java_main().join(&package);
+    let module = base.join("accounts/AccountsModule.java");
+    if module.exists() {
+        return Ok(writes);
+    }
+    let values = [("basePkg", project.base_package.as_str())];
+    let (db_module, db_import) = database_module(project, &mut writes);
+    let source = crate::templates::fill(crate::templates::ACCOUNTS_MODULE, &values)
+        .replace("{{dbModuleImport}}\n", &db_import)
+        .replace("{{dbModule}}", &db_module);
+    writes.push((module, source));
+    let controller = base.join("accounts/AccountsController.java");
+    if !controller.exists() {
+        writes.push((controller, crate::templates::fill(crate::templates::ACCOUNTS_CONTROLLER, &values)));
+    }
+    let test = project.java_test().join(&package).join("accounts/AccountsControllerTest.java");
+    if !test.exists() {
+        writes.push((test, crate::templates::fill(crate::templates::ACCOUNTS_TEST, &values)));
+    }
+    let app_module = base.join("AppModule.java");
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        let fqn = format!("{}.accounts.AccountsModule", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "AccountsModule", &fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// The module to import for Db: one that already builds a Db, or a new `database/DatabaseModule`
+/// (added to `writes`, unless an earlier write in this run already creates it).
+fn database_module(project: &Project, writes: &mut Vec<(std::path::PathBuf, String)>) -> (String, String) {
+    if let Some((pkg, class)) = db_module(project) {
+        return (class.clone(), format!("import {pkg}.{class};\n"));
+    }
+    let file = project.java_main().join(project.base_package.replace('.', "/")).join("database/DatabaseModule.java");
+    if !writes.iter().any(|(p, _)| *p == file) {
+        let source = crate::templates::fill(crate::templates::ACCESS_DATABASE_MODULE, &[("basePkg", project.base_package.as_str())]);
+        writes.push((file, source));
+    }
+    ("DatabaseModule".to_string(), format!("import {}.database.DatabaseModule;\n", project.base_package))
 }
 
 /// The package and class of a @Module that already provides a Db with `Db.builder()`, if any.
@@ -367,6 +439,13 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: {} uses marlin-security, so delete it and AuthModule from AppModule's imports, or provide your own Authenticator.\n",
             project.relative(&auth)
+        ));
+    }
+    let accounts = project.java_main().join(project.base_package.replace('.', "/")).join("accounts/AccountsModule.java");
+    if name == "accounts" && accounts.exists() {
+        text.push_str(&format!(
+            "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
+            project.relative(&accounts)
         ));
     }
     let access = project.java_main().join(project.base_package.replace('.', "/")).join("access/AccessModule.java");

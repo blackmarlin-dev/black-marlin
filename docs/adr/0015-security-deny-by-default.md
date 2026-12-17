@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted; S1–S4 built · **Date:** 2026-12-17
+**Status:** accepted; S1–S4 and S5a built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public
@@ -47,7 +47,8 @@ request arrives. Neither shows who can call what without reading every controlle
 ## Plan
 S1 deny by default, annotations, access map, JWT fixes, `@WithUser`. S2 rules, catalog,
 generated access tests, `security diff`. S3 `AccessSource` and `marlin-access`. S4 JWKS, OIDC,
-API keys. S5 accounts. S6 rate limiting, security headers, audit events. Later, with
+API keys. S5 accounts: S5a passwords, sign-in, refresh tokens and issued API keys; S5b cookie
+sessions with CSRF. S6 rate limiting, security headers, audit events. Later, with
 marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
 
 ## As built (S1)
@@ -129,6 +130,29 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
 - API keys: `ApiKeyAuthenticator` looks keys up by `sha256:<hex>` (the format `shasum` prints),
   from keys in code or config, or an `ApiKeyStore`. Keys can expire. A database-backed store
   of issued keys comes with accounts (S5).
+
+## As built (S5a)
+- `marlin-accounts` holds `Accounts`, `PasswordHasher`, the stores and `IssuedApiKeys`. The store
+  interfaces are `AccountStore` (not `UserStore`: "user" already means the caller) and
+  `RefreshTokenStore`, with `InMemoryAccountStore` and `Database*Store` on `Db`.
+- Argon2id through Bouncy Castle's `Argon2BytesGenerator`, 16-byte salt, 32-byte hash, PHC string
+  with unpadded base64. Settings below OWASP's minimum are refused, in tests too, so a test
+  config can't leak a weak setting into production. A malformed stored hash never matches.
+- Sign-in gives the same 401 for an unknown email and a wrong password, and verifies a decoy
+  hash for unknown emails so the timing matches. The wrong-password count is incremented
+  atomically in the store; reaching the limit locks for a while and resets the count.
+- Access tokens: HS256 via `Jwt.sign` with `auth.jwt-secret`, so the existing `JwtAuthenticator`
+  verifies them; the builder refuses an access-token TTL over an hour. Refresh tokens: 32 random
+  bytes, stored as `sha256:` hashes, one family per sign-in. `markUsed` is a conditional update
+  (`used_at is null`), so two concurrent refreshes of one token can't both succeed; the loser is
+  treated as reuse and revokes the family.
+- Email and password rules live in `Accounts`, not in the request DTO, so the configured minimum
+  length is the only one and both field errors come back together.
+- `IssuedApiKeys` implements `ApiKeyStore` over `marlin_api_keys`: `issue`, `revoke`,
+  `issuedTo`, `details`. Revoked keys aren't found; expiry is checked by `ApiKeyAuthenticator`.
+- `marlin add accounts` needs `postgres` and `security`. It writes the migration (the framework's
+  SQL file, included by the CLI), `AccountsModule`, `AccountsController` with request records and
+  a test, reuses a module that already builds a `Db`, and registers `AccountsModule`.
 
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.
