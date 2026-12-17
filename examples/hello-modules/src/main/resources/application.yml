@@ -1,0 +1,9 @@
+# Always loaded first. Profile files (application-<profile>.yml) override only the keys they contain.
+app:
+  name: Hello Black Marlin
+  version: 0.1.0
+  api-key: ${API_KEY:dev-only-key}
+
+marlin:
+  server:
+    port: 8080

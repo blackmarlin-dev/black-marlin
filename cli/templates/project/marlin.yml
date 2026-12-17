@@ -1,0 +1,5 @@
+# Black Marlin project file. The marlin CLI reads it; the app doesn't.
+name: {{name}}
+base-package: {{basePkg}}
+style: modules
+framework-version: {{marlinVersion}}

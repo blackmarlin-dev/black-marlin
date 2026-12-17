@@ -1,0 +1,2 @@
+-- {{name}}
+-- Applied in version order by the migration runner (Flyway integration planned).

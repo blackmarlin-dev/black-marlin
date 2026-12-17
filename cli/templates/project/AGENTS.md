@@ -1,0 +1,36 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this Black Marlin project.
+
+## Commands
+
+| Task | Command |
+| --- | --- |
+| Run with the dev profile, restart on change | `marlin dev` |
+| Run with a profile | `marlin start <profile>` |
+| Tests | `marlin test` |
+| Build | `marlin build` |
+| Routes, module graph, one module | `marlin routes --json`, `marlin graph --json`, `marlin explain <module> --json` |
+| Health check of the setup | `marlin doctor --json` |
+| Generate code | `marlin g <kind> <name> [-p <path>] [--dry-run]` |
+
+`marlin mcp` serves the same inspection and generation commands as MCP tools.
+
+## Conventions
+
+- NestJS-style modules: each feature is a package with a `*Module` class. Providers are private to
+  their module unless listed in `exports`. The build fails on missing providers, unexported
+  dependencies, cycles and route parameter mismatches; the error names the fix.
+- Constructor injection only, one public constructor per provider or controller.
+- Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never
+  edit it: change the module and rebuild.
+- Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.
+- Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
+  environment through `${VAR}` placeholders. Never commit `.env`.
+- Tests: `TestApp.start(AppModule.class)` starts the app on a free port with the `test` profile.
+- Prefer `marlin g ...` over hand-writing new modules, so registration and tests stay consistent.
+
+## Modules
+
+<!-- marlin:modules:start -->
+<!-- marlin:modules:end -->

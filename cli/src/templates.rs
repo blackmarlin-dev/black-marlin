@@ -1,0 +1,76 @@
+//! Source templates, compiled into the binary. Placeholders look like `{{Name}}`.
+
+pub const MARLIN_VERSION: &str = "0.1.0-SNAPSHOT";
+
+macro_rules! templates {
+    ($($name:ident => $path:literal),* $(,)?) => {
+        $(pub const $name: &str = include_str!(concat!("../templates/", $path));)*
+    };
+}
+
+templates! {
+    MODULE => "java/module.java",
+    CONTROLLER => "java/controller.java",
+    CONTROLLER_TEST => "java/controller-test.java",
+    SERVICE => "java/service.java",
+    SERVICE_TEST => "java/service-test.java",
+    REPOSITORY => "java/repository.java",
+    GUARD => "java/guard.java",
+    INTERCEPTOR => "java/interceptor.java",
+    MIDDLEWARE => "java/middleware.java",
+    ENTITY => "java/entity.java",
+    DTO => "java/dto.java",
+    EXCEPTION => "java/exception.java",
+    VALIDATOR => "java/validator.java",
+    MIGRATION => "java/migration.sql",
+
+    RES_MODULE => "resource/Module.java",
+    RES_ENTITY => "resource/Entity.java",
+    RES_CREATE => "resource/CreateRequest.java",
+    RES_UPDATE => "resource/UpdateRequest.java",
+    RES_NOT_FOUND => "resource/NotFoundException.java",
+    RES_REPOSITORY => "resource/Repository.java",
+    RES_SERVICE => "resource/Service.java",
+    RES_CONTROLLER => "resource/Controller.java",
+    RES_CONTROLLER_TEST => "resource/ControllerTest.java",
+    RES_MIGRATION => "resource/migration.sql",
+
+    P_SETTINGS => "project/settings.gradle.kts",
+    P_BUILD => "project/build.gradle.kts",
+    P_MARLIN => "project/marlin.yml",
+    P_GITIGNORE => "project/gitignore",
+    P_ENV => "project/env.example",
+    P_MAIN => "project/Main.java",
+    P_APP_MODULE => "project/AppModule.java",
+    P_HELLO_MODULE => "project/HelloModule.java",
+    P_HELLO_CONTROLLER => "project/HelloController.java",
+    P_HELLO_TEST => "project/HelloControllerTest.java",
+    P_APPLICATION => "project/application.yml",
+    P_APPLICATION_DEV => "project/application-dev.yml",
+    P_APPLICATION_PROD => "project/application-prod.yml",
+    P_APPLICATION_TEST => "project/application-test.yml",
+    P_README => "project/README.md",
+    P_AGENTS => "project/AGENTS.md",
+    P_GRADLEW => "project/gradlew",
+    P_GRADLEW_BAT => "project/gradlew.bat",
+}
+
+pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
+
+pub const GRADLE_WRAPPER_PROPERTIES: &str = "distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1.0-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+";
+
+/// Replaces `{{key}}` placeholders.
+pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = template.to_string();
+    for (key, value) in values {
+        out = out.replace(&format!("{{{{{key}}}}}"), value);
+    }
+    out
+}

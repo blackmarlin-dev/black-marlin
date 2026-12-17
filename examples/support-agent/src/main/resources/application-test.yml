@@ -1,0 +1,3 @@
+marlin:
+  server:
+    port: 0

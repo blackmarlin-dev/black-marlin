@@ -1,0 +1,13 @@
+app:
+  name: Support agent
+  version: 0.1.0
+
+ai:
+  anthropic:
+    # Set ANTHROPIC_API_KEY and ANTHROPIC_MODEL in .env. Without a key, the offline demo model runs.
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: ${ANTHROPIC_MODEL:}
+
+marlin:
+  server:
+    port: 8080

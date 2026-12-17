@@ -1,0 +1,4 @@
+# marlin start prod  /  MARLIN_PROFILE=prod java -jar app.jar
+marlin:
+  server:
+    port: ${PORT:8080}

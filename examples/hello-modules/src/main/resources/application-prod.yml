@@ -1,0 +1,8 @@
+# marlin start prod  /  MARLIN_PROFILE=prod java -jar app.jar
+# API_KEY has no default here: startup fails with a clear message if it isn't set.
+app:
+  api-key: ${API_KEY}
+
+marlin:
+  server:
+    port: ${PORT:8080}

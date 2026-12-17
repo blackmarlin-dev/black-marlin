@@ -1,0 +1,13 @@
+# Architecture decision records
+
+Short records of decisions and why they were made. Add one per decision: copy the format of
+0001, number it, and keep it to one screen.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-nestjs-style-first.md) | NestJS-style modules first; Express style next; more styles through a Style SPI | Accepted |
+| [0002](0002-readable-compile-time-wiring.md) | Wiring is generated at compile time as readable Java | Accepted |
+| [0003](0003-rust-for-tooling-only.md) | Rust for the CLI and tooling; the runtime is pure Java | Accepted |
+| [0004](0004-jdk-engine-for-the-skeleton.md) | The skeleton runs on the JDK HTTP server until the engine spike | Accepted |
+| [0005](0005-java-25-final-features-only.md) | Java 25 baseline, final features only | Accepted |
+| [0006](0006-agentic-in-two-directions.md) | Agentic in two directions: agents in apps, agents driving the framework | Accepted |

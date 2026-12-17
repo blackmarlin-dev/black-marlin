@@ -1,0 +1,102 @@
+<p align="center">
+  <img src="docs/brand/marlin-leap.svg" alt="Black Marlin" width="180">
+</p>
+
+<h1 align="center">Black Marlin</h1>
+
+<p align="center"><b>Express-simple to start, structured when you grow. Wiring you can read. A CLI that knows your app.</b></p>
+
+Black Marlin (Marlin for short) is a Java 25 backend framework. Apps are organised the NestJS way
+(modules, controllers, providers, guards), and an annotation processor turns them into plain,
+readable Java at compile time: no runtime proxies, no classpath scanning, no reflection in the
+wiring. The `marlin` CLI creates, generates, runs and explains apps, and serves the same commands to
+AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
+
+> **Status: 0.1 skeleton.** The NestJS style, core runtime, processor, JDK engine, config
+> profiles with `.env`, OpenAPI with bundled Swagger UI, the Dev UI, testing helpers, JDBC,
+> JWT security, `marlin-ai` and the CLI work. The Express style, the production HTTP engine,
+> live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
+
+## A module
+
+```java
+@Module(imports = AuthModule.class, controllers = UsersController.class,
+        providers = {UsersService.class, UsersRepository.class}, exports = UsersService.class)
+public final class UsersModule {}
+
+@Controller("/users")
+public class UsersController {
+    private final UsersService users;
+
+    public UsersController(UsersService users) {
+        this.users = users;
+    }
+
+    @Get("/{id}")
+    public User findOne(@Param UUID id) {
+        return users.findById(id);
+    }
+
+    @Post
+    @Status(201)
+    @UseGuards(ApiKeyGuard.class)
+    public User create(@Body CreateUserRequest request) {
+        return users.create(request);
+    }
+}
+
+public final class Main {
+    void main(String[] args) {
+        Marlin.create(AppModule.class, args)
+            .globalPrefix("/api")
+            .use(Middlewares.requestLogger())
+            .listen();
+    }
+}
+```
+
+The processor writes `UsersModule_Wiring.java`, ordinary Java you can open and step through, and
+fails the build with a message that names the fix when a provider is missing, a dependency isn't
+exported, there's a cycle, or a `@Param` doesn't match the path.
+
+## The CLI
+
+```bash
+marlin new payment-service --db postgres --features security,ai
+cd payment-service && marlin dev
+marlin g res payments              # module, controller, service, repository, DTOs, migration, test
+marlin g s ledger -p payments      # into the nearest "payments" folder, registered in its module
+marlin routes                      # every route, handler and guard
+marlin explain payments            # what a module owns, exports, imports and serves
+marlin mcp                         # the same tools for Claude Code, Cursor and other agents
+```
+
+## Repository
+
+| Folder | Contents |
+| --- | --- |
+| [`framework/`](framework) | Java modules: `marlin-core`, `-annotations`, `-processor`, `-style-modules`, `-style-express` (planned), `-server-jdk`, `-data`, `-security`, `-openapi`, `-dev`, `-testing`, `-ai`, `-bom` |
+| [`examples/`](examples) | `hello-modules` (REST API, guard, profiles) and `support-agent` (AI agent with tools and an MCP server) |
+| [`cli/`](cli) | The `marlin` CLI in Rust |
+| [`docs-site/`](docs-site) | Documentation site (Docusaurus) |
+| [`docs/`](docs) | Vision, architecture decisions, brand |
+| [`benchmarks/`](benchmarks) | Planned benchmark suite |
+
+## Build
+
+Requirements: JDK 25, Rust (stable) for the CLI, Node 22 for the docs site.
+
+```bash
+./gradlew build                       # framework, examples, tests
+./gradlew publishToMavenLocal         # so apps made by `marlin new` can resolve dev.blackmarlin:*
+./gradlew :examples:hello-modules:run --args="--profile=dev"
+(cd cli && cargo build --release)     # cli/target/release/marlin
+(cd docs-site && npm install && npm start)
+```
+
+Then open http://localhost:8080/api/users, http://localhost:8080/docs and
+http://localhost:8080/_marlin.
+
+## License
+
+[Apache License 2.0](LICENSE)

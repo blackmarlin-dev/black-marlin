@@ -1,0 +1,108 @@
+---
+title: Modules and wiring
+---
+
+# Modules and wiring
+
+## Modules
+
+```java
+@Module(
+    imports = AuthModule.class,
+    controllers = UsersController.class,
+    providers = {UsersService.class, UsersRepository.class},
+    exports = UsersService.class
+)
+public final class UsersModule {}
+```
+
+- **imports**: modules whose exported providers this module may use.
+- **providers**: objects the module creates. They're private unless exported.
+- **exports**: what importing modules may use.
+- **controllers**: classes with route methods.
+
+Providers use constructor injection, with exactly one public constructor.
+
+:::tip Import the annotation explicitly
+`java.lang.Module` also exists, so `import dev.blackmarlin.annotations.*;` makes `@Module`
+ambiguous. Import `dev.blackmarlin.annotations.Module` by name; generated code does.
+:::
+
+## Factory providers
+
+Objects built with a builder come from a static `@Provides` method:
+
+```java
+@Module(exports = Db.class)
+public final class DatabaseModule {
+
+    @Provides
+    static Db db(Config config) {
+        return Db.builder().fromConfig(config, "db").build();
+    }
+}
+```
+
+`Config`, `MarlinApp` and `Container` are always available to inject.
+
+## Controllers
+
+```java
+@Controller("/users")
+@UseGuards(AuthGuard.class)
+public class UsersController {
+
+    @Get("/{id}")
+    public User findOne(@Param UUID id) { ... }
+
+    @Get
+    public List<User> search(@Query("email") String email) { ... }
+
+    @Post
+    @Status(201)
+    public User create(@Body CreateUserRequest request) { ... }
+}
+```
+
+| Annotation | Binds |
+| --- | --- |
+| `@Param` | A path parameter. String, UUID, int, long, double, boolean, enums. A bad value gets 400. |
+| `@Query` | A query parameter, or `null` when absent. |
+| `@Body` | The JSON body. Missing or invalid gets 400. |
+| `Context` | The request/response, when you need headers or full control. |
+
+Return a value to send it as JSON; return `void` for 204 (or the `@Status` you set). Throw
+`HttpStatusException` for errors; clients get an RFC 9457 problem document.
+
+## Guards
+
+A guard implements `Guard` and is a provider. Return `false` for 403, or throw
+`HttpStatusException.unauthorized(...)` for 401.
+
+## The generated wiring
+
+For each module the processor writes `<Module>_Wiring.java` under
+`build/generated/sources/annotationProcessor`:
+
+```java
+public void wire(Container c, MarlinApp app) {
+    var usersRepository = new com.example.users.UsersRepository();
+    c.register(com.example.users.UsersRepository.class, usersRepository);
+    var usersService = new com.example.users.UsersService(usersRepository);
+    ...
+    app.route(HttpMethod.GET, "/users/{id}", List.of(), ctx -> {
+        var result = usersController.findOne(ctx.pathParam("id", java.util.UUID.class));
+        ctx.json(result);
+    }, "com.example.users.UsersController#findOne");
+}
+```
+
+## Build-time checks
+
+| Mistake | Error |
+| --- | --- |
+| Missing provider | `UsersService needs Db, but UsersModule doesn't provide it and none of its imports export it. Add Db to providers, or import a module that exports it.` |
+| Cycle | `Dependency cycle: A -> B -> A. Break it by moving shared logic into a third provider.` |
+| Wrong parameter | `@Param("uid") doesn't match the path /users/{id}. Path parameters: [id].` |
+| Two constructors | `UsersService has 2 public constructors. Keep exactly one: Black Marlin injects through it.` |
+| Route conflict | Fails at startup, naming both handlers. |

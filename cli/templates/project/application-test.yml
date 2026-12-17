@@ -1,0 +1,4 @@
+# Used by TestApp. Port 0 picks a free port for each test.
+marlin:
+  server:
+    port: 0

@@ -1,0 +1,5 @@
+# marlin dev  /  marlin start dev
+# The dev profile turns on the Dev UI (/_marlin), Swagger UI (/docs) and detailed error messages.
+marlin:
+  server:
+    host: 127.0.0.1

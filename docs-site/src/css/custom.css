@@ -1,0 +1,50 @@
+:root {
+  --ifm-color-primary: #1d4ed8;
+  --ifm-color-primary-dark: #1a46c2;
+  --ifm-color-primary-darker: #1942b8;
+  --ifm-color-primary-darkest: #143697;
+  --ifm-color-primary-light: #2f5ce4;
+  --ifm-color-primary-lighter: #3a64e6;
+  --ifm-color-primary-lightest: #5b7eea;
+  --ifm-background-color: #ffffff;
+  --ifm-code-font-size: 92%;
+  --ifm-font-family-base: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ifm-heading-font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
+  --ifm-font-family-monospace: 'JetBrains Mono', ui-monospace, monospace;
+  --marlin-ink: #0a0f1a;
+  --marlin-ground: #f5f7fa;
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #5b8cff;
+  --ifm-color-primary-dark: #3d76ff;
+  --ifm-color-primary-darker: #2e6bff;
+  --ifm-color-primary-darkest: #004ef0;
+  --ifm-color-primary-light: #79a2ff;
+  --ifm-color-primary-lighter: #88adff;
+  --ifm-color-primary-lightest: #b5cdff;
+  --ifm-background-color: #0a0f1a;
+}
+
+.hero--marlin {
+  background: var(--marlin-ink);
+  color: #fff;
+  padding: 4rem 0 3.5rem;
+}
+
+.hero--marlin .hero__subtitle {
+  color: #c7d2fe;
+  max-width: 46rem;
+  margin: 0 auto 1.5rem;
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1.5rem;
+  padding: 3rem 0;
+}
+
+.feature h3 {
+  margin-bottom: 0.4rem;
+}
