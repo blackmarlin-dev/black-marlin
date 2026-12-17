@@ -11,13 +11,15 @@ Guidance for AI coding agents working on the Black Marlin repository itself. (Ap
 | Examples | `examples/*` | `./gradlew :examples:hello-modules:run --args="--profile=dev"` |
 | CLI (Rust) | `cli/` | `cd cli && cargo test && cargo build` |
 | Docs site | `docs-site/` | `cd docs-site && npm run build` |
+| Generated apps | `scripts/` | `scripts/e2e-generated-app.sh` (after changing the processor, templates or `marlin new`/`g`) |
 
 ## Rules
 
 - Read `docs/01-vision.md` and `docs/adr/` before changing behaviour.
 - Java: final features only, no preview APIs in framework code. No reflection, scanning or proxies
   in wiring; generated code must stay readable.
-- Every error message names the fix.
+- Every error message names the fix. Every processor check has a failing-build test in
+  `framework/marlin-processor/src/test`; add one with each new check.
 - Core stays small: new capabilities go in their own `marlin-*` module and install through the
   `Feature` SPI or the style modules.
 - The processor (`framework/marlin-processor`) is the contract between Java and the CLI: if you

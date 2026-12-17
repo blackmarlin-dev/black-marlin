@@ -11,6 +11,7 @@ Thanks for helping build Black Marlin.
 | `cli/` | The `marlin` CLI | Rust (`cargo test`) |
 | `docs-site/` | Documentation site | Docusaurus (`npm start`) |
 | `docs/` | Vision, ADRs, brand | Markdown |
+| `scripts/` | End-to-end checks | `scripts/e2e-generated-app.sh` creates apps with the CLI and runs their tests |
 
 ## Rules
 
