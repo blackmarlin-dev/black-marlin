@@ -113,67 +113,120 @@ fn find(name: &str) -> Result<&'static Capability> {
     bail!("unknown capability '{name}'. Available: {}.", known.join(", "))
 }
 
+/// Adds a capability. Safe to run again: lines and blocks already present (tagged or added by hand)
+/// are left alone, and anything a newer CLI adds to the capability is filled in.
 pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     let cap = find(name)?;
     let build_file = project.root.join("build.gradle.kts");
     let build = std::fs::read_to_string(&build_file).context("cannot read build.gradle.kts")?;
-    if build.contains(&format!("// marlin:{name}")) {
-        return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} is already added.")));
-    }
     let tag = format!(" // marlin:{name}");
     let mut updated = build.clone();
-    for plugin in cap.plugins {
-        updated = insert_before(&updated, "// marlin:plugins-end", &format!("{plugin}{tag}"))
-            .context("build.gradle.kts has no `// marlin:plugins-end` marker in its plugins block")?;
+    let mut kept = Vec::new();
+    for (lines, marker) in [(cap.plugins, "plugins-end"), (cap.dependencies, "dependencies-end")] {
+        for line in lines {
+            if has_line(&updated, line) {
+                kept.push(*line);
+                continue;
+            }
+            updated = insert_before(&updated, &format!("// marlin:{marker}"), &format!("{line}{tag}")).with_context(|| {
+                format!("build.gradle.kts has no `// marlin:{marker}` marker; add it as the last line of that block")
+            })?;
+        }
     }
-    for dep in cap.dependencies {
-        updated = insert_before(&updated, "// marlin:dependencies-end", &format!("{dep}{tag}"))
-            .context("build.gradle.kts has no `// marlin:dependencies-end` marker in its dependencies block")?;
-    }
-    if !cap.build_block.is_empty() {
+    if !cap.build_block.is_empty() && !updated.contains(&format!("// marlin:{name}:start")) {
         updated = format!("{}\n// marlin:{name}:start\n{}// marlin:{name}:end\n", updated.trim_end(), cap.build_block);
     }
-    let mut changed = vec!["build.gradle.kts".to_string()];
+    let mut writes: Vec<(std::path::PathBuf, String)> = Vec::new();
+    if updated != build {
+        writes.push((build_file, updated));
+    }
 
     let fill = |s: &str| s.replace("{{name}}", &crate::names::snake(&project.name));
-    let app_yml = project.resources().join("application.yml");
-    let mut new_yml = None;
-    if !cap.config.is_empty() {
-        let text = std::fs::read_to_string(&app_yml).unwrap_or_default();
-        new_yml = Some(format!("{}\n\n# marlin:{name}:start\n{}# marlin:{name}:end\n", text.trim_end(), fill(cap.config)));
-        changed.push(project.relative(&app_yml));
-    }
-    let test_yml = project.resources().join("application-test.yml");
-    let mut new_test_yml = None;
-    if !cap.test_config.is_empty() {
-        let text = std::fs::read_to_string(&test_yml).unwrap_or_default();
-        new_test_yml = Some(format!("{}\n\n# marlin:{name}:start\n{}# marlin:{name}:end\n", text.trim_end(), fill(cap.test_config)));
-        changed.push(project.relative(&test_yml));
-    }
-    let env_file = project.root.join(".env.example");
-    let mut new_env = None;
-    if !cap.env.is_empty() {
-        let text = std::fs::read_to_string(&env_file).unwrap_or_default();
-        new_env = Some(format!("{}\n\n# marlin:{name}:start\n{}# marlin:{name}:end\n", text.trim_end(), fill(cap.env)));
-        changed.push(".env.example".to_string());
+    for (path, block) in [
+        (project.resources().join("application.yml"), cap.config),
+        (project.resources().join("application-test.yml"), cap.test_config),
+        (project.root.join(".env.example"), cap.env),
+    ] {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if block.is_empty() || text.contains(&format!("# marlin:{name}:start")) {
+            continue;
+        }
+        let merged = if path.extension().is_some_and(|e| e == "yml") {
+            merge_yaml(&text, &fill(block), name)
+        } else {
+            format!("{}\n\n# marlin:{name}:start\n{}# marlin:{name}:end\n", text.trim_end(), fill(block))
+        };
+        writes.push((path, merged));
     }
 
+    let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
+    if changed.is_empty() {
+        return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} is already added and up to date.")));
+    }
     if !dry_run {
-        std::fs::write(&build_file, updated)?;
-        if let Some(y) = new_yml {
-            std::fs::write(&app_yml, y)?;
-        }
-        if let Some(t) = new_test_yml {
-            std::fs::write(&test_yml, t)?;
-        }
-        if let Some(e) = new_env {
-            std::fs::write(&env_file, e)?;
+        for (path, text) in &writes {
+            std::fs::write(path, text)?;
         }
     }
     let verb = if dry_run { "Would update" } else { "Updated" };
     let mut text: String = changed.iter().map(|c| format!("{verb} {c}\n")).collect();
+    for line in &kept {
+        text.push_str(&format!("Kept {line} (already in build.gradle.kts)\n"));
+    }
     text.push_str(&format!("Next: {}\n", cap.note));
-    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "next": cap.note }), text))
+    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": cap.note }), text))
+}
+
+/// Puts a capability's YAML block inside the sections the file already has, so `db:` under an
+/// existing `db:` (or `marlin:` under `marlin:`) never becomes a duplicate key. Only the keys the
+/// file lacks are written, between `# marlin:<name>:start/end` markers at the right indent.
+fn merge_yaml(text: &str, block: &str, name: &str) -> String {
+    let mut lines: Vec<String> = text.trim_end().lines().map(str::to_string).collect();
+    let mut block: Vec<String> = block.lines().map(str::to_string).collect();
+    let (mut from, mut to, mut indent) = (0, lines.len(), 0);
+    // Descend while the block's single root key already exists in the current section.
+    loop {
+        let roots: Vec<&String> = block.iter().filter(|l| !l.starts_with(' ') && !l.trim().is_empty()).collect();
+        let [root] = roots[..] else { break };
+        let Some(key) = root.strip_suffix(':') else { break };
+        let pad = " ".repeat(indent);
+        let Some(at) = (from..to).find(|&i| lines[i] == format!("{pad}{key}:") || lines[i].starts_with(&format!("{pad}{key}: #"))) else {
+            break;
+        };
+        from = at + 1;
+        to = (from..to).find(|&i| is_key_at_or_above(&lines[i], indent)).unwrap_or(to);
+        indent += 2;
+        block = block.iter().skip(1).map(|l| l.strip_prefix("  ").unwrap_or(l).to_string()).collect();
+    }
+    while to > from && lines[to - 1].trim().is_empty() {
+        to -= 1;
+    }
+    let pad = " ".repeat(indent);
+    let mut insert = Vec::new();
+    if indent == 0 && !lines.is_empty() {
+        insert.push(String::new());
+    }
+    insert.push(format!("{pad}# marlin:{name}:start"));
+    insert.extend(block.iter().map(|l| if l.is_empty() { String::new() } else { format!("{pad}{l}") }));
+    insert.push(format!("{pad}# marlin:{name}:end"));
+    lines.splice(to..to, insert);
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// A non-blank, non-comment line indented `indent` spaces or less ends the section above it.
+fn is_key_at_or_above(line: &str, indent: usize) -> bool {
+    let trimmed = line.trim_start();
+    !trimmed.is_empty() && !trimmed.starts_with('#') && line.len() - trimmed.len() <= indent
+}
+
+/// True when the build file already declares `line`, with or without a trailing comment.
+fn has_line(build: &str, line: &str) -> bool {
+    build.lines().any(|l| {
+        let code = l.split("//").next().unwrap_or("").trim();
+        code == line.trim()
+    })
 }
 
 pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
@@ -244,5 +297,39 @@ mod tests {
         let added = super::insert_before(original, "// marlin:plugins-end", "id(\"x\") // marlin:native").unwrap();
         assert!(added.contains("    id(\"x\") // marlin:native\n    // marlin:plugins-end"));
         assert_eq!(super::strip_markers(&added, "native"), original);
+    }
+
+    #[test]
+    fn yaml_blocks_merge_into_existing_sections() {
+        let yml = "# Used by TestApp.\nmarlin:\n  log:\n    format: json\n  server:\n    port: 0\n\ndb:\n  pool-size: 5\n";
+        let merged = super::merge_yaml(yml, "marlin:\n  flyway:\n    enabled: false\n", "x");
+        assert_eq!(
+            merged,
+            "# Used by TestApp.\nmarlin:\n  log:\n    format: json\n  server:\n    port: 0\n  # marlin:x:start\n  flyway:\n    enabled: false\n  # marlin:x:end\n\ndb:\n  pool-size: 5\n"
+        );
+        assert_eq!(super::strip_markers(&merged, "x"), yml);
+
+        let fresh = super::merge_yaml(yml, "auth:\n  jwt-secret: s\n", "auth");
+        assert!(fresh.ends_with("db:\n  pool-size: 5\n\n# marlin:auth:start\nauth:\n  jwt-secret: s\n# marlin:auth:end\n"));
+        assert_eq!(super::strip_markers(&fresh, "auth"), yml);
+    }
+
+    #[test]
+    fn every_yaml_block_has_one_root_key() {
+        for cap in super::CAPABILITIES {
+            for block in [cap.config, cap.test_config] {
+                let roots = block.lines().filter(|l| !l.starts_with(' ') && !l.starts_with('#') && !l.is_empty()).count();
+                assert!(block.is_empty() || roots == 1, "{}: YAML blocks need exactly one root key", cap.name);
+            }
+        }
+    }
+
+    #[test]
+    fn has_line_ignores_tags_and_hand_added_comments() {
+        let build = "    implementation(\"a:b\") // marlin:postgres\n    runtimeOnly(\"c:d\") // mine\n    implementation(\"a:bc\")\n";
+        assert!(super::has_line(build, "implementation(\"a:b\")"));
+        assert!(super::has_line(build, "runtimeOnly(\"c:d\")"));
+        assert!(!super::has_line(build, "implementation(\"c:d\")"));
+        assert!(!super::has_line(build, "implementation(\"a:bcd\")"));
     }
 }
