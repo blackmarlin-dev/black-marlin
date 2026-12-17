@@ -1,4 +1,4 @@
--- Table for the {{plural}} resource. Applied by the migration runner (Flyway integration planned).
+-- Table for the {{plural}} resource. Flyway applies it when the app starts (marlin add postgres).
 create table {{table}} (
     id          uuid primary key,
     name        varchar(200) not null,

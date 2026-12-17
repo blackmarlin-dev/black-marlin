@@ -23,6 +23,7 @@ include(
     "framework:marlin-style-express",
     "framework:marlin-server-jdk",
     "framework:marlin-data",
+    "framework:marlin-flyway",
     "framework:marlin-security",
     "framework:marlin-openapi",
     "framework:marlin-dev",

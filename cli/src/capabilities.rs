@@ -25,13 +25,16 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &[
             "implementation(\"dev.blackmarlin:marlin-data\")",
+            "implementation(\"dev.blackmarlin:marlin-flyway\")",
             "runtimeOnly(\"org.postgresql:postgresql:42.7.7\")",
+            "runtimeOnly(\"org.flywaydb:flyway-database-postgresql:13.15.0\")",
         ],
         build_block: "",
         config: "db:\n  url: ${DB_URL:jdbc:postgresql://localhost:5432/{{name}}}\n  user: ${DB_USER:postgres}\n  password: ${DB_PASSWORD:postgres}\n  pool-size: 10\n",
-        test_config: "",
+        test_config: "# Tests run without a database, so skip migrations; remove this once tests start Postgres.\nmarlin.flyway.enabled: false\n",
         env: "DB_URL=jdbc:postgresql://localhost:5432/{{name}}\nDB_USER=postgres\nDB_PASSWORD=postgres\n",
-        note: "Provide a Db in a module: @Provides static Db db(Config config) { return Db.builder().fromConfig(config, \"db\").build(); }",
+        note: "Provide a Db in a module: @Provides static Db db(Config config) { return Db.builder().fromConfig(config, \"db\").build(); }. \
+               Migrations in src/main/resources/db/migration run at startup, and /health/ready checks the database.",
     },
     Capability {
         name: "security",

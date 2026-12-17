@@ -1,6 +1,7 @@
 package dev.blackmarlin.core;
 
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.health.HealthCheck;
 import dev.blackmarlin.core.http.ErrorHandler;
 import dev.blackmarlin.core.http.Handler;
 import dev.blackmarlin.core.http.HttpMethod;
@@ -53,7 +54,30 @@ public final class MarlinApp {
     private String styleName = "none";
     private String basePackage = "";
     private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
+    private final Map<String, StartupTask> beforeListen = new java.util.LinkedHashMap<>();
+    private volatile State state = State.STARTING;
     private RunningApp running;
+
+    /** Where the app is in its life; {@code /health/ready} is up only when READY. */
+    enum State {
+        STARTING,
+        READY,
+        STOPPING
+    }
+
+    /**
+     * Work that must finish before the server accepts requests, such as database migrations.
+     */
+    @FunctionalInterface
+    public interface StartupTask {
+
+        /**
+         * Runs the task.
+         *
+         * @throws Exception to stop the app from starting
+         */
+        void run() throws Exception;
+    }
 
     MarlinApp(Config config) {
         this.config = config;
@@ -176,6 +200,31 @@ public final class MarlinApp {
         return this;
     }
 
+    /**
+     * Runs {@code task} after every feature is installed and before the server listens, so no
+     * request arrives before it's done. Tasks run in the order added. One that throws stops the
+     * app from starting: a runtime exception is rethrown as it is, so its message should name the fix.
+     *
+     * @param name a short name for errors, such as {@code migrations}
+     * @param task the work
+     * @return this app
+     */
+    public MarlinApp beforeListen(String name, StartupTask task) {
+        assertNotStarted();
+        beforeListen.put(name, task);
+        return this;
+    }
+
+    /**
+     * Whether the app has started and isn't shutting down: what {@code /health/ready} reports
+     * before it runs the health checks.
+     *
+     * @return true between the end of startup and the start of shutdown
+     */
+    public boolean ready() {
+        return state == State.READY;
+    }
+
     void styleName(String name) {
         this.styleName = name;
     }
@@ -236,7 +285,18 @@ public final class MarlinApp {
         for (Feature feature : ServiceLoader.load(Feature.class)) {
             feature.install(this);
         }
-        internalRoute(HttpMethod.GET, "/health", ctx -> ctx.json(Map.of("status", "UP")), "marlin-core#health");
+        boolean devOrTest = config.hasProfile("dev") || config.hasProfile("test");
+        new HealthRoutes(() -> state, this::healthChecks, config.getDuration("marlin.health.timeout", Duration.ofSeconds(5)),
+            config.getBoolean("marlin.health.details", devOrTest)).register(this);
+        for (Map.Entry<String, StartupTask> task : beforeListen.entrySet()) {
+            try {
+                task.getValue().run();
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException("Startup task '" + task.getKey() + "' failed: " + e.getMessage(), e);
+            }
+        }
 
         Router built = new Router();
         declared.stream().map(this::effective).forEach(built::add);
@@ -248,7 +308,8 @@ public final class MarlinApp {
         String bindHost = host != null ? host : config.getString("marlin.server.host", "0.0.0.0");
         int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", 8080);
         Duration grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
-        boolean exposeErrors = config.hasProfile("dev") || config.hasProfile("test");
+        Duration drainDelay = config.getDuration("marlin.server.drain-delay", Duration.ZERO);
+        boolean exposeErrors = devOrTest;
 
         HttpPipeline pipeline = new HttpPipeline(built, middlewares, interceptors, errorHandler, config, exposeErrors);
         RunningServer server;
@@ -259,9 +320,9 @@ public final class MarlinApp {
                 + ". Is another process using the port? Change marlin.server.port or set MARLIN_SERVER_PORT.", e);
         }
 
-        List<Lifecycle> lifecycles = container.all().values().stream()
-            .filter(Lifecycle.class::isInstance).map(Lifecycle.class::cast).toList();
-        RunningApp app = new RunningApp(server, bindHost, grace, () -> stopAll(lifecycles));
+        List<Lifecycle> lifecycles = distinct(Lifecycle.class);
+        RunningApp app = new RunningApp(server, bindHost, grace, drainDelay, () -> state = State.STOPPING,
+            pipeline::inFlight, () -> stopAll(lifecycles));
         this.running = app;
         for (Lifecycle l : lifecycles) {
             try {
@@ -271,12 +332,24 @@ public final class MarlinApp {
                 throw new IllegalStateException("Startup failed in " + l.getClass().getName() + ".onStart(): " + e.getMessage(), e);
             }
         }
+        state = State.READY;
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("marlin-shutdown").unstarted(app::stop));
 
         if (LOG.isLoggable(System.Logger.Level.INFO)) {
             LOG.log(System.Logger.Level.INFO, (Object) banner(app, engine.name(), uptime().toMillis()));
         }
         return app;
+    }
+
+    /** Providers that implement HealthCheck, found once the container is complete. */
+    private List<HealthCheck> healthChecks() {
+        return distinct(HealthCheck.class);
+    }
+
+    /** Providers of a type, each once even when registered under several types. */
+    private <T> List<T> distinct(Class<T> type) {
+        java.util.Set<Object> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        return container.all().values().stream().filter(type::isInstance).filter(seen::add).map(type::cast).toList();
     }
 
     private Route effective(Route r) {

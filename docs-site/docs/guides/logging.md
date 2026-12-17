@@ -29,6 +29,44 @@ New projects include `marlin-logging`, which prints one line per event in aligne
 On a terminal, levels and statuses are coloured: green for success, yellow for client errors and
 warnings, red for server errors. Slow requests turn yellow after 500 ms and red after 2 s.
 
+## Text or JSON
+
+You choose the format. Text, above, is for people reading a terminal. JSON writes one object per
+line, for log collectors such as Loki, Elasticsearch, CloudWatch or Datadog:
+
+```json
+{"time":"2026-12-17T10:07:01.204Z","level":"INFO","logger":"dev.blackmarlin.requests","message":"GET /orders/42 200 3.1 ms","method":"GET","path":"/orders/42","status":200,"durationMs":3.104,"requestId":"3f9a1c2b"}
+{"time":"2026-12-17T10:07:01.877Z","level":"INFO","logger":"com.example.shop.orders.OrdersService","thread":"virtual-41","message":"Placed order 43","requestId":"3f9a1c2b","total":1200}
+{"time":"2026-12-17T10:07:02.010Z","level":"ERROR","logger":"dev.blackmarlin.http","thread":"virtual-44","message":"Unhandled error on GET /payments/7","requestId":"9c01d2e7","error":{"type":"java.lang.NullPointerException","message":"Cannot invoke \"Payment.amount()\" because \"p\" is null","stack":"java.lang.NullPointerException: ...\n\tat ..."}}
+```
+
+Pick it when you create the project, or change it any time:
+
+```bash
+marlin new shop-api --log-format json     # or text, the default; the wizard asks too
+```
+
+```yaml
+marlin:
+  log:
+    format: json      # text or json
+```
+
+The setting is an ordinary config key, so a common split is text in `application.yml` and
+`format: json` in `application-prod.yml`. `MARLIN_LOG_FORMAT=json` sets it from the environment,
+from the first line the app logs; `application.yml` takes effect when the app starts listening.
+
+In JSON:
+
+- Every line has `time` (UTC, milliseconds), `level`, `logger` and `message`. Lines logged during a
+  request have its `requestId`, and lines logged by a thread have `thread`.
+- SLF4J key-values become fields: `addKeyValue("total", 1200)` gives `"total":1200`. Numbers and
+  booleans stay numbers and booleans; anything else is its `toString()`. A key that clashes with a
+  standard field is written as `kv.<key>`.
+- Request lines add `method`, `path`, `status`, `durationMs` and, for a 4xx, `detail`.
+- Exceptions are an `error` object with the full stack trace, nothing folded.
+- Messages with newlines stay on one line, escaped.
+
 ## Writing logs
 
 Use the SLF4J API. marlin-logging is its backend, so there's nothing to configure:
@@ -87,8 +125,9 @@ marlin:
     levels:                # per logger name prefix
       com.example.shop.payments: debug
       com.zaxxer.hikari: warn
-    color: auto            # auto, always or never
-    frames: yours          # yours or all
+    format: text           # text or json
+    color: auto            # auto, always or never (text only)
+    frames: yours          # yours or all (text only)
 ```
 
 `auto` colour means: colour on a terminal, none when output goes to a file or pipe. It also
@@ -99,7 +138,11 @@ terminals, so set `MARLIN_LOG_COLOR=always` there.
 The app's config is read when it starts listening. Before that, logging follows only system
 properties and environment variables.
 
+Some libraries log routine detail at INFO. Flyway (`org.flywaydb`) is set to `warn` unless you
+give it, or a package above it, a level of your own. Black Marlin logs a one-line migration
+summary instead.
+
 ## Production
 
-Logs go to standard output, which suits containers and process managers. Structured JSON
-output for production is on the roadmap, built from the same events.
+Logs go to standard output, which suits containers and process managers. Use JSON when a
+collector reads them. Health probes (`/health/*`) log at DEBUG, so they don't fill the log.

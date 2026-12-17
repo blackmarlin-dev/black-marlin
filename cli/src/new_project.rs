@@ -31,6 +31,11 @@ pub struct NewArgs {
     #[arg(long, default_value = "layer")]
     pub arch: String,
 
+    /// Log format: text (readable console lines) or json (one JSON object per line). Saved in
+    /// application.yml as marlin.log.format.
+    #[arg(long, default_value = "text")]
+    pub log_format: String,
+
     /// Database: none or postgres.
     #[arg(long, default_value = "none")]
     pub db: String,
@@ -71,6 +76,10 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         bail!("team presets are planned (`marlin preset create`). Create the project without --preset for now.");
     }
     let arch = Arch::parse(&args.arch)?;
+    let log_format = args.log_format.trim().to_lowercase();
+    if log_format != "text" && log_format != "json" {
+        bail!("unknown log format '{}'. Use text (readable console lines) or json (one JSON object per line).", args.log_format);
+    }
     let package = args.package.clone().unwrap_or_else(|| format!("com.example.{}", names::package_segment(&name)));
     validate_package(&package)?;
 
@@ -84,6 +93,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ("basePkg", package.as_str()),
         ("marlinVersion", t::MARLIN_VERSION),
         ("architecture", arch.key()),
+        ("logFormat", log_format.as_str()),
         ("layoutRules", arch.agents_rules()),
     ];
     // The starter module follows the layout too: hello/HelloModule, the controller in its folder.
@@ -154,16 +164,17 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     };
 
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
+        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Logs:      {}\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
          Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
         dir.display(),
         arch.summary(),
+        if log_format == "json" { "json (one object per line; set marlin.log.format: text for readable lines)" } else { "text (set marlin.log.format: json for log collectors)" },
         if features.is_empty() { "none".to_string() } else { features.join(", ") },
         dir.display()
     );
     Ok(Output::new(
         json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",
-                "architecture": arch.key(), "features": features, "git": git, "committed": committed }),
+                "architecture": arch.key(), "logFormat": log_format, "features": features, "git": git, "committed": committed }),
         text,
     ))
 }
@@ -188,11 +199,19 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
             Err(e) => eprintln!("{e}"),
         }
     };
+    let log_format = loop {
+        let answer = ask("Log format [text, json]", Some("text"))?.to_lowercase();
+        if answer == "text" || answer == "json" {
+            break answer;
+        }
+        eprintln!("Use text (readable console lines) or json (one JSON object per line).");
+    };
     let db = ask("Database [none, postgres]", Some("none"))?;
     let features = ask("Extra capabilities, comma-separated [security, ai, native, format]", Some(""))?;
     args.name = Some(name);
     args.package = Some(package);
     args.arch = arch.key().to_string();
+    args.log_format = log_format;
     args.db = db;
     args.features = features.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     Ok(())

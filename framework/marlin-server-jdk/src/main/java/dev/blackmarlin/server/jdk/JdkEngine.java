@@ -43,7 +43,8 @@ public final class JdkEngine implements Engine {
 
             @Override
             public void stop(Duration grace) {
-                server.stop((int) Math.max(0, grace.toSeconds()));
+                // The JDK server takes whole seconds and returns as soon as the last exchange ends.
+                server.stop((int) Math.max(0, Math.ceilDiv(grace.toMillis(), 1000)));
                 executor.shutdown();
             }
         };

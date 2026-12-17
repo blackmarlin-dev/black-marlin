@@ -14,6 +14,12 @@ public interface Context {
      */
     String SUBJECT = "marlin.subject";
 
+    /**
+     * Attribute that, set to {@code true}, logs this request at DEBUG instead of INFO. Health
+     * routes set it, so load balancer probes don't fill the log.
+     */
+    String QUIET = "marlin.quiet";
+
     /** The context of the request running on this thread. */
     static Context current() {
         return RequestScope.current();

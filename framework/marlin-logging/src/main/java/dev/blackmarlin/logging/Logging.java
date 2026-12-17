@@ -25,7 +25,7 @@ final class Logging {
     private static volatile LogSettings settings = LogSettings.fromEnvironment();
     /** Bumped on every {@link #configure}, so loggers know to look their level up again. */
     private static volatile int generation;
-    private static ConsoleRenderer renderer = new ConsoleRenderer(settings, ZoneId.systemDefault());
+    private static Renderer renderer = Renderer.forSettings(null, settings, ZoneId.systemDefault());
     private static boolean julBridged;
     /** java.util.logging keeps loggers weakly; these hold the ones we set levels on. */
     private static final List<java.util.logging.Logger> julLevelled = new ArrayList<>();
@@ -44,7 +44,7 @@ final class Logging {
     static void configure(LogSettings next) {
         synchronized (LOCK) {
             settings = next;
-            renderer = renderer.with(next);
+            renderer = Renderer.forSettings(renderer, next, ZoneId.systemDefault());
             generation++;
             if (julBridged) {
                 applyJulLevels(next);
@@ -54,17 +54,29 @@ final class Logging {
 
     static void log(Level level, String logger, String message, Throwable error,
                     List<Map.Entry<String, Object>> keyValues) {
-        LogEvent event = new LogEvent(Instant.now(), level, logger, message, error, keyValues, currentRequestId());
+        LogEvent event = new LogEvent(Instant.now(), level, logger, message, error, keyValues, currentRequestId(),
+            threadName());
         write(() -> renderer.event(event), message);
     }
 
-    static void request(RequestLog request) {
+    static void request(Level level, RequestLog request) {
         Instant now = Instant.now();
-        write(() -> renderer.request(request, now), request.toString());
+        write(() -> renderer.request(level, request, now), request.toString());
     }
 
     static void banner(StartupBanner banner) {
-        write(() -> renderer.banner(banner), banner.toString());
+        Instant now = Instant.now();
+        write(() -> renderer.banner(banner, now), banner.toString());
+    }
+
+    /** Virtual threads have no name, so they're shown by id. */
+    private static String threadName() {
+        Thread t = Thread.currentThread();
+        String name = t.getName();
+        if (!name.isEmpty()) {
+            return name;
+        }
+        return (t.isVirtual() ? "virtual-" : "thread-") + t.threadId();
     }
 
     private static void write(Supplier<String> render, String fallback) {
@@ -74,7 +86,7 @@ final class Logging {
                 text = render.get();
             } catch (RuntimeException e) {
                 // A broken toString() in a logged value mustn't lose the line or crash the caller.
-                text = fallback + "  [marlin-logging couldn't format this line: " + e + "]\n";
+                text = renderer.unformattable(fallback, e);
             }
             PrintStream out = System.out;
             out.print(text);

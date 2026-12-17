@@ -51,9 +51,11 @@ for arch in layer feature hexagonal modular; do
   done
 done
 
-step "marlin new with security and ai features"
+step "marlin new with postgres, security and ai features, and JSON logs"
 cd "$work"
-"$marlin" new agent-api --features security,ai >/dev/null
+"$marlin" new agent-api --db postgres --features security,ai --log-format json >/dev/null
+grep -q "format: json" agent-api/src/main/resources/application.yml \
+  || { echo "error: --log-format json wasn't written to application.yml" >&2; exit 1; }
 (cd agent-api && ./gradlew --quiet build)
 
 step "OK: generated apps build and pass their tests ($work)"

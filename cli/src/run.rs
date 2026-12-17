@@ -79,12 +79,32 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
             snapshot = now;
             eprintln!("\nChange detected: rebuilding and restarting…");
             if let Some(mut c) = child.take() {
-                let _ = c.kill();
-                let _ = c.wait();
+                stop_gracefully(&mut c);
             }
             child = build_and_spawn(project, &launcher, profile, true)?;
         }
     }
+}
+
+/// Stops the app the way Ctrl+C or a container stop does (SIGTERM), so its graceful shutdown runs:
+/// requests in progress finish and providers close. Kills it if it's still running after 15 s.
+fn stop_gracefully(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let asked = Command::new("kill").args(["-TERM", &child.id().to_string()]).status().is_ok_and(|s| s.success());
+        if asked {
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            while std::time::Instant::now() < deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            eprintln!("The app didn't stop within 15 s of SIGTERM; killing it.");
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn build_and_spawn(project: &Project, launcher: &Path, profile: Option<&str>, keep_going: bool) -> Result<Option<Child>> {

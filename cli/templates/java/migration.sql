@@ -1,2 +1,3 @@
 -- {{name}}
--- Applied in version order by the migration runner (Flyway integration planned).
+-- Flyway applies migrations once each, in version order, when the app starts (marlin add postgres).
+-- Never edit one that already ran somewhere: add a new migration instead.

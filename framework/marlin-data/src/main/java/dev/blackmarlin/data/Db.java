@@ -2,6 +2,8 @@ package dev.blackmarlin.data;
 
 import dev.blackmarlin.core.Lifecycle;
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.health.Health;
+import dev.blackmarlin.core.health.HealthCheck;
 import dev.blackmarlin.core.tx.Transactions;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -35,12 +37,13 @@ import java.util.function.Function;
  * transaction belongs to the thread that opened it: work handed to {@code async(...)} runs in
  * its own transactions.
  */
-public final class Db implements Lifecycle, AutoCloseable, Transactions {
+public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthCheck {
 
     private final String url;
     private final String user;
     private final String password;
     private final Semaphore permits;
+    private final int poolSize;
     private final BlockingQueue<Connection> idle;
     private final long acquireTimeoutMs;
     /** The transaction open on this thread, for this Db. */
@@ -50,6 +53,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions {
         this.url = b.url;
         this.user = b.user;
         this.password = b.password;
+        this.poolSize = b.poolSize;
         this.permits = new Semaphore(b.poolSize, true);
         this.idle = new ArrayBlockingQueue<>(b.poolSize);
         this.acquireTimeoutMs = b.acquireTimeoutMs;
@@ -110,6 +114,39 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions {
         }
         release(connection, true);
         return result;
+    }
+
+    /**
+     * Named {@code db} in {@code /health}: up when a pooled connection answers within 2 seconds.
+     *
+     * @return the check's name
+     */
+    @Override
+    public String name() {
+        return "db";
+    }
+
+    /**
+     * Borrows a connection and asks the driver whether it's valid. A full pool that frees no
+     * connection in time reports down too, since requests would wait the same way.
+     *
+     * @return up with the pool's use, or down with the reason
+     */
+    @Override
+    public Health check() {
+        Connection connection = acquire();
+        boolean valid = false;
+        try {
+            valid = connection.isValid(2);
+        } catch (SQLException e) {
+            return Health.down("connection check failed: " + e.getMessage());
+        } finally {
+            release(connection, valid);
+        }
+        int inUse = poolSize - permits.availablePermits();
+        return valid
+            ? Health.up().with("pool", inUse + "/" + poolSize + " in use")
+            : Health.down("the database didn't answer within 2 s");
     }
 
     private Connection acquire() {
