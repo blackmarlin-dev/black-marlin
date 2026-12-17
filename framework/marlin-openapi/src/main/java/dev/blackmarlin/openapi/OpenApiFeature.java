@@ -67,6 +67,7 @@ public final class OpenApiFeature implements Feature {
                 </html>
                 """.formatted(uiPath, specPath);
             app.internalRoute(HttpMethod.GET, uiPath, ctx -> ctx.html(html), "marlin-openapi#ui");
+            app.startupLink("docs", uiPath);
             app.internalRoute(HttpMethod.GET, uiPath + "/swagger-ui.css", ctx -> {
                 ctx.header("Cache-Control", "public, max-age=86400");
                 ctx.bytes(css, "text/css; charset=utf-8");

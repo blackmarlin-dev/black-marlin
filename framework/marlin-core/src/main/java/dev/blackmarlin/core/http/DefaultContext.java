@@ -13,8 +13,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Pattern;
 
 final class DefaultContext implements Context {
+
+    static final String REQUEST_ID_HEADER = "X-Request-Id";
+    private static final Pattern VALID_REQUEST_ID = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
 
     private final Exchange exchange;
     private final Config config;
@@ -29,6 +34,9 @@ final class DefaultContext implements Context {
     private byte[] responseBody = new byte[0];
     private boolean responded;
     private final Map<String, Object> attributes = new HashMap<>();
+    private String requestId;
+    /** The detail of the problem response sent for this request, for the request log. */
+    String problemDetail;
 
     DefaultContext(Exchange exchange, Config config) {
         this.exchange = exchange;
@@ -41,16 +49,26 @@ final class DefaultContext implements Context {
         this.pathParams = Map.copyOf(params);
     }
 
+    /** The status {@link #commit()} sends: a 200 with nothing sent becomes 204. */
+    int finalStatus() {
+        return !responded && status == 200 ? 204 : status;
+    }
+
     /** Sends the buffered response to the engine. */
     void commit() throws IOException {
-        if (!responded && status == 200) {
-            status = 204;
-        }
+        status = finalStatus();
+        responseHeaders.putIfAbsent(REQUEST_ID_HEADER, requestId());
         byte[] body = method == HttpMethod.HEAD || status == 204 || status == 304 ? new byte[0] : responseBody;
         exchange.respond(status, responseHeaders, body);
     }
 
+    /** The method exactly as the client sent it, including ones {@link #method()} doesn't know. */
+    String rawMethod() {
+        return exchange.method();
+    }
+
     void reset() {
+        problemDetail = null;
         responseHeaders.clear();
         responseBody = new byte[0];
         responded = false;
@@ -134,6 +152,16 @@ final class DefaultContext implements Context {
     @Override
     public String remoteAddress() {
         return exchange.remoteAddress();
+    }
+
+    @Override
+    public String requestId() {
+        if (requestId == null) {
+            String sent = header(REQUEST_ID_HEADER).orElse("");
+            requestId = VALID_REQUEST_ID.matcher(sent).matches() ? sent
+                : String.format("%08x", ThreadLocalRandom.current().nextInt());
+        }
+        return requestId;
     }
 
     @Override

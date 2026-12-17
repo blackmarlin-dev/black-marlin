@@ -17,6 +17,7 @@ include(
     "framework:marlin-bom",
     "framework:marlin-annotations",
     "framework:marlin-core",
+    "framework:marlin-logging",
     "framework:marlin-processor",
     "framework:marlin-style-modules",
     "framework:marlin-style-express",

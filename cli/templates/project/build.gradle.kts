@@ -28,6 +28,8 @@ dependencies {
     implementation(platform("dev.blackmarlin:marlin-bom:$marlinVersion"))
     implementation("dev.blackmarlin:marlin-style-modules")
     implementation("dev.blackmarlin:marlin-server-jdk")
+    // Console logs; write your own with SLF4J: LoggerFactory.getLogger(MyService.class)
+    implementation("dev.blackmarlin:marlin-logging")
     annotationProcessor("dev.blackmarlin:marlin-processor:$marlinVersion")
 
     testImplementation("dev.blackmarlin:marlin-testing")

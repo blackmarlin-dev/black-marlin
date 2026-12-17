@@ -12,3 +12,4 @@ Short records of decisions and why they were made. Add one per decision: copy th
 | [0005](0005-java-25-final-features-only.md) | Java 25 baseline, final features only | Accepted |
 | [0006](0006-agentic-in-two-directions.md) | Agentic in two directions: agents in apps, agents driving the framework | Accepted |
 | [0007](0007-jackson-3-and-snakeyaml-engine.md) | Jackson 3 for JSON and SnakeYAML Engine for config, behind Marlin's own APIs | Accepted |
+| [0008](0008-slf4j-api-with-marlins-own-console.md) | SLF4J as the logging API, rendered by Marlin's own console backend; core stays on System.Logger | Accepted |

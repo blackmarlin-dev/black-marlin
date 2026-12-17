@@ -27,6 +27,9 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.
 - Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
   environment through `${VAR}` placeholders. Never commit `.env`.
+- Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never
+  `System.out`. Don't add Logback: `marlin-logging` is the backend. Levels go in
+  `marlin.log.levels.<package>` in application.yml.
 - Tests: `TestApp.start(AppModule.class)` starts the app on a free port with the `test` profile.
 - Prefer `marlin g ...` over hand-writing new modules, so registration and tests stay consistent.
 

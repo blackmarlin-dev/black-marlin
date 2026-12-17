@@ -4,9 +4,13 @@ import dev.blackmarlin.annotations.Injectable;
 import dev.blackmarlin.core.http.HttpStatusException;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Injectable
 public class UsersService {
+
+    private static final Logger log = LoggerFactory.getLogger(UsersService.class);
 
     private final UsersRepository repository;
 
@@ -26,6 +30,8 @@ public class UsersService {
         if (repository.findByEmail(request.email()).isPresent()) {
             throw HttpStatusException.conflict("A user with email " + request.email() + " already exists");
         }
-        return repository.save(new User(UUID.randomUUID(), request.name().trim(), request.email().trim()));
+        User user = repository.save(new User(UUID.randomUUID(), request.name().trim(), request.email().trim()));
+        log.atInfo().addKeyValue("id", user.id()).log("Created user {}", user.email());
+        return user;
     }
 }

@@ -48,6 +48,15 @@ public interface Context {
 
     String remoteAddress();
 
+    /**
+     * An id for this request, for matching log lines to it. It's the incoming {@code X-Request-Id}
+     * header when that's a plausible id (up to 64 letters, digits, {@code . _ : -}), otherwise a
+     * new random one. The response always carries it back as {@code X-Request-Id}.
+     *
+     * @return the request id, never {@code null}
+     */
+    String requestId();
+
     byte[] bodyBytes();
 
     String bodyText();

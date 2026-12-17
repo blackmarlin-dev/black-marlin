@@ -3,22 +3,26 @@ package dev.blackmarlin.core.http;
 /** Ready-made middleware. */
 public final class Middlewares {
 
-    private static final System.Logger LOG = System.getLogger("dev.blackmarlin.requests");
+    /** Request attribute holding the {@link System#nanoTime()} at which logging started. */
+    static final String LOG_REQUEST_SINCE = "marlin.requestLogger.since";
 
     private Middlewares() {
     }
 
-    /** Logs each request as {@code GET /users/1 -> 200 (3 ms)}. */
+    /**
+     * Logs each request once its response is final, errors included, as a
+     * {@link dev.blackmarlin.core.log.RequestLog} on the {@code dev.blackmarlin.requests} logger.
+     * With marlin-logging that's a coloured line such as {@code GET /users/1  200  3 ms}; other
+     * backends print {@code GET /users/1 -> 200 (3 ms)}.
+     *
+     * <p>Add it first, so it times the other middleware too.
+     *
+     * @return the middleware
+     */
     public static Middleware requestLogger() {
         return (ctx, next) -> {
-            long start = System.nanoTime();
-            try {
-                next.run();
-            } finally {
-                long ms = (System.nanoTime() - start) / 1_000_000;
-                LOG.log(System.Logger.Level.INFO, "{0} {1} -> {2} ({3} ms)",
-                    ctx.method(), ctx.path(), ctx.statusCode(), ms);
-            }
+            ctx.attribute(LOG_REQUEST_SINCE, System.nanoTime());
+            next.run();
         };
     }
 

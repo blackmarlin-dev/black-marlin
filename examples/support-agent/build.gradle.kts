@@ -9,6 +9,7 @@ dependencies {
     implementation(project(":framework:marlin-server-jdk"))
     implementation(project(":framework:marlin-ai"))
     implementation(project(":framework:marlin-openapi"))
+    implementation(project(":framework:marlin-logging"))
     runtimeOnly(project(":framework:marlin-dev"))
     annotationProcessor(project(":framework:marlin-processor"))
 
