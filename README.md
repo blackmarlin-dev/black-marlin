@@ -13,10 +13,10 @@ wiring. The `marlin` CLI creates, generates, runs and explains apps, and serves 
 AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 
 > **Status: 0.1 skeleton.** The NestJS style, core runtime, processor, compile-time validation,
-> `async`/`await` on virtual threads, the JDK engine, config profiles with `.env`, readable console
-> logs, OpenAPI with bundled Swagger UI, the Dev UI, testing helpers, JDBC, JWT security,
-> `marlin-ai` and the CLI work. The Express style, the production HTTP engine, live in-JVM
-> reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
+> `async`/`await` on virtual threads, interceptors, `@Idempotent` routes, `@Transactional`, the
+> JDK engine, config profiles with `.env`, readable console logs, OpenAPI with bundled Swagger
+> UI, the Dev UI, testing helpers, JDBC, JWT security, `marlin-ai` and the CLI work. The Express
+> style, the production HTTP engine, live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
 
 ## A module
 

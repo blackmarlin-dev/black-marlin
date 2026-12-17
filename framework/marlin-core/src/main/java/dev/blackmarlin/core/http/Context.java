@@ -7,6 +7,13 @@ import java.util.Optional;
 /** The current request and its response. One per request. */
 public interface Context {
 
+    /**
+     * Request attribute holding the authenticated caller's id, set by guards such as
+     * {@code JwtGuard}. Idempotency keys are scoped by it, so one caller can't replay another
+     * caller's response.
+     */
+    String SUBJECT = "marlin.subject";
+
     /** The context of the request running on this thread. */
     static Context current() {
         return RequestScope.current();

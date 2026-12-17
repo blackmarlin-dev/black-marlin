@@ -43,6 +43,8 @@ public final class MarlinApp {
     private final Container container = new Container();
     private final List<Route> declared = new ArrayList<>();
     private final List<Middleware> middlewares = new ArrayList<>();
+    private final List<dev.blackmarlin.core.http.Interceptor> interceptors = new ArrayList<>();
+    private dev.blackmarlin.core.http.IdempotencyStore idempotencyStore;
     private Router router;
     private String host;
     private Integer port;
@@ -96,6 +98,43 @@ public final class MarlinApp {
         });
     }
 
+    /**
+     * Adds an interceptor for every application route, like NestJS's
+     * {@code useGlobalInterceptors}. Global interceptors run before a route's own, in the order
+     * added. Framework routes (health, docs, Dev UI) skip them.
+     *
+     * @param interceptor the interceptor
+     * @return this app
+     */
+    public MarlinApp useInterceptor(dev.blackmarlin.core.http.Interceptor interceptor) {
+        interceptors.add(interceptor);
+        return this;
+    }
+
+    /**
+     * Sets where {@code @Idempotent} routes keep their responses. The default keeps them in this
+     * process's memory, which is right for one instance; several instances need a shared store.
+     *
+     * @param store the store
+     * @return this app
+     */
+    public MarlinApp idempotencyStore(dev.blackmarlin.core.http.IdempotencyStore store) {
+        this.idempotencyStore = store;
+        return this;
+    }
+
+    /**
+     * The store {@code @Idempotent} routes use, created in memory on first use if none was set.
+     *
+     * @return the store
+     */
+    public synchronized dev.blackmarlin.core.http.IdempotencyStore idempotencyStore() {
+        if (idempotencyStore == null) {
+            idempotencyStore = new dev.blackmarlin.core.http.InMemoryIdempotencyStore();
+        }
+        return idempotencyStore;
+    }
+
     public MarlinApp onError(ErrorHandler handler) {
         this.errorHandler = handler;
         return this;
@@ -106,8 +145,14 @@ public final class MarlinApp {
      * style from {@code app.get(...)}-like calls. The global prefix is applied at {@link #listen()}.
      */
     public MarlinApp route(HttpMethod method, String path, List<Middleware> routeMiddleware, Handler handler, String source) {
+        return route(method, path, routeMiddleware, List.of(), handler, source);
+    }
+
+    /** Registers a route with interceptors of its own, as the NestJS style's generated wiring does. */
+    public MarlinApp route(HttpMethod method, String path, List<Middleware> routeMiddleware,
+                           List<dev.blackmarlin.core.http.Interceptor> routeInterceptors, Handler handler, String source) {
         assertNotStarted();
-        declared.add(new Route(method, path, routeMiddleware, handler, source, false));
+        declared.add(new Route(method, path, routeMiddleware, routeInterceptors, handler, source, false));
         return this;
     }
 
@@ -205,7 +250,7 @@ public final class MarlinApp {
         Duration grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
         boolean exposeErrors = config.hasProfile("dev") || config.hasProfile("test");
 
-        HttpPipeline pipeline = new HttpPipeline(built, middlewares, errorHandler, config, exposeErrors);
+        HttpPipeline pipeline = new HttpPipeline(built, middlewares, interceptors, errorHandler, config, exposeErrors);
         RunningServer server;
         try {
             server = engine.start(new ServerOptions(bindHost, bindPort), pipeline);
@@ -238,7 +283,8 @@ public final class MarlinApp {
         if (r.internal() || globalPrefix.isEmpty()) {
             return r;
         }
-        return new Route(r.method(), Route.normalize(globalPrefix, r.path()), r.middlewares(), r.handler(), r.source(), false);
+        return new Route(r.method(), Route.normalize(globalPrefix, r.path()), r.middlewares(), r.interceptors(), r.handler(),
+            r.source(), false);
     }
 
     private void stopAll(List<Lifecycle> lifecycles) {

@@ -100,7 +100,7 @@ pub fn routes(project: &Project) -> Result<Output> {
         let path = format!("{prefix}{}", r["path"].as_str().unwrap_or_default());
         let handler = r["handler"].as_str().unwrap_or_default().to_string();
         let guards: Vec<String> = strings(&r["guards"]).iter().map(|g| simple(g).to_string()).collect();
-        rows.push((method.clone(), path.clone(), simple_handler(&handler), guards.join(", ")));
+        rows.push((method.clone(), path.clone(), simple_handler(&handler), guards.join(", "), route_interceptors(&r).join(", ")));
         let mut entry = r.clone();
         entry["path"] = json!(path);
         out.push(entry);
@@ -108,15 +108,38 @@ pub fn routes(project: &Project) -> Result<Output> {
     let w_method = rows.iter().map(|r| r.0.len()).max().unwrap_or(6).max(6);
     let w_path = rows.iter().map(|r| r.1.len()).max().unwrap_or(4).max(4);
     let w_handler = rows.iter().map(|r| r.2.len()).max().unwrap_or(7).max(7);
-    let mut text = format!("{:w_method$}  {:w_path$}  {:w_handler$}  GUARDS\n", "METHOD", "PATH", "HANDLER");
-    for (method, path, handler, guards) in &rows {
-        text.push_str(&format!("{method:w_method$}  {path:w_path$}  {handler:w_handler$}  {guards}\n"));
+    // The interceptors column only appears when some route has interceptors.
+    let any_interceptors = rows.iter().any(|r| !r.4.is_empty());
+    let w_guards = rows.iter().map(|r| r.3.len()).max().unwrap_or(6).max(6);
+    let mut text = if any_interceptors {
+        format!("{:w_method$}  {:w_path$}  {:w_handler$}  {:w_guards$}  INTERCEPTORS\n", "METHOD", "PATH", "HANDLER", "GUARDS")
+    } else {
+        format!("{:w_method$}  {:w_path$}  {:w_handler$}  GUARDS\n", "METHOD", "PATH", "HANDLER")
+    };
+    for (method, path, handler, guards, interceptors) in &rows {
+        let line = if any_interceptors {
+            format!("{method:w_method$}  {path:w_path$}  {handler:w_handler$}  {guards:w_guards$}  {interceptors}")
+        } else {
+            format!("{method:w_method$}  {path:w_path$}  {handler:w_handler$}  {guards}")
+        };
+        text.push_str(line.trim_end());
+        text.push('\n');
     }
     if rows.is_empty() {
         text = "No routes. Add a @Controller to a module's controllers.\n".into();
     }
     text.push_str(stale_note(&m));
     Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text))
+}
+
+/// What wraps a route's handler: `Idempotent` first (it runs outermost), then the interceptors.
+fn route_interceptors(route: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if route["idempotent"].is_object() {
+        out.push("Idempotent".to_string());
+    }
+    out.extend(strings(&route["interceptors"]).iter().map(|i| simple(i).to_string()));
+    out
 }
 
 fn simple_handler(handler: &str) -> String {
@@ -211,11 +234,13 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
     } else {
         text.push_str("  Serves:\n");
         for r in &routes {
+            let wrapped = route_interceptors(r);
             text.push_str(&format!(
-                "    {} {} -> {}\n",
+                "    {} {} -> {}{}\n",
                 r["method"].as_str().unwrap_or_default(),
                 r["path"].as_str().unwrap_or_default(),
-                simple_handler(r["handler"].as_str().unwrap_or_default())
+                simple_handler(r["handler"].as_str().unwrap_or_default()),
+                if wrapped.is_empty() { String::new() } else { format!("  [{}]", wrapped.join(", ")) }
             ));
         }
     }
@@ -229,4 +254,24 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
 #[allow(dead_code)]
 pub fn metadata_path(project: &Project) -> Option<PathBuf> {
     load(project).ok().map(|m| m.path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idempotency_runs_first_then_interceptors_by_simple_name() {
+        let route = json!({
+            "idempotent": { "required": true, "ttl": "PT24H" },
+            "interceptors": ["shop.audit.AuditInterceptor", "shop.Timing"]
+        });
+        assert_eq!(route_interceptors(&route), vec!["Idempotent", "AuditInterceptor", "Timing"]);
+    }
+
+    #[test]
+    fn routes_from_older_metadata_have_no_interceptors() {
+        assert!(route_interceptors(&json!({ "guards": [] })).is_empty());
+        assert!(route_interceptors(&json!({ "idempotent": null, "interceptors": [] })).is_empty());
+    }
 }

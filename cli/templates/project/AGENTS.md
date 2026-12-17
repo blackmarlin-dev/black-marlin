@@ -25,6 +25,8 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never
   edit it: change the module and rebuild.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.
+- Writes that must not run twice (payments, orders) get `@Idempotent`. Service methods that make
+  several database changes get `@Transactional`; the class and method must not be final.
 - Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
   environment through `${VAR}` placeholders. Never commit `.env`.
 - Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never

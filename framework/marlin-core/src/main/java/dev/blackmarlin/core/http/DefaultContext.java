@@ -35,6 +35,8 @@ final class DefaultContext implements Context {
     private boolean responded;
     private final Map<String, Object> attributes = new HashMap<>();
     private String requestId;
+    /** The value last sent with {@link #json}, which interceptors see. */
+    private Object jsonValue;
     /** The detail of the problem response sent for this request, for the request log. */
     String problemDetail;
 
@@ -67,7 +69,25 @@ final class DefaultContext implements Context {
         return exchange.method();
     }
 
+    String rawQuery() {
+        return exchange.rawQuery();
+    }
+
+    Object jsonValue() {
+        return jsonValue;
+    }
+
+    /** The buffered response headers, for idempotent replays. */
+    Map<String, String> responseHeaders() {
+        return responseHeaders;
+    }
+
+    byte[] responseBody() {
+        return responseBody;
+    }
+
     void reset() {
+        jsonValue = null;
         problemDetail = null;
         responseHeaders.clear();
         responseBody = new byte[0];
@@ -217,6 +237,7 @@ final class DefaultContext implements Context {
     @Override
     public void json(Object value) {
         bytes(Json.write(value).getBytes(StandardCharsets.UTF_8), "application/json");
+        jsonValue = value;
     }
 
     @Override
@@ -234,10 +255,12 @@ final class DefaultContext implements Context {
         responseHeaders.putIfAbsent("Content-Type", contentType);
         responseBody = body;
         responded = true;
+        jsonValue = null;
     }
 
     @Override
     public void noContent() {
+        jsonValue = null;
         status = 204;
         responseBody = new byte[0];
         responded = true;

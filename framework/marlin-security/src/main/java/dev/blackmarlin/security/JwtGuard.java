@@ -66,6 +66,7 @@ public final class JwtGuard implements Guard {
         }
         String subject = claims.get("sub") == null ? "" : claims.get("sub").toString();
         ctx.attribute(Principal.ATTRIBUTE, new Principal(subject, Set.copyOf(roles), Map.copyOf(claims)));
+        ctx.attribute(Context.SUBJECT, subject);
         return true;
     }
 

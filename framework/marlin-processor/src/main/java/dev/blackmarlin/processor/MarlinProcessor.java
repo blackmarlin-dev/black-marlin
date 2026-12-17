@@ -41,13 +41,16 @@ import javax.tools.StandardLocation;
  * {@code META-INF/marlin/marlin-metadata.json}, which the CLI, the Dev UI and OpenAPI read, and
  * registers each wiring with {@link java.util.ServiceLoader}.
  */
-@SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller"})
+@SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
+    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.Transactional"})
 public final class MarlinProcessor extends AbstractProcessor {
 
     static final String VERSION = "0.1.0";
     private static final String A = "dev.blackmarlin.annotations.";
     private static final String CONTEXT = "dev.blackmarlin.core.http.Context";
     private static final String GUARD = "dev.blackmarlin.core.http.Guard";
+    private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
+    private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
     private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
     private static final String PROMISE = "dev.blackmarlin.core.async.Promise";
     private static final String CHECK = "dev.blackmarlin.core.validation.Check";
@@ -74,8 +77,18 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, String> schemaJson = new TreeMap<>();
     private final Set<String> listedControllers = new HashSet<>();
     private final Map<String, Element> seenControllers = new LinkedHashMap<>();
+    private final Set<String> transactionalProviders = new HashSet<>();
+    private final Map<String, Element> seenTransactional = new LinkedHashMap<>();
     private boolean finished;
     private Validation validation;
+    private TransactionalSubclass transactional;
+
+    private TransactionalSubclass transactional() {
+        if (transactional == null) {
+            transactional = new TransactionalSubclass(processingEnv);
+        }
+        return transactional;
+    }
 
     private Validation validation() {
         if (validation == null) {
@@ -107,8 +120,32 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenControllers.put(qualified(element), element);
             }
         }
+        TypeElement idempotentAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Idempotent");
+        if (idempotentAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(idempotentAnnotation)) {
+                boolean route = HTTP_ANNOTATIONS.keySet().stream().anyMatch(a -> annotation(element, a) != null);
+                if (!route) {
+                    error(element, "@Idempotent goes on a route method. Add @Post, @Put, @Patch or @Delete to "
+                        + element.getSimpleName() + ", or remove @Idempotent.");
+                }
+            }
+        }
+        TypeElement transactionalAnnotation = processingEnv.getElementUtils().getTypeElement(TransactionalSubclass.ANNOTATION);
+        if (transactionalAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(transactionalAnnotation)) {
+                Element owner = element instanceof TypeElement ? element : element.getEnclosingElement();
+                seenTransactional.putIfAbsent(qualified(owner), owner);
+            }
+        }
         if (round.processingOver()) {
             // Checked last so every module has been seen.
+            seenTransactional.forEach((name, element) -> {
+                if (!transactionalProviders.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getSimpleName() + " uses @Transactional but no @Module lists it in providers or"
+                            + " controllers, so its methods run without a transaction.", element);
+                }
+            });
             seenControllers.forEach((name, element) -> {
                 if (!listedControllers.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
@@ -201,11 +238,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
 
+            resolveSupertypes(provided, external);
+            resolveSupertypes(controllerNodes, provided, external);
             List<Node> all = new ArrayList<>(provided.values());
             all.addAll(controllerNodes.values());
             for (Node node : all) {
                 for (String dep : node.deps()) {
-                    if (!provided.containsKey(dep) && !external.contains(dep) && !CORE_TYPES.contains(dep)) {
+                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep)) {
+                        continue;
+                    }
+                    if (dep.equals(TransactionalSubclass.TRANSACTIONS)) {
+                        fail(node.origin(), simple(node.type()) + " uses @Transactional, so it needs a Transactions provider"
+                            + " such as Db, but " + module.getSimpleName() + " doesn't provide one and none of its imports"
+                            + " export one. Import the module that provides your Db, or provide a Db here.");
+                    } else {
                         fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", but " + module.getSimpleName()
                             + " doesn't provide it and none of its imports export it. Add " + simple(dep)
                             + " to providers, or import a module that exports it.");
@@ -243,6 +289,52 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"controllers\":" + qList(List.copyOf(controllerNodes.keySet()))
                 + ",\"exports\":" + qList(exports.stream().map(t -> t.getQualifiedName().toString()).toList())
                 + "}");
+        }
+
+        private void resolveSupertypes(Map<String, Node> provided, Set<String> external) {
+            resolveSupertypes(provided, provided, external);
+        }
+
+        /**
+         * Lets a provider ask for an interface or superclass, such as {@code Transactions}, when
+         * exactly one available provider is one: {@code Db} for {@code Transactions}. An exact
+         * match always wins; two or more candidates are an error.
+         */
+        private void resolveSupertypes(Map<String, Node> nodes, Map<String, Node> provided, Set<String> external) {
+            var types = processingEnv.getTypeUtils();
+            var elements = processingEnv.getElementUtils();
+            for (Map.Entry<String, Node> entry : nodes.entrySet()) {
+                Node node = entry.getValue();
+                List<String> deps = new ArrayList<>();
+                String factory = node.factory();
+                for (String dep : node.deps()) {
+                    String resolved = dep;
+                    TypeElement wanted = elements.getTypeElement(dep);
+                    if (!provided.containsKey(dep) && !external.contains(dep) && !CORE_TYPES.contains(dep) && wanted != null) {
+                        List<String> candidates = new ArrayList<>();
+                        Set<String> available = new LinkedHashSet<>(provided.keySet());
+                        available.addAll(external);
+                        for (String candidate : available) {
+                            TypeElement element = elements.getTypeElement(candidate);
+                            if (!candidate.equals(node.type()) && element != null
+                                && types.isAssignable(types.erasure(element.asType()), types.erasure(wanted.asType()))) {
+                                candidates.add(candidate);
+                            }
+                        }
+                        if (candidates.size() == 1) {
+                            resolved = candidates.getFirst();
+                        } else if (candidates.size() > 1) {
+                            fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", and "
+                                + String.join(" and ", candidates.stream().map(MarlinProcessor::simple).toList())
+                                + " are all " + simple(dep) + ". Inject the one you want by its class, or keep one of"
+                                + " them in providers.");
+                        }
+                    }
+                    deps.add(resolved);
+                    factory = factory.replace("%" + dep + "%", "%" + resolved + "%");
+                }
+                entry.setValue(new Node(node.type(), node.var(), node.origin(), deps, factory));
+            }
         }
 
         private void addNode(Map<String, Node> provided, Node node) {
@@ -285,8 +377,19 @@ public final class MarlinProcessor extends AbstractProcessor {
                 deps.add(dep);
                 placeholders.add("%" + dep + "%");
             }
+            String created = name;
+            if (TransactionalSubclass.applies(type)) {
+                transactionalProviders.add(name);
+                // Empty after an error (reported through fail) or when there's no method to wrap.
+                var subclass = transactional().ensure(type, constructors.getFirst(), this::fail);
+                if (subclass.isPresent()) {
+                    created = subclass.get();
+                    deps.add(TransactionalSubclass.TRANSACTIONS);
+                    placeholders.add("%" + TransactionalSubclass.TRANSACTIONS + "%");
+                }
+            }
             return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
-                "new " + name + "(" + String.join(", ", placeholders) + ")");
+                "new " + created + "(" + String.join(", ", placeholders) + ")");
         }
 
         private Node providesNode(ExecutableElement method, Set<String> usedVars) {
@@ -300,6 +403,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return null;
             }
             String type = erasure(method.getReturnType());
+            if (processingEnv.getTypeUtils().asElement(method.getReturnType()) instanceof TypeElement returned
+                && returned.getKind() == ElementKind.CLASS && TransactionalSubclass.applies(returned)) {
+                transactionalProviders.add(type);
+                fail(method, returned.getSimpleName() + " uses @Transactional, but @Provides method " + method.getSimpleName()
+                    + " creates it, so Black Marlin can't add transactions to it. List " + returned.getSimpleName()
+                    + " in providers instead.");
+                return null;
+            }
             List<String> deps = new ArrayList<>();
             List<String> placeholders = new ArrayList<>();
             for (VariableElement parameter : method.getParameters()) {
@@ -370,6 +481,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             AnnotationMirror controllerAnnotation = annotation(controller, A + "Controller");
             String basePath = controllerAnnotation == null ? "" : string(controllerAnnotation, "value");
             List<String> classGuards = guards(controller, provided, external);
+            List<String> classInterceptors = interceptors(controller, provided, external);
 
             for (Element member : controller.getEnclosedElements()) {
                 if (!(member instanceof ExecutableElement method)) {
@@ -501,6 +613,14 @@ public final class MarlinProcessor extends AbstractProcessor {
 
                 List<String> guardExprs = new ArrayList<>(classGuards);
                 guardExprs.addAll(guards(method, provided, external));
+                List<String> interceptorExprs = new ArrayList<>();
+                AnnotationMirror idempotent = annotation(method, A + "Idempotent");
+                String idempotencyExpr = idempotent == null ? null : idempotency(method, httpMethod, idempotent);
+                if (idempotencyExpr != null) {
+                    interceptorExprs.add(idempotencyExpr);
+                }
+                interceptorExprs.addAll(classInterceptors);
+                interceptorExprs.addAll(interceptors(method, provided, external));
                 AnnotationMirror status = annotation(method, A + "Status");
                 int statusCode = status == null ? 0 : (Integer) value(status, "value").getValue();
 
@@ -534,14 +654,18 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                 }
                 code.add("        // " + httpMethod + " " + path + " -> " + controller.getSimpleName() + "." + method.getSimpleName() + "\n"
-                    + "        " + appVar + ".route(HttpMethod." + httpMethod + ", " + q(path) + ", " + guardList(guardExprs) + ", " + ctxVar + " -> {\n"
+                    + "        " + appVar + ".route(HttpMethod." + httpMethod + ", " + q(path) + ", " + guardList(guardExprs)
+                    + (interceptorExprs.isEmpty() ? "" : ", " + guardList(interceptorExprs)) + ", " + ctxVar + " -> {\n"
                     + lambda
                     + "        }, " + q(source) + ");\n");
 
                 routeJson.add("{\"method\":" + q(httpMethod) + ",\"path\":" + q(path)
                     + ",\"handler\":" + q(source)
                     + ",\"module\":" + q(module.getQualifiedName().toString())
-                    + ",\"guards\":" + qList(guardTypes(controller, method))
+                    + ",\"guards\":" + qList(usedTypes("UseGuards", controller, method))
+                    + ",\"interceptors\":" + qList(usedTypes("UseInterceptors", controller, method))
+                    + ",\"idempotent\":" + (idempotent == null ? "null" : "{\"required\":" + value(idempotent, "required").getValue()
+                        + ",\"ttl\":" + q(string(idempotent, "ttl")) + "}")
                     + ",\"params\":[" + String.join(",", paramJson) + "]"
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
@@ -551,41 +675,76 @@ public final class MarlinProcessor extends AbstractProcessor {
         }
 
         private List<String> guards(Element element, Map<String, Node> provided, Set<String> external) {
+            return uses(element, "UseGuards", GUARD, "Guard", provided, external).stream()
+                .map(instance -> instance + ".asMiddleware()").toList();
+        }
+
+        private List<String> interceptors(Element element, Map<String, Node> provided, Set<String> external) {
+            return uses(element, "UseInterceptors", INTERCEPTOR, "Interceptor", provided, external);
+        }
+
+        /** Instances of the providers named in {@code @UseGuards} or {@code @UseInterceptors}. */
+        private List<String> uses(Element element, String annotationName, String requiredType, String role,
+                                  Map<String, Node> provided, Set<String> external) {
             List<String> expressions = new ArrayList<>();
-            AnnotationMirror use = annotation(element, A + "UseGuards");
+            AnnotationMirror use = annotation(element, A + annotationName);
             if (use == null) {
                 return expressions;
             }
-            for (TypeElement guard : classes(use, "value")) {
-                String type = guard.getQualifiedName().toString();
-                TypeElement guardInterface = processingEnv.getElementUtils().getTypeElement(GUARD);
-                if (guardInterface != null && !processingEnv.getTypeUtils().isAssignable(
-                    processingEnv.getTypeUtils().erasure(guard.asType()), guardInterface.asType())) {
-                    fail(element, guard.getSimpleName() + " is used in @UseGuards but doesn't implement Guard. Add `implements"
-                        + " Guard` to it.");
+            TypeElement required = processingEnv.getElementUtils().getTypeElement(requiredType);
+            for (TypeElement used : classes(use, "value")) {
+                String type = used.getQualifiedName().toString();
+                if (required != null && !processingEnv.getTypeUtils().isAssignable(
+                    processingEnv.getTypeUtils().erasure(used.asType()), required.asType())) {
+                    fail(element, used.getSimpleName() + " is used in @" + annotationName + " but doesn't implement " + role
+                        + ". Add `implements " + role + "` to it.");
                     continue;
                 }
                 if (provided.containsKey(type)) {
-                    expressions.add(provided.get(type).var() + ".asMiddleware()");
+                    expressions.add(provided.get(type).var());
                 } else if (external.contains(type)) {
-                    expressions.add(containerVar + ".get(" + type + ".class).asMiddleware()");
+                    expressions.add(containerVar + ".get(" + type + ".class)");
                 } else {
-                    fail(element, "Guard " + guard.getSimpleName() + " isn't available in " + module.getSimpleName()
+                    fail(element, role + " " + used.getSimpleName() + " isn't available in " + module.getSimpleName()
                         + ". Add it to providers, or import a module that exports it.");
                 }
             }
             return expressions;
         }
 
-        private List<String> guardTypes(TypeElement controller, ExecutableElement method) {
+        /** The classes named by {@code @<annotation>} on the controller, then on the method. */
+        private List<String> usedTypes(String annotationName, TypeElement controller, ExecutableElement method) {
             List<String> types = new ArrayList<>();
             for (Element e : List.of(controller, method)) {
-                AnnotationMirror use = annotation(e, A + "UseGuards");
+                AnnotationMirror use = annotation(e, A + annotationName);
                 if (use != null) {
                     classes(use, "value").forEach(t -> types.add(t.getQualifiedName().toString()));
                 }
             }
             return types;
+        }
+
+        /** The interceptor {@code @Idempotent} adds, or null after reporting a misuse. */
+        private String idempotency(ExecutableElement method, String httpMethod, AnnotationMirror idempotent) {
+            if (httpMethod.equals("GET")) {
+                fail(method, "@Idempotent on a GET route does nothing: GET is already safe to repeat. Remove it, or use it"
+                    + " on a @Post, @Put, @Patch or @Delete route.");
+                return null;
+            }
+            String ttl = string(idempotent, "ttl");
+            try {
+                java.time.Duration parsed = java.time.Duration.parse(ttl);
+                if (parsed.isNegative() || parsed.isZero()) {
+                    throw new java.time.format.DateTimeParseException("not positive", ttl, 0);
+                }
+            } catch (java.time.format.DateTimeParseException e) {
+                fail(method, "@Idempotent(ttl = " + q(ttl) + ") isn't a positive ISO-8601 duration. Use a value such as"
+                    + " PT24H or PT15M.");
+                return null;
+            }
+            boolean required = (Boolean) value(idempotent, "required").getValue();
+            return "new " + IDEMPOTENCY + "(" + appVar + "::idempotencyStore, " + required
+                + ", java.time.Duration.parse(" + q(ttl) + "))";
         }
 
         private void writeWiring(List<TypeElement> imports, List<Node> ordered, Map<String, Node> provided, List<String> routeCode) {
@@ -748,9 +907,11 @@ public final class MarlinProcessor extends AbstractProcessor {
         }
 
         private void addGuardRoots(Element element) {
-            AnnotationMirror use = annotation(element, A + "UseGuards");
-            if (use != null) {
-                classes(use, "value").forEach(g -> addRoots(g.asType()));
+            for (String used : List.of("UseGuards", "UseInterceptors")) {
+                AnnotationMirror use = annotation(element, A + used);
+                if (use != null) {
+                    classes(use, "value").forEach(g -> addRoots(g.asType()));
+                }
             }
         }
 

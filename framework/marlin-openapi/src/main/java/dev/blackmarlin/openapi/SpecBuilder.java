@@ -56,6 +56,18 @@ final class SpecBuilder {
                 parameter.put("schema", withConstraints(schema((String) p.get("type")), p.get("constraints")));
                 parameters.add(parameter);
             }
+            Map<String, Object> idempotent = (Map<String, Object>) route.get("idempotent");
+            if (idempotent != null) {
+                Map<String, Object> key = new LinkedHashMap<>();
+                key.put("name", "Idempotency-Key");
+                key.put("in", "header");
+                key.put("required", Boolean.TRUE.equals(idempotent.get("required")));
+                key.put("description", "A unique value per operation, such as a UUID. Retrying with the same key returns"
+                    + " the first response (with Idempotent-Replayed: true) instead of running the operation again."
+                    + " Responses are kept for " + idempotent.get("ttl") + ".");
+                key.put("schema", Map.of("type", "string", "maxLength", 255));
+                parameters.add(key);
+            }
             if (!parameters.isEmpty()) {
                 operation.put("parameters", parameters);
             }
@@ -71,11 +83,22 @@ final class SpecBuilder {
             } else {
                 responses.put(status, Map.of("description", "Success"));
             }
+            if (idempotent != null) {
+                Map<String, Object> problemContent = Map.of("application/problem+json",
+                    Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")));
+                responses.put("409", Map.of("description", "A request with this Idempotency-Key is still running;"
+                    + " retry after Retry-After seconds", "content", problemContent));
+                responses.put("422", Map.of("description", "This Idempotency-Key was already used for a different"
+                    + " request", "content", problemContent));
+            }
             responses.put("default", Map.of("description", "Error (RFC 9457 problem)",
                 "content", Map.of("application/problem+json", Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")))));
             operation.put("responses", responses);
             if (!((List<?>) route.get("guards")).isEmpty()) {
                 operation.put("x-marlin-guards", route.get("guards"));
+            }
+            if (route.get("interceptors") instanceof List<?> interceptors && !interceptors.isEmpty()) {
+                operation.put("x-marlin-interceptors", interceptors);
             }
             ((Map<String, Object>) paths.computeIfAbsent(path, k -> new LinkedHashMap<>())).put(method, operation);
         }
