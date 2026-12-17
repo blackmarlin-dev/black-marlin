@@ -1,4 +1,4 @@
-package {{basePkg}}.hello;
+package {{pkg}};
 
 import dev.blackmarlin.annotations.Module;
 

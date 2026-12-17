@@ -4,6 +4,7 @@
 //! explains an app from the `marlin-metadata.json` the annotation processor writes. `marlin mcp`
 //! exposes the inspection and generation commands to coding agents over MCP.
 
+mod arch;
 mod capabilities;
 mod config_cmd;
 mod doctor;
@@ -51,7 +52,7 @@ enum Command {
     New(new_project::NewArgs),
 
     /// Generate code: module, controller, service, guard, interceptor, middleware, repository,
-    /// entity, dto, exception, validator, migration or resource.
+    /// entity, enum, dto, exception, validator, migration or resource.
     #[command(alias = "g")]
     Generate(generate::GenerateArgs),
 

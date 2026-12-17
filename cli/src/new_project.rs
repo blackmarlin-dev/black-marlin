@@ -7,6 +7,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
+use crate::arch::{Arch, Role};
 use crate::output::Output;
 use crate::project::Project;
 use crate::templates::{self as t, fill};
@@ -24,6 +25,11 @@ pub struct NewArgs {
     /// Programming style: modules (NestJS style). express is planned.
     #[arg(long, default_value = "modules")]
     pub style: String,
+
+    /// Folder layout that `marlin g` follows: layer (default), feature, hexagonal (hexa) or
+    /// modular (mod). Saved in marlin.yml as `architecture`.
+    #[arg(long, default_value = "layer")]
+    pub arch: String,
 
     /// Database: none or postgres.
     #[arg(long, default_value = "none")]
@@ -64,6 +70,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     if args.preset.is_some() {
         bail!("team presets are planned (`marlin preset create`). Create the project without --preset for now.");
     }
+    let arch = Arch::parse(&args.arch)?;
     let package = args.package.clone().unwrap_or_else(|| format!("com.example.{}", names::package_segment(&name)));
     validate_package(&package)?;
 
@@ -76,7 +83,18 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ("name", name.as_str()),
         ("basePkg", package.as_str()),
         ("marlinVersion", t::MARLIN_VERSION),
+        ("architecture", arch.key()),
+        ("layoutRules", arch.agents_rules()),
     ];
+    // The starter module follows the layout too: hello/HelloModule, the controller in its folder.
+    let hello_folder = arch.folder(Role::Controller);
+    let hello_dir = if hello_folder.is_empty() { "hello".to_string() } else { format!("hello/{hello_folder}") };
+    let hello_pkg = format!("{package}.{}", hello_dir.replace('/', "."));
+    let hello = |template: &str, pkg: &str| fill(template, &values).replace("{{pkg}}", pkg);
+    let mut hello_module = hello(t::P_HELLO_MODULE, &format!("{package}.hello"));
+    if !hello_folder.is_empty() {
+        hello_module = generate::add_import(&hello_module, &format!("{hello_pkg}.HelloController"));
+    }
     let files: Vec<(String, String)> = vec![
         ("settings.gradle.kts".into(), fill(t::P_SETTINGS, &values)),
         ("build.gradle.kts".into(), fill(t::P_BUILD, &values)),
@@ -90,9 +108,9 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ("gradle/wrapper/gradle-wrapper.properties".into(), t::GRADLE_WRAPPER_PROPERTIES.into()),
         (format!("src/main/java/{pkg_path}/Main.java"), fill(t::P_MAIN, &values)),
         (format!("src/main/java/{pkg_path}/AppModule.java"), fill(t::P_APP_MODULE, &values)),
-        (format!("src/main/java/{pkg_path}/hello/HelloModule.java"), fill(t::P_HELLO_MODULE, &values)),
-        (format!("src/main/java/{pkg_path}/hello/HelloController.java"), fill(t::P_HELLO_CONTROLLER, &values)),
-        (format!("src/test/java/{pkg_path}/hello/HelloControllerTest.java"), fill(t::P_HELLO_TEST, &values)),
+        (format!("src/main/java/{pkg_path}/hello/HelloModule.java"), hello_module),
+        (format!("src/main/java/{pkg_path}/{hello_dir}/HelloController.java"), hello(t::P_HELLO_CONTROLLER, &hello_pkg)),
+        (format!("src/test/java/{pkg_path}/{hello_dir}/HelloControllerTest.java"), hello(t::P_HELLO_TEST, &hello_pkg)),
         ("src/main/resources/application.yml".into(), fill(t::P_APPLICATION, &values)),
         ("src/main/resources/application-dev.yml".into(), fill(t::P_APPLICATION_DEV, &values)),
         ("src/main/resources/application-prod.yml".into(), fill(t::P_APPLICATION_PROD, &values)),
@@ -136,15 +154,16 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     };
 
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
+        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
          Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
         dir.display(),
+        arch.summary(),
         if features.is_empty() { "none".to_string() } else { features.join(", ") },
         dir.display()
     );
     Ok(Output::new(
         json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",
-                "features": features, "git": git, "committed": committed }),
+                "architecture": arch.key(), "features": features, "git": git, "committed": committed }),
         text,
     ))
 }
@@ -162,10 +181,18 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
     let default_pkg = format!("com.example.{}", names::package_segment(&name));
     let package = ask("Base package", Some(&default_pkg))?;
     eprintln!("Style: modules (NestJS style). The Express style is planned.");
+    let arch = loop {
+        let answer = ask("Folder layout [layer, feature, hexagonal, modular]", Some("layer"))?;
+        match Arch::parse(&answer) {
+            Ok(a) => break a,
+            Err(e) => eprintln!("{e}"),
+        }
+    };
     let db = ask("Database [none, postgres]", Some("none"))?;
     let features = ask("Extra capabilities, comma-separated [security, ai, native, format]", Some(""))?;
     args.name = Some(name);
     args.package = Some(package);
+    args.arch = arch.key().to_string();
     args.db = db;
     args.features = features.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     Ok(())

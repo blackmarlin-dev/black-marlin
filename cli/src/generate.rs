@@ -8,6 +8,9 @@
 //!   item. `--flat` skips the new folder. DTOs, entities, exceptions and validators go to the
 //!   current or base package unless `-p` says otherwise.
 //! - The item is registered in the nearest module up the folder tree, else AppModule.
+//! - The project's architecture (marlin.yml) adds a folder inside the feature: in `layer`,
+//!   `marlin g s payments` writes `payments/service/PaymentsService.java`. See `arch.rs`. A `-p`
+//!   that already ends in that folder isn't nested again; `--flat` writes exactly where `-p` says.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, IsTerminal, Write};
@@ -17,6 +20,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
+use crate::arch::{Arch, Role};
 use crate::names;
 use crate::output::Output;
 use crate::project::Project;
@@ -25,7 +29,7 @@ use crate::templates::{self as t, fill};
 #[derive(clap::Args, Clone)]
 pub struct GenerateArgs {
     /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
-    /// middleware (mi), entity (en), dto, exception (ex), validator (va), migration (mig), resource (res).
+    /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res).
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`.
@@ -35,7 +39,7 @@ pub struct GenerateArgs {
     #[arg(short = 'p', long)]
     pub path: Option<String>,
 
-    /// Don't create a folder for the item.
+    /// Don't create a folder for the item, and ignore the architecture's folders.
     #[arg(long)]
     pub flat: bool,
 
@@ -58,6 +62,7 @@ pub enum Kind {
     Interceptor,
     Middleware,
     Entity,
+    Enum,
     Dto,
     Exception,
     Validator,
@@ -76,6 +81,7 @@ impl Kind {
             "interceptor" | "itc" => Kind::Interceptor,
             "middleware" | "mi" => Kind::Middleware,
             "entity" | "en" => Kind::Entity,
+            "enum" => Kind::Enum,
             "dto" => Kind::Dto,
             "exception" | "ex" => Kind::Exception,
             "validator" | "va" => Kind::Validator,
@@ -83,8 +89,8 @@ impl Kind {
             "resource" | "res" => Kind::Resource,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
-                 interceptor (itc), middleware (mi), entity (en), dto, exception (ex), validator (va), migration (mig) \
-                 or resource (res)."
+                 interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
+                 migration (mig) or resource (res)."
             ),
         })
     }
@@ -106,7 +112,25 @@ impl Kind {
 
     /// Kinds that don't get their own folder by default.
     fn is_part(self) -> bool {
-        matches!(self, Kind::Entity | Kind::Dto | Kind::Exception | Kind::Validator)
+        matches!(self, Kind::Entity | Kind::Enum | Kind::Dto | Kind::Exception | Kind::Validator)
+    }
+
+    fn role(self) -> Role {
+        match self {
+            Kind::Module | Kind::Migration | Kind::Resource => Role::Module,
+            Kind::Controller => Role::Controller,
+            Kind::Service => Role::Service,
+            // A single generated repository is a concrete class.
+            Kind::Repository => Role::RepositoryAdapter,
+            Kind::Guard => Role::Guard,
+            Kind::Interceptor => Role::Interceptor,
+            Kind::Middleware => Role::Middleware,
+            Kind::Entity => Role::Entity,
+            Kind::Enum => Role::Enum,
+            Kind::Dto => Role::Dto,
+            Kind::Exception => Role::Exception,
+            Kind::Validator => Role::Validator,
+        }
     }
 }
 
@@ -210,59 +234,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     }
 
     if kind == Kind::Resource {
-        let parent = match &args.path {
-            Some(p) => resolve_path(project, p)?,
-            None => current_package_dir(project).unwrap_or_else(|| project.base_dir()),
-        };
-        let dir = parent.join(names::package_segment(&args.name));
-        let pkg = project.package_of(&dir);
-        let plural_name = names::plural(&names::singular(&args.name));
-        let plural = names::pascal(&plural_name);
-        let singular = names::pascal(&names::singular(&args.name));
-        let path = names::kebab(&args.name);
-        let table = names::snake(&plural_name);
-        let plural_lower = names::kebab(&plural_name).replace('-', " ");
-        let values = [
-            ("pkg", pkg.as_str()),
-            ("basePkg", base_pkg.as_str()),
-            ("Plural", plural.as_str()),
-            ("Singular", singular.as_str()),
-            ("plural", plural_lower.as_str()),
-            ("path", path.as_str()),
-            ("table", table.as_str()),
-        ];
-        for (file, tpl) in [
-            (format!("{plural}Module.java"), t::RES_MODULE),
-            (format!("{singular}.java"), t::RES_ENTITY),
-            (format!("Create{singular}Request.java"), t::RES_CREATE),
-            (format!("Update{singular}Request.java"), t::RES_UPDATE),
-            (format!("{singular}NotFoundException.java"), t::RES_NOT_FOUND),
-            (format!("{plural}Repository.java"), t::RES_REPOSITORY),
-            (format!("{plural}Service.java"), t::RES_SERVICE),
-            (format!("{plural}Controller.java"), t::RES_CONTROLLER),
-        ] {
-            plan.files.push((dir.join(file), fill(tpl, &values)));
-        }
-        plan.files.push((
-            project.test_dir_for(&dir).join(format!("{plural}ControllerTest.java")),
-            fill(t::RES_CONTROLLER_TEST, &values),
-        ));
-        let migrations = project.resources().join("db/migration");
-        plan.files.push((
-            migrations.join(format!("V{}__create_{table}.sql", next_migration_version(&migrations))),
-            fill(t::RES_MIGRATION, &values),
-        ));
-        if let Some(module) = nearest_module(project, &parent) {
-            plan.registrations.push(Registration {
-                module_file: module,
-                key: "imports",
-                class_simple: format!("{plural}Module"),
-                class_fqn: format!("{pkg}.{plural}Module"),
-            });
-        } else {
-            plan.notes.push(format!("no module found above {}; import {plural}Module by hand", project.relative(&parent)));
-        }
-        return Ok(plan);
+        return plan_resource(project, args, plan);
     }
 
     let dir = target_dir(project, kind, args)?;
@@ -293,6 +265,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Interceptor => t::INTERCEPTOR,
         Kind::Middleware => t::MIDDLEWARE,
         Kind::Entity => t::ENTITY,
+        Kind::Enum => t::ENUM,
         Kind::Dto => t::DTO,
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
@@ -339,24 +312,142 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     Ok(plan)
 }
 
+/// The eight classes of a CRUD resource, a controller test and a migration, laid out by the
+/// project's architecture.
+fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Result<Plan> {
+    let arch = project.architecture;
+    let parent = match &args.path {
+        Some(p) => resolve_path(project, p)?,
+        None => current_package_dir(project).map(|d| module_dir(project, &d)).unwrap_or_else(|| project.base_dir()),
+    };
+    let dir = parent.join(names::package_segment(&args.name));
+    let pkg = project.package_of(&dir);
+    let plural_name = names::plural(&names::singular(&args.name));
+    let plural = names::pascal(&plural_name);
+    let singular = names::pascal(&names::singular(&args.name));
+    let path = names::kebab(&args.name);
+    let table = names::snake(&plural_name);
+    let plural_lower = names::kebab(&plural_name).replace('-', " ");
+    let hexagonal = arch == Arch::Hexagonal;
+    let repository_class = if hexagonal { format!("InMemory{plural}Repository") } else { format!("{plural}Repository") };
+
+    // The classes in each role, so files in other packages can import them.
+    let classes = |role: Role| -> Vec<String> {
+        match role {
+            Role::Module => vec![format!("{plural}Module")],
+            Role::Controller => vec![format!("{plural}Controller")],
+            Role::Service => vec![format!("{plural}Service")],
+            Role::Repository => vec![format!("{plural}Repository")],
+            Role::RepositoryAdapter => vec![repository_class.clone()],
+            Role::Dto => vec![format!("Create{singular}Request"), format!("Update{singular}Request")],
+            Role::Entity => vec![singular.clone()],
+            Role::Exception => vec![format!("{singular}NotFoundException")],
+            _ => vec![],
+        }
+    };
+    use Role::*;
+    let mut files: Vec<(Role, String, &str, Vec<Role>)> = vec![
+        (Module, format!("{plural}Module.java"), t::RES_MODULE, vec![Controller, Service, RepositoryAdapter]),
+        (Entity, format!("{singular}.java"), t::RES_ENTITY, vec![]),
+        (Dto, format!("Create{singular}Request.java"), t::RES_CREATE, vec![]),
+        (Dto, format!("Update{singular}Request.java"), t::RES_UPDATE, vec![]),
+        (Exception, format!("{singular}NotFoundException.java"), t::RES_NOT_FOUND, vec![]),
+    ];
+    if hexagonal {
+        files.extend([
+            (Repository, format!("{plural}Repository.java"), t::RES_HEX_PORT, vec![Entity]),
+            (RepositoryAdapter, format!("{repository_class}.java"), t::RES_HEX_ADAPTER, vec![Repository, Entity]),
+            (Service, format!("{plural}Service.java"), t::RES_HEX_SERVICE, vec![Repository, Entity, Exception]),
+            (Controller, format!("{plural}Controller.java"), t::RES_HEX_CONTROLLER, vec![Service, Entity, Dto]),
+        ]);
+    } else {
+        files.extend([
+            (Repository, format!("{plural}Repository.java"), t::RES_REPOSITORY, vec![Entity]),
+            (Service, format!("{plural}Service.java"), t::RES_SERVICE, vec![Repository, Entity, Exception, Dto]),
+            (Controller, format!("{plural}Controller.java"), t::RES_CONTROLLER, vec![Service, Entity, Dto]),
+        ]);
+    }
+
+    let render = |template: &str, file_pkg: &str, uses: &[Role]| -> String {
+        let values = [
+            ("pkg", file_pkg),
+            ("basePkg", project.base_package.as_str()),
+            ("Plural", plural.as_str()),
+            ("Singular", singular.as_str()),
+            ("plural", plural_lower.as_str()),
+            ("path", path.as_str()),
+            ("table", table.as_str()),
+            ("repositoryClass", repository_class.as_str()),
+        ];
+        let mut source = fill(template, &values);
+        for &role in uses {
+            let role_pkg = project.package_of(&arch.place(&dir, role));
+            if role_pkg != file_pkg {
+                for class in classes(role) {
+                    source = add_import(&source, &format!("{role_pkg}.{class}"));
+                }
+            }
+        }
+        source
+    };
+    for (role, file, template, uses) in &files {
+        let folder = arch.place(&dir, *role);
+        plan.files.push((folder.join(file), render(template, &project.package_of(&folder), uses)));
+    }
+    let controller_dir = arch.place(&dir, Controller);
+    plan.files.push((
+        project.test_dir_for(&controller_dir).join(format!("{plural}ControllerTest.java")),
+        render(t::RES_CONTROLLER_TEST, &project.package_of(&controller_dir), &[Entity]),
+    ));
+    let migrations = project.resources().join("db/migration");
+    plan.files.push((
+        migrations.join(format!("V{}__create_{table}.sql", next_migration_version(&migrations))),
+        render(t::RES_MIGRATION, "", &[]),
+    ));
+    if let Some(module) = nearest_module(project, &parent) {
+        plan.registrations.push(Registration {
+            module_file: module,
+            key: "imports",
+            class_simple: format!("{plural}Module"),
+            class_fqn: format!("{pkg}.{plural}Module"),
+        });
+    } else {
+        plan.notes.push(format!("no module found above {}; import {plural}Module by hand", project.relative(&parent)));
+    }
+    Ok(plan)
+}
+
 // ---------------------------------------------------------------- path rules
 
 fn target_dir(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<PathBuf> {
-    if let Some(p) = &args.path {
-        return resolve_path(project, p);
+    let feature = if let Some(p) = &args.path {
+        resolve_path(project, p)?
+    } else if let Some(current) = current_package_dir(project) {
+        current
+    } else if args.flat || kind.is_part() {
+        project.base_dir()
+    } else {
+        let mut simple = names::pascal(&args.name);
+        let suffix = kind.suffix();
+        if !suffix.is_empty() && simple.ends_with(suffix) && simple != suffix {
+            simple.truncate(simple.len() - suffix.len());
+        }
+        project.base_dir().join(names::package_segment(&simple))
+    };
+    if args.flat {
+        return Ok(feature);
     }
-    if let Some(current) = current_package_dir(project) {
-        return Ok(current);
+    Ok(project.architecture.place(&module_dir(project, &feature), kind.role()))
+}
+
+/// `dir` without a trailing architecture folder (`payments/service` gives `payments`), so
+/// running `marlin g` from inside one doesn't nest folders. The base package is never trimmed.
+fn module_dir(project: &Project, dir: &Path) -> PathBuf {
+    let base = project.base_dir();
+    match project.architecture.module_dir(dir) {
+        Some(d) if dir != base && d.starts_with(&base) => d,
+        _ => dir.to_path_buf(),
     }
-    if args.flat || kind.is_part() {
-        return Ok(project.base_dir());
-    }
-    let mut simple = names::pascal(&args.name);
-    let suffix = kind.suffix();
-    if !suffix.is_empty() && simple.ends_with(suffix) && simple != suffix {
-        simple.truncate(simple.len() - suffix.len());
-    }
-    Ok(project.base_dir().join(names::package_segment(&simple)))
 }
 
 /// Resolves `-p`: dotted or slashed paths are exact; a single name finds the nearest folder.
@@ -638,7 +729,7 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
     haystack.match_indices(needle).any(|(i, _)| i == 0 || !is_ident(haystack.as_bytes()[i - 1]))
 }
 
-fn add_import(source: &str, fqn: &str) -> String {
+pub fn add_import(source: &str, fqn: &str) -> String {
     let line = format!("import {fqn};");
     let lines: Vec<&str> = source.lines().collect();
     let last_import = lines.iter().rposition(|l| l.trim_start().starts_with("import "));
@@ -731,6 +822,85 @@ mod tests {
         assert!(out.contains("controllers = C.class,\n    providers = S.class\n)"), "{out}");
         let bare = register("package a;\n@Module\nfinal class M {}\n", "imports", "N", "a.n.N", "a").unwrap().unwrap();
         assert!(bare.contains("@Module(imports = N.class)"), "{bare}");
+    }
+
+    fn project(arch: &str) -> Project {
+        let root = std::env::temp_dir().join(format!("marlin-gen-test-{arch}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let base = root.join("src/main/java/com/acme/shop");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(root.join("marlin.yml"), format!("name: shop\nbase-package: com.acme.shop\narchitecture: {arch}\n")).unwrap();
+        std::fs::write(base.join("AppModule.java"), "package com.acme.shop;\n\n@Module\npublic final class AppModule {}\n").unwrap();
+        Project::load(&root).unwrap()
+    }
+
+    fn args(name: &str, path: Option<&str>) -> GenerateArgs {
+        GenerateArgs { kind: String::new(), name: name.into(), path: path.map(Into::into), flat: false, dry_run: true, force: true }
+    }
+
+    fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {
+        let rel = format!("src/main/java/com/acme/shop/{rel}");
+        plan.files
+            .iter()
+            .find(|(p, _)| project.relative(p) == rel)
+            .map(|(_, c)| c.as_str())
+            .unwrap_or_else(|| panic!("{rel} not planned; got {:?}", plan.files.iter().map(|(p, _)| project.relative(p)).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn layer_resources_get_a_folder_per_kind_and_import_across_them() {
+        let p = project("layer");
+        let planned = super::plan(&p, Kind::Resource, &args("payments", None)).unwrap();
+        let service = file(&planned, &p, "payments/service/PaymentsService.java");
+        assert!(service.starts_with("package com.acme.shop.payments.service;"), "{service}");
+        for import in ["dto.CreatePaymentRequest", "entity.Payment", "exception.PaymentNotFoundException", "repository.PaymentsRepository"] {
+            assert!(service.contains(&format!("import com.acme.shop.payments.{import};")), "{service}");
+        }
+        let module = file(&planned, &p, "payments/PaymentsModule.java");
+        assert!(module.contains("import com.acme.shop.payments.controller.PaymentsController;"), "{module}");
+        assert!(planned.files.iter().any(|(f, _)| f.ends_with("src/test/java/com/acme/shop/payments/controller/PaymentsControllerTest.java")));
+    }
+
+    #[test]
+    fn hexagonal_resources_inject_the_port_and_provide_the_adapter() {
+        let p = project("hexagonal");
+        let planned = super::plan(&p, Kind::Resource, &args("payments", None)).unwrap();
+        let port = file(&planned, &p, "payments/domain/PaymentsRepository.java");
+        assert!(port.contains("public interface PaymentsRepository"), "{port}");
+        let adapter = file(&planned, &p, "payments/adapter/persistence/InMemoryPaymentsRepository.java");
+        assert!(adapter.contains("import com.acme.shop.payments.domain.PaymentsRepository;"), "{adapter}");
+        let service = file(&planned, &p, "payments/application/PaymentsService.java");
+        assert!(!service.contains("import com.acme.shop.payments.adapter"), "the application must not depend on adapters: {service}");
+        let module = file(&planned, &p, "payments/PaymentsModule.java");
+        assert!(module.contains("providers = {PaymentsService.class, InMemoryPaymentsRepository.class}"), "{module}");
+    }
+
+    #[test]
+    fn single_items_go_to_the_layout_folder_once() {
+        let p = project("layer");
+        for path in [Some("payments"), Some("payments.service")] {
+            let planned = super::plan(&p, Kind::Service, &args("refunds", path)).unwrap();
+            file(&planned, &p, "payments/service/RefundsService.java");
+        }
+        let planned = super::plan(&p, Kind::Enum, &args("payment-status", Some("payments"))).unwrap();
+        file(&planned, &p, "payments/enums/PaymentStatus.java");
+        let modular = project("modular");
+        let planned = super::plan(&modular, Kind::Controller, &args("refunds", Some("payments.api"))).unwrap();
+        file(&planned, &modular, "payments/internal/RefundsController.java");
+        let mut flat = args("refunds", Some("payments.web"));
+        flat.flat = true;
+        let planned = super::plan(&p, Kind::Controller, &flat).unwrap();
+        file(&planned, &p, "payments/web/RefundsController.java");
+    }
+
+    #[test]
+    fn projects_without_an_architecture_keep_flat_folders() {
+        let p = project("feature");
+        std::fs::write(p.root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        let old = Project::load(&p.root).unwrap();
+        assert_eq!(old.architecture, Arch::Feature);
+        let planned = super::plan(&old, Kind::Resource, &args("payments", None)).unwrap();
+        file(&planned, &old, "payments/PaymentsService.java");
     }
 
     #[test]

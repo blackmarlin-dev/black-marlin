@@ -275,7 +275,7 @@ The `marlin` CLI does two jobs: it generates idiomatic code, and it explains an 
 
 | Command | What it does | Release |
 | --- | --- | --- |
-| `marlin new` | Interactive wizard, or flags: `--style modules\|express`, `--db postgres`, `--features security,openapi`, `--preset <name>` | v1 |
+| `marlin new` | Interactive wizard, or flags: `--style modules\|express`, `--arch layer\|feature\|hexagonal\|modular`, `--db postgres`, `--features security,openapi`, `--preset <name>` | v1 |
 | `marlin generate module \| controller \| service \| guard \| interceptor \| middleware` | Adds one idiomatic file, with its test, and registers it in its module | v1 |
 | `marlin generate repository \| entity \| dto \| exception \| validator \| migration` | Adds one part of a resource when a whole resource isn't wanted | v1 |
 | `marlin generate resource customers` | Module, controller, service, repository, DTOs, migration, tests and OpenAPI entries for a CRUD resource | v1 |
@@ -337,7 +337,7 @@ Without `--path`, in this order:
 2. Otherwise the item gets a folder named after it: `marlin g s users` writes `users/UsersService.java`.
 3. The item is registered in the nearest module up the folder tree, falling back to `AppModule`. The CLI prints which module it updated.
 4. `--flat` writes into the resolved package without creating a new folder.
-5. A preset can change these defaults, for example always placing services in `<module>/application/`.
+5. The project's architecture adds a folder inside the feature: in the default `layer` layout, `marlin g s users` writes `users/service/UsersService.java`; `hexagonal` uses `<module>/application/`. A `-p` that already ends in that folder isn't nested again. See ADR 0010.
 
 The CLI prints every resolved path before writing; `--dry-run` writes nothing. Tests go into the same package under `src/test/java`.
 

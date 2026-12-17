@@ -22,6 +22,7 @@ templates! {
     DTO => "java/dto.java",
     EXCEPTION => "java/exception.java",
     VALIDATOR => "java/validator.java",
+    ENUM => "java/enum.java",
     MIGRATION => "java/migration.sql",
 
     RES_MODULE => "resource/Module.java",
@@ -34,6 +35,10 @@ templates! {
     RES_CONTROLLER => "resource/Controller.java",
     RES_CONTROLLER_TEST => "resource/ControllerTest.java",
     RES_MIGRATION => "resource/migration.sql",
+    RES_HEX_PORT => "resource/HexPort.java",
+    RES_HEX_ADAPTER => "resource/HexAdapter.java",
+    RES_HEX_SERVICE => "resource/HexService.java",
+    RES_HEX_CONTROLLER => "resource/HexController.java",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",

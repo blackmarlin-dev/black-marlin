@@ -25,7 +25,8 @@ cp .env.example .env
 marlin dev
 ```
 
-`marlin new` without a name starts a short wizard. Useful flags: `--db postgres`,
+`marlin new` without a name starts a short wizard. Useful flags: `--arch` (folder layout: `layer`,
+the default, `feature`, `hexagonal` or `modular`; see [the CLI guide](guides/cli.md#project-layouts)), `--db postgres`,
 `--features security,ai`, `--package com.acme.payments`, `--minimal`.
 
 Open:

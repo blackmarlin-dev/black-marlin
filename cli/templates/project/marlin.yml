@@ -2,4 +2,7 @@
 name: {{name}}
 base-package: {{basePkg}}
 style: modules
+# Folder layout that `marlin g` follows: layer, feature, hexagonal or modular. Changing it doesn't
+# move existing files.
+architecture: {{architecture}}
 framework-version: {{marlinVersion}}

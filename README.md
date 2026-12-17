@@ -66,6 +66,7 @@ exported, there's a cycle, or a `@Param` doesn't match the path.
 marlin new payment-service --db postgres --features security,ai
 cd payment-service && marlin dev
 marlin g res payments              # module, controller, service, repository, DTOs, migration, test
+                                   # in payments/controller/, service/, ... (--arch on marlin new picks the layout)
 marlin g s ledger -p payments      # into the nearest "payments" folder, registered in its module
 marlin routes                      # every route, handler and guard
 marlin explain payments            # what a module owns, exports, imports and serves

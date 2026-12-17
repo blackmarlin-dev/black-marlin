@@ -83,7 +83,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_config", "description": "Effective config for comma-separated profiles, with each value's source. Secrets are masked.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
-        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, dto, exception, validator, migration, resource. Use dryRun first to preview.",
+        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },

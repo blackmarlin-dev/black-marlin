@@ -35,6 +35,13 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Tests: `TestApp.start(AppModule.class)` starts the app on a free port with the `test` profile.
 - Prefer `marlin g ...` over hand-writing new modules, so registration and tests stay consistent.
 
+## Layout
+
+{{layoutRules}}
+
+`marlin g` follows this layout. Keep hand-written classes in the same places. Changing
+`architecture` in marlin.yml only affects files generated afterwards.
+
 ## Modules
 
 <!-- marlin:modules:start -->

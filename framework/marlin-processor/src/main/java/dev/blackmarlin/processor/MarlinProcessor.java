@@ -266,6 +266,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                         + " to providers, or remove it from exports.");
                 }
             }
+            checkInternalPackages(providers, controllers, exports);
 
             List<Node> ordered = order(provided, controllerNodes);
             List<String> routeCode = new ArrayList<>();
@@ -293,6 +294,52 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         private void resolveSupertypes(Map<String, Node> provided, Set<String> external) {
             resolveSupertypes(provided, provided, external);
+        }
+
+        /**
+         * Modular-monolith boundaries: a class in {@code <module package>.internal} (or below it)
+         * belongs to that module. Its module may not export it, and other modules may not list it.
+         */
+        private void checkInternalPackages(List<TypeElement> providers, List<TypeElement> controllers,
+                                           List<TypeElement> exports) {
+            for (TypeElement export : exports) {
+                TypeElement owner = internalOwner(export);
+                if (owner != null && owner.equals(module)) {
+                    fail(module, module.getSimpleName() + " exports " + export.getSimpleName() + " from its internal package."
+                        + " Move " + export.getSimpleName() + " to the module's api package, or remove it from exports.");
+                }
+            }
+            for (List<TypeElement> listed : List.of(providers, controllers)) {
+                for (TypeElement type : listed) {
+                    TypeElement owner = internalOwner(type);
+                    String ownerPkg = owner == null ? null
+                        : processingEnv.getElementUtils().getPackageOf(owner).getQualifiedName().toString();
+                    if (owner != null && !pkg.equals(ownerPkg) && !pkg.startsWith(ownerPkg + ".")) {
+                        fail(module, module.getSimpleName() + " lists " + type.getSimpleName() + ", which is internal to "
+                            + owner.getSimpleName() + ". Import " + owner.getSimpleName() + " and use what it exports, or"
+                            + " move " + type.getSimpleName() + " out of the internal package.");
+                    }
+                }
+            }
+        }
+
+        /** The module that owns {@code type} when it's in an {@code internal} package, else null. */
+        private TypeElement internalOwner(TypeElement type) {
+            String typePkg = processingEnv.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+            int at = (typePkg + ".").indexOf(".internal.");
+            if (at <= 0) {
+                return null;
+            }
+            var ownerPkg = processingEnv.getElementUtils().getPackageElement(typePkg.substring(0, at));
+            if (ownerPkg == null) {
+                return null;
+            }
+            for (Element e : ownerPkg.getEnclosedElements()) {
+                if (e instanceof TypeElement t && annotation(t, A + "Module") != null) {
+                    return t;
+                }
+            }
+            return null;
         }
 
         /**
