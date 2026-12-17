@@ -1,0 +1,157 @@
+package dev.blackmarlin.processor;
+
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Stream;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.SimpleJavaFileObject;
+import javax.tools.ToolProvider;
+
+/**
+ * Compiles in-memory sources with {@link MarlinProcessor}, the same way javac does in a real build,
+ * and keeps the diagnostics and generated files for assertions.
+ */
+final class Compilation {
+
+    private final boolean success;
+    private final List<Diagnostic<? extends JavaFileObject>> diagnostics;
+    private final Path sourceOutput;
+    private final Path classOutput;
+
+    private Compilation(boolean success, List<Diagnostic<? extends JavaFileObject>> diagnostics,
+                        Path sourceOutput, Path classOutput) {
+        this.success = success;
+        this.diagnostics = diagnostics;
+        this.sourceOutput = sourceOutput;
+        this.classOutput = classOutput;
+    }
+
+    /** Compiles {@code sources}, keyed by fully qualified class name. */
+    static Compilation compile(Map<String, String> sources) {
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
+        try {
+            Path root = Files.createTempDirectory("marlin-processor-test");
+            Path generated = Files.createDirectories(root.resolve("generated"));
+            Path classes = Files.createDirectories(root.resolve("classes"));
+            List<JavaFileObject> units = new ArrayList<>();
+            sources.forEach((name, code) -> units.add(new Source(name, code)));
+            List<String> options = List.of(
+                "-classpath", System.getProperty("java.class.path"),
+                "-d", classes.toString(),
+                "-s", generated.toString(),
+                "-Xlint:-options");
+            JavaCompiler.CompilationTask task = compiler.getTask(null, null, collector, options, null, units);
+            // Setting the processor explicitly turns off service discovery, so it runs exactly once.
+            task.setProcessors(List.of(new MarlinProcessor()));
+            boolean ok = task.call();
+            return new Compilation(ok, collector.getDiagnostics(), generated, classes);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    static Compilation compile(String name, String code) {
+        return compile(Map.of(name, code));
+    }
+
+    boolean succeeded() {
+        return success;
+    }
+
+    List<String> errors() {
+        return messages(Diagnostic.Kind.ERROR);
+    }
+
+    List<String> warnings() {
+        return messages(Diagnostic.Kind.WARNING);
+    }
+
+    /** Fails unless an error contains every fragment; returns that error. */
+    String assertError(String... fragments) {
+        if (success) {
+            fail("Expected the build to fail, but it compiled. Warnings: " + warnings());
+        }
+        return find(errors(), fragments)
+            .orElseGet(() -> fail("No error contains " + List.of(fragments) + ". Errors: " + errors()));
+    }
+
+    String assertWarning(String... fragments) {
+        return find(warnings(), fragments)
+            .orElseGet(() -> fail("No warning contains " + List.of(fragments) + ". Warnings: " + warnings()));
+    }
+
+    void assertSucceeded() {
+        if (!success) {
+            fail("Expected the build to succeed. Errors: " + errors());
+        }
+    }
+
+    String generatedSource(String qualifiedName) {
+        return read(sourceOutput.resolve(qualifiedName.replace('.', '/') + ".java"));
+    }
+
+    String resource(String path) {
+        return read(classOutput.resolve(path));
+    }
+
+    boolean hasClass(String qualifiedName) {
+        return Files.exists(classOutput.resolve(qualifiedName.replace('.', '/') + ".class"));
+    }
+
+    boolean generatedAnything() {
+        try (Stream<Path> files = Files.walk(sourceOutput)) {
+            return files.anyMatch(Files::isRegularFile);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private List<String> messages(Diagnostic.Kind kind) {
+        return diagnostics.stream()
+            .filter(d -> d.getKind() == kind)
+            .map(d -> d.getMessage(Locale.ROOT))
+            .toList();
+    }
+
+    private static Optional<String> find(List<String> messages, String... fragments) {
+        return messages.stream()
+            .filter(m -> Stream.of(fragments).allMatch(m::contains))
+            .findFirst();
+    }
+
+    private static String read(Path path) {
+        try {
+            return Files.readString(path);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Not generated: " + path, e);
+        }
+    }
+
+    private static final class Source extends SimpleJavaFileObject {
+        private final String code;
+
+        Source(String qualifiedName, String code) {
+            super(URI.create("string:///" + qualifiedName.replace('.', '/') + Kind.SOURCE.extension), Kind.SOURCE);
+            this.code = code;
+        }
+
+        @Override
+        public CharSequence getCharContent(boolean ignoreEncodingErrors) {
+            return code;
+        }
+    }
+}

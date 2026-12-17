@@ -1,3 +1,10 @@
 description = "Compile-time annotation processor: generates readable wiring and marlin-metadata.json."
 
 // The processor reads annotations by name, so it has no compile dependency on them.
+// Tests compile small apps with it, so they need the annotations and runtime on the classpath.
+dependencies {
+    testImplementation(project(":framework:marlin-style-modules"))
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}

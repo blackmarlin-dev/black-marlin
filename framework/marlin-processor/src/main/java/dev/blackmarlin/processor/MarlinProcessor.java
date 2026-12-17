@@ -82,7 +82,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (moduleAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
                 if (element.getKind() != ElementKind.CLASS || !(element instanceof TypeElement type)) {
-                    error(element, "@Module goes on a class.");
+                    error(element, "@Module goes on a class. Move it to a final class, for example `public final class UsersModule {}`.");
                     continue;
                 }
                 new ModuleGenerator(type).generate();
@@ -121,6 +121,14 @@ public final class MarlinProcessor extends AbstractProcessor {
         private final String pkg;
         private final String wiringName;
         private boolean ok = true;
+        // Generated code names types by their qualified names, and a local variable shadows a
+        // package of the same name (a variable `app` hides package `app`). Locals are therefore
+        // chosen to avoid the first segment of every package this module refers to.
+        private final Set<String> packageRoots = new HashSet<>();
+        private String containerVar = "c";
+        private String appVar = "app";
+        private String ctxVar = "ctx";
+        private String resultVar = "result";
 
         ModuleGenerator(TypeElement module) {
             this.module = module;
@@ -130,7 +138,7 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         void generate() {
             if (module.getEnclosingElement().getKind() != ElementKind.PACKAGE) {
-                error(module, "@Module classes must be top-level classes.");
+                error(module, "@Module classes must be top-level classes. Move " + module.getSimpleName() + " into its own file.");
                 return;
             }
             AnnotationMirror annotation = annotation(module, A + "Module");
@@ -139,19 +147,22 @@ public final class MarlinProcessor extends AbstractProcessor {
             List<TypeElement> controllers = classes(annotation, "controllers");
             List<TypeElement> exports = classes(annotation, "exports");
             controllers.forEach(c -> listedControllers.add(c.getQualifiedName().toString()));
+            chooseLocalNames(List.of(imports, providers, controllers, exports));
 
             Set<String> external = new LinkedHashSet<>();
             for (TypeElement imported : imports) {
                 AnnotationMirror importedModule = annotation(imported, A + "Module");
                 if (importedModule == null) {
-                    fail(module, imported.getSimpleName() + " is listed in imports but isn't a @Module.");
+                    fail(module, imported.getSimpleName() + " is listed in imports but isn't a @Module. Annotate it with @Module, or import"
+                        + " the module that provides it instead.");
                     continue;
                 }
                 classes(importedModule, "exports").forEach(t -> external.add(t.getQualifiedName().toString()));
             }
 
             Map<String, Node> provided = new LinkedHashMap<>();
-            Set<String> usedVars = new HashSet<>();
+            Set<String> usedVars = new HashSet<>(packageRoots);
+            usedVars.addAll(List.of(containerVar, appVar, ctxVar, resultVar));
             for (TypeElement provider : providers) {
                 addNode(provided, classNode(provider, usedVars, "providers"));
             }
@@ -163,7 +174,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             Map<String, Node> controllerNodes = new LinkedHashMap<>();
             for (TypeElement controller : controllers) {
                 if (annotation(controller, A + "Controller") == null) {
-                    fail(module, controller.getSimpleName() + " is listed in controllers but has no @Controller annotation.");
+                    fail(module, controller.getSimpleName() + " is listed in controllers but has no @Controller annotation. Add"
+                        + " @Controller(\"/path\") to it, or move it to providers.");
                 }
                 Node node = classNode(controller, usedVars, "controllers");
                 if (node != null) {
@@ -186,7 +198,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String type = export.getQualifiedName().toString();
                 if (!provided.containsKey(type) && !external.contains(type)) {
                     fail(module, module.getSimpleName() + " exports " + export.getSimpleName()
-                        + ", but neither provides it nor imports a module that exports it.");
+                        + ", but neither provides it nor imports a module that exports it. Add " + export.getSimpleName()
+                        + " to providers, or remove it from exports.");
                 }
             }
 
@@ -219,7 +232,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return;
             }
             if (provided.containsKey(node.type())) {
-                fail(node.origin(), simple(node.type()) + " is provided twice in " + module.getSimpleName() + ".");
+                fail(node.origin(), simple(node.type()) + " is provided twice in " + module.getSimpleName() + ". Keep one: list it in"
+                    + " providers or return it from a @Provides method, not both.");
                 return;
             }
             provided.put(node.type(), node);
@@ -253,17 +267,18 @@ public final class MarlinProcessor extends AbstractProcessor {
                 deps.add(dep);
                 placeholders.add("%" + dep + "%");
             }
-            return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars), type, deps,
+            return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
                 "new " + name + "(" + String.join(", ", placeholders) + ")");
         }
 
         private Node providesNode(ExecutableElement method, Set<String> usedVars) {
             if (!method.getModifiers().contains(Modifier.STATIC)) {
-                fail(method, "@Provides method " + method.getSimpleName() + " must be static.");
+                fail(method, "@Provides method " + method.getSimpleName() + " must be static. Add the static modifier.");
                 return null;
             }
             if (method.getReturnType().getKind() != TypeKind.DECLARED) {
-                fail(method, "@Provides method " + method.getSimpleName() + " must return a class or interface type.");
+                fail(method, "@Provides method " + method.getSimpleName() + " must return a class or interface type. Wrap the value"
+                    + " in a small provider class.");
                 return null;
             }
             String type = erasure(method.getReturnType());
@@ -277,7 +292,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 deps.add(dep);
                 placeholders.add("%" + dep + "%");
             }
-            return new Node(type, uniqueVar(method.getSimpleName().toString(), usedVars), method, deps,
+            return new Node(type, uniqueVar(method.getSimpleName().toString(), usedVars, packageRoots), method, deps,
                 module.getQualifiedName() + "." + method.getSimpleName() + "(" + String.join(", ", placeholders) + ")");
         }
 
@@ -348,7 +363,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     AnnotationMirror m = annotation(method, e.getKey());
                     if (m != null) {
                         if (httpMethod != null) {
-                            fail(method, method.getSimpleName() + " has more than one HTTP method annotation.");
+                            fail(method, method.getSimpleName() + " has more than one HTTP method annotation. Keep one, and add a second"
+                                + " method for the other HTTP method.");
                         }
                         httpMethod = e.getValue();
                         mapping = m;
@@ -358,7 +374,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     continue;
                 }
                 if (!method.getModifiers().contains(Modifier.PUBLIC) || method.getModifiers().contains(Modifier.STATIC)) {
-                    fail(method, "Route method " + method.getSimpleName() + " must be public and not static.");
+                    fail(method, "Route method " + method.getSimpleName() + " must be public and not static. Make it a public"
+                        + " instance method.");
                     continue;
                 }
                 String path = joinPath(basePath, string(mapping, "value"));
@@ -381,20 +398,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                         String name = nameOr(string(param, "value"), parameter);
                         if (!pathParams.contains(name)) {
                             fail(parameter, "@Param(\"" + name + "\") doesn't match the path " + path + ". Path parameters: "
-                                + pathParams + ".");
+                                + pathParams + ". Rename the parameter or the placeholder so they match.");
                         }
-                        args.add("ctx.pathParam(" + q(name) + ", " + literal + ")");
+                        args.add(ctxVar + ".pathParam(" + q(name) + ", " + literal + ")");
                         paramJson.add("{\"name\":" + q(name) + ",\"in\":\"path\",\"type\":" + q(erasureOrPrimitive(type)) + "}");
                     } else if (query != null) {
                         String name = nameOr(string(query, "value"), parameter);
-                        args.add("ctx.query(" + q(name) + ", " + literal + ")");
+                        args.add(ctxVar + ".query(" + q(name) + ", " + literal + ")");
                         paramJson.add("{\"name\":" + q(name) + ",\"in\":\"query\",\"type\":" + q(erasureOrPrimitive(type)) + "}");
                     } else if (body != null) {
-                        args.add("ctx.body(" + literal + ")");
+                        args.add(ctxVar + ".body(" + literal + ")");
                         bodyType = erasureOrPrimitive(type);
                         collectSchema(type);
                     } else if (type.getKind() == TypeKind.DECLARED && erasure(type).equals(CONTEXT)) {
-                        args.add("ctx");
+                        args.add(ctxVar);
                     } else {
                         fail(parameter, "Parameter " + parameter.getSimpleName() + " of " + method.getSimpleName()
                             + " needs @Param, @Query or @Body, or must be a Context.");
@@ -411,17 +428,18 @@ public final class MarlinProcessor extends AbstractProcessor {
                 StringBuilder lambda = new StringBuilder();
                 boolean returnsValue = method.getReturnType().getKind() != TypeKind.VOID;
                 if (returnsValue) {
-                    lambda.append("            var result = ").append(call).append(";\n");
-                    lambda.append("            ctx").append(statusCode > 0 ? ".status(" + statusCode + ")" : "").append(".json(result);\n");
+                    lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
+                    lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")
+                        .append(".json(").append(resultVar).append(");\n");
                     collectSchema(method.getReturnType());
                 } else {
                     lambda.append("            ").append(call).append(";\n");
                     if (statusCode > 0) {
-                        lambda.append("            ctx.status(").append(statusCode).append(");\n");
+                        lambda.append("            ").append(ctxVar).append(".status(").append(statusCode).append(");\n");
                     }
                 }
                 code.add("        // " + httpMethod + " " + path + " -> " + controller.getSimpleName() + "." + method.getSimpleName() + "\n"
-                    + "        app.route(HttpMethod." + httpMethod + ", " + q(path) + ", " + guardList(guardExprs) + ", ctx -> {\n"
+                    + "        " + appVar + ".route(HttpMethod." + httpMethod + ", " + q(path) + ", " + guardList(guardExprs) + ", " + ctxVar + " -> {\n"
                     + lambda
                     + "        }, " + q(source) + ");\n");
 
@@ -448,13 +466,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                 TypeElement guardInterface = processingEnv.getElementUtils().getTypeElement(GUARD);
                 if (guardInterface != null && !processingEnv.getTypeUtils().isAssignable(
                     processingEnv.getTypeUtils().erasure(guard.asType()), guardInterface.asType())) {
-                    fail(element, guard.getSimpleName() + " is used in @UseGuards but doesn't implement Guard.");
+                    fail(element, guard.getSimpleName() + " is used in @UseGuards but doesn't implement Guard. Add `implements"
+                        + " Guard` to it.");
                     continue;
                 }
                 if (provided.containsKey(type)) {
                     expressions.add(provided.get(type).var() + ".asMiddleware()");
                 } else if (external.contains(type)) {
-                    expressions.add("c.get(" + type + ".class).asMiddleware()");
+                    expressions.add(containerVar + ".get(" + type + ".class).asMiddleware()");
                 } else {
                     fail(element, "Guard " + guard.getSimpleName() + " isn't available in " + module.getSimpleName()
                         + ". Add it to providers, or import a module that exports it.");
@@ -502,10 +521,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                 importWirings.add("new " + (importedPkg.isEmpty() ? "" : importedPkg + ".") + imported.getSimpleName() + "_Wiring()");
             }
             s.append(String.join(", ", importWirings)).append(");\n    }\n\n");
-            s.append("    @Override\n    public void wire(Container c, MarlinApp app) {\n");
+            s.append("    @Override\n    public void wire(Container ").append(containerVar).append(", MarlinApp ").append(appVar).append(") {\n");
             for (Node node : ordered) {
                 s.append("        var ").append(node.var()).append(" = ").append(expand(node.factory(), provided)).append(";\n");
-                s.append("        c.register(").append(node.type()).append(".class, ").append(node.var()).append(");\n");
+                s.append("        ").append(containerVar).append(".register(").append(node.type()).append(".class, ").append(node.var()).append(");\n");
             }
             if (!routeCode.isEmpty()) {
                 s.append("\n");
@@ -529,10 +548,75 @@ public final class MarlinProcessor extends AbstractProcessor {
             while (m.find()) {
                 String dep = m.group(1);
                 Node local = provided.get(dep);
-                m.appendReplacement(out, Matcher.quoteReplacement(local != null ? local.var() : "c.get(" + dep + ".class)"));
+                m.appendReplacement(out, Matcher.quoteReplacement(local != null ? local.var() : containerVar + ".get(" + dep + ".class)"));
             }
             m.appendTail(out);
             return out.toString();
+        }
+
+        private void chooseLocalNames(List<List<TypeElement>> lists) {
+            packageRoots.addAll(List.of("java", "javax", "dev"));
+            addRoot(pkg);
+            for (List<TypeElement> list : lists) {
+                for (TypeElement type : list) {
+                    addRoots(type.asType());
+                    for (Element member : type.getEnclosedElements()) {
+                        if (member instanceof ExecutableElement executable) {
+                            addRoots(executable.getReturnType());
+                            executable.getParameters().forEach(p -> addRoots(p.asType()));
+                        }
+                    }
+                    addGuardRoots(type);
+                    type.getEnclosedElements().forEach(this::addGuardRoots);
+                }
+            }
+            for (Element member : module.getEnclosedElements()) {
+                if (member instanceof ExecutableElement method) {
+                    addRoots(method.getReturnType());
+                    method.getParameters().forEach(p -> addRoots(p.asType()));
+                }
+            }
+            containerVar = freeName("c", "container");
+            appVar = freeName("app", "marlinApp");
+            ctxVar = freeName("ctx", "context");
+            resultVar = freeName("result", "response");
+        }
+
+        private void addGuardRoots(Element element) {
+            AnnotationMirror use = annotation(element, A + "UseGuards");
+            if (use != null) {
+                classes(use, "value").forEach(g -> addRoots(g.asType()));
+            }
+        }
+
+        private void addRoots(TypeMirror type) {
+            if (type instanceof DeclaredType declared) {
+                if (declared.asElement() instanceof TypeElement element) {
+                    addRoot(processingEnv.getElementUtils().getPackageOf(element).getQualifiedName().toString());
+                }
+                declared.getTypeArguments().forEach(this::addRoots);
+            } else if (type instanceof javax.lang.model.type.ArrayType array) {
+                addRoots(array.getComponentType());
+            }
+        }
+
+        private void addRoot(String packageName) {
+            if (!packageName.isEmpty()) {
+                int dot = packageName.indexOf('.');
+                packageRoots.add(dot < 0 ? packageName : packageName.substring(0, dot));
+            }
+        }
+
+        private String freeName(String preferred, String fallback) {
+            if (!packageRoots.contains(preferred)) {
+                return preferred;
+            }
+            String candidate = fallback;
+            int i = 2;
+            while (packageRoots.contains(candidate)) {
+                candidate = fallback + i++;
+            }
+            return candidate;
         }
 
         private void fail(Element element, String message) {
@@ -693,9 +777,10 @@ public final class MarlinProcessor extends AbstractProcessor {
         return out.isEmpty() ? "/" : out.toString();
     }
 
-    private static String uniqueVar(String name, Set<String> used) {
+    /** A local name for a provider; {@code used} already holds the wiring's own locals and package roots. */
+    private static String uniqueVar(String name, Set<String> used, Set<String> packageRoots) {
         String base = Character.toLowerCase(name.charAt(0)) + name.substring(1);
-        if (SourceVersion.isKeyword(base) || base.equals("c") || base.equals("app") || base.equals("ctx")) {
+        if (SourceVersion.isKeyword(base) || used.contains(base) || packageRoots.contains(base)) {
             base = base + "Provider";
         }
         String candidate = base;

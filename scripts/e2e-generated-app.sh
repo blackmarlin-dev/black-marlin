@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# End-to-end check of what a new user does: publish the framework locally, create apps with the
+# CLI, generate a resource and run the generated tests. CI runs this; run it locally the same way:
+#
+#   scripts/e2e-generated-app.sh            # uses a fresh temporary directory
+#   scripts/e2e-generated-app.sh /tmp/e2e   # or a directory you choose (must not exist)
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+work="${1:-$(mktemp -d)/marlin-e2e}"
+if [[ -e "$work" ]]; then
+  echo "error: $work already exists. Pass a path that doesn't exist yet." >&2
+  exit 1
+fi
+mkdir -p "$work"
+
+step() { printf '\n==> %s\n' "$*"; }
+
+step "Publishing the framework to Maven Local"
+(cd "$repo" && ./gradlew --quiet publishToMavenLocal)
+
+step "Building the CLI"
+(cd "$repo/cli" && cargo build --quiet --release)
+marlin="$repo/cli/target/release/marlin"
+
+# marlin new commits the scaffold; CI runners have no git identity, so give them one.
+if ! git config user.email >/dev/null; then
+  export GIT_AUTHOR_NAME="Marlin E2E" GIT_AUTHOR_EMAIL="e2e@localhost"
+  export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+fi
+
+step "marlin new shop-api, then marlin g res payments"
+cd "$work"
+"$marlin" new shop-api >/dev/null
+cd shop-api
+"$marlin" g res payments
+"$marlin" doctor
+
+step "Building and testing the generated app"
+./gradlew --quiet build
+"$marlin" routes | tee routes.txt
+for route in "GET /payments" "POST /payments" "DELETE /payments/{id}"; do
+  read -r method path <<<"$route"
+  grep -qE "^${method} +${path//\{/\\{}( |\$)" routes.txt \
+    || { echo "error: route '$route' missing from marlin routes" >&2; exit 1; }
+done
+
+step "marlin new with security and ai features"
+cd "$work"
+"$marlin" new agent-api --features security,ai >/dev/null
+(cd agent-api && ./gradlew --quiet build)
+
+step "OK: generated apps build and pass their tests ($work)"

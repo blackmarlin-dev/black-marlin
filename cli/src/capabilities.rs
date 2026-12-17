@@ -13,6 +13,8 @@ struct Capability {
     dependencies: &'static [&'static str],
     build_block: &'static str,
     config: &'static str,
+    /// Values for application-test.yml, so generated tests start without secrets in the environment.
+    test_config: &'static str,
     env: &'static str,
     note: &'static str,
 }
@@ -27,6 +29,7 @@ const CAPABILITIES: &[Capability] = &[
         ],
         build_block: "",
         config: "db:\n  url: ${DB_URL:jdbc:postgresql://localhost:5432/{{name}}}\n  user: ${DB_USER:postgres}\n  password: ${DB_PASSWORD:postgres}\n  pool-size: 10\n",
+        test_config: "",
         env: "DB_URL=jdbc:postgresql://localhost:5432/{{name}}\nDB_USER=postgres\nDB_PASSWORD=postgres\n",
         note: "Provide a Db in a module: @Provides static Db db(Config config) { return Db.builder().fromConfig(config, \"db\").build(); }",
     },
@@ -36,6 +39,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &["implementation(\"dev.blackmarlin:marlin-security\")"],
         build_block: "",
         config: "auth:\n  jwt-secret: ${JWT_SECRET}\n",
+        test_config: "auth:\n  jwt-secret: test-only-secret-not-for-production-0123456789\n",
         env: "# At least 32 random characters.\nJWT_SECRET=\n",
         note: "Provide a JwtGuard: JwtGuard.builder().secret(config.require(\"auth.jwt-secret\")).build(), then @UseGuards(JwtGuard.class).",
     },
@@ -45,6 +49,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &["implementation(\"dev.blackmarlin:marlin-openapi\")"],
         build_block: "",
         config: "",
+        test_config: "",
         env: "",
         note: "The dev profile serves /openapi.json and Swagger UI at /docs. Enable elsewhere with marlin.openapi.ui: true.",
     },
@@ -54,6 +59,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &["implementation(\"dev.blackmarlin:marlin-ai\")"],
         build_block: "",
         config: "ai:\n  anthropic:\n    api-key: ${ANTHROPIC_API_KEY:}\n    model: ${ANTHROPIC_MODEL:}\n",
+        test_config: "",
         env: "ANTHROPIC_API_KEY=\n# A current model name from Anthropic's docs.\nANTHROPIC_MODEL=\n",
         note: "Build agents with Agent.builder(); expose tools to other agents with McpServer. Test with FakeChatModel.",
     },
@@ -63,6 +69,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &["runtimeOnly(\"dev.blackmarlin:marlin-dev\")"],
         build_block: "",
         config: "",
+        test_config: "",
         env: "",
         note: "The Dev UI is at /_marlin in the dev profile.",
     },
@@ -72,6 +79,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &[],
         build_block: "",
         config: "",
+        test_config: "",
         env: "",
         note: "Build with `marlin build --native` on a GraalVM JDK 25.",
     },
@@ -81,6 +89,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &[],
         build_block: "spotless {\n    java {\n        palantirJavaFormat()\n        removeUnusedImports()\n    }\n}\n",
         config: "",
+        test_config: "",
         env: "",
         note: "Run `marlin format`; `marlin lint` checks formatting.",
     },
@@ -129,6 +138,13 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         new_yml = Some(format!("{}\n\n# marlin:{name}:start\n{}# marlin:{name}:end\n", text.trim_end(), fill(cap.config)));
         changed.push(project.relative(&app_yml));
     }
+    let test_yml = project.resources().join("application-test.yml");
+    let mut new_test_yml = None;
+    if !cap.test_config.is_empty() {
+        let text = std::fs::read_to_string(&test_yml).unwrap_or_default();
+        new_test_yml = Some(format!("{}\n\n# marlin:{name}:start\n{}# marlin:{name}:end\n", text.trim_end(), fill(cap.test_config)));
+        changed.push(project.relative(&test_yml));
+    }
     let env_file = project.root.join(".env.example");
     let mut new_env = None;
     if !cap.env.is_empty() {
@@ -141,6 +157,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         std::fs::write(&build_file, updated)?;
         if let Some(y) = new_yml {
             std::fs::write(&app_yml, y)?;
+        }
+        if let Some(t) = new_test_yml {
+            std::fs::write(&test_yml, t)?;
         }
         if let Some(e) = new_env {
             std::fs::write(&env_file, e)?;
@@ -158,6 +177,7 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     for path in [
         project.root.join("build.gradle.kts"),
         project.resources().join("application.yml"),
+        project.resources().join("application-test.yml"),
         project.root.join(".env.example"),
     ] {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
