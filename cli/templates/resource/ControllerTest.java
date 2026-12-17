@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** One app serves every test in this class; each test makes its own {{plural}}. */
+{{testUser}}
 @MarlinTest(AppModule.class)
 class {{Plural}}ControllerTest {
 

@@ -7,6 +7,7 @@ import dev.blackmarlin.testing.MarlinTest;
 import dev.blackmarlin.testing.TestClient;
 import org.junit.jupiter.api.Test;
 
+{{testUser}}
 @MarlinTest(AppModule.class)
 class {{Name}}ControllerTest {
 

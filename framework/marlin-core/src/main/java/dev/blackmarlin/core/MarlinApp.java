@@ -56,6 +56,7 @@ public final class MarlinApp {
     private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
     private final Map<String, StartupTask> beforeListen = new java.util.LinkedHashMap<>();
     private volatile State state = State.STARTING;
+    private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
     private RunningApp running;
 
     /** Where the app is in its life; {@code /health/ready} is up only when READY. */
@@ -180,6 +181,19 @@ public final class MarlinApp {
         return this;
     }
 
+    /**
+     * The access check for a route that isn't {@code @Public}, as the generated wiring adds it:
+     * 401 without a signed-in caller, 403 without the roles or permissions the rule names.
+     */
+    public Middleware access(dev.blackmarlin.core.access.AccessRule rule) {
+        return new dev.blackmarlin.core.access.AccessCheck(rule, () -> authenticators);
+    }
+
+    /** The authenticators routes ask, in registration order; filled in when the app starts. */
+    public List<dev.blackmarlin.core.access.Authenticator> authenticators() {
+        return authenticators;
+    }
+
     /** Registers a framework route (Dev UI, OpenAPI, health) that the global prefix doesn't apply to. */
     public MarlinApp internalRoute(HttpMethod method, String path, Handler handler, String source) {
         assertNotStarted();
@@ -296,6 +310,18 @@ public final class MarlinApp {
             } catch (Exception e) {
                 throw new IllegalStateException("Startup task '" + task.getKey() + "' failed: " + e.getMessage(), e);
             }
+        }
+
+        authenticators = distinct(dev.blackmarlin.core.access.Authenticator.class);
+        if (authenticators.isEmpty()) {
+            declared.stream()
+                .filter(r -> r.middlewares().stream().anyMatch(dev.blackmarlin.core.access.AccessCheck.class::isInstance))
+                .findFirst()
+                .ifPresent(r -> {
+                    throw new IllegalStateException(r.source() + " needs a signed-in caller, but no Authenticator is provided,"
+                        + " so every call would get 401. Provide one, for example JwtAuthenticator from marlin-security"
+                        + " (`marlin add security`), or mark the route @Public.");
+                });
         }
 
         Router built = new Router();

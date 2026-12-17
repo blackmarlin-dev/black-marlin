@@ -54,7 +54,7 @@ both. Inject the class you want instead.
 
 ```java
 @Controller("/users")
-@UseGuards(AuthGuard.class)
+@Authenticated              // who may call: @Public, @Authenticated, @Roles or @Permission
 public class UsersController {
 
     @Get("/{id}")

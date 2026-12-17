@@ -104,7 +104,7 @@ enum Command {
     /// Delete build output.
     Clean,
 
-    /// List every route with its handler and guards.
+    /// List every route with who may call it, its handler and guards.
     Routes,
 
     /// Show the module graph.

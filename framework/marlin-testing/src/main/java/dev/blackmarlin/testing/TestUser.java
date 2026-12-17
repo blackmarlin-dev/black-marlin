@@ -1,0 +1,60 @@
+package dev.blackmarlin.testing;
+
+import dev.blackmarlin.core.access.Principal;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * A signed-in caller for tests, without real tokens:
+ *
+ * <pre>{@code
+ * client.as(TestUser.of("ada").roles("ADMIN")).delete("/orders/7")
+ * }</pre>
+ *
+ * <p>Only apps started by {@link TestApp} accept it, and only from that app's own client.
+ */
+public final class TestUser {
+
+    private final String subject;
+    private final Set<String> roles;
+    private final Set<String> permissions;
+
+    private TestUser(String subject, Set<String> roles, Set<String> permissions) {
+        this.subject = subject;
+        this.roles = roles;
+        this.permissions = permissions;
+    }
+
+    /** A caller with this subject and no roles or permissions. */
+    public static TestUser of(String subject) {
+        if (subject == null || subject.isBlank()) {
+            throw new IllegalArgumentException("A test user needs a subject, such as TestUser.of(\"ada\").");
+        }
+        return new TestUser(subject, Set.of(), Set.of());
+    }
+
+    /** This caller with these roles added. */
+    public TestUser roles(String... roles) {
+        Set<String> all = new LinkedHashSet<>(this.roles);
+        all.addAll(List.of(roles));
+        return new TestUser(subject, all, permissions);
+    }
+
+    /** This caller with these permissions added. */
+    public TestUser permissions(String... permissions) {
+        Set<String> all = new LinkedHashSet<>(this.permissions);
+        all.addAll(List.of(permissions));
+        return new TestUser(subject, roles, all);
+    }
+
+    Principal principal() {
+        return new Principal(subject, roles, permissions, Map.of());
+    }
+
+    @Override
+    public String toString() {
+        return subject + " " + roles + " " + permissions;
+    }
+}

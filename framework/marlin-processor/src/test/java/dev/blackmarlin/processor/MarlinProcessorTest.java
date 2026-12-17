@@ -74,6 +74,7 @@ class MarlinProcessorTest {
             "UsersService", "public class UsersService { public UsersService(UsersRepository repository) {} }",
             "User", "public record User(String id, String name) {}",
             "UsersController", """
+                @dev.blackmarlin.annotations.Public
                 @Controller("/users")
                 public class UsersController {
                     public UsersController(UsersService users) {}
@@ -130,6 +131,7 @@ class MarlinProcessorTest {
             "AppModule", "@Module(controllers = Api.class, providers = Result.class) public final class AppModule {}",
             "Result", "public class Result { public Result() {} }",
             "Api", """
+                @dev.blackmarlin.annotations.Public
                 @Controller("/api")
                 public class Api {
                     public Api(Result result) {}
@@ -154,6 +156,7 @@ class MarlinProcessorTest {
                 import dev.blackmarlin.annotations.Controller;
                 import dev.blackmarlin.annotations.Get;
                 import dev.blackmarlin.annotations.Param;
+                @dev.blackmarlin.annotations.Public
                 @Controller("/api")
                 public class Api {
                     public Api(c.Store store) {}
@@ -212,6 +215,7 @@ class MarlinProcessorTest {
         Compilation compilation = compile(
             "AppModule", "@Module public final class AppModule {}",
             "Orphan", """
+                @dev.blackmarlin.annotations.Public
                 @Controller("/orphan")
                 public class Orphan {
                     public Orphan() {}
@@ -340,7 +344,7 @@ class MarlinProcessorTest {
         sources[0] = "AppModule";
         sources[1] = "@Module(controllers = Api.class) public final class AppModule {}";
         sources[2] = "Api";
-        sources[3] = "@Controller(\"/api\")\npublic class Api {\n    public Api() {}\n" + body + "\n}";
+        sources[3] = "@dev.blackmarlin.annotations.Public @Controller(\"/api\")\npublic class Api {\n    public Api() {}\n" + body + "\n}";
         System.arraycopy(extra, 0, sources, 4, extra.length);
         return compile(sources);
     }
@@ -389,6 +393,7 @@ class MarlinProcessorTest {
             "AppModule", "@Module(controllers = Api.class, providers = NotAGuard.class) public final class AppModule {}",
             "NotAGuard", "public class NotAGuard { public NotAGuard() {} }",
             "Api", """
+                @dev.blackmarlin.annotations.Public
                 @Controller("/api")
                 @UseGuards(NotAGuard.class)
                 public class Api {

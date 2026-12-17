@@ -43,9 +43,9 @@ public final class OpenApiFeature implements Feature {
         String specPath = config.getString("marlin.openapi.path", "/openapi.json");
         String uiPath = config.getString("marlin.openapi.ui-path", "/docs");
 
-        String spec = SpecBuilder.build(app);
-        app.internalRoute(HttpMethod.GET, specPath, ctx -> ctx.bytes(spec.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-            "application/json"), "marlin-openapi#spec");
+        // Built on the first request: security schemes come from the authenticators, known once the app starts.
+        LazySpec spec = new LazySpec(app);
+        app.internalRoute(HttpMethod.GET, specPath, ctx -> ctx.bytes(spec.get(), "application/json"), "marlin-openapi#spec");
 
         if (ui) {
             byte[] css = asset("swagger-ui.css");
@@ -87,6 +87,25 @@ public final class OpenApiFeature implements Feature {
             return in.readAllBytes();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
+    }
+
+    /** The spec, built once on first use. Building twice under a race is harmless. */
+    private static final class LazySpec {
+        private final MarlinApp app;
+        private volatile byte[] built;
+
+        LazySpec(MarlinApp app) {
+            this.app = app;
+        }
+
+        byte[] get() {
+            byte[] b = built;
+            if (b == null) {
+                b = SpecBuilder.build(app).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                built = b;
+            }
+            return b;
         }
     }
 }

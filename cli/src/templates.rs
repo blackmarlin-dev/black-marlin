@@ -40,6 +40,8 @@ templates! {
     RES_HEX_SERVICE => "resource/HexService.java",
     RES_HEX_CONTROLLER => "resource/HexController.java",
 
+    SECURITY_AUTH_MODULE => "security/AuthModule.java",
+
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",
     P_MARLIN => "project/marlin.yml",

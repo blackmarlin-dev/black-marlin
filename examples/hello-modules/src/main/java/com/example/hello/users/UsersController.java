@@ -1,20 +1,22 @@
 package com.example.hello.users;
 
-import com.example.hello.auth.ApiKeyGuard;
 import dev.blackmarlin.annotations.Body;
 import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Idempotent;
 import dev.blackmarlin.annotations.Param;
 import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.Roles;
 import dev.blackmarlin.annotations.Query;
 import dev.blackmarlin.annotations.Status;
-import dev.blackmarlin.annotations.UseGuards;
 import dev.blackmarlin.validation.Email;
 import java.util.List;
 import java.util.UUID;
 
+/** Anyone can read users; creating one needs a service caller with an API key. */
 @Controller("/users")
+@Public
 public class UsersController {
 
     private final UsersService users;
@@ -37,7 +39,7 @@ public class UsersController {
     /** A retry with the same Idempotency-Key gets the created user again instead of a 409. */
     @Post
     @Status(201)
-    @UseGuards(ApiKeyGuard.class)
+    @Roles("SERVICE")
     @Idempotent(required = false)
     public User create(@Body CreateUserRequest request) {
         return users.create(request);

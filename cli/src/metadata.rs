@@ -93,43 +93,56 @@ fn strings(v: &Value) -> Vec<String> {
 pub fn routes(project: &Project) -> Result<Output> {
     let m = load(project)?;
     let prefix = global_prefix(project);
-    let mut rows = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
     let mut out = Vec::new();
     for r in m.value["routes"].as_array().cloned().unwrap_or_default() {
-        let method = r["method"].as_str().unwrap_or_default().to_string();
         let path = format!("{prefix}{}", r["path"].as_str().unwrap_or_default());
-        let handler = r["handler"].as_str().unwrap_or_default().to_string();
         let guards: Vec<String> = strings(&r["guards"]).iter().map(|g| simple(g).to_string()).collect();
-        rows.push((method.clone(), path.clone(), simple_handler(&handler), guards.join(", "), route_interceptors(&r).join(", ")));
+        rows.push(vec![
+            r["method"].as_str().unwrap_or_default().to_string(),
+            path.clone(),
+            access_summary(&r),
+            simple_handler(r["handler"].as_str().unwrap_or_default()),
+            guards.join(", "),
+            route_interceptors(&r).join(", "),
+        ]);
         let mut entry = r.clone();
         entry["path"] = json!(path);
         out.push(entry);
     }
-    let w_method = rows.iter().map(|r| r.0.len()).max().unwrap_or(6).max(6);
-    let w_path = rows.iter().map(|r| r.1.len()).max().unwrap_or(4).max(4);
-    let w_handler = rows.iter().map(|r| r.2.len()).max().unwrap_or(7).max(7);
-    // The interceptors column only appears when some route has interceptors.
-    let any_interceptors = rows.iter().any(|r| !r.4.is_empty());
-    let w_guards = rows.iter().map(|r| r.3.len()).max().unwrap_or(6).max(6);
-    let mut text = if any_interceptors {
-        format!("{:w_method$}  {:w_path$}  {:w_handler$}  {:w_guards$}  INTERCEPTORS\n", "METHOD", "PATH", "HANDLER", "GUARDS")
-    } else {
-        format!("{:w_method$}  {:w_path$}  {:w_handler$}  GUARDS\n", "METHOD", "PATH", "HANDLER")
-    };
-    for (method, path, handler, guards, interceptors) in &rows {
-        let line = if any_interceptors {
-            format!("{method:w_method$}  {path:w_path$}  {handler:w_handler$}  {guards:w_guards$}  {interceptors}")
-        } else {
-            format!("{method:w_method$}  {path:w_path$}  {handler:w_handler$}  {guards}")
-        };
-        text.push_str(line.trim_end());
-        text.push('\n');
-    }
     if rows.is_empty() {
-        text = "No routes. Add a @Controller to a module's controllers.\n".into();
+        let mut text = "No routes. Add a @Controller to a module's controllers.\n".to_string();
+        text.push_str(stale_note(&m));
+        return Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text));
+    }
+    // The interceptors column only appears when some route has interceptors.
+    let mut headers = vec!["METHOD", "PATH", "ACCESS", "HANDLER", "GUARDS"];
+    if rows.iter().any(|r| !r[5].is_empty()) {
+        headers.push("INTERCEPTORS");
+    }
+    let widths: Vec<usize> = (0..headers.len())
+        .map(|i| rows.iter().map(|r| r[i].len()).chain([headers[i].len()]).max().unwrap_or(0))
+        .collect();
+    let line = |cells: Vec<&str>| {
+        let padded: Vec<String> = cells.iter().zip(&widths).map(|(c, w)| format!("{c:w$}")).collect();
+        format!("{}\n", padded.join("  ").trim_end())
+    };
+    let mut text = line(headers.clone());
+    for row in &rows {
+        text.push_str(&line(row.iter().take(headers.len()).map(String::as_str).collect()));
     }
     text.push_str(stale_note(&m));
     Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text))
+}
+
+/// Who may call a route, as the processor summarised it: PUBLIC, "signed in", "roles ADMIN or SUPPORT".
+fn access_summary(route: &Value) -> String {
+    match route["access"]["summary"].as_str() {
+        Some("public") => "PUBLIC".to_string(),
+        Some(summary) => summary.to_string(),
+        // Metadata from before deny by default.
+        None => "-".to_string(),
+    }
 }
 
 /// What wraps a route's handler: `Idempotent` first (it runs outermost), then the interceptors.
@@ -272,6 +285,9 @@ mod tests {
     #[test]
     fn routes_from_older_metadata_have_no_interceptors() {
         assert!(route_interceptors(&json!({ "guards": [] })).is_empty());
+        assert_eq!(access_summary(&json!({ "access": { "summary": "public" } })), "PUBLIC");
+        assert_eq!(access_summary(&json!({ "access": { "summary": "roles ADMIN or SUPPORT" } })), "roles ADMIN or SUPPORT");
+        assert_eq!(access_summary(&json!({})), "-");
         assert!(route_interceptors(&json!({ "idempotent": null, "interceptors": [] })).is_empty());
     }
 }

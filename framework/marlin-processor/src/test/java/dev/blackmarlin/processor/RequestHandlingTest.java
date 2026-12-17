@@ -29,7 +29,7 @@ class RequestHandlingTest {
     private static Compilation app(String controllerBody, String... extra) {
         Map<String, String> sources = new LinkedHashMap<>();
         sources.put("shop.AppModule", IMPORTS + "@Module(controllers = Api.class) public final class AppModule {}");
-        sources.put("shop.Api", IMPORTS + "@Controller(\"/api\")\npublic class Api {\n    public Api() {}\n" + controllerBody + "\n}");
+        sources.put("shop.Api", IMPORTS + "@dev.blackmarlin.annotations.Public @Controller(\"/api\")\npublic class Api {\n    public Api() {}\n" + controllerBody + "\n}");
         for (int i = 0; i < extra.length; i += 2) {
             sources.put("shop." + extra[i], IMPORTS + extra[i + 1]);
         }

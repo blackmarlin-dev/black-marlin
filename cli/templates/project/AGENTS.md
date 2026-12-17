@@ -22,6 +22,11 @@ Guidance for AI coding agents working in this Black Marlin project.
   their module unless listed in `exports`. The build fails on missing providers, unexported
   dependencies, cycles and route parameter mismatches; the error names the fix.
 - Constructor injection only, one public constructor per provider or controller.
+- Routes are denied by default: every controller or route has `@Public`, `@Authenticated`,
+  `@Roles(...)` or `@Permission(...)`, and the build fails without one. Never mark a route
+  `@Public` to make an error go away; ask which callers it's for. Lists match any name;
+  `match = ALL` needs every one. `marlin routes --json` shows each route's access. Tests sign in
+  with `@WithUser` or `client.as(TestUser.of("id").roles(...))`, not real tokens.
 - Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never
   edit it: change the module and rebuild.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.

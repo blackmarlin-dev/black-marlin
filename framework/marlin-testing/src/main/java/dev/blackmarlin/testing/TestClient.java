@@ -15,22 +15,36 @@ public final class TestClient {
 
     private final String baseUrl;
     private final Map<String, String> headers;
+    private final TestAuthenticator users;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-    TestClient(String baseUrl) {
-        this(baseUrl, Map.of());
+    TestClient(String baseUrl, TestAuthenticator users) {
+        this(baseUrl, Map.of(), users);
     }
 
-    private TestClient(String baseUrl, Map<String, String> headers) {
+    private TestClient(String baseUrl, Map<String, String> headers, TestAuthenticator users) {
         this.baseUrl = baseUrl;
         this.headers = headers;
+        this.users = users;
     }
 
     /** A copy of this client that sends an extra header with every request. */
     public TestClient withHeader(String name, String value) {
         Map<String, String> copy = new LinkedHashMap<>(headers);
         copy.put(name, value);
-        return new TestClient(baseUrl, copy);
+        return new TestClient(baseUrl, copy, users);
+    }
+
+    /** A copy of this client whose requests come from {@code user}, signed in without a real token. */
+    public TestClient as(TestUser user) {
+        return withHeader(TestAuthenticator.HEADER, users.header(user));
+    }
+
+    /** A copy of this client that isn't signed in. */
+    public TestClient anonymous() {
+        Map<String, String> copy = new LinkedHashMap<>(headers);
+        copy.remove(TestAuthenticator.HEADER);
+        return new TestClient(baseUrl, copy, users);
     }
 
     public TestResponse get(String path) {

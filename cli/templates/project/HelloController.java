@@ -2,8 +2,12 @@ package {{pkg}};
 
 import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Public;
 import dev.blackmarlin.annotations.Query;
 
+// Routes are denied by default: each says who may call it with @Public, @Authenticated,
+// @Roles(...) or @Permission(...).
+@Public
 @Controller("/hello")
 public class HelloController {
 
