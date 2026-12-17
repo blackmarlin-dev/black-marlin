@@ -1,7 +1,6 @@
 package dev.blackmarlin.core.http;
 
 import dev.blackmarlin.core.config.Config;
-import dev.blackmarlin.core.json.JsonException;
 import dev.blackmarlin.core.spi.Exchange;
 import dev.blackmarlin.core.spi.RequestDispatcher;
 import java.io.IOException;
@@ -88,10 +87,6 @@ public final class HttpPipeline implements RequestDispatcher {
         }
         if (cause instanceof HttpStatusException http) {
             sendProblem(ctx, http.status(), http.getMessage());
-            return;
-        }
-        if (cause instanceof JsonException json) {
-            sendProblem(ctx, 400, json.getMessage());
             return;
         }
         if (errorHandler != null) {
