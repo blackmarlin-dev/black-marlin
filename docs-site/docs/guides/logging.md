@@ -138,9 +138,10 @@ terminals, so set `MARLIN_LOG_COLOR=always` there.
 The app's config is read when it starts listening. Before that, logging follows only system
 properties and environment variables.
 
-Some libraries log routine detail at INFO. Flyway (`org.flywaydb`) is set to `warn` unless you
-give it, or a package above it, a level of your own. Black Marlin logs a one-line migration
-summary instead.
+Some libraries log routine detail at INFO. Flyway (`org.flywaydb`) and Testcontainers
+(`org.testcontainers`, `tc`, `com.github.dockerjava`) are set to `warn` unless you give them, or a
+package above them, a level of your own. Black Marlin logs one summary line instead: a migration
+summary, or the Postgres container it started for tests.
 
 ## Production
 

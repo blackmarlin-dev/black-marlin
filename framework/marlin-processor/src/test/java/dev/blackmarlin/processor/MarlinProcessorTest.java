@@ -137,7 +137,7 @@ class MarlinProcessorTest {
                 }
                 """);
         compilation.assertSucceeded();
-        assertTrue(compilation.generatedSource("app.AppModule_Wiring").contains("var resultProvider = new app.Result()"));
+        assertTrue(compilation.generatedSource("app.AppModule_Wiring").contains("var resultProvider = c.provide(app.Result.class, () -> new app.Result())"));
     }
 
     @Test

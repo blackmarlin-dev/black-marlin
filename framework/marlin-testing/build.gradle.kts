@@ -1,5 +1,8 @@
-description = "Testing helpers: start an app on a random port and call it."
+description = "Testing helpers: start an app on a random port and call it, @MarlinTest, provider overrides."
 
 dependencies {
     api(project(":framework:marlin-core"))
+    // @MarlinTest is a JUnit 5 extension; apps bring JUnit themselves.
+    compileOnly(platform(libs.junit.bom))
+    compileOnly(libs.junit.jupiter)
 }

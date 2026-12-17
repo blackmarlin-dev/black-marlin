@@ -202,8 +202,8 @@ class InterceptorsAndTransactionsTest {
         void theWiringCreatesTheSubclassWithTheTransactionsProvider() {
             compilation.assertSucceeded();
             String wiring = compilation.generatedSource("shop.AppModule_Wiring");
-            assertTrue(wiring.contains("var payments = new shop.Payments_Transactional(ledger, fakeTx);"), wiring);
-            assertTrue(wiring.contains("c.register(shop.Payments.class, payments);"), wiring);
+            assertTrue(wiring.contains("var payments = c.provide(shop.Payments.class, () -> new shop.Payments_Transactional(ledger,"
+                + " c.resolve(dev.blackmarlin.core.tx.Transactions.class, fakeTx)));"), wiring);
         }
 
         @Test
@@ -350,7 +350,8 @@ class InterceptorsAndTransactionsTest {
             "Payments", "public class Payments { public Payments() {} @Transactional public void pay() {} }");
         compilation.assertSucceeded();
         assertTrue(compilation.generatedSource("shop.AppModule_Wiring")
-            .contains("new shop.Payments_Transactional(c.get(shop.FakeTx.class))"));
+            .contains("new shop.Payments_Transactional(c.resolve(dev.blackmarlin.core.tx.Transactions.class,"
+                + " c.get(shop.FakeTx.class)))"));
     }
 
     @Test
@@ -373,7 +374,44 @@ class InterceptorsAndTransactionsTest {
                 + " public String charge() { return \"ok\"; } }",
             "Checkout", "public class Checkout { public Checkout(Gateway gateway) {} }");
         compilation.assertSucceeded();
-        assertTrue(compilation.generatedSource("shop.AppModule_Wiring").contains("new shop.Checkout(stripeGateway)"));
+        assertTrue(compilation.generatedSource("shop.AppModule_Wiring")
+            .contains("var checkout = c.provide(shop.Checkout.class, () -> new shop.Checkout(c.resolve(shop.Gateway.class,"
+                + " stripeGateway)));"));
+    }
+
+    @Test
+    void testsCanOverrideAProviderOrTheInterfaceItsInjectedAs() throws Exception {
+        Compilation compilation = compile(
+            "AppModule", "@Module(providers = {StripeGateway.class, Checkout.class}) public final class AppModule {}",
+            "Gateway", "public interface Gateway { String charge(); }",
+            "StripeGateway", "public class StripeGateway implements Gateway { public StripeGateway() {}"
+                + " public String charge() { return \"stripe\"; } }",
+            "FakeGateway", "public class FakeGateway implements Gateway { public String charge() { return \"fake\"; } }",
+            "Checkout", "public class Checkout { public final Gateway gateway;"
+                + " public Checkout(Gateway gateway) { this.gateway = gateway; } }");
+        compilation.assertSucceeded();
+        Class<?> root = compilation.load("shop.AppModule");
+        Class<?> gateway = compilation.load("shop.Gateway");
+        Class<?> checkout = compilation.load("shop.Checkout");
+        Object fake = compilation.load("shop.FakeGateway").getConstructor().newInstance();
+
+        var app = dev.blackmarlin.core.Marlin.create(root,
+            a -> a.container().override(cast(gateway), fake), "--marlin.server.port=0");
+        Object injected = checkout.getField("gateway").get(app.container().get(checkout));
+        assertEquals("fake", gateway.getMethod("charge").invoke(injected));
+        assertTrue(app.container().unusedOverrides().isEmpty());
+
+        Class<?> stripe = compilation.load("shop.StripeGateway");
+        Object ownStripe = stripe.getConstructor().newInstance();
+        var app2 = dev.blackmarlin.core.Marlin.create(root, a -> a.container().override(cast(stripe), ownStripe),
+            "--marlin.server.port=0");
+        assertTrue(app2.container().get(stripe) == ownStripe, "overriding the class listed in providers replaces it");
+        assertEquals("stripe", gateway.getMethod("charge").invoke(checkout.getField("gateway").get(app2.container().get(checkout))));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Class<Object> cast(Class<?> type) {
+        return (Class<Object>) type;
     }
 
     @Test

@@ -38,9 +38,17 @@ record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean
 
     /**
      * Libraries that log routine detail at INFO, quieted unless the app sets a level for them or
-     * a package above them. Flyway, for example, prints its edition and release notes link.
+     * a package above them. Flyway prints its edition and release notes link; Testcontainers prints
+ * every image layer it pulls.
      */
-    static final Map<String, Level> QUIET_LIBRARIES = Map.of("org.flywaydb", Level.WARN);
+    static final Map<String, Level> QUIET_LIBRARIES = Map.of(
+        "org.flywaydb", Level.WARN,
+        "org.testcontainers", Level.WARN,
+        // Warns, with a stack trace, about each Docker location it tries before the one that works.
+        "org.testcontainers.dockerclient", Level.ERROR,
+        // Testcontainers' per-container loggers, such as tc.postgres:17-alpine.
+        "tc", Level.WARN,
+        "com.github.dockerjava", Level.WARN);
 
     LogSettings {
         levels = Map.copyOf(levels);
