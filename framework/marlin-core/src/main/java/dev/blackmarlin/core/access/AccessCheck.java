@@ -12,17 +12,20 @@ import java.util.stream.Collectors;
 
 /**
  * Runs a route's {@link AccessRule} before its guards and handler: 401 when nobody is signed in,
- * 403 when the caller lacks a role or permission. Created by {@code MarlinApp.access(rule)} in
+ * 403 when the caller lacks a role, permission or group. The {@link AccessSource} decides what
+ * the signed-in caller holds. Created by {@code MarlinApp.access(rule)} in
  * the generated wiring.
  */
 public final class AccessCheck implements Middleware {
 
     private final AccessRule rule;
     private final Supplier<List<Authenticator>> authenticators;
+    private final Supplier<AccessSource> source;
 
-    public AccessCheck(AccessRule rule, Supplier<List<Authenticator>> authenticators) {
+    public AccessCheck(AccessRule rule, Supplier<List<Authenticator>> authenticators, Supplier<AccessSource> source) {
         this.rule = Objects.requireNonNull(rule);
         this.authenticators = authenticators;
+        this.source = source;
     }
 
     public AccessRule rule() {
@@ -33,7 +36,7 @@ public final class AccessCheck implements Middleware {
     public void handle(Context ctx, Next next) throws Exception {
         Principal principal = signedIn(ctx);
         for (AccessRule.Requirement requirement : rule.requirements()) {
-            if (!requirement.satisfiedBy(principal)) {
+            if (!requirement.satisfiedBy(principal, source.get())) {
                 throw denied(requirement.describe());
             }
         }
@@ -57,9 +60,14 @@ public final class AccessCheck implements Middleware {
         for (Authenticator authenticator : all) {
             Optional<Principal> found = authenticator.authenticate(ctx);
             if (found.isPresent()) {
-                ctx.attribute(Principal.ATTRIBUTE, found.get());
-                ctx.attribute(Context.SUBJECT, found.get().subject());
-                return found.get();
+                Principal resolved = source.get().resolve(found.get());
+                if (resolved == null || !resolved.subject().equals(found.get().subject())) {
+                    throw new IllegalStateException(source.get().getClass().getName() + ".resolve must return the caller"
+                        + " with the same subject (" + found.get().subject() + "), with the roles and permissions it grants.");
+                }
+                ctx.attribute(Principal.ATTRIBUTE, resolved);
+                ctx.attribute(Context.SUBJECT, resolved.subject());
+                return resolved;
             }
         }
         String challenges = all.stream().map(Authenticator::challenge).filter(Objects::nonNull).distinct()

@@ -1,0 +1,3 @@
+marlin:
+  access:
+    cache-ttl: PT1M

@@ -22,6 +22,8 @@ error: GET /orders/export (OrdersController.export) doesn't say who may call it,
 | `@Roles("ADMIN")` | Signed-in callers with the role |
 | `@Permission("orders:refund")` | Signed-in callers with the permission |
 | `@Permission(rule = OwnsOrder.class)` | Signed-in callers the rule allows, [given the request's data](#rules-that-read-the-request) |
+| `@RoleGroup("ENGINEERING")` | Signed-in callers with one of the [group's](#groups) roles |
+| `@PermissionGroup("EDITOR")` | Signed-in callers with all of the group's permissions |
 
 ```java
 import static dev.blackmarlin.annotations.Match.ALL;
@@ -111,6 +113,48 @@ When an annotation mixes names and rules, `match` is required. "This permission 
 rule" lets everyone with the permission in, so the build asks you to say `ANY` or `ALL` rather
 than guess.
 
+## Groups
+
+A group names a set of roles or permissions once, so routes don't repeat the list. Define it on
+a `static final String` constant whose value is the group's name:
+
+```java
+public final class Groups {
+
+    @RoleGroup.Members({"BACKEND", "FRONTEND", "MOBILE"})
+    public static final String ENGINEERING = "ENGINEERING";
+
+    @PermissionGroup.Members({"posts:write", "posts:publish"})
+    public static final String EDITOR = "EDITOR";
+
+    @RoleGroup.Stored                     // members kept in the database
+    public static final String ON_CALL = "ON_CALL";
+}
+```
+
+```java
+@Get("/deploys")
+@RoleGroup(Groups.ENGINEERING)            // BACKEND, FRONTEND or MOBILE
+public List<Deploy> deploys() { ... }
+
+@Post("/posts/{id}/publish")
+@PermissionGroup(Groups.EDITOR)           // posts:write and posts:publish
+public void publish(@Param UUID id) { ... }
+```
+
+- **A role group is alternatives.** A caller is in it with any one of its roles.
+- **A permission group is a bundle.** A caller has it with every one of its permissions.
+- `@RoleGroup({...})` with several groups needs one of them; `match = ALL` needs each.
+- An unknown name, or a role group used in `@PermissionGroup`, fails the build with the closest
+  name. With a catalog, group members are checked against it too.
+- **Stored groups** keep their members in the database, so operations staff can change them
+  without a release. They need an [access source](#who-holds-what) that stores groups; an app
+  with a stored group and none doesn't start.
+
+`marlin routes` and the access map show the members: "role group ENGINEERING (BACKEND or
+FRONTEND or MOBILE)", or "ON_CALL (members in database)". Prefer the exact `@Permission` on
+routes, and use permission groups mainly to grant access to roles.
+
 ## A catalog of names
 
 A typo in a role or permission makes a route nobody can call. List the names once, and the build
@@ -132,6 +176,39 @@ error: @Permission on OrdersController.refund names "orders:refnud", which isn't
 Routes can use the constants (`@Permission(AppPermissions.ORDERS_REFUND)`) or the plain strings.
 `@RoleCatalog` does the same for roles. Without a catalog, any name is accepted. The catalog is
 also written to `marlin-metadata.json`.
+
+## Who holds what
+
+Routes say what they require, in code. Who holds each role and permission comes from an
+`AccessSource`. Without one, it's whatever the authenticator read, usually the token's claims.
+
+`marlin add access` (after `marlin add postgres`) keeps roles and permissions in the database
+instead. It adds `marlin-access`, a migration with the `marlin_*` tables, and an
+`access/AccessModule` that provides `DatabaseAccessSource`. A caller then holds:
+
+- the token's roles, plus the roles granted to their subject (the token's `sub`);
+- every role those inherit (`ADMIN` inherits `SUPPORT`);
+- the token's permissions, plus the permissions of all those roles, granted directly or
+  through permission groups.
+
+Grant access with `AccessAdmin`, which the module exports, or with SQL in a migration:
+
+```java
+admin.grantRole("user-42", "SUPPORT");
+admin.grantPermission("SUPPORT", "orders:refund");
+admin.inherit("ADMIN", "SUPPORT");
+admin.grantPermissionGroup("WRITER", "EDITOR");
+admin.addToRoleGroup("ON_CALL", "SRE");        // stored groups only
+```
+
+At startup the names the code uses (in routes, catalogs and groups) are inserted into
+`marlin_roles`, `marlin_permissions` and `marlin_groups`, so an admin screen can list them. Each
+caller's access is cached for `marlin.access.cache-ttl` (30 seconds by default). `AccessAdmin`
+clears the cache of the instance it runs on at once; other instances pick up changes when their
+cache expires.
+
+To ask another system, such as a company directory, implement `AccessSource` and provide it.
+An app has at most one.
 
 ## Seeing who may call what
 

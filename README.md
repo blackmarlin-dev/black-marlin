@@ -16,8 +16,8 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 > `async`/`await` on virtual threads, interceptors, `@Idempotent` routes, `@Transactional`, the
 > Helidon and JDK engines, config profiles with `.env`, text or JSON logs, health endpoints, graceful shutdown,
 > Flyway migrations, OpenAPI with bundled Swagger UI, the Dev UI, `@MarlinTest` with provider
-> overrides and Postgres in Docker for tests, JDBC, deny-by-default access (roles, permissions, typed rules,
-> generated access tests, `marlin security diff`), JWT sign-in, `marlin-ai` and the CLI work. The Express
+> overrides and Postgres in Docker for tests, JDBC, deny-by-default access (roles, permissions, groups, typed rules,
+> roles in the database, generated access tests, `marlin security diff`), JWT sign-in, `marlin-ai` and the CLI work. The Express
 > style, accounts and OIDC, the compile-time data layer, live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
 
 ## A module

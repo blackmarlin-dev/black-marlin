@@ -41,6 +41,8 @@ templates! {
     RES_HEX_CONTROLLER => "resource/HexController.java",
 
     SECURITY_AUTH_MODULE => "security/AuthModule.java",
+    ACCESS_MODULE => "access/AccessModule.java",
+    ACCESS_DATABASE_MODULE => "access/DatabaseModule.java",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",
@@ -62,6 +64,9 @@ templates! {
     P_GRADLEW => "project/gradlew",
     P_GRADLEW_BAT => "project/gradlew.bat",
 }
+
+/// The marlin-access tables; the framework's copy, so the migration and DatabaseAccessSource agree.
+pub const ACCESS_MIGRATION: &str = include_str!("../../framework/marlin-access/src/main/resources/dev/blackmarlin/access/marlin_access.sql");
 
 pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
 

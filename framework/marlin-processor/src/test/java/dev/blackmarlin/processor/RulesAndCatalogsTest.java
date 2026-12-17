@@ -73,7 +73,8 @@ class RulesAndCatalogsTest {
                         var result = api.get(id, expand);
             """), wiring);
         String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
-        assertTrue(metadata.contains("\"rules\":[\"shop.OwnsOrder\"],\"summary\":\"rule OwnsOrder\""), metadata);
+        assertTrue(metadata.contains("\"rules\":[\"shop.OwnsOrder\"],\"roleGroups\":[]"), metadata);
+        assertTrue(metadata.contains("\"summary\":\"rule OwnsOrder\""), metadata);
         assertTrue(metadata.contains("\"catalog\": {\"roles\": null, \"permissions\": null}"), metadata);
     }
 
