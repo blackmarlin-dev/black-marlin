@@ -1,7 +1,7 @@
 # marlin start prod  /  MARLIN_PROFILE=prod java -jar app.jar
-# API_KEY has no default here: startup fails with a clear message if it isn't set.
+# API_KEY_HASH has no default here: startup fails with a clear message if it isn't set.
 app:
-  api-key: ${API_KEY}
+  api-key-hash: ${API_KEY_HASH}
 
 marlin:
   server:

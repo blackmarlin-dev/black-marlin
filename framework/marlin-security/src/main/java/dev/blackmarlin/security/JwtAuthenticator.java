@@ -2,38 +2,80 @@ package dev.blackmarlin.security;
 
 import dev.blackmarlin.core.access.Authenticator;
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.security.Key;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * Signs callers in from an {@code Authorization: Bearer <jwt>} header (HS256). Requests without
- * the header are left to other authenticators, and get 401 if none recognises them; a token that's
+ * Signs callers in from an {@code Authorization: Bearer <jwt>} header. Requests without the
+ * header are left to other authenticators, and get 401 if none recognises them; a token that's
  * present but invalid, expired or for another audience gets 401 straight away.
+ *
+ * <p>Give it one key source:
+ *
+ * <ul>
+ *   <li>{@link Builder#issuerUri} for tokens from an OIDC identity provider (Auth0, Keycloak,
+ *       Entra ID, Cognito, Okta...): its keys are discovered, cached and rotated;
+ *   <li>{@link Builder#jwksUri} for a JWKS address without discovery;
+ *   <li>{@link Builder#publicKey} for one RSA or EC public key;
+ *   <li>{@link Builder#secret} for HS256 tokens the app issues itself.
+ * </ul>
  *
  * <pre>{@code
  * @Provides
  * static JwtAuthenticator jwt(Config config) {
  *     return JwtAuthenticator.builder()
- *         .secret(config.require("auth.jwt-secret"))
- *         .issuer("https://id.acme.dev")
+ *         .issuerUri("https://id.acme.dev/")
  *         .audience("orders-api")
  *         .build();
  * }
  * }</pre>
  *
- * <p>Roles come from the {@code roles} claim and permissions from {@code permissions}, each a list
- * or a space-separated string; both claim names can be changed, for example to OAuth's
+ * <p>Tokens from a provider must name this API in {@code aud}: set {@link Builder#audience}, or
+ * call {@link Builder#anyAudience()} if the provider issues tokens for this API only. Roles come
+ * from the {@code roles} claim and permissions from {@code permissions}, each a list or a
+ * space-separated string; both claim names can be changed, for example to OAuth's
  * {@code scope}. Tokens must carry {@code exp} unless {@link Builder#allowTokensWithoutExpiry()}.
  */
 public final class JwtAuthenticator implements Authenticator {
 
-    private final String secret;
+    /** Where the keys come from: one fixed key, or a JWKS. */
+    private sealed interface Keys {
+        List<Key> keysFor(JwtAlgorithm algorithm, String kid);
+    }
+
+    private record FixedKey(Key key) implements Keys {
+        public List<Key> keysFor(JwtAlgorithm algorithm, String kid) {
+            return List.of(key);
+        }
+    }
+
+    private record KeySet(Jwks jwks) implements Keys {
+        public List<Key> keysFor(JwtAlgorithm algorithm, String kid) {
+            return jwks.keysFor(algorithm, kid).stream().map(Jwks.Jwk::key).toList();
+        }
+    }
+
+    private final Keys keys;
+    private final Set<JwtAlgorithm> algorithms;
     private final String issuer;
     private final String audience;
     private final String rolesClaim;
@@ -42,8 +84,9 @@ public final class JwtAuthenticator implements Authenticator {
     private final boolean requireExpiry;
     private final Clock clock;
 
-    private JwtAuthenticator(Builder b) {
-        this.secret = b.secret;
+    private JwtAuthenticator(Builder b, Keys keys, Set<JwtAlgorithm> algorithms) {
+        this.keys = keys;
+        this.algorithms = algorithms;
         this.issuer = b.issuer;
         this.audience = b.audience;
         this.rolesClaim = b.rolesClaim;
@@ -63,12 +106,22 @@ public final class JwtAuthenticator implements Authenticator {
         if (header.isEmpty() || !header.get().regionMatches(true, 0, "Bearer ", 0, 7)) {
             return Optional.empty();
         }
-        Map<String, Object> claims;
+        Jwt.Parsed token;
         try {
-            claims = Jwt.verify(header.get().substring(7).trim(), secret);
-        } catch (RuntimeException e) {
-            throw invalid("the token isn't a valid HS256 JWT signed with this app's secret");
+            token = Jwt.parse(header.get().substring(7).trim());
+        } catch (IllegalArgumentException e) {
+            throw invalid(e.getMessage());
         }
+        Object alg = token.header().get("alg");
+        JwtAlgorithm algorithm = JwtAlgorithm.named(alg).filter(algorithms::contains).orElseThrow(() -> invalid(
+            "it's signed with " + alg + ", and this API accepts " + names(algorithms)));
+        String kid = token.header().get("kid") instanceof String k ? k : null;
+        List<Key> candidates = keys.keysFor(algorithm, kid);
+        if (candidates.stream().noneMatch(key -> Jwt.verify(token, algorithm, key))) {
+            throw invalid(candidates.isEmpty() && kid != null ? "no known key has kid " + kid
+                : "its signature doesn't match " + (keys instanceof FixedKey ? "this app's key" : "the identity provider's keys"));
+        }
+        Map<String, Object> claims = token.claims();
         long now = clock.instant().getEpochSecond();
         Object exp = claims.get("exp");
         if (exp == null && requireExpiry) {
@@ -130,8 +183,19 @@ public final class JwtAuthenticator implements Authenticator {
         return Map.of("bearerAuth", Map.of("type", "http", "scheme", "bearer", "bearerFormat", "JWT"));
     }
 
+    private static String names(Set<JwtAlgorithm> algorithms) {
+        return algorithms.stream().map(Enum::name).collect(Collectors.joining(", "));
+    }
+
     public static final class Builder {
         private String secret;
+        private PublicKey publicKey;
+        private URI jwksUri;
+        private URI issuerUri;
+        private boolean anyAudience;
+        private Set<JwtAlgorithm> algorithms;
+        private HttpClient http;
+        private Duration keysRefresh = Duration.ofMinutes(10);
         private String issuer;
         private String audience;
         private String rolesClaim = "roles";
@@ -146,6 +210,76 @@ public final class JwtAuthenticator implements Authenticator {
         /** The HS256 secret, at least 32 characters. Read it from config: {@code auth.jwt-secret: ${JWT_SECRET}}. */
         public Builder secret(String secret) {
             this.secret = secret;
+            return this;
+        }
+
+        /**
+         * Verify tokens from an OIDC identity provider: its keys come from
+         * {@code <issuer>/.well-known/openid-configuration}, and {@code iss} must equal this value.
+         * Use exactly the issuer your tokens carry, trailing slash included.
+         */
+        public Builder issuerUri(String issuer) {
+            this.issuerUri = URI.create(issuer);
+            this.issuer = issuer;
+            return this;
+        }
+
+        /** Verify tokens with the keys at this JWKS address, such as {@code https://id.acme.dev/jwks.json}. */
+        public Builder jwksUri(String uri) {
+            this.jwksUri = URI.create(uri);
+            return this;
+        }
+
+        /** Verify tokens with one RSA (2048 bits or more) or EC public key. */
+        public Builder publicKey(PublicKey key) {
+            this.publicKey = key;
+            return this;
+        }
+
+        /** Verify tokens with a PEM public key ({@code -----BEGIN PUBLIC KEY-----}), RSA or EC. */
+        public Builder publicKey(String pem) {
+            this.publicKey = pem(pem);
+            return this;
+        }
+
+        /** The algorithms to accept. Default: HS256 with a secret; RS256/384/512 and ES256/384/512 with public keys. */
+        public Builder algorithms(JwtAlgorithm... algorithms) {
+            this.algorithms = algorithms.length == 0 ? null : EnumSet.copyOf(List.of(algorithms));
+            return this;
+        }
+
+        /**
+         * Accept provider tokens whatever their {@code aud}. Only for a provider (or tenant) that
+         * issues tokens for this API alone; otherwise tokens meant for other APIs get in.
+         */
+        public Builder anyAudience() {
+            this.anyAudience = true;
+            return this;
+        }
+
+        /** How often to fetch the provider's keys again. Default 10 minutes; unknown key ids trigger a fetch sooner. */
+        public Builder keysRefresh(Duration every) {
+            this.keysRefresh = every;
+            return this;
+        }
+
+        /** The HTTP client for discovery and JWKS requests. */
+        public Builder httpClient(HttpClient client) {
+            this.http = client;
+            return this;
+        }
+
+        /**
+         * Reads {@code <prefix>.jwt-secret}, {@code .issuer-uri}, {@code .jwks-uri},
+         * {@code .public-key}, {@code .issuer} and {@code .audience}; blank values count as unset.
+         */
+        public Builder fromConfig(Config config, String prefix) {
+            config.get(prefix + ".jwt-secret").filter(v -> !v.isBlank()).ifPresent(this::secret);
+            config.get(prefix + ".issuer-uri").filter(v -> !v.isBlank()).ifPresent(this::issuerUri);
+            config.get(prefix + ".jwks-uri").filter(v -> !v.isBlank()).ifPresent(this::jwksUri);
+            config.get(prefix + ".public-key").filter(v -> !v.isBlank()).ifPresent(v -> publicKey(v));
+            config.get(prefix + ".issuer").filter(v -> !v.isBlank()).ifPresent(this::issuer);
+            config.get(prefix + ".audience").filter(v -> !v.isBlank()).ifPresent(this::audience);
             return this;
         }
 
@@ -191,14 +325,81 @@ public final class JwtAuthenticator implements Authenticator {
         }
 
         public JwtAuthenticator build() {
-            if (secret == null || secret.length() < 32) {
+            List<String> sources = new ArrayList<>();
+            if (secret != null) {
+                sources.add("secret");
+            }
+            if (issuerUri != null) {
+                sources.add("issuerUri");
+            }
+            if (jwksUri != null) {
+                sources.add("jwksUri");
+            }
+            if (publicKey != null) {
+                sources.add("publicKey");
+            }
+            if (sources.isEmpty()) {
+                throw new IllegalStateException("JwtAuthenticator needs a key source: issuerUri(...) for tokens from an OIDC"
+                    + " identity provider, jwksUri(...) or publicKey(...), or secret(...) for HS256 tokens this app issues."
+                    + " In config: auth.issuer-uri or auth.jwt-secret.");
+            }
+            if (sources.size() > 1) {
+                throw new IllegalStateException("JwtAuthenticator has more than one key source: " + String.join(" and ", sources)
+                    + ". Keep one; tokens from a provider and tokens you sign yourself need two authenticators.");
+            }
+            if (secret != null && secret.length() < 32) {
                 throw new IllegalStateException("JwtAuthenticator needs a secret of at least 32 characters. Set it from"
                     + " config, for example auth.jwt-secret: ${JWT_SECRET}, and put a long random value in .env.");
             }
             if (leewaySeconds < 0) {
                 throw new IllegalStateException("leewaySeconds can't be negative. Use 0 for no clock skew, or a few seconds.");
             }
-            return new JwtAuthenticator(this);
+            boolean symmetric = secret != null;
+            Set<JwtAlgorithm> accepted = algorithms != null ? algorithms : symmetric ? EnumSet.of(JwtAlgorithm.HS256)
+                : EnumSet.complementOf(EnumSet.of(JwtAlgorithm.HS256));
+            for (JwtAlgorithm a : accepted) {
+                if ((a.family() == JwtAlgorithm.Family.HMAC) != symmetric) {
+                    throw new IllegalStateException(a + " can't be used with " + sources.getFirst() + ": "
+                        + (symmetric ? "a secret only signs HS256" : "HS256 needs a secret, and accepting it with public keys"
+                        + " would let anyone who knows the public key forge tokens") + ".");
+                }
+            }
+            if (!symmetric && audience == null && !anyAudience) {
+                throw new IllegalStateException("JwtAuthenticator with " + sources.getFirst() + " needs audience(...), the"
+                    + " API's name in the token's aud claim (auth.audience), so tokens issued for other APIs are refused."
+                    + " If the provider issues tokens for this API only, call anyAudience().");
+            }
+            if (publicKey != null && accepted.stream().noneMatch(a -> a.accepts(publicKey))) {
+                throw new IllegalStateException("The public key doesn't fit " + names(accepted) + ". Use an RSA key of 2048"
+                    + " bits or more, or an EC key on P-256, P-384 or P-521.");
+            }
+            HttpClient client = http != null ? http : HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NORMAL).build();
+            Keys keys = secret != null ? new FixedKey(Jwt.secretKey(secret))
+                : publicKey != null ? new FixedKey(publicKey)
+                : issuerUri != null ? new KeySet(Jwks.discovered(issuerUri, client, keysRefresh, clock))
+                : new KeySet(Jwks.at(jwksUri, client, keysRefresh, clock));
+            return new JwtAuthenticator(this, keys, java.util.Collections.unmodifiableSet(EnumSet.copyOf(accepted)));
+        }
+
+        private static PublicKey pem(String pem) {
+            String body = pem.replaceAll("-----(BEGIN|END) PUBLIC KEY-----", "").replaceAll("\\s", "");
+            byte[] der;
+            try {
+                der = Base64.getDecoder().decode(body);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("The public key isn't PEM. Pass the text between -----BEGIN PUBLIC KEY-----"
+                    + " and -----END PUBLIC KEY-----, those lines included.");
+            }
+            for (String type : List.of("RSA", "EC")) {
+                try {
+                    return KeyFactory.getInstance(type).generatePublic(new X509EncodedKeySpec(der));
+                } catch (java.security.GeneralSecurityException ignored) {
+                    // try the next key type
+                }
+            }
+            throw new IllegalArgumentException("The public key is neither an RSA nor an EC key in X.509 (BEGIN PUBLIC KEY)"
+                + " form. Convert it with `openssl pkey -pubin -in key.pem`.");
         }
     }
 }
