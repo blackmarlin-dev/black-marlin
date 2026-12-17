@@ -1,0 +1,216 @@
+//! `marlin new`: creates a NestJS-style Black Marlin project.
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{bail, Context, Result};
+use serde_json::json;
+
+use crate::output::Output;
+use crate::project::Project;
+use crate::templates::{self as t, fill};
+use crate::{capabilities, generate, names};
+
+#[derive(clap::Args)]
+pub struct NewArgs {
+    /// Project name, e.g. `payment-service`. Omit it to start the wizard.
+    pub name: Option<String>,
+
+    /// Base Java package. Default: com.example.<name>.
+    #[arg(long)]
+    pub package: Option<String>,
+
+    /// Programming style: modules (NestJS style). express is planned.
+    #[arg(long, default_value = "modules")]
+    pub style: String,
+
+    /// Database: none or postgres.
+    #[arg(long, default_value = "none")]
+    pub db: String,
+
+    /// Extra capabilities, comma-separated: security, ai, native, format.
+    #[arg(long, value_delimiter = ',')]
+    pub features: Vec<String>,
+
+    /// Team preset (planned).
+    #[arg(long)]
+    pub preset: Option<String>,
+
+    /// Leave out OpenAPI and the Dev UI.
+    #[arg(long)]
+    pub minimal: bool,
+
+    /// Folder to create the project in. Default: ./<name>.
+    #[arg(long)]
+    pub dir: Option<PathBuf>,
+
+    /// Don't run `git init`.
+    #[arg(long)]
+    pub skip_git: bool,
+}
+
+pub fn run(mut args: NewArgs) -> Result<Output> {
+    if args.name.is_none() {
+        wizard(&mut args)?;
+    }
+    let name = names::kebab(args.name.as_deref().unwrap_or_default());
+    if name.is_empty() {
+        bail!("give the project a name, for example `marlin new payment-service`");
+    }
+    if args.style != "modules" {
+        bail!("the '{}' style is planned and comes after the NestJS style. Use --style modules (the default).", args.style);
+    }
+    if args.preset.is_some() {
+        bail!("team presets are planned (`marlin preset create`). Create the project without --preset for now.");
+    }
+    let package = args.package.clone().unwrap_or_else(|| format!("com.example.{}", names::package_segment(&name)));
+    validate_package(&package)?;
+
+    let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from(&name));
+    if dir.exists() && std::fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        bail!("{} already exists and isn't empty", dir.display());
+    }
+    let pkg_path = package.replace('.', "/");
+    let values = [
+        ("name", name.as_str()),
+        ("basePkg", package.as_str()),
+        ("marlinVersion", t::MARLIN_VERSION),
+    ];
+    let files: Vec<(String, String)> = vec![
+        ("settings.gradle.kts".into(), fill(t::P_SETTINGS, &values)),
+        ("build.gradle.kts".into(), fill(t::P_BUILD, &values)),
+        ("marlin.yml".into(), fill(t::P_MARLIN, &values)),
+        (".gitignore".into(), t::P_GITIGNORE.into()),
+        (".env.example".into(), t::P_ENV.into()),
+        ("README.md".into(), fill(t::P_README, &values)),
+        ("AGENTS.md".into(), fill(t::P_AGENTS, &values)),
+        ("gradlew".into(), t::P_GRADLEW.into()),
+        ("gradlew.bat".into(), t::P_GRADLEW_BAT.into()),
+        ("gradle/wrapper/gradle-wrapper.properties".into(), t::GRADLE_WRAPPER_PROPERTIES.into()),
+        (format!("src/main/java/{pkg_path}/Main.java"), fill(t::P_MAIN, &values)),
+        (format!("src/main/java/{pkg_path}/AppModule.java"), fill(t::P_APP_MODULE, &values)),
+        (format!("src/main/java/{pkg_path}/hello/HelloModule.java"), fill(t::P_HELLO_MODULE, &values)),
+        (format!("src/main/java/{pkg_path}/hello/HelloController.java"), fill(t::P_HELLO_CONTROLLER, &values)),
+        (format!("src/test/java/{pkg_path}/hello/HelloControllerTest.java"), fill(t::P_HELLO_TEST, &values)),
+        ("src/main/resources/application.yml".into(), fill(t::P_APPLICATION, &values)),
+        ("src/main/resources/application-dev.yml".into(), fill(t::P_APPLICATION_DEV, &values)),
+        ("src/main/resources/application-prod.yml".into(), fill(t::P_APPLICATION_PROD, &values)),
+        ("src/main/resources/application-test.yml".into(), fill(t::P_APPLICATION_TEST, &values)),
+    ];
+    for (rel, content) in &files {
+        write(&dir.join(rel), content.as_bytes())?;
+    }
+    write(&dir.join("gradle/wrapper/gradle-wrapper.jar"), t::GRADLE_WRAPPER_JAR)?;
+    make_executable(&dir.join("gradlew"));
+
+    let project = Project::load(&dir)?;
+    let mut features: Vec<String> = Vec::new();
+    if !args.minimal {
+        features.extend(["openapi".to_string(), "dev-ui".to_string()]);
+    }
+    match args.db.as_str() {
+        "none" => {}
+        "postgres" | "postgresql" => features.push("postgres".into()),
+        other => bail!("unknown database '{other}'. Use none or postgres; more are planned."),
+    }
+    features.extend(args.features.iter().map(|f| f.trim().to_string()).filter(|f| !f.is_empty()));
+    features.dedup();
+    for feature in &features {
+        capabilities::add(&project, feature, false)?;
+    }
+    generate::update_agents_md(&project)?;
+
+    let mut git = false;
+    let mut committed = false;
+    if !args.skip_git && Command::new("git").arg("--version").output().is_ok() {
+        git = run_git(&dir, &["init", "-q"]);
+        // `marlin g` refuses to run on a dirty tree, so start from a commit; otherwise the first
+        // generate after `marlin new` fails.
+        committed = git && run_git(&dir, &["add", "-A"]) && run_git(&dir, &["commit", "-q", "-m", "Initial commit from marlin new"]);
+    }
+    let commit_hint = if git && !committed {
+        "  git add -A && git commit -m \"Initial commit\"   # git couldn't commit (is user.name/user.email set?); `marlin g` needs a clean tree\n"
+    } else {
+        ""
+    };
+
+    let text = format!(
+        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
+         Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
+        dir.display(),
+        if features.is_empty() { "none".to_string() } else { features.join(", ") },
+        dir.display()
+    );
+    Ok(Output::new(
+        json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",
+                "features": features, "git": git, "committed": committed }),
+        text,
+    ))
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> bool {
+    Command::new("git").args(args).current_dir(dir).output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn wizard(args: &mut NewArgs) -> Result<()> {
+    if !std::io::stdin().is_terminal() {
+        bail!("give the project a name, for example `marlin new payment-service`");
+    }
+    eprintln!("◆ Black Marlin: let's create your app.\n");
+    let name = ask("Project name", Some("my-api"))?;
+    let default_pkg = format!("com.example.{}", names::package_segment(&name));
+    let package = ask("Base package", Some(&default_pkg))?;
+    eprintln!("Style: modules (NestJS style). The Express style is planned.");
+    let db = ask("Database [none, postgres]", Some("none"))?;
+    let features = ask("Extra capabilities, comma-separated [security, ai, native, format]", Some(""))?;
+    args.name = Some(name);
+    args.package = Some(package);
+    args.db = db;
+    args.features = features.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    Ok(())
+}
+
+fn ask(question: &str, default: Option<&str>) -> Result<String> {
+    match default {
+        Some(d) if !d.is_empty() => eprint!("{question} ({d}): "),
+        _ => eprint!("{question}: "),
+    }
+    std::io::stderr().flush().ok();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    let answer = line.trim();
+    Ok(if answer.is_empty() { default.unwrap_or_default().to_string() } else { answer.to_string() })
+}
+
+fn validate_package(package: &str) -> Result<()> {
+    let ok = package.split('.').all(|part| {
+        let mut chars = part.chars();
+        chars.next().is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    });
+    if !ok {
+        bail!("'{package}' isn't a valid Java package. Use lowercase parts separated by dots, e.g. com.acme.payments.");
+    }
+    Ok(())
+}
+
+fn write(path: &Path, content: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    std::fs::write(path, content).with_context(|| format!("cannot write {}", path.display()))
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = std::fs::set_permissions(path, perms);
+    }
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) {}

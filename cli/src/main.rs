@@ -1,0 +1,215 @@
+//! `marlin`: the Black Marlin command-line tool.
+//!
+//! It creates projects, generates idiomatic Java, runs and builds apps through Gradle, and
+//! explains an app from the `marlin-metadata.json` the annotation processor writes. `marlin mcp`
+//! exposes the inspection and generation commands to coding agents over MCP.
+
+mod capabilities;
+mod config_cmd;
+mod doctor;
+mod generate;
+mod mcp;
+mod metadata;
+mod names;
+mod new_project;
+mod output;
+mod project;
+mod run;
+mod templates;
+mod yaml;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+use crate::output::Output;
+
+#[derive(Parser)]
+#[command(
+    name = "marlin",
+    version,
+    about = "Black Marlin: create, generate, run and explain Black Marlin apps.",
+    long_about = None
+)]
+struct Cli {
+    /// Print machine-readable JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Project folder. Default: the nearest folder upwards with a marlin.yml.
+    #[arg(long, global = true, value_name = "DIR")]
+    project: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a project. Without a name, starts an interactive wizard.
+    New(new_project::NewArgs),
+
+    /// Generate code: module, controller, service, guard, interceptor, middleware, repository,
+    /// entity, dto, exception, validator, migration or resource.
+    #[command(alias = "g")]
+    Generate(generate::GenerateArgs),
+
+    /// Add a capability: postgres, security, openapi, ai, dev-ui, native, format.
+    Add {
+        capability: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Remove a capability added with `marlin add`.
+    Remove {
+        capability: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Run the app with application.yml plus the named profiles, e.g. `marlin start prod,eu`.
+    Start {
+        /// Comma-separated profiles.
+        profile: Option<String>,
+        /// Restart the app when source files change.
+        #[arg(short, long)]
+        watch: bool,
+    },
+
+    /// Shortcut for `marlin start dev --watch`.
+    Dev,
+
+    /// Build the app: a JVM distribution, or a native executable with --native.
+    Build {
+        #[arg(long)]
+        native: bool,
+    },
+
+    /// Run the tests.
+    Test {
+        /// Also write a coverage report.
+        #[arg(long)]
+        coverage: bool,
+    },
+
+    /// Run the project's checks.
+    Lint,
+
+    /// Format the code (needs `marlin add format`).
+    Format,
+
+    /// Delete build output.
+    Clean,
+
+    /// List every route with its handler and guards.
+    Routes,
+
+    /// Show the module graph.
+    Graph {
+        /// text, mermaid or json.
+        #[arg(long, default_value = "text")]
+        format: String,
+    },
+
+    /// Explain a module: what it owns, exports, imports and serves, and who depends on it.
+    Explain { module: String },
+
+    /// Check the JDK, the build, config, metadata freshness and .env safety.
+    Doctor,
+
+    /// Show which config files a profile loads, and their values.
+    Config { profile: Option<String> },
+
+    /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
+    Mcp,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let json = cli.json;
+    match dispatch(cli) {
+        Ok(Some(out)) => {
+            out.print(json);
+            ExitCode::SUCCESS
+        }
+        Ok(None) => ExitCode::SUCCESS,
+        Err(error) => {
+            if json {
+                println!("{}", serde_json::json!({ "error": format!("{error:#}") }));
+            } else {
+                eprintln!("error: {error:#}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
+    let dir = cli.project.clone();
+    match cli.command {
+        Command::New(args) => new_project::run(args).map(Some),
+        Command::Generate(args) => {
+            let project = project::Project::find(dir.as_deref())?;
+            generate::run(&project, &args).map(Some)
+        }
+        Command::Add { capability, dry_run } => {
+            let project = project::Project::find(dir.as_deref())?;
+            capabilities::add(&project, &capability, dry_run).map(Some)
+        }
+        Command::Remove { capability, dry_run } => {
+            let project = project::Project::find(dir.as_deref())?;
+            capabilities::remove(&project, &capability, dry_run).map(Some)
+        }
+        Command::Start { profile, watch } => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::start(&project, profile.as_deref(), watch).map(|_| None)
+        }
+        Command::Dev => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::start(&project, Some("dev"), true).map(|_| None)
+        }
+        Command::Build { native } => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::build(&project, native).map(|_| None)
+        }
+        Command::Test { coverage } => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::gradle(&project, if coverage { &["test", "jacocoTestReport"][..] } else { &["test"][..] }).map(|_| None)
+        }
+        Command::Lint => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::gradle(&project, &["check"]).map(|_| None)
+        }
+        Command::Format => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::format(&project).map(|_| None)
+        }
+        Command::Clean => {
+            let project = project::Project::find(dir.as_deref())?;
+            run::gradle(&project, &["clean"]).map(|_| None)
+        }
+        Command::Routes => {
+            let project = project::Project::find(dir.as_deref())?;
+            metadata::routes(&project).map(Some)
+        }
+        Command::Graph { format } => {
+            let project = project::Project::find(dir.as_deref())?;
+            metadata::graph(&project, &format).map(Some)
+        }
+        Command::Explain { module } => {
+            let project = project::Project::find(dir.as_deref())?;
+            metadata::explain(&project, &module).map(Some)
+        }
+        Command::Doctor => {
+            let project = project::Project::find(dir.as_deref())?;
+            doctor::run(&project).map(Some)
+        }
+        Command::Config { profile } => {
+            let project = project::Project::find(dir.as_deref())?;
+            config_cmd::run(&project, profile.as_deref()).map(Some)
+        }
+        Command::Mcp => mcp::serve(dir).map(|_| None),
+    }
+}

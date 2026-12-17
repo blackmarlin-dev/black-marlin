@@ -1,0 +1,117 @@
+package dev.blackmarlin.core.http;
+
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.json.JsonException;
+import dev.blackmarlin.core.spi.Exchange;
+import dev.blackmarlin.core.spi.RequestDispatcher;
+import java.io.IOException;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * Runs each request: global middleware, then routing, then route middleware and the handler.
+ * Errors become RFC 9457 problem responses. Each request runs with its {@link Context} bound in a
+ * {@link ScopedValue}.
+ */
+public final class HttpPipeline implements RequestDispatcher {
+
+    private static final System.Logger LOG = System.getLogger("dev.blackmarlin.http");
+
+    private final Router router;
+    private final List<Middleware> global;
+    private final ErrorHandler errorHandler;
+    private final Config config;
+    private final boolean exposeErrors;
+
+    public HttpPipeline(Router router, List<Middleware> global, ErrorHandler errorHandler, Config config,
+                        boolean exposeErrors) {
+        this.router = router;
+        this.global = List.copyOf(global);
+        this.errorHandler = errorHandler;
+        this.config = config;
+        this.exposeErrors = exposeErrors;
+    }
+
+    @Override
+    public void dispatch(Exchange exchange) {
+        DefaultContext ctx = new DefaultContext(exchange, config);
+        ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> process(ctx));
+        try {
+            ctx.commit();
+        } catch (IOException e) {
+            LOG.log(System.Logger.Level.DEBUG, "Client went away before the response was sent", e);
+        }
+    }
+
+    private void process(DefaultContext ctx) {
+        try {
+            runChain(ctx, global, 0, this::route);
+        } catch (Throwable error) {
+            handleError(error, ctx);
+        }
+    }
+
+    private void route(Context context) throws Exception {
+        DefaultContext ctx = (DefaultContext) context;
+        if (ctx.method() == null) {
+            throw new HttpStatusException(405, "Method not supported");
+        }
+        var match = router.match(ctx.method(), ctx.path());
+        if (match.isEmpty()) {
+            List<HttpMethod> allowed = router.methodsFor(ctx.path());
+            if (!allowed.isEmpty()) {
+                ctx.header("Allow", allowed.stream().map(Enum::name).collect(Collectors.joining(", ")));
+                throw new HttpStatusException(405, ctx.method() + " is not allowed on " + ctx.path());
+            }
+            throw HttpStatusException.notFound("No route for " + ctx.method() + " " + ctx.path());
+        }
+        ctx.pathParams(match.get().params());
+        Route route = match.get().route();
+        runChain(ctx, route.middlewares(), 0, route.handler());
+    }
+
+    private static void runChain(Context ctx, List<Middleware> chain, int index, Handler handler) throws Exception {
+        if (index == chain.size()) {
+            handler.handle(ctx);
+            return;
+        }
+        chain.get(index).handle(ctx, () -> runChain(ctx, chain, index + 1, handler));
+    }
+
+    private void handleError(Throwable error, DefaultContext ctx) {
+        Throwable cause = error;
+        while (cause instanceof java.lang.reflect.InvocationTargetException || cause instanceof java.util.concurrent.ExecutionException) {
+            if (cause.getCause() == null) {
+                break;
+            }
+            cause = cause.getCause();
+        }
+        if (cause instanceof HttpStatusException http) {
+            sendProblem(ctx, http.status(), http.getMessage());
+            return;
+        }
+        if (cause instanceof JsonException json) {
+            sendProblem(ctx, 400, json.getMessage());
+            return;
+        }
+        if (errorHandler != null) {
+            try {
+                ctx.reset();
+                errorHandler.handle(cause, ctx);
+                if (ctx.responded()) {
+                    return;
+                }
+            } catch (Throwable handlerFailure) {
+                cause.addSuppressed(handlerFailure);
+            }
+        }
+        LOG.log(System.Logger.Level.ERROR, "Unhandled error on " + ctx.method() + " " + ctx.path(), cause);
+        sendProblem(ctx, 500, exposeErrors ? cause.toString() : "Unexpected error. See the server log.");
+    }
+
+    private static void sendProblem(DefaultContext ctx, int status, String detail) {
+        ctx.status(status);
+        ctx.header("Content-Type", Problem.CONTENT_TYPE);
+        ctx.json(Problem.of(status, detail));
+    }
+}

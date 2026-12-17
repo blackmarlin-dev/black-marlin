@@ -1,0 +1,82 @@
+package dev.blackmarlin.core.http;
+
+import dev.blackmarlin.core.config.Config;
+import java.util.Map;
+import java.util.Optional;
+
+/** The current request and its response. One per request. */
+public interface Context {
+
+    /** The context of the request running on this thread. */
+    static Context current() {
+        return RequestScope.current();
+    }
+
+    // ------------------------------------------------------------ request
+
+    /** The request method, or {@code null} for a method Black Marlin doesn't route. */
+    HttpMethod method();
+
+    /** Decoded request path without the query string. */
+    String path();
+
+    Map<String, String> pathParams();
+
+    /** A path parameter as a string. Fails with 500 if the route has no such parameter. */
+    String pathParam(String name);
+
+    /** A path parameter converted to a type; a bad value fails with 400 naming the parameter. */
+    <T> T pathParam(String name, Class<T> type);
+
+    Optional<String> query(String name);
+
+    /** A query parameter converted to a type, or {@code null} when absent. */
+    <T> T query(String name, Class<T> type);
+
+    Optional<String> header(String name);
+
+    String remoteAddress();
+
+    byte[] bodyBytes();
+
+    String bodyText();
+
+    /** The JSON body as a type. A missing or invalid body fails with 400. */
+    <T> T body(Class<T> type);
+
+    // ------------------------------------------------------------ response
+
+    Context status(int status);
+
+    int statusCode();
+
+    Context header(String name, String value);
+
+    /** Sends a value as JSON. */
+    void json(Object value);
+
+    /** Sends plain text. */
+    void text(String text);
+
+    /** Same as {@link #text(String)}, for Express-style familiarity. */
+    default void send(String text) {
+        text(text);
+    }
+
+    void html(String html);
+
+    void bytes(byte[] body, String contentType);
+
+    /** Sends 204 No Content. */
+    void noContent();
+
+    boolean responded();
+
+    // ------------------------------------------------------------ request-scoped data
+
+    <T> T attribute(String name);
+
+    Context attribute(String name, Object value);
+
+    Config config();
+}

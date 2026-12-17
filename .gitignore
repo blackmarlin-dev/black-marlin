@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Rust
+cli/target/
+
+# Docs site
+docs-site/node_modules/
+docs-site/build/
+docs-site/.docusaurus/
+
+# IDEs and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Secrets
+.env
+.env.*
+!.env.example

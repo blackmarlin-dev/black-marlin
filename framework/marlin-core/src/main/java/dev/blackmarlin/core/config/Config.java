@@ -1,0 +1,278 @@
+package dev.blackmarlin.core.config;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/**
+ * Application configuration, loaded once at startup.
+ *
+ * <p>Precedence, lowest to highest:
+ * <ol>
+ *   <li>built-in defaults</li>
+ *   <li>{@code application.yml}</li>
+ *   <li>{@code application-<profile>.yml} for each active profile, in order</li>
+ *   <li>{@code .env}, then {@code .env.<profile>}</li>
+ *   <li>environment variables</li>
+ *   <li>command-line flags such as {@code --marlin.server.port=9000}</li>
+ * </ol>
+ *
+ * <p>YAML files are read from the classpath and, when present, from {@code ./config/}. A key such
+ * as {@code marlin.server.port} is overridden by the variable {@code MARLIN_SERVER_PORT}. Values
+ * may use {@code ${NAME}} or {@code ${NAME:default}} placeholders.
+ */
+public final class Config {
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z0-9_.-]+)(?::([^}]*))?}");
+    private static final List<String> SECRET_HINTS = List.of("secret", "password", "token", "key", "credential");
+
+    private final Map<String, String> values;
+    private final Map<String, String> sources;
+    private final List<String> profiles;
+
+    private Config(Map<String, String> values, Map<String, String> sources, List<String> profiles) {
+        this.values = Collections.unmodifiableMap(values);
+        this.sources = Collections.unmodifiableMap(sources);
+        this.profiles = profiles;
+    }
+
+    /** Loads config from the classpath, ./config, .env files, the environment and the arguments. */
+    public static Config load(String[] args) {
+        return load(Path.of("").toAbsolutePath(), args, System.getenv(), Config.class.getClassLoader());
+    }
+
+    /** Loads config with explicit inputs; used by tests. */
+    public static Config load(Path workingDir, String[] args, Map<String, String> env, ClassLoader loader) {
+        List<String> profiles = Profiles.resolve(args, env);
+        Map<String, String> values = new LinkedHashMap<>();
+        Map<String, String> sources = new LinkedHashMap<>();
+
+        put(values, sources, Map.of(
+            "marlin.server.host", "0.0.0.0",
+            "marlin.server.port", "8080",
+            "marlin.server.shutdown-grace", "PT10S"), "default");
+
+        mergeYaml(values, sources, "application.yml", workingDir, loader, false, profiles);
+        for (String profile : profiles) {
+            mergeYaml(values, sources, "application-" + profile + ".yml", workingDir, loader, true, profiles);
+        }
+
+        Map<String, String> dotenv = Dotenv.load(workingDir, profiles);
+        for (String key : List.copyOf(values.keySet())) {
+            String envName = envName(key);
+            if (env.containsKey(envName)) {
+                values.put(key, env.get(envName));
+                sources.put(key, "environment " + envName);
+            } else if (dotenv.containsKey(envName)) {
+                values.put(key, dotenv.get(envName));
+                sources.put(key, ".env " + envName);
+            }
+        }
+
+        for (String arg : args) {
+            if (arg.startsWith("--") && arg.contains("=") && !arg.startsWith("--profile=")) {
+                int eq = arg.indexOf('=');
+                String key = arg.substring(2, eq);
+                if (key.contains(".")) {
+                    values.put(key, arg.substring(eq + 1));
+                    sources.put(key, "command line");
+                }
+            }
+        }
+
+        // Placeholders resolve against real environment variables first, then .env, then other keys.
+        Map<String, String> lookup = new LinkedHashMap<>(dotenv);
+        lookup.putAll(env);
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0));
+        }
+        return new Config(values, sources, profiles);
+    }
+
+    private static void mergeYaml(Map<String, String> values, Map<String, String> sources, String name,
+                                  Path workingDir, ClassLoader loader, boolean required, List<String> profiles) {
+        boolean found = false;
+        try (InputStream in = loader.getResourceAsStream(name)) {
+            if (in != null) {
+                put(values, sources, MiniYaml.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8), name), name);
+                found = true;
+            }
+        } catch (IOException e) {
+            throw new ConfigException("Cannot read " + name + " from the classpath", e);
+        }
+        Path external = workingDir.resolve("config").resolve(name);
+        if (Files.isRegularFile(external)) {
+            try {
+                put(values, sources, MiniYaml.parse(Files.readString(external), external.toString()), "config/" + name);
+                found = true;
+            } catch (IOException e) {
+                throw new ConfigException("Cannot read " + external, e);
+            }
+        }
+        if (required && !found) {
+            String profile = name.substring("application-".length(), name.length() - ".yml".length());
+            throw new ConfigException("Profile '" + profile + "' has no " + name
+                + " on the classpath or in ./config. Available profiles: " + availableProfiles(loader)
+                + ". Active profiles: " + profiles + ".");
+        }
+    }
+
+    private static void put(Map<String, String> values, Map<String, String> sources, Map<String, String> add, String source) {
+        add.forEach((k, v) -> {
+            values.put(k, v);
+            sources.put(k, source);
+        });
+    }
+
+    /** Lists profile names from application-*.yml files next to application.yml. */
+    static TreeSet<String> availableProfiles(ClassLoader loader) {
+        TreeSet<String> names = new TreeSet<>();
+        URL base = loader.getResource("application.yml");
+        if (base == null) {
+            return names;
+        }
+        try {
+            if ("file".equals(base.getProtocol())) {
+                Path dir = Path.of(base.toURI()).getParent();
+                try (Stream<Path> files = Files.list(dir)) {
+                    files.map(p -> p.getFileName().toString()).forEach(f -> addProfile(names, f));
+                }
+            } else if ("jar".equals(base.getProtocol())) {
+                var connection = (JarURLConnection) base.openConnection();
+                connection.getJarFile().stream().forEach(entry -> addProfile(names, entry.getName()));
+            }
+        } catch (Exception e) {
+            // Listing is best effort; the error message still names the missing file.
+        }
+        return names;
+    }
+
+    private static void addProfile(TreeSet<String> names, String file) {
+        if (file.startsWith("application-") && file.endsWith(".yml") && !file.contains("/")) {
+            names.add(file.substring("application-".length(), file.length() - ".yml".length()));
+        }
+    }
+
+    private static String resolvePlaceholders(String key, String value, Map<String, String> lookup,
+                                              Map<String, String> values, int depth) {
+        if (value == null || !value.contains("${")) {
+            return value;
+        }
+        if (depth > 10) {
+            throw new ConfigException("Placeholder loop while resolving '" + key + "'");
+        }
+        Matcher m = PLACEHOLDER.matcher(value);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String name = m.group(1);
+            String fallback = m.group(2);
+            String replacement = lookup.get(name);
+            if (replacement == null) {
+                replacement = values.get(name);
+            }
+            if (replacement == null) {
+                if (fallback == null) {
+                    throw new ConfigException("Config key '" + key + "' uses ${" + name
+                        + "}, which isn't set. Set " + name + " in the environment or .env, or add a default: ${"
+                        + name + ":value}.");
+                }
+                replacement = fallback;
+            }
+            replacement = resolvePlaceholders(key, replacement, lookup, values, depth + 1);
+            m.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    static String envName(String key) {
+        return key.toUpperCase().replace('.', '_').replace('-', '_').replace("[", "_").replace("]", "");
+    }
+
+    // ---------------------------------------------------------------- access
+
+    public Optional<String> get(String key) {
+        return Optional.ofNullable(values.get(key)).filter(v -> !v.isEmpty());
+    }
+
+    public String getString(String key, String defaultValue) {
+        return get(key).orElse(defaultValue);
+    }
+
+    public int getInt(String key, int defaultValue) {
+        return get(key).map(v -> parse(key, v, Integer::parseInt, "a whole number")).orElse(defaultValue);
+    }
+
+    public boolean getBoolean(String key, boolean defaultValue) {
+        return get(key).map(v -> switch (v.toLowerCase()) {
+            case "true", "yes", "on" -> true;
+            case "false", "no", "off" -> false;
+            default -> throw new ConfigException("Config key '" + key + "' must be true or false, but is '" + v
+                + "' (from " + sources.get(key) + ")");
+        }).orElse(defaultValue);
+    }
+
+    public java.time.Duration getDuration(String key, java.time.Duration defaultValue) {
+        return get(key).map(v -> parse(key, v, java.time.Duration::parse, "an ISO-8601 duration such as PT10S"))
+            .orElse(defaultValue);
+    }
+
+    /** Returns the value or fails with a message naming the key and the variable that sets it. */
+    public String require(String key) {
+        return get(key).orElseThrow(() -> new ConfigException("Missing required config key '" + key
+            + "'. Set it in application.yml or as the environment variable " + envName(key) + "."));
+    }
+
+    private <T> T parse(String key, String value, java.util.function.Function<String, T> parser, String expected) {
+        try {
+            return parser.apply(value);
+        } catch (RuntimeException e) {
+            throw new ConfigException("Config key '" + key + "' must be " + expected + ", but is '" + value
+                + "' (from " + sources.get(key) + ")");
+        }
+    }
+
+    /** Active profiles in order, for example {@code [prod, eu]}. */
+    public List<String> profiles() {
+        return profiles;
+    }
+
+    public boolean hasProfile(String profile) {
+        return profiles.contains(profile);
+    }
+
+    /** Where a key's effective value came from, for example {@code application-prod.yml}. */
+    public Optional<String> source(String key) {
+        return Optional.ofNullable(sources.get(key));
+    }
+
+    /** All keys with effective values. Secret-looking keys are masked. */
+    public Map<String, String> describe() {
+        Map<String, String> out = new LinkedHashMap<>();
+        new TreeSet<>(values.keySet()).forEach(k -> out.put(k, isSecret(k) ? "******" : values.get(k)));
+        return out;
+    }
+
+    /** All keys with their sources, for {@code marlin config} and the Dev UI. */
+    public Map<String, String> sources() {
+        return sources;
+    }
+
+    private static boolean isSecret(String key) {
+        String lower = key.toLowerCase();
+        return SECRET_HINTS.stream().anyMatch(lower::contains);
+    }
+}

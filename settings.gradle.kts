@@ -1,0 +1,34 @@
+rootProject.name = "black-marlin"
+
+plugins {
+    // Lets Gradle download a Java 25 toolchain when none is installed, instead of failing with
+    // "Cannot find a Java installation ... matching {languageVersion=25}".
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+    }
+}
+
+include(
+    // Framework modules, published as dev.blackmarlin:<name>
+    "framework:marlin-bom",
+    "framework:marlin-annotations",
+    "framework:marlin-core",
+    "framework:marlin-processor",
+    "framework:marlin-style-modules",
+    "framework:marlin-style-express",
+    "framework:marlin-server-jdk",
+    "framework:marlin-data",
+    "framework:marlin-security",
+    "framework:marlin-openapi",
+    "framework:marlin-dev",
+    "framework:marlin-testing",
+    "framework:marlin-ai",
+
+    // Example applications
+    "examples:hello-modules",
+    "examples:support-agent",
+)

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 170" role="img" aria-label="Black Marlin">
+  <g transform="translate(30 40) rotate(-20 106 48)">
+    <path d="M198 48 L150 46 C140 41 128 38 120 37 L113 13 C100 22 82 30 64 35 C52 38 44 42 38 45 L16 17 C20 30 24 40 26 50 C24 60 20 70 16 83 L38 55 C46 58 54 60 62 61 L66 70 L72 62 C90 63 108 62 122 60 L112 78 L130 58 C138 57 145 55 150 53 Z" fill="#0A0F1A"/>
+    <circle cx="143" cy="48" r="2.6" fill="#FFFFFF"/>
+  </g>
+  <path d="M10 152 Q130 120 250 152" fill="none" stroke="#1D4ED8" stroke-width="4" stroke-linecap="round"/>
+  <path d="M60 162 Q130 146 200 162" fill="none" stroke="#1D4ED8" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>
+</svg>

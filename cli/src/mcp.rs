@@ -1,0 +1,131 @@
+//! `marlin mcp`: an MCP server over stdio (newline-delimited JSON-RPC), so coding agents such as
+//! Claude Code or Cursor can inspect and extend a Black Marlin app with the same commands people use.
+//!
+//! Register it with an agent, for example in `.mcp.json`:
+//! `{"mcpServers": {"marlin": {"command": "marlin", "args": ["mcp"]}}}`
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+
+use crate::generate::GenerateArgs;
+use crate::output::Output;
+use crate::project::Project;
+
+const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
+
+pub fn serve(project_dir: Option<PathBuf>) -> Result<()> {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_str::<Value>(&line) {
+            Ok(request) => handle(&request, project_dir.as_ref()),
+            Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+        };
+        if let Some(response) = response {
+            writeln!(stdout, "{response}")?;
+            stdout.flush()?;
+        }
+    }
+    Ok(())
+}
+
+fn handle(request: &Value, project_dir: Option<&PathBuf>) -> Option<Value> {
+    let id = request.get("id").cloned()?; // Notifications get no response.
+    let method = request["method"].as_str().unwrap_or_default();
+    let params = &request["params"];
+    Some(match method {
+        "initialize" => {
+            let requested = params["protocolVersion"].as_str().unwrap_or_default();
+            let version = if PROTOCOL_VERSIONS.contains(&requested) { requested } else { PROTOCOL_VERSIONS[0] };
+            result(id, json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": "marlin", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "Inspect a Black Marlin app (routes, module graph, one module, config, setup health) and generate code. \
+                                 routes/graph/explain need a compiled app: run `marlin build` if they report no metadata."
+            }))
+        }
+        "ping" => result(id, json!({})),
+        "tools/list" => result(id, json!({ "tools": tools() })),
+        "tools/call" => {
+            let name = params["name"].as_str().unwrap_or_default();
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            match call(name, &args, project_dir) {
+                Ok(out) => result(id, json!({
+                    "content": [{ "type": "text", "text": serde_json::to_string_pretty(&out.json).unwrap_or_default() }],
+                    "structuredContent": out.json,
+                    "isError": false
+                })),
+                Err(e) => result(id, json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true })),
+            }
+        }
+        other => error(id, -32601, &format!("Method not found: {other}")),
+    })
+}
+
+fn tools() -> Value {
+    let project = json!({ "type": "string", "description": "Project folder. Default: the server's working folder." });
+    json!([
+        { "name": "marlin_routes", "description": "List every route with method, path, handler and guards.",
+          "inputSchema": { "type": "object", "properties": { "project": project } } },
+        { "name": "marlin_graph", "description": "The module graph: each module's imports, providers, controllers and exports.",
+          "inputSchema": { "type": "object", "properties": { "project": project } } },
+        { "name": "marlin_explain", "description": "Explain one module: what it owns, exports, imports and serves, and which modules import it.",
+          "inputSchema": { "type": "object", "properties": { "module": { "type": "string", "description": "Module name, e.g. users or UsersModule" }, "project": project }, "required": ["module"] } },
+        { "name": "marlin_doctor", "description": "Check the JDK, build, config, .env safety and metadata freshness.",
+          "inputSchema": { "type": "object", "properties": { "project": project } } },
+        { "name": "marlin_config", "description": "Effective config for comma-separated profiles, with each value's source. Secrets are masked.",
+          "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
+        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, dto, exception, validator, migration, resource. Use dryRun first to preview.",
+          "inputSchema": { "type": "object", "properties": {
+              "kind": { "type": "string" }, "name": { "type": "string" },
+              "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
+              "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" }, "project": project },
+            "required": ["kind", "name"] } }
+    ])
+}
+
+fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Output> {
+    let dir = args["project"].as_str().map(PathBuf::from).or_else(|| default_dir.cloned());
+    let project = Project::find(dir.as_deref())?;
+    match name {
+        "marlin_routes" => crate::metadata::routes(&project),
+        "marlin_graph" => crate::metadata::graph(&project, "json"),
+        "marlin_explain" => {
+            let Some(module) = args["module"].as_str() else { bail!("module is required") };
+            crate::metadata::explain(&project, module)
+        }
+        "marlin_doctor" => crate::doctor::run(&project),
+        "marlin_config" => crate::config_cmd::run(&project, args["profile"].as_str()),
+        "marlin_generate" => {
+            let (Some(kind), Some(item)) = (args["kind"].as_str(), args["name"].as_str()) else {
+                bail!("kind and name are required");
+            };
+            crate::generate::run(&project, &GenerateArgs {
+                kind: kind.to_string(),
+                name: item.to_string(),
+                path: args["path"].as_str().map(str::to_string),
+                flat: args["flat"].as_bool().unwrap_or(false),
+                dry_run: args["dryRun"].as_bool().unwrap_or(false),
+                // Agents work in trees with pending edits; their changes are reviewed as a whole.
+                force: true,
+            })
+        }
+        other => bail!("unknown tool {other}"),
+    }
+}
+
+fn result(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}

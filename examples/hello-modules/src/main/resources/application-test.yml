@@ -1,0 +1,6 @@
+app:
+  api-key: test-key
+
+marlin:
+  server:
+    port: 0

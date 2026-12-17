@@ -1,0 +1,80 @@
+// @ts-check
+const {themes: prismThemes} = require('prism-react-renderer');
+
+/** @type {import('@docusaurus/types').Config} */
+const config = {
+  title: 'Black Marlin',
+  tagline: 'Express-simple to start, structured when you grow. Wiring you can read. A CLI that knows your app.',
+  favicon: 'img/marlin-badge.svg',
+  url: 'https://black-marlin.github.io',
+  baseUrl: '/',
+  organizationName: 'black-marlin',
+  projectName: 'black-marlin',
+  onBrokenLinks: 'throw',
+  markdown: {
+    mermaid: true,
+    hooks: {onBrokenMarkdownLinks: 'throw'},
+  },
+  themes: ['@docusaurus/theme-mermaid'],
+  i18n: {defaultLocale: 'en', locales: ['en']},
+
+  presets: [
+    [
+      'classic',
+      /** @type {import('@docusaurus/preset-classic').Options} */
+      ({
+        docs: {
+          sidebarPath: require.resolve('./sidebars.js'),
+          editUrl: 'https://github.com/black-marlin/black-marlin/edit/main/docs-site/',
+        },
+        blog: false,
+        theme: {customCss: require.resolve('./src/css/custom.css')},
+      }),
+    ],
+  ],
+
+  themeConfig:
+    /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
+    ({
+      colorMode: {respectPrefersColorScheme: true},
+      navbar: {
+        title: 'Black Marlin',
+        logo: {alt: 'Black Marlin', src: 'img/marlin-leap.svg', srcDark: 'img/marlin-leap-dark.svg'},
+        items: [
+          {type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs'},
+          {to: '/docs/guides/cli', label: 'CLI', position: 'left'},
+          {to: '/docs/guides/agentic', label: 'Agentic', position: 'left'},
+          {href: 'https://github.com/black-marlin/black-marlin', label: 'GitHub', position: 'right'},
+        ],
+      },
+      footer: {
+        style: 'dark',
+        links: [
+          {
+            title: 'Docs',
+            items: [
+              {label: 'Getting started', to: '/docs/getting-started'},
+              {label: 'Modules and wiring', to: '/docs/guides/modules'},
+              {label: 'CLI', to: '/docs/guides/cli'},
+            ],
+          },
+          {
+            title: 'Project',
+            items: [
+              {label: 'Roadmap', to: '/docs/roadmap'},
+              {label: 'GitHub', href: 'https://github.com/black-marlin/black-marlin'},
+            ],
+          },
+        ],
+        copyright: `Black Marlin · Apache License 2.0`,
+      },
+      prism: {
+        theme: prismThemes.github,
+        darkTheme: prismThemes.dracula,
+        additionalLanguages: ['java', 'bash', 'kotlin', 'yaml', 'json', 'toml'],
+      },
+      mermaid: {theme: {light: 'neutral', dark: 'dark'}},
+    }),
+};
+
+module.exports = config;
