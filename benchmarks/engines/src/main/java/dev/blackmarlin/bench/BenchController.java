@@ -5,6 +5,7 @@ import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Param;
 import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Public;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.validation.NotBlank;
 import dev.blackmarlin.validation.Positive;
@@ -17,6 +18,7 @@ import java.util.UUID;
  * validation, JSON and problem-detail errors.
  */
 @Controller
+@Public
 public class BenchController {
 
     public record Message(String message) {

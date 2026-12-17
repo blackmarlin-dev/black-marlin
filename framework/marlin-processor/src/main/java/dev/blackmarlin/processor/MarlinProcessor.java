@@ -49,6 +49,57 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String A = "dev.blackmarlin.annotations.";
     private static final String CONTEXT = "dev.blackmarlin.core.http.Context";
     private static final String GUARD = "dev.blackmarlin.core.http.Guard";
+    private static final String CURRENT_USER = "dev.blackmarlin.core.access.CurrentUser";
+    private static final String ACCESS_RULE = "dev.blackmarlin.core.access.AccessRule";
+
+    /** A route's access rule, as the processor reads it from @Public, @Authenticated, @Roles and @Permission. */
+    record Access(boolean isPublic, List<String> roles, boolean allRoles, List<String> permissions, boolean allPermissions) {
+
+        /** The AccessRule the generated wiring builds. */
+        String ruleExpression() {
+            StringBuilder rule = new StringBuilder(ACCESS_RULE + ".authenticated()");
+            if (!roles.isEmpty()) {
+                rule.append(allRoles ? ".allRoles(" : ".anyRole(").append(strings(roles)).append(")");
+            }
+            if (!permissions.isEmpty()) {
+                rule.append(allPermissions ? ".allPermissions(" : ".anyPermission(").append(strings(permissions)).append(")");
+            }
+            return rule.toString();
+        }
+
+        /** The same words AccessRule.describe() uses at runtime, for comments, the CLI and OpenAPI. */
+        String summary() {
+            if (isPublic) {
+                return "public";
+            }
+            List<String> parts = new ArrayList<>();
+            if (!roles.isEmpty()) {
+                parts.add(describe("role", roles, allRoles));
+            }
+            if (!permissions.isEmpty()) {
+                parts.add(describe("permission", permissions, allPermissions));
+            }
+            return parts.isEmpty() ? "signed in" : String.join(", and ", parts);
+        }
+
+        String json() {
+            return "{\"public\":" + isPublic
+                + ",\"roles\":" + qList(roles) + ",\"rolesMatch\":" + q(allRoles ? "ALL" : "ANY")
+                + ",\"permissions\":" + qList(permissions) + ",\"permissionsMatch\":" + q(allPermissions ? "ALL" : "ANY")
+                + ",\"summary\":" + q(summary()) + "}";
+        }
+
+        private static String describe(String word, List<String> names, boolean all) {
+            return (names.size() == 1 ? word : word + "s") + " " + String.join(all ? " and " : " or ", names);
+        }
+
+        private static String strings(List<String> names) {
+            return names.stream().map(MarlinProcessor::q).collect(java.util.stream.Collectors.joining(", "));
+        }
+    }
+
+    /** Marks an element whose access annotations were reported as wrong. */
+    private static final Access INVALID = new Access(false, List.of(), false, List.of(), false);
     private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
     private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
     private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
@@ -557,6 +608,19 @@ public final class MarlinProcessor extends AbstractProcessor {
                     continue;
                 }
                 String path = joinPath(basePath, string(mapping, "value"));
+                Access access = access(controller, method, httpMethod + " " + path);
+                if (access == null) {
+                    continue;
+                }
+                if (access.isPublic()) {
+                    for (VariableElement parameter : method.getParameters()) {
+                        if (annotation(parameter, CURRENT_USER) != null) {
+                            fail(parameter, "@CurrentUser on " + controller.getSimpleName() + "." + method.getSimpleName()
+                                + " is always 401: the route is @Public, so nobody is signed in. Mark the route @Authenticated,"
+                                + " @Roles or @Permission, or remove the parameter.");
+                        }
+                    }
+                }
                 Set<String> pathParams = new LinkedHashSet<>();
                 Matcher matcher = PATH_PARAM.matcher(path);
                 while (matcher.find()) {
@@ -659,7 +723,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                 }
 
-                List<String> guardExprs = new ArrayList<>(classGuards);
+                List<String> guardExprs = new ArrayList<>();
+                if (!access.isPublic()) {
+                    guardExprs.add(appVar + ".access(" + access.ruleExpression() + ")");
+                }
+                guardExprs.addAll(classGuards);
                 guardExprs.addAll(guards(method, provided, external));
                 List<String> interceptorExprs = new ArrayList<>();
                 AnnotationMirror idempotent = annotation(method, A + "Idempotent");
@@ -701,7 +769,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                         lambda.append("            ").append(ctxVar).append(".status(").append(statusCode).append(");\n");
                     }
                 }
-                code.add("        // " + httpMethod + " " + path + " -> " + controller.getSimpleName() + "." + method.getSimpleName() + "\n"
+                code.add("        // " + httpMethod + " " + path + " -> " + controller.getSimpleName() + "." + method.getSimpleName()
+                    + " (" + access.summary() + ")\n"
                     + "        " + appVar + ".route(HttpMethod." + httpMethod + ", " + q(path) + ", " + guardList(guardExprs)
                     + (interceptorExprs.isEmpty() ? "" : ", " + guardList(interceptorExprs)) + ", " + ctxVar + " -> {\n"
                     + lambda
@@ -710,6 +779,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 routeJson.add("{\"method\":" + q(httpMethod) + ",\"path\":" + q(path)
                     + ",\"handler\":" + q(source)
                     + ",\"module\":" + q(module.getQualifiedName().toString())
+                    + ",\"access\":" + access.json()
                     + ",\"guards\":" + qList(usedTypes("UseGuards", controller, method))
                     + ",\"interceptors\":" + qList(usedTypes("UseInterceptors", controller, method))
                     + ",\"idempotent\":" + (idempotent == null ? "null" : "{\"required\":" + value(idempotent, "required").getValue()
@@ -720,6 +790,87 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
                     + "}");
             }
+        }
+
+        /**
+         * The route's access rule: the method's own annotations, or else the controller's. Null,
+         * after reporting it, when neither says who may call the route or the annotations clash.
+         */
+        private Access access(TypeElement controller, ExecutableElement method, String route) {
+            Access own = accessOn(method);
+            if (own == INVALID) {
+                return null;
+            }
+            if (own != null) {
+                return own;
+            }
+            Access inherited = accessOn(controller);
+            if (inherited == INVALID) {
+                return null;
+            }
+            if (inherited == null) {
+                fail(method, route + " (" + controller.getSimpleName() + "." + method.getSimpleName() + ") doesn't say who may"
+                    + " call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...)"
+                    + " to the method or to " + controller.getSimpleName() + ".");
+                return null;
+            }
+            return inherited;
+        }
+
+        /** The access annotations on one element, null when it has none, or INVALID after an error. */
+        private Access accessOn(Element element) {
+            boolean isPublic = annotation(element, A + "Public") != null;
+            boolean authenticated = annotation(element, A + "Authenticated") != null;
+            AnnotationMirror roles = annotation(element, A + "Roles");
+            AnnotationMirror permission = annotation(element, A + "Permission");
+            if (!isPublic && !authenticated && roles == null && permission == null) {
+                return null;
+            }
+            String where = element instanceof TypeElement t ? t.getSimpleName().toString()
+                : element.getEnclosingElement().getSimpleName() + "." + element.getSimpleName();
+            if (isPublic && (authenticated || roles != null || permission != null)) {
+                fail(element, where + " is @Public and also requires a signed-in caller. Keep @Public to let anyone call it,"
+                    + " or remove it to require " + (roles != null ? "@Roles" : permission != null ? "@Permission" : "@Authenticated") + ".");
+                return INVALID;
+            }
+            if (isPublic) {
+                return new Access(true, List.of(), false, List.of(), false);
+            }
+            List<String> roleNames = names(roles, "@Roles", where, element);
+            List<String> permissionNames = names(permission, "@Permission", where, element);
+            if (roleNames == null || permissionNames == null) {
+                return INVALID;
+            }
+            return new Access(false, roleNames, all(roles), permissionNames, all(permission));
+        }
+
+        private List<String> names(AnnotationMirror mirror, String annotation, String where, Element element) {
+            if (mirror == null) {
+                return List.of();
+            }
+            List<String> names = new ArrayList<>();
+            Object raw = value(mirror, "value").getValue();
+            for (Object item : raw instanceof List<?> list ? list : List.of(raw)) {
+                Object v = item instanceof AnnotationValue av ? av.getValue() : item;
+                names.add(String.valueOf(v));
+            }
+            if (names.isEmpty()) {
+                fail(element, annotation + "({}) on " + where + " names nothing, so no caller"
+                    + " could pass. List at least one, such as " + annotation + "(\"ADMIN\"), or use @Authenticated.");
+                return null;
+            }
+            for (String name : names) {
+                if (name.isBlank() || !name.equals(name.strip())) {
+                    fail(element, annotation + " on " + where + " has the name " + q(name) + ". Names can't be blank"
+                        + " or start or end with spaces; use the exact name, such as " + annotation + "(\"ADMIN\").");
+                    return null;
+                }
+            }
+            return names;
+        }
+
+        private boolean all(AnnotationMirror mirror) {
+            return mirror != null && value(mirror, "match").getValue().toString().equals("ALL");
         }
 
         private List<String> guards(Element element, Map<String, Node> provided, Set<String> external) {

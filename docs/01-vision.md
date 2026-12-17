@@ -76,7 +76,7 @@ public final class UsersModule {}
 
 ```java
 @Controller("/users")
-@UseGuards(AuthGuard.class)
+@Authenticated
 public class UsersController {
     private final UsersService users;
 

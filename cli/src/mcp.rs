@@ -73,7 +73,7 @@ fn handle(request: &Value, project_dir: Option<&PathBuf>) -> Option<Value> {
 fn tools() -> Value {
     let project = json!({ "type": "string", "description": "Project folder. Default: the server's working folder." });
     json!([
-        { "name": "marlin_routes", "description": "List every route with method, path, handler and guards.",
+        { "name": "marlin_routes", "description": "List every route with method, path, access (who may call it), handler and guards.",
           "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_graph", "description": "The module graph: each module's imports, providers, controllers and exports.",
           "inputSchema": { "type": "object", "properties": { "project": project } } },

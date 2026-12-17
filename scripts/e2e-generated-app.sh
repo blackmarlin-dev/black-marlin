@@ -52,6 +52,9 @@ for arch in layer feature hexagonal modular; do
     grep -qE "^${method} +${path//\{/\\{}( |\$)" routes.txt \
       || { echo "error: route '$route' missing from marlin routes in shop-$arch" >&2; exit 1; }
   done
+  # Without security, new controllers are @Public: routes are denied by default and must say so.
+  grep -qE "^GET +/payments +PUBLIC " routes.txt \
+    || { echo "error: marlin routes doesn't show /payments as PUBLIC in shop-$arch" >&2; exit 1; }
   grep -q "$server engine on virtual threads" build/test-results/test/*.xml \
     || { echo "error: shop-$arch's tests didn't run on the $server engine" >&2; exit 1; }
 done
@@ -64,6 +67,12 @@ grep -q "format: json" agent-api/src/main/resources/application.yml \
 # Its tests start Postgres in Docker (marlin-testcontainers) and Flyway runs the resource's
 # migration there, so this needs Docker.
 (cd agent-api && "$marlin" g res orders >/dev/null && ./gradlew --quiet build)
+# With security, AuthModule provides a JwtAuthenticator, the generated controller is
+# @Authenticated and its test signs in with @WithUser.
+[ -f agent-api/src/main/java/com/example/agentapi/auth/AuthModule.java ] \
+  || { echo "error: marlin add security didn't write auth/AuthModule.java" >&2; exit 1; }
+(cd agent-api && "$marlin" routes) | grep -qE "^GET +/orders +signed in " \
+  || { echo "error: the secured app's generated /orders routes aren't @Authenticated" >&2; exit 1; }
 grep -q "Started Postgres for tests" agent-api/build/test-results/test/*.xml \
   || { echo "error: the postgres app's tests didn't start Postgres" >&2; exit 1; }
 grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \

@@ -8,8 +8,8 @@ import java.util.Optional;
 public interface Context {
 
     /**
-     * Request attribute holding the authenticated caller's id, set by guards such as
-     * {@code JwtGuard}. Idempotency keys are scoped by it, so one caller can't replay another
+     * Request attribute holding the signed-in caller's id, set by a route's access check from the
+     * {@code Authenticator} that recognised the caller. Idempotency keys are scoped by it, so one caller can't replay another
      * caller's response.
      */
     String SUBJECT = "marlin.subject";

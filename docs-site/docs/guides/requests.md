@@ -96,8 +96,8 @@ public List<Invoice> invoices(@CurrentTenant Tenant tenant) { ... }
 ```
 
 If the resolver is in the module's providers it's injected, so it can have dependencies.
-Otherwise it needs a public no-argument constructor. `marlin-security` ships `@CurrentUser`
-this way.
+Otherwise it needs a public no-argument constructor. Core's `@CurrentUser`
+works this way.
 
 ## Async and await
 

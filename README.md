@@ -27,6 +27,7 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 public final class UsersModule {}
 
 @Controller("/users")
+@Public                     // routes are denied by default; each says who may call it
 public class UsersController {
     private final UsersService users;
 
@@ -41,7 +42,7 @@ public class UsersController {
 
     @Post
     @Status(201)
-    @UseGuards(ApiKeyGuard.class)
+    @Roles("SERVICE")
     public User create(@Body CreateUserRequest request) {
         return users.create(request);
     }

@@ -61,7 +61,7 @@ class InterceptorsAndTransactionsTest {
             "Timing", "public class Timing implements Interceptor {\n"
                 + "    public Object intercept(Invocation i) throws Exception { return i.proceed(); }\n}",
             "FakeTx", FAKE_TX,
-            "Api", "@Controller(\"/api\")\npublic class Api {\n" + body + "\n}",
+            "Api", "@dev.blackmarlin.annotations.Public @Controller(\"/api\")\npublic class Api {\n" + body + "\n}",
         };
         String[] all = new String[base.length + extra.length];
         System.arraycopy(base, 0, all, 0, base.length);

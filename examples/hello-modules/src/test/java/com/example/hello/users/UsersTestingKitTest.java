@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.blackmarlin.testing.MarlinTest;
 import dev.blackmarlin.testing.TestApp;
 import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import dev.blackmarlin.testing.WithUser;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +31,20 @@ class UsersTestingKitTest {
         UUID id = created.json(User.class).id();
         assertTrue(repository.findById(id).isPresent(), "the parameter is the app's own repository");
         assertEquals("Katherine Johnson", service.findById(id).name());
+    }
+
+    @Test
+    @WithUser(subject = "billing-service", roles = "SERVICE")
+    void aTestUserStandsInForTheApiKey(TestClient client) {
+        assertEquals(201, client.post("/users", Map.of("name", "Dorothy Vaughan", "email", "dorothy@example.com")).status());
+    }
+
+    @Test
+    void creatingUsersNeedsTheServiceRole(TestClient client) {
+        var response = client.as(TestUser.of("ada").roles("READER")).post("/users", Map.of("name", "Ada", "email", "ada@example.com"));
+        assertEquals(403, response.status());
+        assertTrue(response.body().contains("This route needs role SERVICE."), response.body());
+        assertTrue(client.post("/users", Map.of()).body().contains("send an X-Api-Key header"));
     }
 
     @Nested

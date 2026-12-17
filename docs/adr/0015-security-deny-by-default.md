@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted, not built yet · **Date:** 2026-12-17
+**Status:** accepted; S1 built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public
@@ -33,7 +33,7 @@ request arrives. Neither shows who can call what without reading every controlle
   claims (default), the database (`marlin-access`: roles, permissions, role groups, role
   inheritance, cached per user with `invalidate`), or the developer's own. The permissions used in
   code are synced to the database at startup.
-- **The access map** goes into `marlin-metadata.json`, `marlin routes --access` and OpenAPI.
+- **The access map** goes into `marlin-metadata.json`, `marlin routes` (an ACCESS column) and OpenAPI.
   `marlin security diff <ref>` fails CI when a route becomes more open. Generated access tests check
   401/403 on every protected route. `@WithUser` sets the caller in tests.
 - **Accounts** (`marlin-accounts`): Argon2id via Bouncy Castle, starting at OWASP's minimum
@@ -48,6 +48,19 @@ S1 deny by default, annotations, access map, JWT fixes, `@WithUser`. S2 rules, c
 generated access tests, `security diff`. S3 `AccessSource` and `marlin-access`. S4 JWKS, OIDC,
 API keys. S5 accounts. S6 rate limiting, security headers, audit events. Later, with
 marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
+
+## As built (S1)
+- `Principal`, `Authenticator` and `@CurrentUser` live in core (`dev.blackmarlin.core.access`),
+  so apps with their own authenticators, and the testing kit, don't need marlin-security.
+  Routes ask each `Authenticator` provider in turn; an app with protected routes and none
+  doesn't start. `JwtAuthenticator` replaces `JwtGuard`; `@Roles` replaces `RoleGuard`.
+- A method's access annotations replace its controller's. `@Roles` and `@Permission` on one
+  element are both required.
+- `marlin add security` also writes `auth/AuthModule` with a `JwtAuthenticator`. `marlin g`
+  makes new controllers `@Authenticated` once security is added, `@Public` before, and their
+  tests use `@WithUser`.
+- Test users (`@WithUser`, `client.as(TestUser...)`) travel in a header carrying a secret made
+  for one `TestApp`, so only that app's client can use them.
 
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.

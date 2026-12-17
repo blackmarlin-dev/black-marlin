@@ -77,7 +77,7 @@ public Payment charge(@Body ChargeRequest request) {
 
 Errors aren't stored. An exception or a 5xx response releases the key, so the client can retry
 with it. Responses are kept for 24 hours by default; change it with
-`@Idempotent(ttl = "PT1H")`. Keys are scoped by route and by caller (the subject `JwtGuard`
+`@Idempotent(ttl = "PT1H")`. Keys are scoped by route and by caller (the subject the authenticator
 sets), so one caller can't replay another caller's response.
 
 Idempotency runs outside every other interceptor, so it stores the final response. OpenAPI

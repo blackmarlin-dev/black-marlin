@@ -69,26 +69,7 @@ marlin:
 Flyway's `clean` (drop everything) is always disabled. In tests, `marlin-testcontainers` starts
 Postgres in Docker and the migrations run on it: see [testing](testing.md#a-database-in-tests).
 
-## JWT
+## Security
 
-`marlin add security` adds `marlin-security` and `auth.jwt-secret: ${JWT_SECRET}`.
-
-```java
-@Provides
-static JwtGuard jwtGuard(Config config) {
-    return JwtGuard.builder().secret(config.require("auth.jwt-secret")).issuer("acme").build();
-}
-```
-
-Use `@UseGuards(JwtGuard.class)`. The guard verifies HS256 tokens, rejects expired ones with 401
-and sets `Principal.current(ctx)`. Take the caller as a parameter with `@CurrentUser`:
-
-```java
-@Get("/me")
-@UseGuards(JwtGuard.class)
-public Profile me(@CurrentUser Principal user) {
-    return profiles.of(user.subject());
-}
-```
-
-Without a signed-in caller, `@CurrentUser` answers 401, so the parameter is never `null`. `RoleGuard.anyOf("ADMIN")` checks roles. OIDC is planned.
+Routes are denied by default. `@Public`, `@Authenticated`, `@Roles` and `@Permission` say who may
+call each one, and `marlin add security` adds JWT sign-in. See [security and access](security.md).

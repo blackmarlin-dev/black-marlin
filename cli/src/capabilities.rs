@@ -46,7 +46,7 @@ const CAPABILITIES: &[Capability] = &[
         config: "auth:\n  jwt-secret: ${JWT_SECRET}\n",
         test_config: "auth:\n  jwt-secret: test-only-secret-not-for-production-0123456789\n",
         env: "# At least 32 random characters.\nJWT_SECRET=\n",
-        note: "Provide a JwtGuard: JwtGuard.builder().secret(config.require(\"auth.jwt-secret\")).build(), then @UseGuards(JwtGuard.class).",
+        note: "auth/AuthModule provides a JwtAuthenticator; set JWT_SECRET in .env. Mark routes @Authenticated, @Roles(...) or @Permission(...), and @Public for open ones.",
     },
     Capability {
         name: "openapi",
@@ -159,12 +159,19 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.push((path, merged));
     }
 
+    // Security also needs an authenticator in the app, or protected routes would answer 401 to everyone.
+    if name == "security" {
+        writes.extend(auth_module(project)?);
+    }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
     if changed.is_empty() {
         return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} is already added and up to date.")));
     }
     if !dry_run {
         for (path, text) in &writes {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
             std::fs::write(path, text)?;
         }
     }
@@ -221,6 +228,29 @@ fn is_key_at_or_above(line: &str, indent: usize) -> bool {
     !trimmed.is_empty() && !trimmed.starts_with('#') && line.len() - trimmed.len() <= indent
 }
 
+/// `auth/AuthModule.java` with a JwtAuthenticator, registered in AppModule's imports. Nothing when
+/// it already exists, so rerunning `marlin add security` keeps the developer's edits.
+fn auth_module(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let file = base.join("auth/AuthModule.java");
+    if file.exists() {
+        return Ok(vec![]);
+    }
+    let source = crate::templates::fill(crate::templates::SECURITY_AUTH_MODULE, &[
+        ("basePkg", project.base_package.as_str()),
+        ("name", project.name.as_str()),
+    ]);
+    let mut writes = vec![(file, source)];
+    let app_module = base.join("AppModule.java");
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        let fqn = format!("{}.auth.AuthModule", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "AuthModule", &fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
 /// True when the build file already declares `line`, with or without a trailing comment.
 fn has_line(build: &str, line: &str) -> bool {
     build.lines().any(|l| {
@@ -251,7 +281,14 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} isn't added; nothing to remove.")));
     }
     let verb = if dry_run { "Would update" } else { "Updated" };
-    let text: String = changed.iter().map(|c| format!("{verb} {c}\n")).collect();
+    let mut text: String = changed.iter().map(|c| format!("{verb} {c}\n")).collect();
+    let auth = project.java_main().join(project.base_package.replace('.', "/")).join("auth/AuthModule.java");
+    if name == "security" && auth.exists() {
+        text.push_str(&format!(
+            "Next: {} uses marlin-security, so delete it and AuthModule from AppModule's imports, or provide your own Authenticator.\n",
+            project.relative(&auth)
+        ));
+    }
     Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed }), text))
 }
 

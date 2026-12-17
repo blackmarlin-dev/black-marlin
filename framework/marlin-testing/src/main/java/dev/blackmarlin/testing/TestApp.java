@@ -44,8 +44,10 @@ public final class TestApp implements AutoCloseable {
 
     private TestApp(MarlinApp app) {
         this.app = app;
+        TestAuthenticator users = new TestAuthenticator();
+        app.container().register(TestAuthenticator.class, users);
         this.running = app.listen(0);
-        this.client = new TestClient(running.url());
+        this.client = new TestClient(running.url(), users);
     }
 
     /** Starts the root module with the {@code test} profile plus any extra profiles. */

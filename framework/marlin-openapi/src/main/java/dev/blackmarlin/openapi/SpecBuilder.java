@@ -37,6 +37,11 @@ final class SpecBuilder {
             throw new IllegalStateException("Cannot read marlin-metadata.json", e);
         }
 
+        // Security schemes come from the app's authenticators, such as bearerAuth from JwtAuthenticator.
+        Map<String, Object> securitySchemes = new LinkedHashMap<>();
+        app.authenticators().forEach(a -> securitySchemes.putAll(a.openApiSchemes()));
+        List<Object> security = securitySchemes.keySet().stream().map(name -> (Object) Map.of(name, List.of())).toList();
+
         Map<String, Object> paths = new LinkedHashMap<>();
         for (Map<String, Object> route : routes) {
             String path = Route.normalize(app.globalPrefix(), (String) route.get("path"));
@@ -91,6 +96,23 @@ final class SpecBuilder {
                 responses.put("422", Map.of("description", "This Idempotency-Key was already used for a different"
                     + " request", "content", problemContent));
             }
+            Map<String, Object> access = (Map<String, Object>) route.get("access");
+            if (access != null && !Boolean.TRUE.equals(access.get("public"))) {
+                Map<String, Object> problemContent = Map.of("application/problem+json",
+                    Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")));
+                responses.put("401", Map.of("description", "Not signed in, or the credential is invalid", "content", problemContent));
+                String summary = (String) access.get("summary");
+                if (!"signed in".equals(summary)) {
+                    responses.put("403", Map.of("description", "Signed in, but without " + summary, "content", problemContent));
+                }
+                if (!security.isEmpty()) {
+                    operation.put("security", security);
+                }
+                operation.put("description", "Requires: " + summary + ".");
+            }
+            if (access != null) {
+                operation.put("x-marlin-access", access.get("summary"));
+            }
             responses.put("default", Map.of("description", "Error (RFC 9457 problem)",
                 "content", Map.of("application/problem+json", Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")))));
             operation.put("responses", responses);
@@ -120,7 +142,12 @@ final class SpecBuilder {
             "title", app.config().getString("app.name", "Black Marlin app"),
             "version", app.config().getString("app.version", "0.1.0")));
         spec.put("paths", paths);
-        spec.put("components", Map.of("schemas", schemas));
+        Map<String, Object> components = new LinkedHashMap<>();
+        components.put("schemas", schemas);
+        if (!securitySchemes.isEmpty()) {
+            components.put("securitySchemes", securitySchemes);
+        }
+        spec.put("components", components);
         return Json.write(spec);
     }
 

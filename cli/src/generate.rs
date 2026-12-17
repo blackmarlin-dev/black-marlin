@@ -278,11 +278,12 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Validator => t::VALIDATOR,
         Kind::Migration | Kind::Resource => unreachable!(),
     };
-    plan.files.push((dir.join(format!("{class}.java")), fill(template, &values)));
+    let secured = has_security(project);
+    plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(template, &values), secured)));
     match kind {
         Kind::Controller => plan.files.push((
             project.test_dir_for(&dir).join(format!("{class}Test.java")),
-            fill(t::CONTROLLER_TEST, &values),
+            with_access(&fill(t::CONTROLLER_TEST, &values), secured),
         )),
         Kind::Service => plan.files.push((
             project.test_dir_for(&dir).join(format!("{class}Test.java")),
@@ -375,6 +376,7 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
         ]);
     }
 
+    let secured = has_security(project);
     let render = |template: &str, file_pkg: &str, uses: &[Role]| -> String {
         let values = [
             ("pkg", file_pkg),
@@ -386,7 +388,7 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
             ("table", table.as_str()),
             ("repositoryClass", repository_class.as_str()),
         ];
-        let mut source = fill(template, &values);
+        let mut source = with_access(&fill(template, &values), secured);
         for &role in uses {
             let role_pkg = project.package_of(&arch.place(&dir, role));
             if role_pkg != file_pkg {
@@ -606,6 +608,36 @@ fn check_clean_tree(project: &Project) -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- access (ADR 0015)
+
+/// Whether `marlin add security` ran, so new controllers default to signed-in callers.
+fn has_security(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("// marlin:security"))
+}
+
+/// Fills the access placeholders: routes are denied by default, so a new controller starts
+/// `@Authenticated` once the app has security and `@Public` before that; its test signs in a
+/// test user when the routes need one.
+fn with_access(source: &str, secured: bool) -> String {
+    let mut out = source.to_string();
+    if out.contains("{{access}}") {
+        let (annotation, fqn) = if secured {
+            ("@Authenticated", "dev.blackmarlin.annotations.Authenticated")
+        } else {
+            ("@Public", "dev.blackmarlin.annotations.Public")
+        };
+        out = add_import(&out.replace("{{access}}", annotation), fqn);
+    }
+    if out.contains("{{testUser}}\n") {
+        out = if secured {
+            add_import(&out.replace("{{testUser}}\n", "@WithUser\n"), "dev.blackmarlin.testing.WithUser")
+        } else {
+            out.replace("{{testUser}}\n", "")
+        };
+    }
+    out
+}
+
 // ---------------------------------------------------------------- editing @Module
 
 fn package_line(source: &str) -> Option<String> {
@@ -805,6 +837,20 @@ fn collect_modules(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn controllers_say_who_may_call_them() {
+        let controller = "package a;\n\nimport dev.blackmarlin.annotations.Controller;\n\n{{access}}\n@Controller(\"/x\")\nclass X {}\n";
+        let open = super::with_access(controller, false);
+        assert!(open.contains("@Public\n@Controller") && open.contains("import dev.blackmarlin.annotations.Public;"), "{open}");
+        let secured = super::with_access(controller, true);
+        assert!(secured.contains("@Authenticated\n@Controller") && secured.contains("import dev.blackmarlin.annotations.Authenticated;"));
+
+        let test = "package a;\n\nimport dev.blackmarlin.testing.MarlinTest;\n\n{{testUser}}\n@MarlinTest(AppModule.class)\nclass XTest {}\n";
+        assert!(super::with_access(test, false).contains("\n\n@MarlinTest"));
+        let signed_in = super::with_access(test, true);
+        assert!(signed_in.contains("@WithUser\n@MarlinTest") && signed_in.contains("import dev.blackmarlin.testing.WithUser;"));
+    }
+
     use super::*;
 
     #[test]

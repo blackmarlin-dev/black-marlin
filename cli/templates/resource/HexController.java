@@ -11,6 +11,8 @@ import dev.blackmarlin.annotations.Status;
 import java.util.List;
 import java.util.UUID;
 
+// Who may call these routes: @Public, @Authenticated, @Roles(...) or @Permission(...).
+{{access}}
 @Controller("/{{path}}")
 public class {{Plural}}Controller {
 

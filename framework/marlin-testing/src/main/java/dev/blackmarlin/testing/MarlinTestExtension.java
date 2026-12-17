@@ -42,6 +42,21 @@ public final class MarlinTestExtension implements BeforeAllCallback, ParameterRe
         context.getStore(NAMESPACE).put(TestApp.class, builder.start());
     }
 
+    /** {@code @WithUser} on the test method, else on its class or an enclosing class. */
+    private static Optional<WithUser> withUser(ExtensionContext context) {
+        Optional<WithUser> own = context.getTestMethod().flatMap(m -> AnnotationSupport.findAnnotation(m, WithUser.class));
+        if (own.isPresent()) {
+            return own;
+        }
+        for (Class<?> c = context.getRequiredTestClass(); c != null; c = c.getEnclosingClass()) {
+            Optional<WithUser> found = AnnotationSupport.findAnnotation(c, WithUser.class);
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        return Optional.empty();
+    }
+
     private static Optional<MarlinTest> find(Class<?> testClass) {
         for (Class<?> c = testClass; c != null; c = c.getEnclosingClass()) {
             Optional<MarlinTest> found = AnnotationSupport.findAnnotation(c, MarlinTest.class);
@@ -71,7 +86,8 @@ public final class MarlinTestExtension implements BeforeAllCallback, ParameterRe
             return app;
         }
         if (type == TestClient.class) {
-            return app.client();
+            return withUser(context).map(u -> app.client().as(TestUser.of(u.subject()).roles(u.roles())
+                .permissions(u.permissions()))).orElse(app.client());
         }
         if (type == MarlinApp.class) {
             return app.app();
