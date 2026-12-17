@@ -51,8 +51,8 @@ final class JdkExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, String> headers, byte[] body) throws IOException {
-        headers.forEach((name, value) -> exchange.getResponseHeaders().set(name, value));
+    public void respond(int status, Map<String, List<String>> headers, byte[] body) throws IOException {
+        headers.forEach((name, values) -> exchange.getResponseHeaders().put(name, List.copyOf(values)));
         exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
         if (body.length > 0) {
             try (OutputStream out = exchange.getResponseBody()) {

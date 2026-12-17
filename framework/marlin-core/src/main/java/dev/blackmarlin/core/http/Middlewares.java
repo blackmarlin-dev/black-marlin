@@ -20,11 +20,14 @@ public final class Middlewares {
      * @return the middleware
      */
     public static Middleware requestLogger() {
-        return (ctx, next) -> {
-            ctx.attribute(LOG_REQUEST_SINCE, System.nanoTime());
-            next.run();
-        };
+        return REQUEST_LOGGER;
     }
+
+    /** One instance, so MarlinApp can put CORS right after it. */
+    public static final Middleware REQUEST_LOGGER = (ctx, next) -> {
+        ctx.attribute(LOG_REQUEST_SINCE, System.nanoTime());
+        next.run();
+    };
 
     /** Starts a CORS middleware builder. */
     public static Cors.Builder cors() {

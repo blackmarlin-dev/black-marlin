@@ -59,6 +59,14 @@ public interface Context {
      */
     <T> T header(String name, Class<T> type);
 
+    /**
+     * A request cookie's value, from the {@code Cookie} header.
+     *
+     * @param name the cookie name, matched exactly
+     * @return the value, or empty when the request doesn't carry it
+     */
+    Optional<String> cookie(String name);
+
     String remoteAddress();
 
     /**
@@ -83,7 +91,19 @@ public interface Context {
 
     int statusCode();
 
+    /** Sets a response header, replacing any value it had. For cookies use {@link #cookie(Cookie)}. */
     Context header(String name, String value);
+
+    /**
+     * A response header set so far.
+     *
+     * @param name the header name, matched case-insensitively
+     * @return its value, or empty when not set
+     */
+    Optional<String> responseHeader(String name);
+
+    /** Sets a cookie on the response. A cookie set twice in one response is sent once, as last set. */
+    Context cookie(Cookie cookie);
 
     /** Sends a value as JSON. */
     void json(Object value);

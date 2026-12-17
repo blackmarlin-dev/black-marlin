@@ -28,6 +28,21 @@ class AccountsControllerTest {
     }
 
     @Test
+    void browsersUseASessionCookieAndTheCsrfToken(TestClient client) {
+        client.post("/auth/register", Map.of("email", "cy@example.com", "password", "correct horse battery"));
+        var started = client.post("/auth/session", Map.of("email", "cy@example.com", "password", "correct horse battery"));
+        assertEquals(200, started.status(), started.body());
+        var browser = client.withHeader("Cookie", started.header("Set-Cookie").orElseThrow().split(";")[0]);
+        assertEquals("cy@example.com", browser.get("/auth/me").json(Map.class).get("email"));
+
+        // Changes need the CSRF token, which pages on other sites can't read.
+        assertEquals(403, browser.delete("/auth/session").status());
+        var csrf = (String) started.json(Map.class).get("csrfToken");
+        assertEquals(204, browser.withHeader("X-CSRF-Token", csrf).delete("/auth/session").status());
+        assertEquals(401, browser.get("/auth/me").status());
+    }
+
+    @Test
     void aWrongPasswordIs401(TestClient client) {
         client.post("/auth/register", Map.of("email", "bob@example.com", "password", "correct horse battery"));
         assertEquals(401, client.post("/auth/sign-in", Map.of("email", "bob@example.com", "password", "wrong password")).status());

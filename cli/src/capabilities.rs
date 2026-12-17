@@ -65,12 +65,24 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-accounts\")"],
         build_block: "",
-        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n",
+        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n  sessions:\n    # Browser sessions end after this long without requests, or this long after sign-in.\n    idle-timeout: PT30M\n    absolute-timeout: PT12H\n    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).\n    same-site: lax\n",
         test_config: "",
         env: "",
-        note: "accounts/AccountsController serves POST /auth/register, /auth/sign-in, /auth/refresh and /auth/sign-out, and GET /auth/me. \
+        note: "accounts/AccountsController serves POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out), \
+               cookie sessions for browsers (POST, GET and DELETE /auth/session) and GET /auth/me; delete the routes you don't use. \
                Access tokens are signed with JWT_SECRET, so set it in .env. Give accounts roles with Accounts.setRoles, \
                and issue API keys for services with IssuedApiKeys.issue.",
+    },
+    Capability {
+        name: "cors",
+        plugins: &[],
+        dependencies: &[],
+        build_block: "",
+        config: "marlin:\n  cors:\n    # Origins whose pages may call the API from a browser, comma-separated, such as\n    # https://app.example.com or https://*.preview.example.com. Empty turns CORS off.\n    origins: ${CORS_ORIGINS:}\n    # true to let those pages send cookies (session sign-in from another origin).\n    credentials: ${CORS_CREDENTIALS:false}\n",
+        test_config: "",
+        env: "# Origins whose pages may call the API from a browser, comma-separated.\nCORS_ORIGINS=http://localhost:5173,http://localhost:3000\nCORS_CREDENTIALS=false\n",
+        note: "Set CORS_ORIGINS in .env and in production; preflight requests are answered before access checks. \
+               Origins are written as browsers send them: https://app.example.com, no path or trailing slash.",
     },
     Capability {
         name: "openapi",
@@ -335,6 +347,14 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     if !has_migration {
         let version = crate::generate::next_migration_version(&migrations);
         writes.push((migrations.join(format!("V{version}__marlin_accounts.sql")), crate::templates::ACCOUNTS_MIGRATION.to_string()));
+    }
+    let has_sessions = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_sessions.sql")))
+        .unwrap_or(false);
+    if !has_sessions {
+        // After the accounts migration when both are new, so the versions stay in order.
+        let version = crate::generate::next_migration_version(&migrations) + u32::from(!has_migration);
+        writes.push((migrations.join(format!("V{version}__marlin_sessions.sql")), crate::templates::SESSIONS_MIGRATION.to_string()));
     }
 
     let package = project.base_package.replace('.', "/");

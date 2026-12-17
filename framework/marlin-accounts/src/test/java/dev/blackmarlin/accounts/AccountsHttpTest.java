@@ -112,6 +112,54 @@ class AccountsHttpTest {
         assertEquals(Set.of("A"), store.findByEmail("race@example.com").orElseThrow().roles());
     }
 
+    @Test
+    void browsersSignInWithASessionCookie(TestClient client, Db db) {
+        client.post("/auth/register", Map.of("email", "fay@example.com", "password", "correct horse battery"));
+        TestResponse started = client.post("/auth/session", Map.of("email", "fay@example.com", "password", "correct horse battery"));
+        assertEquals(200, started.status(), started.body());
+        String cookie = started.header("Set-Cookie").orElseThrow().split(";")[0];
+        String csrf = (String) started.json(Map.class).get("csrfToken");
+        assertTrue(cookie.startsWith("__Host-session="), cookie);
+        assertEquals(0, db.query("select id_hash from marlin_sessions where id_hash = ?", r -> r.getString(1),
+            cookie.substring(cookie.indexOf('=') + 1)).size(), "only the hash is stored");
+
+        TestClient browser = client.withHeader("Cookie", cookie);
+        assertEquals("fay@example.com", browser.get("/auth/me").json(Map.class).get("email"));
+        assertEquals(csrf, browser.get("/auth/session").json(Map.class).get("csrfToken"));
+        assertEquals(403, browser.post("/auth/me/password",
+            Map.of("currentPassword", "correct horse battery", "newPassword", "a new password 1")).status());
+        assertEquals(204, browser.withHeader("X-CSRF-Token", csrf).delete("/auth/session").status());
+        assertEquals(401, browser.get("/auth/me").status());
+    }
+
+    @Test
+    void aWrongPasswordGetsNoCookie(TestClient client) {
+        client.post("/auth/register", Map.of("email", "gus@example.com", "password", "correct horse battery"));
+        TestResponse wrong = client.post("/auth/session", Map.of("email", "gus@example.com", "password", "wrong password"));
+        assertEquals(401, wrong.status());
+        assertTrue(wrong.header("Set-Cookie").isEmpty());
+    }
+
+    @Test
+    void changingThePasswordEndsSessionsToo(TestClient client) {
+        client.post("/auth/register", Map.of("email", "hep@example.com", "password", "correct horse battery"));
+        TestResponse started = client.post("/auth/session", Map.of("email", "hep@example.com", "password", "correct horse battery"));
+        String cookie = started.header("Set-Cookie").orElseThrow().split(";")[0];
+        String csrf = (String) started.json(Map.class).get("csrfToken");
+        TestClient browser = client.withHeader("Cookie", cookie).withHeader("X-CSRF-Token", csrf);
+        assertEquals(204, browser.post("/auth/me/password",
+            Map.of("currentPassword", "correct horse battery", "newPassword", "a new password 1")).status());
+        assertEquals(401, browser.get("/auth/me").status());
+    }
+
+    @Test
+    void aFormOnAnotherSiteCantSignIn(TestClient client) {
+        client.post("/auth/register", Map.of("email", "ivy@example.com", "password", "correct horse battery"));
+        TestResponse form = client.withHeader("Content-Type", "text/plain")
+            .send("POST", "/auth/session", "{\"email\":\"ivy@example.com\",\"password\":\"correct horse battery\"}");
+        assertEquals(415, form.status(), form.body());
+    }
+
     private static Map<?, ?> signIn(TestClient client, String email, String password) {
         TestResponse response = client.post("/auth/sign-in", Map.of("email", email, "password", password));
         assertEquals(200, response.status(), response.body());

@@ -1,10 +1,13 @@
 package dev.blackmarlin.accounts;
 
+import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.validation.Violations;
 import dev.blackmarlin.security.ApiKeys;
 import dev.blackmarlin.security.Jwt;
+import dev.blackmarlin.security.Sessions;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -21,7 +24,8 @@ import java.util.UUID;
 /**
  * Accounts with passwords: register, sign in, refresh, sign out. Sign-in returns a short-lived
  * access token (an HS256 JWT signed with {@code auth.jwt-secret}, which the app's
- * {@code JwtAuthenticator} verifies) and a long-lived refresh token.
+ * {@code JwtAuthenticator} verifies) and a long-lived refresh token, or, for browsers, starts a
+ * cookie session (see {@link Sessions}).
  *
  * <ul>
  *   <li>Passwords are Argon2id hashes, re-hashed at sign-in when the settings have been raised.
@@ -67,6 +71,7 @@ public final class Accounts {
     private final Duration lockoutFor;
     private final int minPasswordLength;
     private final Clock clock;
+    private final Sessions sessions;
     // Verified against when the email is unknown, so both answers take about as long.
     private final String decoyHash;
 
@@ -81,6 +86,7 @@ public final class Accounts {
         this.lockoutFor = b.lockoutFor;
         this.minPasswordLength = b.minPasswordLength;
         this.clock = b.clock;
+        this.sessions = b.sessions;
         this.decoyHash = hasher.hash(UUID.randomUUID().toString());
     }
 
@@ -105,8 +111,27 @@ public final class Accounts {
         return account;
     }
 
-    /** Signs in with email and password. 401 for either being wrong, 429 while locked. */
+    /** Signs in with email and password for tokens. 401 for either being wrong, 429 while locked. */
     public Tokens signIn(String email, String password) {
+        return issue(authenticate(email, password), ENCODER.encodeToString(random(16)));
+    }
+
+    /**
+     * Signs in with email and password for a session cookie, which {@link Sessions} checks on
+     * later requests. Any session the request had ends. 401 for either being wrong, 429 while locked.
+     */
+    public Sessions.Started signIn(Context ctx, String email, String password) {
+        if (sessions == null) {
+            throw new IllegalStateException("Cookie sign-in needs Sessions: build Accounts with .sessions(sessions).");
+        }
+        return sessions.start(ctx, principal(authenticate(email, password)));
+    }
+
+    /**
+     * Checks an email and password, with the same rules as sign-in (lockout, same answer for an
+     * unknown email and a wrong password, re-hashing), and returns the account.
+     */
+    public Account authenticate(String email, String password) {
         Optional<Account> found = accounts.findByEmail(normalize(email));
         if (found.isEmpty()) {
             hasher.verify(password, decoyHash);
@@ -138,7 +163,12 @@ public final class Accounts {
         if (!signedIn.equals(account)) {
             accounts.update(signedIn);
         }
-        return issue(signedIn, ENCODER.encodeToString(random(16)));
+        return signedIn;
+    }
+
+    /** Who the account signs in as: its id as subject, its roles, and its email as a claim. */
+    public Principal principal(Account account) {
+        return new Principal(account.id(), account.roles(), Set.of(), Map.of("email", account.email()));
     }
 
     /** Replaces a refresh token with a new pair. Reusing a replaced token revokes its whole sign-in. */
@@ -170,12 +200,18 @@ public final class Accounts {
             .ifPresent(t -> refreshTokens.revokeFamily(t.family()));
     }
 
-    /** Revokes every refresh token of the account. Access tokens already issued last until they expire. */
+    /**
+     * Revokes every refresh token of the account and ends its sessions. Access tokens already
+     * issued last until they expire.
+     */
     public void signOutEverywhere(String accountId) {
         refreshTokens.revokeAll(accountId);
+        if (sessions != null) {
+            sessions.endAllFor(accountId);
+        }
     }
 
-    /** Changes the password after checking the current one, and signs out everywhere. */
+    /** Changes the password after checking the current one, and signs out everywhere: tokens and sessions. */
     public void changePassword(String accountId, String current, String replacement) {
         Account account = find(accountId);
         if (!hasher.verify(current, account.passwordHash())) {
@@ -185,7 +221,7 @@ public final class Accounts {
         checkPassword(replacement, violations);
         violations.throwIfAny();
         accounts.update(account.withPasswordHash(hasher.hash(replacement)));
-        refreshTokens.revokeAll(accountId);
+        signOutEverywhere(accountId);
     }
 
     /** The account, or 404. */
@@ -200,12 +236,12 @@ public final class Accounts {
         return updated;
     }
 
-    /** Disables or enables sign-in. Disabling also revokes the account's refresh tokens. */
+    /** Disables or enables sign-in. Disabling also signs the account out everywhere. */
     public Account setDisabled(String accountId, boolean disabled) {
         Account updated = find(accountId).withDisabled(disabled);
         accounts.update(updated);
         if (disabled) {
-            refreshTokens.revokeAll(accountId);
+            signOutEverywhere(accountId);
         }
         return updated;
     }
@@ -262,6 +298,7 @@ public final class Accounts {
         private Duration lockoutFor = Duration.ofMinutes(15);
         private int minPasswordLength = 8;
         private Clock clock = Clock.systemUTC();
+        private Sessions sessions;
 
         private Builder(AccountStore accounts, RefreshTokenStore refreshTokens) {
             this.accounts = Objects.requireNonNull(accounts, "accounts");
@@ -306,6 +343,12 @@ public final class Accounts {
 
         public Builder clock(Clock clock) {
             this.clock = Objects.requireNonNull(clock);
+            return this;
+        }
+
+        /** Cookie sessions: enables {@link Accounts#signIn(Context, String, String)}, and signing out everywhere ends them. */
+        public Builder sessions(Sessions sessions) {
+            this.sessions = sessions;
             return this;
         }
 

@@ -3,6 +3,7 @@ package dev.blackmarlin.accounts.app;
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.accounts.DatabaseAccountStore;
 import dev.blackmarlin.accounts.DatabaseRefreshTokenStore;
+import dev.blackmarlin.accounts.DatabaseSessionStore;
 import dev.blackmarlin.accounts.IssuedApiKeys;
 import dev.blackmarlin.annotations.Module;
 import dev.blackmarlin.annotations.Provides;
@@ -10,6 +11,7 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.security.ApiKeyAuthenticator;
 import dev.blackmarlin.security.JwtAuthenticator;
+import dev.blackmarlin.security.Sessions;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -22,22 +24,30 @@ public final class AccountsTestModule {
     @Provides
     static Db db() {
         Db db = Db.builder().url("jdbc:h2:mem:accounts-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1").build();
-        try (InputStream in = Accounts.class.getResourceAsStream("marlin_accounts.sql")) {
-            String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)^--.*$", "");
-            for (String statement : sql.split(";")) {
-                if (!statement.isBlank()) {
-                    db.update(statement);
+        for (String file : new String[] {"marlin_accounts.sql", "marlin_sessions.sql"}) {
+            try (InputStream in = Accounts.class.getResourceAsStream(file)) {
+                String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)^--.*$", "");
+                for (String statement : sql.split(";")) {
+                    if (!statement.isBlank()) {
+                        db.update(statement);
+                    }
                 }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
         }
         return db;
     }
 
     @Provides
-    static Accounts accounts(Db db, Config config) {
-        return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config).build();
+    static Sessions sessions(Db db, Config config) {
+        return Sessions.builder(new DatabaseSessionStore(db)).fromConfig(config).build();
+    }
+
+    @Provides
+    static Accounts accounts(Db db, Config config, Sessions sessions) {
+        return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config)
+            .sessions(sessions).build();
     }
 
     @Provides

@@ -60,9 +60,9 @@ final class HelidonExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, String> headers, byte[] body) {
+    public void respond(int status, Map<String, List<String>> headers, byte[] body) {
         response.status(Status.create(status));
-        headers.forEach((name, value) -> response.header(HeaderNames.create(name), value));
+        headers.forEach((name, values) -> response.header(HeaderNames.create(name), values.toArray(String[]::new)));
         response.send(body);
     }
 }

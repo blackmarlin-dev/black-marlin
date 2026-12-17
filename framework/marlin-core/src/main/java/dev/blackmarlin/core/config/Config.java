@@ -212,6 +212,21 @@ public final class Config {
         return get(key).orElse(defaultValue);
     }
 
+    /**
+     * A list: a YAML sequence ({@code key[0]}, {@code key[1]}, ...) or one comma-separated value,
+     * which is how a list arrives from an environment variable. Blank items are dropped.
+     *
+     * @return the items in order, or an empty list when the key isn't set
+     */
+    public List<String> getList(String key) {
+        Optional<String> joined = get(key);
+        java.util.stream.Stream<String> items = joined.isPresent()
+            ? java.util.Arrays.stream(joined.get().split(","))
+            : java.util.stream.IntStream.iterate(0, i -> values.containsKey(key + "[" + i + "]"), i -> i + 1)
+                .mapToObj(i -> values.get(key + "[" + i + "]"));
+        return items.map(String::strip).filter(v -> !v.isEmpty()).toList();
+    }
+
     public int getInt(String key, int defaultValue) {
         return get(key).map(v -> parse(key, v, Integer::parseInt, "a whole number")).orElse(defaultValue);
     }
