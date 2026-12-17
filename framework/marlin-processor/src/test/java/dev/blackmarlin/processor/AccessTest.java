@@ -89,7 +89,8 @@ class AccessTest {
 
         String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
         assertTrue(metadata.contains("\"access\":{\"public\":true,\"roles\":[],\"rolesMatch\":\"ANY\",\"permissions\":[],"
-            + "\"permissionsMatch\":\"ANY\",\"rules\":[],\"summary\":\"public\"}"), metadata);
+            + "\"permissionsMatch\":\"ANY\",\"rules\":[],\"roleGroups\":[],\"roleGroupsMatch\":\"ANY\",\"permissionGroups\":[],"
+            + "\"permissionGroupsMatch\":\"ANY\",\"summary\":\"public\"}"), metadata);
         assertTrue(metadata.contains("\"summary\":\"roles ADMIN and OWNER, and permissions orders:delete or orders:admin\""), metadata);
     }
 

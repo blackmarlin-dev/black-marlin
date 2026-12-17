@@ -49,6 +49,18 @@ const CAPABILITIES: &[Capability] = &[
         note: "auth/AuthModule provides a JwtAuthenticator; set JWT_SECRET in .env. Mark routes @Authenticated, @Roles(...) or @Permission(...), and @Public for open ones.",
     },
     Capability {
+        name: "access",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-access\")"],
+        build_block: "",
+        config: "marlin:\n  access:\n    # How long a caller's roles and permissions are reused before the database is read again.\n    cache-ttl: PT30S\n",
+        test_config: "",
+        env: "",
+        note: "access/AccessModule provides DatabaseAccessSource: roles, permissions and stored groups come from the database, \
+               on top of the token's. The migration creates the marlin_* tables. Grant access with AccessAdmin \
+               (grantRole, grantPermission, inherit, addToRoleGroup).",
+    },
+    Capability {
         name: "openapi",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-openapi\")"],
@@ -119,6 +131,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     let cap = find(name)?;
     let build_file = project.root.join("build.gradle.kts");
     let build = std::fs::read_to_string(&build_file).context("cannot read build.gradle.kts")?;
+    if name == "access" && !build.contains("// marlin:postgres") {
+        bail!("access keeps roles and permissions in the database. Run `marlin add postgres` first, then `marlin add access`.");
+    }
     let tag = format!(" // marlin:{name}");
     let mut updated = build.clone();
     let mut kept = Vec::new();
@@ -162,6 +177,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     // Security also needs an authenticator in the app, or protected routes would answer 401 to everyone.
     if name == "security" {
         writes.extend(auth_module(project)?);
+    }
+    if name == "access" {
+        writes.extend(access_files(project)?);
     }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
     if changed.is_empty() {
@@ -251,6 +269,68 @@ fn auth_module(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     Ok(writes)
 }
 
+/// The migration with the marlin_* tables, `access/AccessModule`, and `database/DatabaseModule`
+/// when no module provides a Db yet. AccessModule is registered in AppModule's imports.
+fn access_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_access.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_access.sql")), crate::templates::ACCESS_MIGRATION.to_string()));
+    }
+
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let file = base.join("access/AccessModule.java");
+    if file.exists() {
+        return Ok(writes);
+    }
+    let (db_module, db_import) = match db_module(project) {
+        Some((pkg, class)) => (class.clone(), format!("import {pkg}.{class};\n")),
+        None => {
+            let source = crate::templates::fill(crate::templates::ACCESS_DATABASE_MODULE, &[("basePkg", project.base_package.as_str())]);
+            writes.push((base.join("database/DatabaseModule.java"), source));
+            ("DatabaseModule".to_string(), format!("import {}.database.DatabaseModule;\n", project.base_package))
+        }
+    };
+    let source = crate::templates::fill(crate::templates::ACCESS_MODULE, &[("basePkg", project.base_package.as_str())])
+        .replace("{{dbModuleImport}}\n", &db_import)
+        .replace("{{dbModule}}", &db_module);
+    writes.push((file, source));
+    let app_module = base.join("AppModule.java");
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        let fqn = format!("{}.access.AccessModule", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "AccessModule", &fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// The package and class of a @Module that already provides a Db with `Db.builder()`, if any.
+fn db_module(project: &Project) -> Option<(String, String)> {
+    let mut stack = vec![project.java_main()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "java") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                if text.contains("Db.builder(") && text.contains("@Module") {
+                    let class = path.file_stem()?.to_string_lossy().to_string();
+                    let pkg = text.lines().find_map(|l| l.trim().strip_prefix("package ").map(|p| p.trim_end_matches(';').trim().to_string()))?;
+                    return Some((pkg, class));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// True when the build file already declares `line`, with or without a trailing comment.
 fn has_line(build: &str, line: &str) -> bool {
     build.lines().any(|l| {
@@ -287,6 +367,13 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: {} uses marlin-security, so delete it and AuthModule from AppModule's imports, or provide your own Authenticator.\n",
             project.relative(&auth)
+        ));
+    }
+    let access = project.java_main().join(project.base_package.replace('.', "/")).join("access/AccessModule.java");
+    if name == "access" && access.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and AccessModule from AppModule's imports. The marlin_* tables stay; drop them in a new migration if you want them gone.\n",
+            project.relative(&access)
         ));
     }
     Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed }), text))

@@ -44,7 +44,9 @@ import javax.tools.StandardLocation;
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.Transactional",
-    "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog"})
+    "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
+    "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
+    "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored"})
 public final class MarlinProcessor extends AbstractProcessor {
 
     static final String VERSION = "0.1.0";
@@ -56,13 +58,38 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String ACCESS_CHECK = "dev.blackmarlin.core.access.AccessCheck";
     private static final String PRINCIPAL = "dev.blackmarlin.core.access.Principal";
     private static final String RULE = "dev.blackmarlin.core.access.Rule";
+    private static final String ACCESS_GROUP = "dev.blackmarlin.core.access.AccessGroup";
+
+    /** A role or permission group, defined on a String constant with @RoleGroup.Members or .Stored. */
+    record Group(String name, boolean role, List<String> members, boolean stored) {
+
+        String expression() {
+            return stored ? ACCESS_GROUP + ".stored(" + q(name) + ")"
+                : ACCESS_GROUP + ".of(" + q(name) + ", " + Access.strings(members) + ")";
+        }
+
+        /** As AccessRule.Requirement describes it: "ENGINEERING (BACKEND or FRONTEND)". */
+        String describe() {
+            return stored ? name + " (members in database)" : name + " (" + String.join(role ? " or " : " and ", members) + ")";
+        }
+
+        String json() {
+            return "{\"name\":" + q(name) + ",\"kind\":" + q(role ? "role" : "permission") + ",\"members\":" + qList(members)
+                + ",\"stored\":" + stored + "}";
+        }
+    }
 
     /**
      * A route's access rule, as the processor reads it from @Public, @Authenticated, @Roles and
      * @Permission. {@code allPermissions} is @Permission's match, which covers its names and rules.
      */
     record Access(boolean isPublic, List<String> roles, boolean allRoles, List<String> permissions, boolean allPermissions,
-                  List<TypeElement> rules, String param) {
+                  List<TypeElement> rules, String param, List<Group> roleGroups, boolean allRoleGroups,
+                  List<Group> permissionGroups, boolean allPermissionGroups) {
+
+        static Access open() {
+            return new Access(true, List.of(), false, List.of(), false, List.of(), "", List.of(), false, List.of(), false);
+        }
 
         /**
          * The AccessRule the generated wiring builds. Permission names that a rule could stand in
@@ -75,6 +102,13 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             if (!permissions.isEmpty() && (rules.isEmpty() || allPermissions)) {
                 rule.append(allPermissions ? ".allPermissions(" : ".anyPermission(").append(strings(permissions)).append(")");
+            }
+            if (!roleGroups.isEmpty()) {
+                rule.append(allRoleGroups ? ".allRoleGroups(" : ".anyRoleGroup(").append(groups(roleGroups)).append(")");
+            }
+            if (!permissionGroups.isEmpty()) {
+                rule.append(allPermissionGroups ? ".allPermissionGroups(" : ".anyPermissionGroup(")
+                    .append(groups(permissionGroups)).append(")");
             }
             return rule.toString();
         }
@@ -90,6 +124,13 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             if (!permissions.isEmpty() || !rules.isEmpty()) {
                 parts.add(permissionPart());
+            }
+            if (!roleGroups.isEmpty()) {
+                parts.add(describe("role group", roleGroups.stream().map(Group::describe).toList(), allRoleGroups));
+            }
+            if (!permissionGroups.isEmpty()) {
+                parts.add(describe("permission group", permissionGroups.stream().map(Group::describe).toList(),
+                    allPermissionGroups));
             }
             return parts.isEmpty() ? "signed in" : String.join(", and ", parts);
         }
@@ -120,20 +161,29 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"roles\":" + qList(roles) + ",\"rolesMatch\":" + q(allRoles ? "ALL" : "ANY")
                 + ",\"permissions\":" + qList(permissions) + ",\"permissionsMatch\":" + q(allPermissions ? "ALL" : "ANY")
                 + ",\"rules\":" + qList(rules.stream().map(r -> r.getQualifiedName().toString()).toList())
+                + ",\"roleGroups\":[" + String.join(",", roleGroups.stream().map(Group::json).toList()) + "]"
+                + ",\"roleGroupsMatch\":" + q(allRoleGroups ? "ALL" : "ANY")
+                + ",\"permissionGroups\":[" + String.join(",", permissionGroups.stream().map(Group::json).toList()) + "]"
+                + ",\"permissionGroupsMatch\":" + q(allPermissionGroups ? "ALL" : "ANY")
                 + ",\"summary\":" + q(summary()) + "}";
+        }
+
+        private static String groups(List<Group> groups) {
+            return String.join(", ", groups.stream().map(Group::expression).toList());
         }
 
         private static String describe(String word, List<String> names, boolean all) {
             return (names.size() == 1 ? word : word + "s") + " " + String.join(all ? " and " : " or ", names);
         }
 
-        private static String strings(List<String> names) {
+        static String strings(List<String> names) {
             return names.stream().map(MarlinProcessor::q).collect(java.util.stream.Collectors.joining(", "));
         }
     }
 
     /** Marks an element whose access annotations were reported as wrong. */
-    private static final Access INVALID = new Access(false, List.of(), false, List.of(), false, List.of(), "");
+    private static final Access INVALID = new Access(false, List.of(), false, List.of(), false, List.of(), "", List.of(), false,
+        List.of(), false);
     private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
     private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
     private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
@@ -169,6 +219,9 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> permissionCatalog = new TreeSet<>();
     private final List<String> roleCatalogClasses = new ArrayList<>();
     private final List<String> permissionCatalogClasses = new ArrayList<>();
+    // Groups by name, from @RoleGroup.Members/.Stored and @PermissionGroup.Members/.Stored constants.
+    private final Map<String, Group> roleGroups = new TreeMap<>();
+    private final Map<String, Group> permissionGroups = new TreeMap<>();
     private boolean finished;
     private Validation validation;
     private TransactionalSubclass transactional;
@@ -197,6 +250,8 @@ public final class MarlinProcessor extends AbstractProcessor {
         // Catalogs first, so the routes of this round are checked against them.
         catalog(round, "RoleCatalog", roleCatalog, roleCatalogClasses);
         catalog(round, "PermissionCatalog", permissionCatalog, permissionCatalogClasses);
+        groups(round, true);
+        groups(round, false);
         TypeElement moduleAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Module");
         if (moduleAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
@@ -282,6 +337,80 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             names.addAll(found);
             classes.add(owner.getSimpleName().toString());
+        }
+    }
+
+    /** Reads the group constants marked with {@code @RoleGroup.Members/.Stored} or the permission equivalents. */
+    private void groups(RoundEnvironment round, boolean role) {
+        String annotation = role ? "RoleGroup" : "PermissionGroup";
+        TypeElement members = processingEnv.getElementUtils().getTypeElement(A + annotation + ".Members");
+        TypeElement stored = processingEnv.getElementUtils().getTypeElement(A + annotation + ".Stored");
+        if (members == null || stored == null) {
+            return;
+        }
+        Set<Element> fields = new LinkedHashSet<>(round.getElementsAnnotatedWith(members));
+        fields.addAll(round.getElementsAnnotatedWith(stored));
+        Map<String, Group> groups = role ? roleGroups : permissionGroups;
+        String example = role ? "@RoleGroup.Members({\"BACKEND\", \"FRONTEND\"}) public static final String ENGINEERING ="
+            + " \"ENGINEERING\";" : "@PermissionGroup.Members({\"posts:write\", \"posts:publish\"}) public static final"
+            + " String EDITOR = \"EDITOR\";";
+        for (Element element : fields) {
+            AnnotationMirror listed = annotation(element, A + annotation + ".Members");
+            boolean isStored = annotation(element, A + annotation + ".Stored") != null;
+            String where = element.getEnclosingElement().getSimpleName() + "." + element.getSimpleName();
+            if (!(element instanceof VariableElement field) || !field.getModifiers().containsAll(Set.of(Modifier.STATIC, Modifier.FINAL))
+                || !(field.getConstantValue() instanceof String name)) {
+                error(element, "@" + annotation + "." + (listed != null ? "Members" : "Stored") + " goes on a static final String"
+                    + " constant whose value is the group's name, for example `" + example + "`. " + where + " isn't one.");
+                continue;
+            }
+            if (listed != null && isStored) {
+                error(element, where + " has both @" + annotation + ".Members and @" + annotation + ".Stored. Keep Members to"
+                    + " list the " + (role ? "roles" : "permissions") + " in code, or Stored to keep them in the database.");
+                continue;
+            }
+            if (name.isBlank() || !name.equals(name.strip())) {
+                error(element, "The group " + where + " is named " + q(name) + ". Group names can't be blank or start or end"
+                    + " with spaces.");
+                continue;
+            }
+            List<String> names = new ArrayList<>();
+            if (listed != null) {
+                Object raw = value(listed, "value").getValue();
+                for (Object item : raw instanceof List<?> list ? list : List.of(raw)) {
+                    names.add(String.valueOf(item instanceof AnnotationValue av ? av.getValue() : item));
+                }
+                if (names.isEmpty()) {
+                    error(element, "The group " + name + " has no members, so nobody is in it. List at least one, or use @"
+                        + annotation + ".Stored to keep the members in the database.");
+                    continue;
+                }
+                Set<String> catalog = role ? roleCatalog : permissionCatalog;
+                List<String> catalogClasses = role ? roleCatalogClasses : permissionCatalogClasses;
+                boolean ok = true;
+                for (String member : names) {
+                    if (member.isBlank() || !member.equals(member.strip())) {
+                        error(element, "The group " + name + " has the member " + q(member) + ". Names can't be blank or start"
+                            + " or end with spaces.");
+                        ok = false;
+                    } else if (!catalogClasses.isEmpty() && !catalog.contains(member)) {
+                        String near = closest(member, catalog);
+                        error(element, "The group " + name + " lists " + q(member) + ", which isn't in "
+                            + String.join(" or ", catalogClasses) + "." + (near == null ? "" : " Did you mean " + q(near) + "?"));
+                        ok = false;
+                    }
+                }
+                if (!ok) {
+                    continue;
+                }
+            }
+            Group previous = groups.get(name);
+            if (previous != null) {
+                error(element, "Two " + (role ? "role" : "permission") + " groups are named " + q(name) + ". Rename one: group"
+                    + " names must be unique.");
+                continue;
+            }
+            groups.put(name, new Group(name, role, names.stream().distinct().toList(), isStored));
         }
     }
 
@@ -938,18 +1067,21 @@ public final class MarlinProcessor extends AbstractProcessor {
             boolean authenticated = annotation(element, A + "Authenticated") != null;
             AnnotationMirror roles = annotation(element, A + "Roles");
             AnnotationMirror permission = annotation(element, A + "Permission");
-            if (!isPublic && !authenticated && roles == null && permission == null) {
+            AnnotationMirror roleGroup = annotation(element, A + "RoleGroup");
+            AnnotationMirror permissionGroup = annotation(element, A + "PermissionGroup");
+            if (!isPublic && !authenticated && roles == null && permission == null && roleGroup == null && permissionGroup == null) {
                 return null;
             }
             String where = element instanceof TypeElement t ? t.getSimpleName().toString()
                 : element.getEnclosingElement().getSimpleName() + "." + element.getSimpleName();
-            if (isPublic && (authenticated || roles != null || permission != null)) {
+            if (isPublic && (authenticated || roles != null || permission != null || roleGroup != null || permissionGroup != null)) {
                 fail(element, where + " is @Public and also requires a signed-in caller. Keep @Public to let anyone call it,"
-                    + " or remove it to require " + (roles != null ? "@Roles" : permission != null ? "@Permission" : "@Authenticated") + ".");
+                    + " or remove it to require " + (roles != null ? "@Roles" : permission != null ? "@Permission"
+                    : roleGroup != null ? "@RoleGroup" : permissionGroup != null ? "@PermissionGroup" : "@Authenticated") + ".");
                 return INVALID;
             }
             if (isPublic) {
-                return new Access(true, List.of(), false, List.of(), false, List.of(), "");
+                return Access.open();
             }
             List<TypeElement> rules = permission == null ? List.of() : classes(permission, "rule");
             String param = permission == null ? "" : string(permission, "param");
@@ -969,7 +1101,44 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + " rule = YourRule.class, or remove param.");
                 return INVALID;
             }
-            return new Access(false, roleNames, all(roles), permissionNames, all(permission), rules, param);
+            List<Group> inRoleGroups = groupsNamed(roleGroup, true, where, element);
+            List<Group> inPermissionGroups = groupsNamed(permissionGroup, false, where, element);
+            if (inRoleGroups == null || inPermissionGroups == null) {
+                return INVALID;
+            }
+            return new Access(false, roleNames, all(roles), permissionNames, all(permission), rules, param,
+                inRoleGroups, all(roleGroup), inPermissionGroups, all(permissionGroup));
+        }
+
+        /** The groups a @RoleGroup or @PermissionGroup names, or null after reporting an unknown one. */
+        private List<Group> groupsNamed(AnnotationMirror mirror, boolean role, String where, Element element) {
+            String annotation = role ? "@RoleGroup" : "@PermissionGroup";
+            List<String> names = names(mirror, annotation, where, element, false);
+            if (names == null) {
+                return null;
+            }
+            Map<String, Group> known = role ? roleGroups : permissionGroups;
+            Map<String, Group> other = role ? permissionGroups : roleGroups;
+            List<Group> found = new ArrayList<>();
+            for (String name : names) {
+                Group group = known.get(name);
+                if (group != null) {
+                    found.add(group);
+                    continue;
+                }
+                if (other.containsKey(name)) {
+                    fail(element, annotation + " on " + where + " names " + q(name) + ", which is a " + (role ? "permission" : "role")
+                        + " group. Use " + (role ? "@PermissionGroup" : "@RoleGroup") + "(" + q(name) + ").");
+                    return null;
+                }
+                String near = closest(name, known.keySet());
+                String kind = role ? "RoleGroup" : "PermissionGroup";
+                fail(element, annotation + " on " + where + " names " + q(name) + ", but no " + (role ? "role" : "permission")
+                    + " group has that name." + (near == null ? "" : " Did you mean " + q(near) + "?") + " Define it on a"
+                    + " constant: `@" + kind + ".Members({...}) public static final String " + name + " = " + q(name) + ";`.");
+                return null;
+            }
+            return found;
         }
 
         private List<String> names(AnnotationMirror mirror, String annotation, String where, Element element, boolean hasRules) {
@@ -1000,7 +1169,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             boolean role = annotation.equals("@Roles");
             List<String> catalogClasses = role ? roleCatalogClasses : permissionCatalogClasses;
             Set<String> catalog = role ? roleCatalog : permissionCatalog;
-            if (!catalogClasses.isEmpty()) {
+            boolean groupNames = annotation.endsWith("Group");
+            if (!groupNames && !catalogClasses.isEmpty()) {
                 for (String name : names) {
                     if (!catalog.contains(name)) {
                         String near = closest(name, catalog);
@@ -1465,6 +1635,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"routes\": [\n    " + String.join(",\n    ", routeJson) + "\n  ],\n"
                     + "  \"catalog\": {\"roles\": " + (roleCatalogClasses.isEmpty() ? "null" : qList(List.copyOf(roleCatalog)))
                     + ", \"permissions\": " + (permissionCatalogClasses.isEmpty() ? "null" : qList(List.copyOf(permissionCatalog))) + "},\n"
+                    + "  \"groups\": [" + String.join(",", java.util.stream.Stream.concat(roleGroups.values().stream(),
+                        permissionGroups.values().stream()).map(Group::json).toList()) + "],\n"
                     + "  \"schemas\": " + schemas + "\n}\n");
             }
         } catch (IOException e) {

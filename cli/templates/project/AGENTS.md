@@ -26,7 +26,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   `@Roles(...)` or `@Permission(...)`, and the build fails without one. Never mark a route
   `@Public` to make an error go away; ask which callers it's for. Lists match any name;
   `match = ALL` needs every one. Checks that need the request's data are a `Rule<T>` in
-  `@Permission(rule = ...)`, not code in the handler. `marlin routes --json` shows each route's
+  `@Permission(rule = ...)`, not code in the handler. Shared role or permission sets are groups
+  (`@RoleGroup.Members` on a String constant, then `@RoleGroup(Groups.X)`). Who holds a role is
+  data: grant it with `AccessAdmin` (marlin-access) or the identity provider, never with
+  `if (user.id().equals(...))` in code. `marlin routes --json` shows each route's
   access; after changing access, run `marlin security diff` and explain any route that became more
   open. Tests sign in with `@WithUser` or `client.as(TestUser.of("id").roles(...))`, not real tokens.
 - Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never

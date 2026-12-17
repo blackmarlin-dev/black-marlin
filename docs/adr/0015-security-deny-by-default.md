@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted; S1 and S2 built · **Date:** 2026-12-17
+**Status:** accepted; S1–S3 built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public
@@ -27,7 +27,8 @@ request arrives. Neither shows who can call what without reading every controlle
   used as a permission group, fails the build. Group names always live in code; only stored members
   are data, shown as "members in database" in the access map. A stored group without a database
   `AccessSource` fails startup with "run `marlin add access`". Docs steer routes toward the exact
-  `@Permission` and use permission groups mainly for granting access.
+  `@Permission` and use permission groups mainly for granting access. (Built differently: groups
+  are annotated String constants; see "As built (S3)".)
 - **Requirements live in code, holders anywhere.** What a route requires is fixed in source and
   visible in the access map. Who holds a role or permission comes from an `AccessSource`: token
   claims (default), the database (`marlin-access`: roles, permissions, role groups, role
@@ -86,9 +87,35 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
   routes fail too; new protected, tighter and removed routes are listed. Stale metadata is an
   error, so CI must build first.
 
+## As built (S3)
+- **Groups are annotated String constants, not `RoleGroup.of(...)` objects.** The processor
+  can't read a field's initializer through the annotation processing API, and Gradle wraps the
+  processing environment, so javac's tree API isn't available either. A group is a
+  `static final String` whose value is its name, marked `@RoleGroup.Members({...})`,
+  `@RoleGroup.Stored`, or the `@PermissionGroup` equivalents. No `@AccessGroups` class is needed,
+  and routes can name the constant (`@RoleGroup(Groups.ENGINEERING)`). Groups must be defined
+  in the app's own sources.
+- A role group is satisfied by any one of its roles, a permission group by all of its
+  permissions; the annotation's `match` combines several groups. The wiring passes each group
+  as `AccessGroup.of(name, members...)` or `AccessGroup.stored(name)`.
+- `AccessSource` (core) resolves the authenticator's principal once per request; at most one
+  may be provided, and the default is the token. An app whose routes use a stored group fails
+  at startup unless its source `storesGroups()`.
+- `marlin-access`: `DatabaseAccessSource` adds database grants to the token's roles and
+  permissions (it doesn't replace them, so test users and identity-provider roles keep working),
+  with role inheritance, permission groups granted to roles, a per-caller cache, and
+  `AccessAdmin`. Names used in code are inserted at startup (`marlin.access.sync`). The SQL is
+  portable (tested on H2 and Postgres) and has no foreign keys, so roles that exist only in the
+  database are allowed. `marlin add access` needs postgres, writes the migration, AccessModule
+  and, when no module provides a Db, a DatabaseModule.
+- `marlin security diff` treats group names like role and permission names, and also fails when
+  a code-defined role group gains a member, a permission group loses one, or a group moves to
+  the database.
+- Cross-instance cache invalidation waits for marlin-redis (ADR 0016).
+
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.
-- Group annotations need an `@AccessGroups` class; small apps that use only `@Roles` and
-  `@Permission` don't.
+- Groups need a constants class with `@RoleGroup.Members`/`.Stored` fields; small apps that use only
+  `@Roles` and `@Permission` don't.
 - `marlin-security` holds no database code; `marlin-access` and `marlin-accounts` are opt-in modules.
 - Argon2id adds Bouncy Castle, only to apps that use accounts.

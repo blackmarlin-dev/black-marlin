@@ -48,6 +48,10 @@ struct Access {
     roles: Requirement,
     /// Permission names and typed rules (as `rule:<class>`), which share @Permission's match.
     permissions: Requirement,
+    role_groups: Requirement,
+    permission_groups: Requirement,
+    /// Members of the groups listed in code, by group name; stored groups have none here.
+    members: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Access {
@@ -57,10 +61,28 @@ impl Access {
         };
         let mut permissions = names("permissions");
         permissions.extend(names("rules").into_iter().map(|r| format!("rule:{r}")));
+        let mut members = BTreeMap::new();
+        let mut groups = |key: &str| -> BTreeSet<String> {
+            let mut found = BTreeSet::new();
+            for g in v[key].as_array().cloned().unwrap_or_default() {
+                let name = g["name"].as_str().unwrap_or_default().to_string();
+                if g["stored"] != true {
+                    let listed = g["members"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect());
+                    members.insert(format!("{key}:{name}"), listed.unwrap_or_default());
+                }
+                found.insert(name);
+            }
+            found
+        };
+        let role_groups = groups("roleGroups");
+        let permission_groups = groups("permissionGroups");
         Access {
             public: v["public"].as_bool().unwrap_or(false),
             roles: Requirement { names: names("roles"), all: v["rolesMatch"] == "ALL" },
             permissions: Requirement { names: permissions, all: v["permissionsMatch"] == "ALL" },
+            role_groups: Requirement { names: role_groups, all: v["roleGroupsMatch"] == "ALL" },
+            permission_groups: Requirement { names: permission_groups, all: v["permissionGroupsMatch"] == "ALL" },
+            members,
         }
     }
 
@@ -69,7 +91,32 @@ impl Access {
         if old.public {
             return false;
         }
-        self.public || !self.roles.implies(&old.roles) || !self.permissions.implies(&old.permissions)
+        self.public
+            || !self.roles.implies(&old.roles)
+            || !self.permissions.implies(&old.permissions)
+            || !self.role_groups.implies(&old.role_groups)
+            || !self.permission_groups.implies(&old.permission_groups)
+            || self.groups_opened(old)
+    }
+
+    /**
+     * A group kept by name but whose members changed so more callers qualify: a role group that
+     * gained a role (any one is enough), a permission group that lost a permission (all are
+     * needed), or a group moved from code to the database, whose members the build can't see.
+     */
+    fn groups_opened(&self, old: &Access) -> bool {
+        let kinds = [("roleGroups", &self.role_groups), ("permissionGroups", &self.permission_groups)];
+        kinds.iter().any(|(kind, requirement)| {
+            requirement.names.iter().any(|name| {
+                let key = format!("{kind}:{name}");
+                match (old.members.get(&key), self.members.get(&key)) {
+                    (Some(was), Some(now)) if *kind == "roleGroups" => !now.is_subset(was),
+                    (Some(was), Some(now)) => !was.is_subset(now),
+                    (Some(_), None) => true,
+                    _ => false,
+                }
+            })
+        })
     }
 }
 
@@ -93,6 +140,10 @@ fn current(project: &Project) -> Result<BTreeMap<String, Value>> {
             "permissions": access["permissions"],
             "permissionsMatch": access["permissionsMatch"],
             "rules": access.get("rules").cloned().unwrap_or_else(|| json!([])),
+            "roleGroups": access.get("roleGroups").cloned().unwrap_or_else(|| json!([])),
+            "roleGroupsMatch": access.get("roleGroupsMatch").cloned().unwrap_or_else(|| json!("ANY")),
+            "permissionGroups": access.get("permissionGroups").cloned().unwrap_or_else(|| json!([])),
+            "permissionGroupsMatch": access.get("permissionGroupsMatch").cloned().unwrap_or_else(|| json!("ANY")),
             "summary": access["summary"],
         }));
     }
@@ -283,6 +334,27 @@ mod tests {
         assert!(opened(owner.clone(), access(false, &[], false, &["orders:read-any"], false, &["shop.OwnsOrder"])));
         assert!(!opened(owner.clone(), access(false, &[], false, &["orders:cancel"], true, &["shop.OwnsOrder"])));
         assert!(opened(owner, access(false, &[], false, &[], false, &[])));
+    }
+
+    fn grouped(role_groups: Value, permission_groups: Value) -> Value {
+        json!({ "public": false, "roles": [], "permissions": [], "rules": [], "roleGroups": role_groups, "roleGroupsMatch": "ANY",
+                "permissionGroups": permission_groups, "permissionGroupsMatch": "ANY", "summary": "s" })
+    }
+
+    #[test]
+    fn groups_open_when_their_members_let_more_callers_in() {
+        let engineering = |members: &[&str]| json!([{ "name": "ENGINEERING", "members": members, "stored": false }]);
+        let editor = |members: &[&str]| json!([{ "name": "EDITOR", "members": members, "stored": false }]);
+        let base = grouped(engineering(&["BACKEND", "FRONTEND"]), editor(&["posts:write", "posts:publish"]));
+        // A role group with one more role admits more callers; with one fewer, fewer.
+        assert!(opened(base.clone(), grouped(engineering(&["BACKEND", "FRONTEND", "SALES"]), editor(&["posts:write", "posts:publish"]))));
+        assert!(!opened(base.clone(), grouped(engineering(&["BACKEND"]), editor(&["posts:write", "posts:publish"]))));
+        // A permission group needs all its permissions, so dropping one opens the route.
+        assert!(opened(base.clone(), grouped(engineering(&["BACKEND", "FRONTEND"]), editor(&["posts:write"]))));
+        // Moving members to the database hides them from review.
+        let stored = json!([{ "name": "ENGINEERING", "members": [], "stored": true }]);
+        assert!(opened(base.clone(), grouped(stored, editor(&["posts:write", "posts:publish"]))));
+        assert!(opened(base, grouped(json!([]), editor(&["posts:write", "posts:publish"]))));
     }
 
     #[test]

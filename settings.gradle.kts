@@ -26,6 +26,7 @@ include(
     "framework:marlin-data",
     "framework:marlin-flyway",
     "framework:marlin-security",
+    "framework:marlin-access",
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",

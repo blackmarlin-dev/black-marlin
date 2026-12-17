@@ -566,7 +566,7 @@ fn nearest_module(project: &Project, start: &Path) -> Option<PathBuf> {
     app.is_file().then_some(app)
 }
 
-fn next_migration_version(dir: &Path) -> u32 {
+pub fn next_migration_version(dir: &Path) -> u32 {
     let mut max = 0;
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {

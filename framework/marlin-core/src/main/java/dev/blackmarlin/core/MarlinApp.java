@@ -57,6 +57,7 @@ public final class MarlinApp {
     private final Map<String, StartupTask> beforeListen = new java.util.LinkedHashMap<>();
     private volatile State state = State.STARTING;
     private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
+    private volatile dev.blackmarlin.core.access.AccessSource accessSource = dev.blackmarlin.core.access.AccessSource.TOKEN;
     private RunningApp running;
 
     /** Where the app is in its life; {@code /health/ready} is up only when READY. */
@@ -186,7 +187,15 @@ public final class MarlinApp {
      * 401 without a signed-in caller, 403 without the roles or permissions the rule names.
      */
     public Middleware access(dev.blackmarlin.core.access.AccessRule rule) {
-        return new dev.blackmarlin.core.access.AccessCheck(rule, () -> authenticators);
+        return new dev.blackmarlin.core.access.AccessCheck(rule, () -> authenticators, () -> accessSource);
+    }
+
+    /**
+     * Decides which roles and permissions signed-in callers hold: the one AccessSource provider,
+     * or the authenticator's own claims ({@code AccessSource.TOKEN}). Set when the app starts.
+     */
+    public dev.blackmarlin.core.access.AccessSource accessSource() {
+        return accessSource;
     }
 
     /** The authenticators routes ask, in registration order; filled in when the app starts. */
@@ -322,6 +331,25 @@ public final class MarlinApp {
                         + " so every call would get 401. Provide one, for example JwtAuthenticator from marlin-security"
                         + " (`marlin add security`), or mark the route @Public.");
                 });
+        }
+        List<dev.blackmarlin.core.access.AccessSource> sources = distinct(dev.blackmarlin.core.access.AccessSource.class);
+        if (sources.size() > 1) {
+            throw new IllegalStateException("Only one AccessSource may decide who holds which roles, but "
+                + sources.stream().map(x -> x.getClass().getSimpleName()).toList() + " are provided. Keep one provider.");
+        }
+        accessSource = sources.isEmpty() ? dev.blackmarlin.core.access.AccessSource.TOKEN : sources.getFirst();
+        if (!accessSource.storesGroups()) {
+            for (Route r : declared) {
+                for (Middleware m : r.middlewares()) {
+                    if (m instanceof dev.blackmarlin.core.access.AccessCheck check && !check.rule().storedGroups().isEmpty()) {
+                        String group = check.rule().storedGroups().getFirst().name();
+                        throw new IllegalStateException(r.source() + " requires group " + group + ", whose members are stored,"
+                            + " but " + (sources.isEmpty() ? "no AccessSource is provided" : accessSource.getClass().getSimpleName()
+                            + " doesn't store groups") + ". Add one with `marlin add access` (roles and groups in the database),"
+                            + " or list " + group + "'s members in code.");
+                    }
+                }
+            }
         }
 
         Router built = new Router();

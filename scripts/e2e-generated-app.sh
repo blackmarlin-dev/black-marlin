@@ -76,6 +76,10 @@ grep -q "format: json" agent-api/src/main/resources/application.yml \
 # The generated AccessTest calls every protected route as a stranger.
 grep -q "GET /orders answers 401 without credentials" agent-api/build/test-results/test/*AccessTest*.xml \
   || { echo "error: the generated AccessTest didn't check the /orders routes" >&2; exit 1; }
+grep -q "Started Postgres for tests" agent-api/build/test-results/test/*.xml \
+  || { echo "error: the postgres app's tests didn't start Postgres" >&2; exit 1; }
+grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \
+  || { echo "error: Flyway didn't migrate the test database" >&2; exit 1; }
 
 step "marlin security lock, then diff fails when a route becomes more open"
 (
@@ -96,9 +100,20 @@ step "marlin security lock, then diff fails when a route becomes more open"
     || { echo "error: marlin security diff didn't report GET /orders as more open" >&2; exit 1; }
   mv "$controller.orig" "$controller" && rm diff.txt
 )
-grep -q "Started Postgres for tests" agent-api/build/test-results/test/*.xml \
-  || { echo "error: the postgres app's tests didn't start Postgres" >&2; exit 1; }
-grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \
-  || { echo "error: Flyway didn't migrate the test database" >&2; exit 1; }
+
+step "marlin add access: roles and groups in the database, migrated and tested on Postgres"
+(
+  cd agent-api
+  "$marlin" add access
+  ls src/main/resources/db/migration/*__marlin_access.sql >/dev/null \
+    || { echo "error: marlin add access didn't write the migration" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/access/AccessModule.java ] && [ -f src/main/java/com/example/agentapi/database/DatabaseModule.java ] \
+    || { echo "error: marlin add access didn't write AccessModule and DatabaseModule" >&2; exit 1; }
+  grep -q "AccessModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: AccessModule isn't in AppModule's imports" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "Applied 2 migrations" build/test-results/test/*.xml \
+    || { echo "error: the marlin-access migration didn't run on the test database" >&2; exit 1; }
+)
 
 step "OK: generated apps build and pass their tests ($work)"
