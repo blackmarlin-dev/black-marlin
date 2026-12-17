@@ -295,7 +295,8 @@ The `marlin` CLI does two jobs: it generates idiomatic code, and it explains an 
 | `marlin doctor` | Checks the JDK, build setup, config, metadata freshness, database connectivity and whether `.env` is tracked by git | v1 |
 | `marlin config [profile]` | Effective configuration for a profile, with the source of each value | v1 |
 | `marlin generate docker \| kubernetes \| helm \| ci` | Deployment and CI files, including GitHub Actions | Later |
-| `marlin add redis \| kafka \| graphql \| multitenancy` | Same as `add`, once each capability ships | Later |
+| `marlin add redis` | Adds marlin-redis, its config, health check and Redis in Docker for tests (ADR 0016) | v1 |
+| `marlin add kafka \| graphql \| multitenancy` | Same as `add`, once each capability ships (Kafka: ADR 0016) | Later |
 | `marlin plugins` | Lists installed plugins and style modules | Later |
 | `marlin security audit` | Flags dependencies with known vulnerabilities and risky security settings | Later |
 | `marlin memory analyze \| profile \| report` | Measures heap, RSS and native memory, and shows what uses it | Later |
@@ -502,7 +503,9 @@ These stay out of Marlin, so the core stays small and the docs stay coherent:
 - Drop-in compatibility with Spring APIs.
 - Marketing claims about memory or speed that the published benchmarks don't back up.
 
-**Later, if users ask:** WebSocket and SSE, Kafka and RabbitMQ messaging, caching, a scheduler, the outbox pattern, OAuth2/OIDC login, multi-tenancy, a Maven plugin (if it isn't in v1), an IntelliJ plugin, a web project initializer, a preset registry, memory diagnostics, and the CLI commands marked Later. Each one enters the roadmap only after at least two production teams ask for it.
+**Planned in ADRs:** WebSocket and SSE (ADR 0013), OIDC (ADR 0015), Redis, caching, Kafka and the outbox (ADR 0016).
+
+**Later, if users ask:** RabbitMQ messaging, a scheduler, multi-tenancy, a Maven plugin (if it isn't in v1), an IntelliJ plugin, a web project initializer, a preset registry, memory diagnostics, and the CLI commands marked Later. Each one enters the roadmap only after at least two production teams ask for it.
 
 ## Positioning
 
