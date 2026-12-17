@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.processing.AbstractProcessor;
@@ -42,7 +43,8 @@ import javax.tools.StandardLocation;
  * registers each wiring with {@link java.util.ServiceLoader}.
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
-    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.Transactional"})
+    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.Transactional",
+    "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog"})
 public final class MarlinProcessor extends AbstractProcessor {
 
     static final String VERSION = "0.1.0";
@@ -51,17 +53,27 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String GUARD = "dev.blackmarlin.core.http.Guard";
     private static final String CURRENT_USER = "dev.blackmarlin.core.access.CurrentUser";
     private static final String ACCESS_RULE = "dev.blackmarlin.core.access.AccessRule";
+    private static final String ACCESS_CHECK = "dev.blackmarlin.core.access.AccessCheck";
+    private static final String PRINCIPAL = "dev.blackmarlin.core.access.Principal";
+    private static final String RULE = "dev.blackmarlin.core.access.Rule";
 
-    /** A route's access rule, as the processor reads it from @Public, @Authenticated, @Roles and @Permission. */
-    record Access(boolean isPublic, List<String> roles, boolean allRoles, List<String> permissions, boolean allPermissions) {
+    /**
+     * A route's access rule, as the processor reads it from @Public, @Authenticated, @Roles and
+     * @Permission. {@code allPermissions} is @Permission's match, which covers its names and rules.
+     */
+    record Access(boolean isPublic, List<String> roles, boolean allRoles, List<String> permissions, boolean allPermissions,
+                  List<TypeElement> rules, String param) {
 
-        /** The AccessRule the generated wiring builds. */
+        /**
+         * The AccessRule the generated wiring builds. Permission names that a rule could stand in
+         * for (match ANY) are checked with the rules, inside the handler, instead.
+         */
         String ruleExpression() {
             StringBuilder rule = new StringBuilder(ACCESS_RULE + ".authenticated()");
             if (!roles.isEmpty()) {
                 rule.append(allRoles ? ".allRoles(" : ".anyRole(").append(strings(roles)).append(")");
             }
-            if (!permissions.isEmpty()) {
+            if (!permissions.isEmpty() && (rules.isEmpty() || allPermissions)) {
                 rule.append(allPermissions ? ".allPermissions(" : ".anyPermission(").append(strings(permissions)).append(")");
             }
             return rule.toString();
@@ -76,16 +88,38 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (!roles.isEmpty()) {
                 parts.add(describe("role", roles, allRoles));
             }
-            if (!permissions.isEmpty()) {
-                parts.add(describe("permission", permissions, allPermissions));
+            if (!permissions.isEmpty() || !rules.isEmpty()) {
+                parts.add(permissionPart());
             }
             return parts.isEmpty() ? "signed in" : String.join(", and ", parts);
+        }
+
+        /** "permission orders:read or rule OwnsOrder". */
+        private String permissionPart() {
+            List<String> items = new ArrayList<>();
+            if (!permissions.isEmpty()) {
+                items.add(describe("permission", permissions, allPermissions));
+            }
+            if (!rules.isEmpty()) {
+                items.add(describe("rule", ruleNames(), allPermissions));
+            }
+            return String.join(allPermissions ? " and " : " or ", items);
+        }
+
+        /** What the in-handler check says is missing when it answers 403. */
+        String handlerDenial() {
+            return allPermissions ? describe("rule", ruleNames(), true) : permissionPart();
+        }
+
+        private List<String> ruleNames() {
+            return rules.stream().map(r -> r.getSimpleName().toString()).toList();
         }
 
         String json() {
             return "{\"public\":" + isPublic
                 + ",\"roles\":" + qList(roles) + ",\"rolesMatch\":" + q(allRoles ? "ALL" : "ANY")
                 + ",\"permissions\":" + qList(permissions) + ",\"permissionsMatch\":" + q(allPermissions ? "ALL" : "ANY")
+                + ",\"rules\":" + qList(rules.stream().map(r -> r.getQualifiedName().toString()).toList())
                 + ",\"summary\":" + q(summary()) + "}";
         }
 
@@ -99,7 +133,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     }
 
     /** Marks an element whose access annotations were reported as wrong. */
-    private static final Access INVALID = new Access(false, List.of(), false, List.of(), false);
+    private static final Access INVALID = new Access(false, List.of(), false, List.of(), false, List.of(), "");
     private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
     private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
     private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
@@ -130,6 +164,11 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenControllers = new LinkedHashMap<>();
     private final Set<String> transactionalProviders = new HashSet<>();
     private final Map<String, Element> seenTransactional = new LinkedHashMap<>();
+    // Names from @RoleCatalog and @PermissionCatalog classes; checked only once a catalog exists.
+    private final Set<String> roleCatalog = new TreeSet<>();
+    private final Set<String> permissionCatalog = new TreeSet<>();
+    private final List<String> roleCatalogClasses = new ArrayList<>();
+    private final List<String> permissionCatalogClasses = new ArrayList<>();
     private boolean finished;
     private Validation validation;
     private TransactionalSubclass transactional;
@@ -155,6 +194,9 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        // Catalogs first, so the routes of this round are checked against them.
+        catalog(round, "RoleCatalog", roleCatalog, roleCatalogClasses);
+        catalog(round, "PermissionCatalog", permissionCatalog, permissionCatalogClasses);
         TypeElement moduleAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Module");
         if (moduleAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
@@ -210,6 +252,70 @@ public final class MarlinProcessor extends AbstractProcessor {
             writeResources();
         }
         return false;
+    }
+
+    /** Reads the {@code public static final String} constants of each {@code @<annotation>} class. */
+    private void catalog(RoundEnvironment round, String annotation, Set<String> names, List<String> classes) {
+        TypeElement type = processingEnv.getElementUtils().getTypeElement(A + annotation);
+        if (type == null) {
+            return;
+        }
+        for (Element element : round.getElementsAnnotatedWith(type)) {
+            if (!(element instanceof TypeElement owner) || element.getKind() != ElementKind.CLASS) {
+                error(element, "@" + annotation + " goes on a class of String constants, for example"
+                    + " `public final class AppRoles { public static final String ADMIN = \"ADMIN\"; }`.");
+                continue;
+            }
+            List<String> found = new ArrayList<>();
+            for (Element member : owner.getEnclosedElements()) {
+                if (member instanceof VariableElement field && member.getModifiers().containsAll(
+                        Set.of(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL))
+                    && field.getConstantValue() instanceof String constant) {
+                    found.add(constant);
+                }
+            }
+            if (found.isEmpty()) {
+                error(element, "@" + annotation + " class " + owner.getSimpleName() + " has no names. Add constants such as"
+                    + " `public static final String " + (annotation.startsWith("Role") ? "ADMIN = \"ADMIN\"" : "ORDERS_READ = \"orders:read\"")
+                    + ";`.");
+                continue;
+            }
+            names.addAll(found);
+            classes.add(owner.getSimpleName().toString());
+        }
+    }
+
+    /** The catalog name closest to {@code name}, or null when none is close. */
+    private static String closest(String name, Set<String> catalog) {
+        String best = null;
+        int bestDistance = Math.max(2, name.length() / 3) + 1;
+        for (String candidate : catalog) {
+            int distance = distance(name.toLowerCase(java.util.Locale.ROOT), candidate.toLowerCase(java.util.Locale.ROOT));
+            if (distance < bestDistance) {
+                best = candidate;
+                bestDistance = distance;
+            }
+        }
+        return best;
+    }
+
+    private static int distance(String a, String b) {
+        int[] previous = new int[b.length() + 1];
+        int[] current = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= a.length(); i++) {
+            current[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
+            }
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return previous[b.length()];
     }
 
     // ------------------------------------------------------------------ one module
@@ -740,12 +846,21 @@ public final class MarlinProcessor extends AbstractProcessor {
                 AnnotationMirror status = annotation(method, A + "Status");
                 int statusCode = status == null ? 0 : (Integer) value(status, "value").getValue();
 
+                String ruleCheck = access.rules().isEmpty() ? null
+                    : ruleCheck(controller, method, access, locals, provided, external, taken);
                 StringBuilder lambda = new StringBuilder();
                 String call;
-                if (paramChecks) {
-                    lambda.append("            var ").append(violations).append(" = new ").append(VIOLATIONS).append("();\n");
+                if (paramChecks || ruleCheck != null) {
+                    if (paramChecks) {
+                        lambda.append("            var ").append(violations).append(" = new ").append(VIOLATIONS).append("();\n");
+                    }
                     prelude.forEach(lambda::append);
-                    lambda.append("            ").append(violations).append(".throwIfAny();\n");
+                    if (paramChecks) {
+                        lambda.append("            ").append(violations).append(".throwIfAny();\n");
+                    }
+                    if (ruleCheck != null) {
+                        lambda.append(ruleCheck);
+                    }
                     call = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", locals) + ")";
                 } else {
                     call = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", args) + ")";
@@ -834,17 +949,30 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return INVALID;
             }
             if (isPublic) {
-                return new Access(true, List.of(), false, List.of(), false);
+                return new Access(true, List.of(), false, List.of(), false, List.of(), "");
             }
-            List<String> roleNames = names(roles, "@Roles", where, element);
-            List<String> permissionNames = names(permission, "@Permission", where, element);
+            List<TypeElement> rules = permission == null ? List.of() : classes(permission, "rule");
+            String param = permission == null ? "" : string(permission, "param");
+            List<String> roleNames = names(roles, "@Roles", where, element, false);
+            List<String> permissionNames = names(permission, "@Permission", where, element, !rules.isEmpty());
             if (roleNames == null || permissionNames == null) {
                 return INVALID;
             }
-            return new Access(false, roleNames, all(roles), permissionNames, all(permission));
+            if (!permissionNames.isEmpty() && !rules.isEmpty() && permission.getElementValues().keySet().stream()
+                    .noneMatch(key -> key.getSimpleName().contentEquals("match"))) {
+                fail(element, "@Permission on " + where + " mixes permissions and rules without saying how they combine."
+                    + " Add match = ALL (the caller needs both) or match = ANY (either is enough).");
+                return INVALID;
+            }
+            if (!param.isEmpty() && rules.isEmpty()) {
+                fail(element, "@Permission(param = " + q(param) + ") on " + where + " has no rule to give it to. Add"
+                    + " rule = YourRule.class, or remove param.");
+                return INVALID;
+            }
+            return new Access(false, roleNames, all(roles), permissionNames, all(permission), rules, param);
         }
 
-        private List<String> names(AnnotationMirror mirror, String annotation, String where, Element element) {
+        private List<String> names(AnnotationMirror mirror, String annotation, String where, Element element, boolean hasRules) {
             if (mirror == null) {
                 return List.of();
             }
@@ -853,6 +981,9 @@ public final class MarlinProcessor extends AbstractProcessor {
             for (Object item : raw instanceof List<?> list ? list : List.of(raw)) {
                 Object v = item instanceof AnnotationValue av ? av.getValue() : item;
                 names.add(String.valueOf(v));
+            }
+            if (names.isEmpty() && hasRules) {
+                return names;
             }
             if (names.isEmpty()) {
                 fail(element, annotation + "({}) on " + where + " names nothing, so no caller"
@@ -864,6 +995,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                     fail(element, annotation + " on " + where + " has the name " + q(name) + ". Names can't be blank"
                         + " or start or end with spaces; use the exact name, such as " + annotation + "(\"ADMIN\").");
                     return null;
+                }
+            }
+            boolean role = annotation.equals("@Roles");
+            List<String> catalogClasses = role ? roleCatalogClasses : permissionCatalogClasses;
+            Set<String> catalog = role ? roleCatalog : permissionCatalog;
+            if (!catalogClasses.isEmpty()) {
+                for (String name : names) {
+                    if (!catalog.contains(name)) {
+                        String near = closest(name, catalog);
+                        fail(element, annotation + " on " + where + " names " + q(name) + ", which isn't in "
+                            + String.join(" or ", catalogClasses) + "." + (near == null ? "" : " Did you mean " + q(near) + "?")
+                            + " Fix the name, or add it to " + catalogClasses.getFirst() + ".");
+                        return null;
+                    }
                 }
             }
             return names;
@@ -1058,21 +1203,123 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ". Change the parameter type to " + gives + ".");
                 return "null";
             }
-            String type = resolver.getQualifiedName().toString();
-            String instance;
-            if (provided.containsKey(type)) {
-                instance = provided.get(type).var();
-            } else if (external.contains(type)) {
-                instance = containerVar + ".get(" + type + ".class)";
-            } else if (hasPublicNoArgConstructor(resolver)) {
-                instance = resolverFields.computeIfAbsent(type, t -> wiringField(t,
-                    Validation.constantName(resolver.getSimpleName().toString(), "", fieldNames), "new " + t + "()"));
-            } else {
-                fail(parameter, resolver.getSimpleName() + " needs a public no-argument constructor, or add it to providers"
-                    + " so it can be injected.");
-                return "null";
+            String instance = instance(resolver, parameter, provided, external);
+            return instance == null ? "null" : instance + ".resolve(" + ctxVar + ")";
+        }
+
+        /**
+         * An instance of a resolver or rule: the provider when the module has one, else a shared
+         * field built with the public no-argument constructor. Null after reporting neither exists.
+         */
+        private String instance(TypeElement type, Element where, Map<String, Node> provided, Set<String> external) {
+            String name = type.getQualifiedName().toString();
+            if (provided.containsKey(name)) {
+                return provided.get(name).var();
             }
-            return instance + ".resolve(" + ctxVar + ")";
+            if (external.contains(name)) {
+                return containerVar + ".get(" + name + ".class)";
+            }
+            if (hasPublicNoArgConstructor(type)) {
+                return resolverFields.computeIfAbsent(name, t -> wiringField(t,
+                    Validation.constantName(type.getSimpleName().toString(), "", fieldNames), "new " + t + "()"));
+            }
+            fail(where, type.getSimpleName() + " needs a public no-argument constructor, or add it to providers"
+                + " so it can be injected.");
+            return null;
+        }
+
+        /**
+         * The in-handler check for {@code @Permission(rule = ...)}, run after the parameters are
+         * bound, or null after reporting why a rule can't be used.
+         */
+        private String ruleCheck(TypeElement controller, ExecutableElement method, Access access, List<String> locals,
+                                 Map<String, Node> provided, Set<String> external, Set<String> taken) {
+            String where = controller.getSimpleName() + "." + method.getSimpleName();
+            String caller = freeLocal("caller", taken);
+            List<String> tests = new ArrayList<>();
+            if (!access.allPermissions()) {
+                access.permissions().forEach(p -> tests.add(caller + ".hasPermission(" + q(p) + ")"));
+            }
+            boolean ok = true;
+            for (TypeElement rule : access.rules()) {
+                String input = ruleInput(rule, method, where, access.param(), locals);
+                String instance = instance(rule, method, provided, external);
+                if (input == null || instance == null) {
+                    ok = false;
+                    continue;
+                }
+                tests.add(instance + ".allows(" + caller + ", " + input + ")");
+            }
+            if (!ok) {
+                return null;
+            }
+            String test = String.join("\n                " + (access.allPermissions() ? "&& " : "|| "), tests);
+            return "            var " + caller + " = " + PRINCIPAL + ".current(" + ctxVar + ").orElseThrow();\n"
+                + "            if (!(" + test + ")) {\n"
+                + "                throw " + ACCESS_CHECK + ".denied(" + q(access.handlerDenial()) + ");\n"
+                + "            }\n";
+        }
+
+        /** The local holding the parameter {@code rule} reads: the one named by param, or the only one of its type. */
+        private String ruleInput(TypeElement rule, ExecutableElement method, String where, String param, List<String> locals) {
+            var types = processingEnv.getTypeUtils();
+            TypeMirror wants = typeArgument(rule.asType(), RULE);
+            String name = rule.getSimpleName().toString();
+            if (wants == null) {
+                fail(method, name + " is a rule in @Permission on " + where + " but doesn't implement Rule<T>. Add"
+                    + " `implements Rule<T>` with the type of parameter it reads, such as Rule<UUID>.");
+                return null;
+            }
+            if (wants.getKind() != TypeKind.DECLARED && wants.getKind() != TypeKind.ARRAY) {
+                fail(method, name + " implements Rule<" + wants + ">, so the build can't tell which parameter of " + where
+                    + " it reads. Name the type, such as `implements Rule<UUID>`.");
+                return null;
+            }
+            List<? extends VariableElement> parameters = method.getParameters();
+            if (!param.isEmpty()) {
+                for (int i = 0; i < parameters.size(); i++) {
+                    VariableElement candidate = parameters.get(i);
+                    if (candidate.getSimpleName().contentEquals(param)) {
+                        if (!types.isAssignable(boxed(candidate.asType()), wants)) {
+                            fail(method, "@Permission(param = " + q(param) + ") on " + where + " is a " + candidate.asType()
+                                + ", but " + name + " reads a " + wants + ". Point param at a " + wants
+                                + " parameter, or change the rule's type.");
+                            return null;
+                        }
+                        return locals.get(i);
+                    }
+                }
+                fail(method, "@Permission(param = " + q(param) + ") on " + where + " names no parameter. Parameters: "
+                    + parameters.stream().map(p -> p.getSimpleName().toString()).toList() + ".");
+                return null;
+            }
+            if (erasure(wants).equals(CONTEXT)) {
+                return ctxVar;
+            }
+            List<Integer> matches = new ArrayList<>();
+            for (int i = 0; i < parameters.size(); i++) {
+                TypeMirror type = parameters.get(i).asType();
+                if (!erasureOrPrimitive(type).equals(CONTEXT) && types.isAssignable(boxed(type), wants)) {
+                    matches.add(i);
+                }
+            }
+            if (matches.isEmpty()) {
+                fail(method, name + " reads a " + wants + ", but " + where + " has no parameter of that type. Add one,"
+                    + " such as `@Param " + simple(erasure(wants)) + " id`, or change the rule's type.");
+                return null;
+            }
+            if (matches.size() > 1) {
+                List<String> names = matches.stream().map(i -> parameters.get(i).getSimpleName().toString()).toList();
+                fail(method, name + " reads a " + wants + ", and " + where + " has several: " + String.join(", ", names)
+                    + ". Say which with @Permission(param = " + q(names.getFirst()) + ", ...).");
+                return null;
+            }
+            return locals.get(matches.getFirst());
+        }
+
+        private TypeMirror boxed(TypeMirror type) {
+            return type.getKind().isPrimitive()
+                ? processingEnv.getTypeUtils().boxedClass((javax.lang.model.type.PrimitiveType) type).asType() : type;
         }
 
         private void chooseLocalNames(List<List<TypeElement>> lists) {
@@ -1216,6 +1463,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 w.write("{\n  \"version\": 1,\n  \"generator\": " + q("marlin-processor " + VERSION) + ",\n"
                     + "  \"modules\": [\n    " + String.join(",\n    ", moduleJson) + "\n  ],\n"
                     + "  \"routes\": [\n    " + String.join(",\n    ", routeJson) + "\n  ],\n"
+                    + "  \"catalog\": {\"roles\": " + (roleCatalogClasses.isEmpty() ? "null" : qList(List.copyOf(roleCatalog)))
+                    + ", \"permissions\": " + (permissionCatalogClasses.isEmpty() ? "null" : qList(List.copyOf(permissionCatalog))) + "},\n"
                     + "  \"schemas\": " + schemas + "\n}\n");
             }
         } catch (IOException e) {
@@ -1245,12 +1494,17 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     /** The {@code T} of {@code ParamResolver<T>} that {@code type} implements, or null. */
     private TypeMirror resolvedType(TypeMirror type) {
+        return typeArgument(type, PARAM_RESOLVER);
+    }
+
+    /** The type argument {@code type} gives the generic interface {@code generic}, or null. */
+    private TypeMirror typeArgument(TypeMirror type, String generic) {
         for (TypeMirror supertype : processingEnv.getTypeUtils().directSupertypes(type)) {
             if (supertype instanceof DeclaredType declared
-                && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(PARAM_RESOLVER)) {
+                && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(generic)) {
                 return declared.getTypeArguments().isEmpty() ? null : declared.getTypeArguments().getFirst();
             }
-            TypeMirror found = resolvedType(supertype);
+            TypeMirror found = typeArgument(supertype, generic);
             if (found != null) {
                 return found;
             }

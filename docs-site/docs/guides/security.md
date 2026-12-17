@@ -21,6 +21,7 @@ error: GET /orders/export (OrdersController.export) doesn't say who may call it,
 | `@Authenticated` | Any signed-in caller |
 | `@Roles("ADMIN")` | Signed-in callers with the role |
 | `@Permission("orders:refund")` | Signed-in callers with the permission |
+| `@Permission(rule = OwnsOrder.class)` | Signed-in callers the rule allows, [given the request's data](#rules-that-read-the-request) |
 
 ```java
 import static dev.blackmarlin.annotations.Match.ALL;
@@ -60,6 +61,78 @@ The build also catches mistakes such as `@Public` together with `@Roles`, an emp
 `@Roles({})`, a name with stray spaces, and `@CurrentUser` on a `@Public` route, where it would
 always be 401.
 
+## Rules that read the request
+
+Names say what kind of caller may call a route. Some checks also need the request: "the caller
+placed this order". Write a `Rule<T>`, and name it in `@Permission(rule = ...)`:
+
+```java
+public final class OwnsOrder implements Rule<UUID> {
+
+    private final OrdersRepository orders;
+
+    public OwnsOrder(OrdersRepository orders) {
+        this.orders = orders;
+    }
+
+    @Override
+    public boolean allows(Principal caller, UUID orderId) {
+        return orders.ownerOf(orderId).map(caller.subject()::equals).orElse(false);
+    }
+}
+```
+
+```java
+@Get("/{id}")
+@Permission(value = "orders:read-any", rule = OwnsOrder.class, match = ANY)   // support staff, or the owner
+public Order get(@Param UUID id) { ... }
+
+@Post("/{id}/cancel")
+@Permission(value = "orders:cancel", rule = OwnsOrder.class, match = ALL)     // the permission and the owner
+public void cancel(@Param UUID id) { ... }
+```
+
+The build gives the rule the route parameter of type `T`, here `id`, and fails when there is
+none, or several with no `param = "id"` to choose. A rule that reads the request itself
+implements `Rule<Context>`. Add the rule to the module's providers to inject what it needs; a
+rule with a public no-argument constructor needs no provider.
+
+Rules run after the parameters are bound and validated, and the generated code is plain Java:
+
+```java
+var caller = dev.blackmarlin.core.access.Principal.current(ctx).orElseThrow();
+if (!(caller.hasPermission("orders:read-any")
+    || ownsOrder.allows(caller, id))) {
+    throw dev.blackmarlin.core.access.AccessCheck.denied("permission orders:read-any or rule OwnsOrder");
+}
+```
+
+When an annotation mixes names and rules, `match` is required. "This permission or the ownership
+rule" lets everyone with the permission in, so the build asks you to say `ANY` or `ALL` rather
+than guess.
+
+## A catalog of names
+
+A typo in a role or permission makes a route nobody can call. List the names once, and the build
+rejects any name that isn't in the list:
+
+```java
+@PermissionCatalog
+public final class AppPermissions {
+    public static final String ORDERS_READ = "orders:read";
+    public static final String ORDERS_REFUND = "orders:refund";
+}
+```
+
+```
+error: @Permission on OrdersController.refund names "orders:refnud", which isn't in AppPermissions.
+  Did you mean "orders:refund"? Fix the name, or add it to AppPermissions.
+```
+
+Routes can use the constants (`@Permission(AppPermissions.ORDERS_REFUND)`) or the plain strings.
+`@RoleCatalog` does the same for roles. Without a catalog, any name is accepted. The catalog is
+also written to `marlin-metadata.json`.
+
 ## Seeing who may call what
 
 `marlin routes` shows every route's access:
@@ -73,7 +146,34 @@ POST    /orders/{id}/refund  permissions orders:read and orders:refund  OrdersCo
 ```
 
 The same summary is in `marlin-metadata.json` and in `/openapi.json`, where protected operations
-list their security scheme and their 401 and 403 responses.
+list their security scheme and their 401 and 403 responses. The Swagger UI at `/docs` has an
+**Authorize** button with one input per authenticator: a bearer token for `JwtAuthenticator`, and
+a key for an authenticator that declares an API key scheme.
+
+## Catching routes that open up
+
+`marlin security lock` records who may call each route in `access.lock.json`. Commit it.
+`marlin security diff` compares the compiled app with that file, or with the file on a branch
+using `--against main`, and exits with status 1 when a route has become more open:
+
+```
+Access changes against access.lock.json on main:
+  MORE OPEN   DELETE /orders/{id}  was roles ADMIN or SUPPORT, now signed in
+  NEW PUBLIC  GET /reports         PUBLIC
+  TIGHTER     GET /orders          was signed in, now role USER
+  NEW         POST /orders         signed in
+2 routes are more open. If that's intended, run `marlin security lock` and commit access.lock.json.
+```
+
+"More open" means some caller could call the route now but couldn't before: it became public,
+lost a requirement, gained a name in an ANY list, lost one from an ALL list, or a permission can
+now stand in for a rule. New protected routes, tighter rules and removed routes are listed but
+don't fail. Run it in CI after the build:
+
+```bash
+./gradlew build
+marlin security diff --against origin/main
+```
 
 ## Signing callers in
 
@@ -161,3 +261,21 @@ void othersCant(TestClient client) {
 
 Only apps started by `TestApp` accept test users, and only from their own client. Generated
 controller tests use `@WithUser` once the app has security.
+
+`marlin new` also writes an `AccessTest` that calls every protected route as a stranger: 401
+without credentials, and 403 for a signed-in caller without the route's roles or permissions.
+New routes are covered without writing anything:
+
+```java
+@MarlinTest(AppModule.class)
+class AccessTest {
+
+    @TestFactory
+    Stream<DynamicTest> everyProtectedRouteRefusesStrangers(TestApp app) {
+        return AccessContract.verify(app);
+    }
+}
+```
+
+Rules need real data, so `AccessContract` checks only their 401. Test a rule's yes and no with
+`client.as(TestUser.of("ada"))`.

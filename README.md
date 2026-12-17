@@ -16,8 +16,9 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 > `async`/`await` on virtual threads, interceptors, `@Idempotent` routes, `@Transactional`, the
 > Helidon and JDK engines, config profiles with `.env`, text or JSON logs, health endpoints, graceful shutdown,
 > Flyway migrations, OpenAPI with bundled Swagger UI, the Dev UI, `@MarlinTest` with provider
-> overrides and Postgres in Docker for tests, JDBC, JWT security, `marlin-ai` and the CLI work. The Express
-> style, deny-by-default security, the compile-time data layer, live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
+> overrides and Postgres in Docker for tests, JDBC, deny-by-default access (roles, permissions, typed rules,
+> generated access tests, `marlin security diff`), JWT sign-in, `marlin-ai` and the CLI work. The Express
+> style, accounts and OIDC, the compile-time data layer, live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
 
 ## A module
 
@@ -70,7 +71,8 @@ cd payment-service && marlin dev
 marlin g res payments              # module, controller, service, repository, DTOs, migration, test
                                    # in payments/controller/, service/, ... (--arch on marlin new picks the layout)
 marlin g s ledger -p payments      # into the nearest "payments" folder, registered in its module
-marlin routes                      # every route, handler and guard
+marlin routes                      # every route, who may call it, handler and guards
+marlin security diff --against main # fails when a route became more open than access.lock.json
 marlin explain payments            # what a module owns, exports, imports and serves
 marlin mcp                         # the same tools for Claude Code, Cursor and other agents
 ```

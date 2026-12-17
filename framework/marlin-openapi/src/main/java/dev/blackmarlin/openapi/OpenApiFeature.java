@@ -62,7 +62,7 @@ public final class OpenApiFeature implements Feature {
                 <body>
                   <div id="swagger-ui"></div>
                   <script src="%1$s/swagger-ui-bundle.js"></script>
-                  <script>window.ui = SwaggerUIBundle({ url: "%2$s", dom_id: "#swagger-ui" });</script>
+                  <script>window.ui = SwaggerUIBundle({ url: "%2$s", dom_id: "#swagger-ui", persistAuthorization: true });</script>
                 </body>
                 </html>
                 """.formatted(uiPath, specPath);

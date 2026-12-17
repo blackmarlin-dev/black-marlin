@@ -34,10 +34,18 @@ public final class AccessCheck implements Middleware {
         Principal principal = signedIn(ctx);
         for (AccessRule.Requirement requirement : rule.requirements()) {
             if (!requirement.satisfiedBy(principal)) {
-                throw new HttpStatusException(403, "This route needs " + requirement.describe() + ".");
+                throw denied(requirement.describe());
             }
         }
         next.run();
+    }
+
+    /**
+     * The 403 for a caller who lacks {@code what}, such as "role ADMIN". The generated wiring
+     * throws it when a {@link Rule} says no.
+     */
+    public static HttpStatusException denied(String what) {
+        return new HttpStatusException(403, "This route needs " + what + ".");
     }
 
     private Principal signedIn(Context ctx) throws Exception {

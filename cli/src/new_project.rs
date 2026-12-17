@@ -128,6 +128,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         (format!("src/main/java/{pkg_path}/hello/HelloModule.java"), hello_module),
         (format!("src/main/java/{pkg_path}/{hello_dir}/HelloController.java"), hello(t::P_HELLO_CONTROLLER, &hello_pkg)),
         (format!("src/test/java/{pkg_path}/{hello_dir}/HelloControllerTest.java"), hello(t::P_HELLO_TEST, &hello_pkg)),
+        (format!("src/test/java/{pkg_path}/AccessTest.java"), fill(t::P_ACCESS_TEST, &values)),
         ("src/main/resources/application.yml".into(), fill(t::P_APPLICATION, &values)),
         ("src/main/resources/application-dev.yml".into(), fill(t::P_APPLICATION_DEV, &values)),
         ("src/main/resources/application-prod.yml".into(), fill(t::P_APPLICATION_PROD, &values)),

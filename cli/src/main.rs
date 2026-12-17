@@ -16,6 +16,7 @@ mod new_project;
 mod output;
 mod project;
 mod run;
+mod security;
 mod templates;
 mod yaml;
 
@@ -107,6 +108,12 @@ enum Command {
     /// List every route with who may call it, its handler and guards.
     Routes,
 
+    /// Record who may call each route in access.lock.json, or fail when a route became more open.
+    Security {
+        #[command(subcommand)]
+        action: SecurityAction,
+    },
+
     /// Show the module graph.
     Graph {
         /// text, mermaid or json.
@@ -127,13 +134,29 @@ enum Command {
     Mcp,
 }
 
+#[derive(Subcommand)]
+enum SecurityAction {
+    /// Write access.lock.json from the compiled app. Commit it.
+    Lock,
+    /// Compare the compiled app with access.lock.json; exits 1 when a route became more open.
+    Diff {
+        /// Compare with access.lock.json at this git ref (such as main) instead of the working tree.
+        #[arg(long, value_name = "REF")]
+        against: Option<String>,
+    },
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
     match dispatch(cli) {
         Ok(Some(out)) => {
             out.print(json);
-            ExitCode::SUCCESS
+            if out.failed {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Ok(None) => ExitCode::SUCCESS,
         Err(error) => {
@@ -194,6 +217,13 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
         Command::Routes => {
             let project = project::Project::find(dir.as_deref())?;
             metadata::routes(&project).map(Some)
+        }
+        Command::Security { action } => {
+            let project = project::Project::find(dir.as_deref())?;
+            match action {
+                SecurityAction::Lock => security::lock(&project).map(Some),
+                SecurityAction::Diff { against } => security::diff(&project, against.as_deref()).map(Some),
+            }
         }
         Command::Graph { format } => {
             let project = project::Project::find(dir.as_deref())?;

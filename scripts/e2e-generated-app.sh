@@ -73,6 +73,29 @@ grep -q "format: json" agent-api/src/main/resources/application.yml \
   || { echo "error: marlin add security didn't write auth/AuthModule.java" >&2; exit 1; }
 (cd agent-api && "$marlin" routes) | grep -qE "^GET +/orders +signed in " \
   || { echo "error: the secured app's generated /orders routes aren't @Authenticated" >&2; exit 1; }
+# The generated AccessTest calls every protected route as a stranger.
+grep -q "GET /orders answers 401 without credentials" agent-api/build/test-results/test/*AccessTest*.xml \
+  || { echo "error: the generated AccessTest didn't check the /orders routes" >&2; exit 1; }
+
+step "marlin security lock, then diff fails when a route becomes more open"
+(
+  cd agent-api
+  "$marlin" security lock
+  "$marlin" security diff
+  git add access.lock.json && git commit -q -m "Lock access"
+  controller=$(find src/main/java -name OrdersController.java)
+  cp "$controller" "$controller.orig"
+  sed -i.bak 's/^@Authenticated$/@Public/; s/^import dev.blackmarlin.annotations.Authenticated;$/import dev.blackmarlin.annotations.Public;/' "$controller"
+  rm -f "$controller.bak"
+  grep -q "^@Public$" "$controller" || { echo "error: couldn't make $controller @Public" >&2; exit 1; }
+  ./gradlew --quiet classes
+  if "$marlin" security diff --against HEAD | tee diff.txt; then
+    echo "error: marlin security diff passed although /orders became public" >&2; exit 1
+  fi
+  grep -qE "MORE OPEN +GET /orders +was signed in, now PUBLIC" diff.txt \
+    || { echo "error: marlin security diff didn't report GET /orders as more open" >&2; exit 1; }
+  mv "$controller.orig" "$controller" && rm diff.txt
+)
 grep -q "Started Postgres for tests" agent-api/build/test-results/test/*.xml \
   || { echo "error: the postgres app's tests didn't start Postgres" >&2; exit 1; }
 grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \

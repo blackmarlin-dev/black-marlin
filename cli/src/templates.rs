@@ -52,6 +52,7 @@ templates! {
     P_HELLO_MODULE => "project/HelloModule.java",
     P_HELLO_CONTROLLER => "project/HelloController.java",
     P_HELLO_TEST => "project/HelloControllerTest.java",
+    P_ACCESS_TEST => "project/AccessTest.java",
     P_APPLICATION => "project/application.yml",
     P_APPLICATION_DEV => "project/application-dev.yml",
     P_APPLICATION_PROD => "project/application-prod.yml",

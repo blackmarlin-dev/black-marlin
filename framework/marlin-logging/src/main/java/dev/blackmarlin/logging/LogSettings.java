@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -123,8 +124,11 @@ record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean
             }
         }
 
+        // Only the app's own levels override a default; comparing with defaults added in this loop
+        // would let org.testcontainers hide org.testcontainers.dockerclient, depending on map order.
+        Set<String> configuredPrefixes = Set.copyOf(levels.keySet());
         QUIET_LIBRARIES.forEach((library, level) -> {
-            boolean configured = levels.keySet().stream()
+            boolean configured = configuredPrefixes.stream()
                 .anyMatch(p -> library.equals(p) || library.startsWith(p + "."));
             if (!configured) {
                 levels.put(library, level);
