@@ -445,7 +445,7 @@ Marlin competes on predictable, measured efficiency, not on claims. Marlin publi
 
 - **Java 25 baseline.** It's the current LTS. Marlin uses final features only, never preview features, because a library compiled with previews forces every user to run with --enable-preview. Examples include virtual threads, scoped values for request context and instance `main` methods for single-file apps.
 - **Virtual threads for every request.** Handlers are plain blocking code. Structured concurrency stays behind a small Marlin API until it leaves preview.
-- **One HTTP engine in v1,** chosen by a spike between Helidon WebServer and Netty (see open decisions). The engine sits behind an internal interface. Marlin doesn't promise swappable engines to users.
+- **Helidon WebServer in production, the JDK server for tests and tiny services** (ADR 0013). Both sit behind an internal interface and pass the same contract tests. Marlin builds protocol APIs such as SSE, WebSockets and gRPC; the engines serve the protocols.
 - **Jackson for JSON in v1.** Compile-time generated serializers are a later optimisation.
 - **Native image from day one.** CI builds and smoke-tests the example app as a native executable on every commit.
 - **Pay for what you use.** A REST-only app doesn't load messaging, scheduling or WebSocket code.
@@ -492,7 +492,8 @@ v1 is complete when a team can build, test, document, secure and ship a REST ser
 These stay out of Marlin, so the core stays small and the docs stay coherent:
 
 - A reactive programming API in the core.
-- Writing its own ORM, HTTP parser, TLS stack, JSON parser or crypto.
+- A runtime ORM with sessions, proxies and lazy loading. Marlin's data layer is generated at build time and checked against the schema (ADR 0014).
+- Writing its own HTTP parser, TLS stack, JSON parser or crypto (protocols: see ADR 0013).
 - Rust inside the runtime before 1.0, and user-swappable runtime engines.
 - Official industry blueprints (fintech, healthcare, CMS and so on) or design-pattern generators.
 - Styles built into the core. Every style, the official ones included, is a separate module on the Style SPI.
@@ -551,7 +552,7 @@ Phases have no dates. Each gate is a test the project passes, and recruiting des
 | Decision | Options | Recommendation |
 | --- | --- | --- |
 | Name | Black Marlin (short name Marlin, CLI command marlin) | Decided. Before the first public release, confirm the Maven group ID, domain and trademark are free. |
-| HTTP engine | Helidon WebServer; Netty | Two-week spike: build the example app's hot path on both, compare code size, latency and RSS |
+| HTTP engine | Helidon WebServer; Netty | Decided: Helidon WebServer 4 for production, the JDK server kept for tests and tiny services (ADR 0013). `benchmarks/engines` compares them |
 | Build tools | Gradle only; Gradle and Maven | Gradle first; a Maven plugin before 1.0, because many enterprise teams use Maven |
 | Annotation names | NestJS names (`@Injectable`, `@Get`); Jakarta names (`@Singleton`, `@GET`) | NestJS names as primary, Jakarta names accepted as aliases |
 | Method interception | Generated subclasses; explicit wrapper calls | Generated subclasses, with a clear compile error on `final` classes |

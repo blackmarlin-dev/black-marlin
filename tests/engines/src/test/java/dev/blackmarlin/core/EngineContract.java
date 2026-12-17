@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.health.Health;
 import dev.blackmarlin.core.health.HealthCheck;
+import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpMethod;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,8 +25,29 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** /health, /health/live, /health/ready and graceful shutdown, on the real JDK engine. */
-class HealthAndShutdownTest {
+/**
+ * What every HTTP engine must do, run once per engine by the subclasses below: requests and
+ * responses arrive intact, health endpoints answer, and shutdown finishes requests in progress
+ * before providers stop.
+ */
+abstract class EngineContract {
+
+    /** The {@code marlin.server.engine} name under test. */
+    abstract String engine();
+
+    static final class Jdk extends EngineContract {
+        @Override
+        String engine() {
+            return "jdk";
+        }
+    }
+
+    static final class Helidon extends EngineContract {
+        @Override
+        String engine() {
+            return "helidon";
+        }
+    }
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<RunningApp> started = new ArrayList<>();
@@ -35,10 +57,11 @@ class HealthAndShutdownTest {
         started.forEach(RunningApp::stop);
     }
 
-    private static MarlinApp app(String... args) {
-        List<String> all = new ArrayList<>(List.of("--marlin.server.port=0", "--marlin.server.host=127.0.0.1"));
+    MarlinApp app(String... args) {
+        List<String> all = new ArrayList<>(List.of("--marlin.server.port=0", "--marlin.server.host=127.0.0.1",
+            "--marlin.server.engine=" + engine()));
         all.addAll(List.of(args));
-        Config config = Config.load(Path.of("."), all.toArray(String[]::new), Map.of(), HealthAndShutdownTest.class.getClassLoader());
+        Config config = Config.load(Path.of("."), all.toArray(String[]::new), Map.of(), EngineContract.class.getClassLoader());
         return new MarlinApp(config);
     }
 
@@ -48,8 +71,8 @@ class HealthAndShutdownTest {
         return running;
     }
 
-    private HttpResponse<String> get(RunningApp app, String path) throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create(app.url() + path)).build(), HttpResponse.BodyHandlers.ofString());
+    private HttpResponse<String> get(RunningApp app, String path, String... headers) throws Exception {
+        return send(app, "GET", path, null, headers);
     }
 
     record Fixed(String name, Health result) implements HealthCheck {
@@ -82,6 +105,119 @@ class HealthAndShutdownTest {
             return Health.up();
         }
     }
+
+    private HttpResponse<String> send(RunningApp app, String method, String path, String body, String... headers)
+        throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(app.url() + path))
+            .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        if (headers.length > 0) {
+            request.headers(headers);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    // ---- requests and responses ----
+
+    @Test
+    void theSelectedEngineServesTheApp() {
+        assertEquals(engine(), listen(app()).engine());
+    }
+
+    @Test
+    void pathParamsQueryAndHeadersArriveDecoded() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.GET, "/users/{id}", List.of(), ctx -> ctx.text(
+            ctx.pathParam("id") + "|" + ctx.query("q").orElse("-") + "|" + ctx.query("empty").orElse("-") + "|"
+                + ctx.header("X-Trace").orElse("-") + "|" + ctx.method()), "test#users");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<String> response = get(app, "/users/ada%20lovelace?q=caf%C3%A9+au+lait&empty=", "X-Trace", "abc-123");
+        assertEquals(200, response.statusCode());
+        assertEquals("ada lovelace|café au lait||abc-123|GET", response.body());
+        assertEquals("x|-|-|-|GET", get(app, "/users/x").body());
+    }
+
+    @Test
+    void bodiesRoundTripIncludingLargeOnes() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.POST, "/echo", List.of(), ctx -> {
+            ctx.status(201).header("X-Length", String.valueOf(ctx.bodyBytes().length));
+            ctx.bytes(ctx.bodyBytes(), "application/octet-stream");
+        }, "test#echo");
+        marlin.route(HttpMethod.PUT, "/json", List.of(), ctx -> ctx.json(Map.of("got", ctx.bodyText())), "test#json");
+        RunningApp app = listen(marlin);
+
+        String big = "x".repeat(2 * 1024 * 1024);
+        HttpResponse<String> echoed = send(app, "POST", "/echo", big);
+        assertEquals(201, echoed.statusCode());
+        assertEquals(String.valueOf(big.length()), echoed.headers().firstValue("X-Length").orElse(""));
+        assertEquals(big, echoed.body());
+
+        HttpResponse<String> json = send(app, "PUT", "/json", "héllo", "Content-Type", "text/plain; charset=utf-8");
+        assertEquals("{\"got\":\"héllo\"}", json.body());
+        assertTrue(json.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
+    }
+
+    @Test
+    void emptyResponsesAndErrorsKeepTheirStatus() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.DELETE, "/items/{id}", List.of(), Context::noContent, "test#delete");
+        marlin.route(HttpMethod.GET, "/boom", List.of(), ctx -> {
+            throw new IllegalStateException("kaboom");
+        }, "test#boom");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<String> deleted = send(app, "DELETE", "/items/7", null);
+        assertEquals(204, deleted.statusCode());
+        assertEquals("", deleted.body());
+
+        HttpResponse<String> missing = get(app, "/nope");
+        assertEquals(404, missing.statusCode());
+        assertTrue(missing.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"), missing.headers().map().toString());
+
+        assertEquals(500, get(app, "/boom").statusCode());
+        assertEquals(405, send(app, "POST", "/items/7", "").statusCode());
+    }
+
+    @Test
+    void theCallersAddressIsKnown() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.GET, "/ip", List.of(), ctx -> ctx.text(ctx.remoteAddress()), "test#ip");
+        assertEquals("127.0.0.1", get(listen(marlin), "/ip").body());
+    }
+
+    @Test
+    void manyRequestsAtOnceAreServedInParallel() throws Exception {
+        MarlinApp marlin = app();
+        CountDownLatch all = new CountDownLatch(50);
+        marlin.route(HttpMethod.GET, "/wait", List.of(), ctx -> {
+            all.countDown();
+            // Each request waits until all 50 are in progress, so this only passes in parallel.
+            ctx.text(String.valueOf(all.await(10, TimeUnit.SECONDS)));
+        }, "test#wait");
+        RunningApp app = listen(marlin);
+
+        List<CompletableFuture<HttpResponse<String>>> calls = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            calls.add(http.sendAsync(HttpRequest.newBuilder(URI.create(app.url() + "/wait")).build(),
+                HttpResponse.BodyHandlers.ofString()));
+        }
+        for (CompletableFuture<HttpResponse<String>> call : calls) {
+            assertEquals("true", call.get(15, TimeUnit.SECONDS).body());
+        }
+    }
+
+    @Test
+    void stoppingWithIdleKeepAliveConnectionsDoesntWaitForTheGracePeriod() throws Exception {
+        RunningApp app = listen(app("--marlin.server.shutdown-grace=10s"));
+        assertEquals(200, get(app, "/health/live").statusCode());   // leaves a pooled keep-alive connection
+        long start = System.nanoTime();
+        app.stop();
+        long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(ms < 3_000, "stop took " + ms + " ms with nothing in progress");
+    }
+
+    // ---- health and shutdown ----
 
     @Test
     void liveAndReadyAreUpWithoutChecks() throws Exception {

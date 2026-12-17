@@ -17,3 +17,6 @@ Short records of decisions and why they were made. Add one per decision: copy th
 | [0010](0010-project-layouts-chosen-at-creation.md) | Project layouts (layer, feature, hexagonal, modular) chosen with `marlin new --arch`; generators follow them | Accepted |
 | [0011](0011-operations-basics.md) | Flyway in its own module, three health endpoints, readiness-first graceful shutdown, text or JSON logs chosen by the team | Accepted |
 | [0012](0012-testing-kit.md) | Testing kit: @MarlinTest, slices, overrides through generated `provide` calls, test resources such as Postgres in Docker | Accepted |
+| [0013](0013-two-engines-and-protocols-on-helidon.md) | Helidon engine for production, JDK engine kept; Marlin builds protocol APIs, Helidon serves the protocols; own stack deferred | Accepted, engines built |
+| [0014](0014-compile-time-data-layer.md) | Data layer generated at build time and checked against a schema snapshot; result shapes decide what loads; no sessions, proxies or lazy loading | Accepted |
+| [0015](0015-security-deny-by-default.md) | Security: deny by default, @Roles/@Permission lists (any by default, `match = ALL`), role and permission groups, access map and diff, access from token, database or custom source, Argon2id accounts | Accepted |

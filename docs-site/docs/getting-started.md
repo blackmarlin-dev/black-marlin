@@ -26,7 +26,8 @@ marlin dev
 ```
 
 `marlin new` without a name starts a short wizard. Useful flags: `--arch` (folder layout: `layer`,
-the default, `feature`, `hexagonal` or `modular`; see [the CLI guide](guides/cli.md#project-layouts)), `--db postgres`,
+the default, `feature`, `hexagonal` or `modular`; see [the CLI guide](guides/cli.md#project-layouts)),
+`--server jdk` (the JDK's built-in server instead of Helidon; see [HTTP servers](guides/servers.md)), `--db postgres`,
 `--features security,ai`, `--package com.acme.payments`, `--minimal`.
 
 Open:

@@ -30,11 +30,14 @@ if ! git config user.email >/dev/null; then
 fi
 
 # One app per architecture (marlin new --arch); each gets a resource plus single generators, so
-# every layout's folders, imports and module registration compile and pass their tests.
+# every layout's folders, imports and module registration compile and pass their tests. The
+# modular app runs on the JDK engine, the others on Helidon (the default).
 for arch in layer feature hexagonal modular; do
-  step "marlin new shop-$arch --arch $arch, then marlin g res payments, s refunds, enum payment-status"
+  server=helidon
+  [ "$arch" = modular ] && server=jdk
+  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds, enum payment-status"
   cd "$work"
-  "$marlin" new "shop-$arch" --arch "$arch" >/dev/null
+  "$marlin" new "shop-$arch" --arch "$arch" --server "$server" >/dev/null
   cd "shop-$arch"
   "$marlin" g res payments
   "$marlin" g s refunds -p payments --force
@@ -49,6 +52,8 @@ for arch in layer feature hexagonal modular; do
     grep -qE "^${method} +${path//\{/\\{}( |\$)" routes.txt \
       || { echo "error: route '$route' missing from marlin routes in shop-$arch" >&2; exit 1; }
   done
+  grep -q "$server engine on virtual threads" build/test-results/test/*.xml \
+    || { echo "error: shop-$arch's tests didn't run on the $server engine" >&2; exit 1; }
 done
 
 step "marlin new with postgres, security and ai features, and JSON logs"

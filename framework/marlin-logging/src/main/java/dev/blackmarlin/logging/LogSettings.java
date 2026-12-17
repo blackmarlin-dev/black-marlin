@@ -48,7 +48,9 @@ record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean
         "org.testcontainers.dockerclient", Level.ERROR,
         // Testcontainers' per-container loggers, such as tc.postgres:17-alpine.
         "tc", Level.WARN,
-        "com.github.dockerjava", Level.WARN);
+        "com.github.dockerjava", Level.WARN,
+        // Helidon's feature list and per-socket lines; Marlin's banner says what's listening.
+        "io.helidon", Level.WARN);
 
     LogSettings {
         levels = Map.copyOf(levels);
