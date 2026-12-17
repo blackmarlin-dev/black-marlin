@@ -9,6 +9,7 @@ import dev.blackmarlin.core.http.Middleware;
 import dev.blackmarlin.core.http.Route;
 import dev.blackmarlin.core.http.Router;
 import dev.blackmarlin.core.inject.Container;
+import dev.blackmarlin.core.log.StartupBanner;
 import dev.blackmarlin.core.spi.Engine;
 import dev.blackmarlin.core.spi.Feature;
 import dev.blackmarlin.core.spi.RunningServer;
@@ -48,6 +49,8 @@ public final class MarlinApp {
     private String globalPrefix = "";
     private ErrorHandler errorHandler;
     private String styleName = "none";
+    private String basePackage = "";
+    private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
     private RunningApp running;
 
     MarlinApp(Config config) {
@@ -115,8 +118,25 @@ public final class MarlinApp {
         return this;
     }
 
+    /**
+     * Adds a link to the startup banner, for example {@code docs -> /docs}. Features call this
+     * for the pages they serve. The path is relative to the server, without the global prefix.
+     *
+     * @param label a short lower-case label
+     * @param path  the path the link points to
+     * @return this app
+     */
+    public MarlinApp startupLink(String label, String path) {
+        startupLinks.put(label, path);
+        return this;
+    }
+
     void styleName(String name) {
         this.styleName = name;
+    }
+
+    void basePackage(String name) {
+        this.basePackage = name;
     }
 
     // ---------------------------------------------------------------- access
@@ -131,6 +151,16 @@ public final class MarlinApp {
 
     public String globalPrefix() {
         return globalPrefix;
+    }
+
+    /**
+     * The package of the root module, such as {@code com.example.shop}, or an empty string for an
+     * app without one. Logging uses it to tell your stack frames from library frames.
+     *
+     * @return the base package, or {@code ""}
+     */
+    public String basePackage() {
+        return basePackage;
     }
 
     /** Effective routes with the global prefix applied. Complete after {@link #listen()}. */
@@ -198,8 +228,9 @@ public final class MarlinApp {
         }
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("marlin-shutdown").unstarted(app::stop));
 
-        long ms = uptime().toMillis();
-        LOG.log(System.Logger.Level.INFO, banner(app, engine.name(), ms));
+        if (LOG.isLoggable(System.Logger.Level.INFO)) {
+            LOG.log(System.Logger.Level.INFO, (Object) banner(app, engine.name(), uptime().toMillis()));
+        }
         return app;
     }
 
@@ -222,15 +253,16 @@ public final class MarlinApp {
         }
     }
 
-    private String banner(RunningApp app, String engineName, long ms) {
-        String profiles = config.profiles().isEmpty() ? "none" : String.join(",", config.profiles());
-        return "\n"
-            + "  BLACK MARLIN " + Marlin.VERSION + "\n"
-            + "  Address:   " + app.url() + globalPrefix + "\n"
-            + "  Profiles:  " + profiles + "\n"
-            + "  Style:     " + styleName + "    Engine: " + engineName + " (virtual threads)\n"
-            + "  Routes:    " + router.routes().size() + "\n"
-            + "  Ready in   " + ms + " ms\n";
+    private StartupBanner banner(RunningApp app, String engineName, long ms) {
+        List<StartupBanner.Row> rows = new ArrayList<>();
+        rows.add(StartupBanner.Row.of("listening", app.url() + globalPrefix));
+        startupLinks.forEach((label, path) -> rows.add(StartupBanner.Row.of(label, app.url() + path)));
+        String profiles = config.profiles().isEmpty() ? "none" : String.join(", ", config.profiles());
+        rows.add(StartupBanner.Row.of("profile", profiles));
+        long routes = router.routes().stream().filter(r -> !r.internal()).count();
+        rows.add(StartupBanner.Row.of("routes", routes + (routes == 1 ? " route" : " routes"), styleName + " style",
+            engineName + " engine on virtual threads"));
+        return new StartupBanner(Marlin.VERSION, config.get("app.name").orElse(null), ms, rows);
     }
 
     private void assertNotStarted() {

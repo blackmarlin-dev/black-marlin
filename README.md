@@ -13,10 +13,10 @@ wiring. The `marlin` CLI creates, generates, runs and explains apps, and serves 
 AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 
 > **Status: 0.1 skeleton.** The NestJS style, core runtime, processor, compile-time validation,
-> `async`/`await` on virtual threads, the JDK engine, config profiles with `.env`, OpenAPI with
-> bundled Swagger UI, the Dev UI, testing helpers, JDBC, JWT security, `marlin-ai` and the CLI
-> work. The Express style, the production HTTP engine,
-> live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
+> `async`/`await` on virtual threads, the JDK engine, config profiles with `.env`, readable console
+> logs, OpenAPI with bundled Swagger UI, the Dev UI, testing helpers, JDBC, JWT security,
+> `marlin-ai` and the CLI work. The Express style, the production HTTP engine, live in-JVM
+> reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
 
 ## A module
 
@@ -76,7 +76,7 @@ marlin mcp                         # the same tools for Claude Code, Cursor and 
 
 | Folder | Contents |
 | --- | --- |
-| [`framework/`](framework) | Java modules: `marlin-core`, `-annotations`, `-processor`, `-style-modules`, `-style-express` (planned), `-server-jdk`, `-data`, `-security`, `-openapi`, `-dev`, `-testing`, `-ai`, `-bom` |
+| [`framework/`](framework) | Java modules: `marlin-core`, `-annotations`, `-processor`, `-logging`, `-style-modules`, `-style-express` (planned), `-server-jdk`, `-data`, `-security`, `-openapi`, `-dev`, `-testing`, `-ai`, `-bom` |
 | [`examples/`](examples) | `hello-modules` (REST API, guard, profiles) and `support-agent` (AI agent with tools and an MCP server) |
 | [`cli/`](cli) | The `marlin` CLI in Rust |
 | [`docs-site/`](docs-site) | Documentation site (Docusaurus) |

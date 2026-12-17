@@ -27,6 +27,7 @@ public final class DevModeFeature implements Feature {
             return;
         }
         app.internalRoute(HttpMethod.GET, "/_marlin", ctx -> ctx.html(DevUiPage.HTML), "marlin-dev#ui");
+        app.startupLink("dev ui", "/_marlin");
         app.internalRoute(HttpMethod.GET, "/_marlin/api/info", ctx -> {
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("version", Marlin.VERSION);

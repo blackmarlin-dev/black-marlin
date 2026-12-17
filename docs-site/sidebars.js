@@ -10,6 +10,7 @@ module.exports = {
       items: [
         'guides/modules',
         'guides/requests',
+        'guides/logging',
         'guides/styles',
         'guides/configuration',
         'guides/cli',

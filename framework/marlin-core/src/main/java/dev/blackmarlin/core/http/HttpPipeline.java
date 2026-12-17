@@ -1,6 +1,7 @@
 package dev.blackmarlin.core.http;
 
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.log.RequestLog;
 import dev.blackmarlin.core.spi.Exchange;
 import dev.blackmarlin.core.spi.RequestDispatcher;
 import dev.blackmarlin.core.validation.ValidationException;
@@ -17,6 +18,7 @@ import java.util.stream.Collectors;
 public final class HttpPipeline implements RequestDispatcher {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.http");
+    private static final System.Logger REQUESTS = System.getLogger("dev.blackmarlin.requests");
 
     private final Router router;
     private final List<Middleware> global;
@@ -36,7 +38,10 @@ public final class HttpPipeline implements RequestDispatcher {
     @Override
     public void dispatch(Exchange exchange) {
         DefaultContext ctx = new DefaultContext(exchange, config);
-        ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> process(ctx));
+        ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> {
+            process(ctx);
+            logRequest(ctx);
+        });
         try {
             ctx.commit();
         } catch (IOException e) {
@@ -50,6 +55,17 @@ public final class HttpPipeline implements RequestDispatcher {
         } catch (Throwable error) {
             handleError(error, ctx);
         }
+    }
+
+    /** Logs the request with its final status, after errors are handled, if requestLogger() ran. */
+    private static void logRequest(DefaultContext ctx) {
+        Long since = ctx.attribute(Middlewares.LOG_REQUEST_SINCE);
+        if (since == null || !REQUESTS.isLoggable(System.Logger.Level.INFO)) {
+            return;
+        }
+        int status = ctx.finalStatus();
+        REQUESTS.log(System.Logger.Level.INFO, (Object) new RequestLog(ctx.rawMethod(), ctx.path(), status,
+            System.nanoTime() - since, status < 500 ? ctx.problemDetail : null, ctx.requestId()));
     }
 
     private void route(Context context) throws Exception {
@@ -119,6 +135,7 @@ public final class HttpPipeline implements RequestDispatcher {
     }
 
     private static void send(DefaultContext ctx, int status, Map<String, Object> problem) {
+        ctx.problemDetail = (String) problem.get("detail");
         ctx.status(status);
         ctx.header("Content-Type", Problem.CONTENT_TYPE);
         ctx.json(problem);

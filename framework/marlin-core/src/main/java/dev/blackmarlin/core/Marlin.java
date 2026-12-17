@@ -38,6 +38,7 @@ public final class Marlin {
                 + " add dev.blackmarlin:marlin-style-modules and run the processor"
                 + " (annotationProcessor(\"dev.blackmarlin:marlin-processor\")). Then rebuild."));
         app.styleName(style.name());
+        app.basePackage(root.getPackageName());
         style.configure(root, app);
         return app;
     }
