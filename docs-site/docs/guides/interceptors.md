@@ -84,13 +84,8 @@ Idempotency runs outside every other interceptor, so it stores the final respons
 documents the header and the 409 and 422 responses.
 
 By default responses are kept in the app's memory, which suits one instance. With several
-instances, give them a shared store:
-
-```java
-Marlin.create(AppModule.class, args)
-    .idempotencyStore(new MyRedisIdempotencyStore(redis))
-    .listen();
-```
+instances, `marlin add redis` provides `RedisIdempotencyStore`, and every instance uses it; a
+provided `IdempotencyStore` of your own works the same way. See [Redis](redis.md).
 
 ## Transactions
 

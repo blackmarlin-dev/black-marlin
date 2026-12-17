@@ -1,4 +1,4 @@
-description = "Contract tests: every HTTP engine runs the same suite. Not published."
+description = "Contract tests: every HTTP engine runs the same suite, plus startup wiring that needs a server. Not published."
 
 dependencies {
     testImplementation(project(":framework:marlin-core"))

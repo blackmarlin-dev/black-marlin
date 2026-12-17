@@ -21,6 +21,7 @@ module.exports = {
         'guides/testing',
         'guides/security',
         'guides/data-and-security',
+        'guides/redis',
         'guides/agentic',
       ],
     },

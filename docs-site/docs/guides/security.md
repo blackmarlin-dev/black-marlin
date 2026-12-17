@@ -204,8 +204,8 @@ admin.addToRoleGroup("ON_CALL", "SRE");        // stored groups only
 At startup the names the code uses (in routes, catalogs and groups) are inserted into
 `marlin_roles`, `marlin_permissions` and `marlin_groups`, so an admin screen can list them. Each
 caller's access is cached for `marlin.access.cache-ttl` (30 seconds by default). `AccessAdmin`
-clears the cache of the instance it runs on at once; other instances pick up changes when their
-cache expires.
+clears the cache at once on the instance it runs on, and on every other instance when the app
+has [Redis](redis.md); without it, other instances pick up changes when their cache expires.
 
 To ask another system, such as a company directory, implement `AccessSource` and provide it.
 An app has at most one.
@@ -459,7 +459,7 @@ await fetch("/orders", {
 A frontend on another origin also needs `credentials: "include"` and CORS with credentials
 (below). On another *site*, not just another subdomain, the cookie needs
 `marlin.sessions.same-site: none` too. Sessions in one instance's memory are
-`InMemorySessionStore`; a Redis store comes with marlin-redis.
+`InMemorySessionStore`; `RedisSessionStore` keeps them in [Redis](redis.md).
 
 ## Calling from browsers (CORS)
 

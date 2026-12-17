@@ -1,6 +1,6 @@
 # 0016. Redis as the shared store first; Kafka after the data layer, with an outbox
 
-**Status:** accepted, not built yet · **Date:** 2026-12-17 · Moves Redis, caching, Kafka and the
+**Status:** accepted; marlin-redis built · **Date:** 2026-12-17 · Moves Redis, caching, Kafka and the
 outbox out of the vision's "later, if users ask" list
 
 ## Context
@@ -37,6 +37,27 @@ which needs the data layer (ADR 0014).
   lists them, and an AsyncAPI document is generated like OpenAPI. Only `kafka-clients` is used.
 - **Order:** S3, S4, S5, marlin-redis, S6, marlin-data, Kafka with the outbox. Protocol work
   (ADR 0013) fits around marlin-data.
+
+## As built (marlin-redis)
+- Jedis 8 (`RedisClient`; `JedisPooled` is gone in 8) behind `Redis`, which applies
+  `marlin.redis.prefix` to every key and channel and turns connection failures into errors
+  naming `REDIS_URL`, without the password. `Redis` is also a `Lifecycle` (PING at startup), a
+  `HealthCheck` and the app's `Broadcast`.
+- Core gained `spi.Broadcast` (publish, subscribe, `Listener.onGap()`) and
+  `Broadcast.Subscriber`. MarlinApp uses the one provided `Broadcast`, or one within the process,
+  and connects every `Subscriber` at startup; `DatabaseAccessSource` is one. It also uses a
+  provided `IdempotencyStore` unless one was set with `idempotencyStore(...)`. Two of either
+  stop startup.
+- Pub/sub uses one pattern subscription (`<prefix>*`) on a virtual thread that reconnects with
+  backoff (100 ms to 5 s) and calls `onGap()` on every listener after a reconnect, because
+  messages sent meanwhile are lost.
+- `RedisIdempotencyStore`: the claim is one Lua script (GET, else SET with PX); keys are SHA-256
+  of the store key. `RedisSessionStore`: JSON per session with PX, a set of ids per subject,
+  writes in Lua; `touch` uses `SET XX`, so it can't revive a deleted session. Sessions stay in
+  Postgres by default (already shared); switching is one line in `AccountsModule`.
+- Rate-limit counters wait for S6; `Redis.increment(key, ttl)` is the fixed-window primitive.
+- `RedisTestResource` in marlin-testcontainers starts `redis:8-alpine` for tests of apps with
+  `marlin.redis.url` set. `marlin add redis` writes `redis/RedisModule` and the settings.
 
 ## Consequences
 - Apps that don't add Redis or Kafka load none of their code ("pay for what you use").

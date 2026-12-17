@@ -6,6 +6,7 @@ import dev.blackmarlin.core.access.AccessRule;
 import dev.blackmarlin.core.access.AccessSource;
 import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.spi.Broadcast;
 import dev.blackmarlin.data.DataException;
 import dev.blackmarlin.data.Db;
 import java.time.Clock;
@@ -36,8 +37,9 @@ import java.util.stream.Collectors;
  * </ul>
  *
  * <p>Results are cached per caller for {@code marlin.access.cache-ttl} (default 30 seconds).
- * Changes made through {@link #admin()} clear the cache of this instance at once; other instances
- * see them when their cache expires. At startup the names the code uses are inserted into
+ * Changes made through {@link #admin()} clear the cache at once, on every instance when the app
+ * has a shared {@code Broadcast} (marlin-redis); otherwise other instances see them when their
+ * cache expires. At startup the names the code uses are inserted into
  * {@code marlin_roles}, {@code marlin_permissions} and {@code marlin_groups}, so admin screens can
  * list them. {@code marlin add access} writes the migration with these tables.
  *
@@ -48,7 +50,10 @@ import java.util.stream.Collectors;
  * }
  * }</pre>
  */
-public final class DatabaseAccessSource implements AccessSource, Lifecycle {
+public final class DatabaseAccessSource implements AccessSource, Lifecycle, Broadcast.Subscriber {
+
+    /** The channel invalidations go out on. */
+    public static final String CHANNEL = "marlin.access.invalidate";
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.access");
 
@@ -66,6 +71,7 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle {
     private final Map<String, Cached<Grants>> callers = new ConcurrentHashMap<>();
     private final Map<String, Cached<Set<String>>> members = new ConcurrentHashMap<>();
     private final AccessAdmin admin;
+    private volatile Broadcast broadcast;
 
     private DatabaseAccessSource(Builder b) {
         this.db = b.db;
@@ -111,13 +117,50 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle {
         return storedMembers(group.name(), kind == AccessRule.Kind.ROLE ? "role" : "permission");
     }
 
-    /** Forgets what was loaded for one caller, so their next request reads the database. */
+    /** Forgets what was loaded for one caller, on every instance, so their next request reads the database. */
     public void invalidate(String subject) {
+        forget(subject);
+        Broadcast shared = broadcast;
+        if (shared != null) {
+            shared.publish(CHANNEL, "s:" + subject);
+        }
+    }
+
+    /** Forgets everything loaded so far, on every instance. */
+    public void invalidateAll() {
+        forgetAll();
+        Broadcast shared = broadcast;
+        if (shared != null) {
+            shared.publish(CHANNEL, "*");
+        }
+    }
+
+    /** Called by MarlinApp at startup: hears other instances' invalidations. */
+    @Override
+    public void connect(Broadcast broadcast) {
+        broadcast.subscribe(CHANNEL, new Broadcast.Listener() {
+            @Override
+            public void onMessage(String message) {
+                if (message.startsWith("s:")) {
+                    forget(message.substring(2));
+                } else {
+                    forgetAll();
+                }
+            }
+
+            @Override
+            public void onGap() {
+                forgetAll();
+            }
+        });
+        this.broadcast = broadcast;
+    }
+
+    private void forget(String subject) {
         callers.keySet().removeIf(key -> key.startsWith(subject + "\u0000"));
     }
 
-    /** Forgets everything loaded so far. */
-    public void invalidateAll() {
+    private void forgetAll() {
         callers.clear();
         members.clear();
     }

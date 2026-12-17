@@ -28,6 +28,7 @@ include(
     "framework:marlin-security",
     "framework:marlin-access",
     "framework:marlin-accounts",
+    "framework:marlin-redis",
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",

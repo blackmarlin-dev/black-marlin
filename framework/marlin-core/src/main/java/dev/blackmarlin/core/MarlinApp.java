@@ -47,6 +47,7 @@ public final class MarlinApp {
     private final List<Middleware> middlewares = new ArrayList<>();
     private final List<dev.blackmarlin.core.http.Interceptor> interceptors = new ArrayList<>();
     private dev.blackmarlin.core.http.IdempotencyStore idempotencyStore;
+    private dev.blackmarlin.core.spi.Broadcast broadcast;
     private Router router;
     private String host;
     private Integer port;
@@ -139,8 +140,19 @@ public final class MarlinApp {
     }
 
     /**
-     * Sets where {@code @Idempotent} routes keep their responses. The default keeps them in this
-     * process's memory, which is right for one instance; several instances need a shared store.
+     * Messages to every instance: the provided {@link dev.blackmarlin.core.spi.Broadcast}, such
+     * as marlin-redis's, or one within this process. Set when the app starts.
+     *
+     * @return the broadcast, or null before {@link #listen()}
+     */
+    public dev.blackmarlin.core.spi.Broadcast broadcast() {
+        return broadcast;
+    }
+
+    /**
+     * Sets where {@code @Idempotent} routes keep their responses. Without this, a provided
+     * {@code IdempotencyStore} (such as marlin-redis's) is used, or one in this process's memory,
+     * which is right for one instance; several instances need a shared store.
      *
      * @param store the store
      * @return this app
@@ -350,6 +362,26 @@ public final class MarlinApp {
                             + " or list " + group + "'s members in code.");
                     }
                 }
+            }
+        }
+
+        List<dev.blackmarlin.core.spi.Broadcast> broadcasts = distinct(dev.blackmarlin.core.spi.Broadcast.class);
+        if (broadcasts.size() > 1) {
+            throw new IllegalStateException("Only one Broadcast may carry messages between instances, but "
+                + broadcasts.stream().map(x -> x.getClass().getSimpleName()).toList() + " are provided. Keep one provider.");
+        }
+        broadcast = broadcasts.isEmpty() ? dev.blackmarlin.core.spi.Broadcast.local() : broadcasts.getFirst();
+        for (dev.blackmarlin.core.spi.Broadcast.Subscriber subscriber : distinct(dev.blackmarlin.core.spi.Broadcast.Subscriber.class)) {
+            subscriber.connect(broadcast);
+        }
+        if (idempotencyStore == null) {
+            List<dev.blackmarlin.core.http.IdempotencyStore> stores = distinct(dev.blackmarlin.core.http.IdempotencyStore.class);
+            if (stores.size() > 1) {
+                throw new IllegalStateException("@Idempotent routes can use one IdempotencyStore, but "
+                    + stores.stream().map(x -> x.getClass().getSimpleName()).toList() + " are provided. Keep one provider.");
+            }
+            if (!stores.isEmpty()) {
+                idempotencyStore = stores.getFirst();
             }
         }
 

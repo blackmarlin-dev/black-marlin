@@ -57,7 +57,7 @@ enum Command {
     #[command(alias = "g")]
     Generate(generate::GenerateArgs),
 
-    /// Add a capability: postgres, security, access, accounts, cors, openapi, ai, dev-ui, native, format.
+    /// Add a capability: postgres, redis, security, access, accounts, cors, openapi, ai, dev-ui, native, format.
     Add {
         capability: String,
         #[arg(long)]

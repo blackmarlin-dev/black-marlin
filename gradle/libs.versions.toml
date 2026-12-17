@@ -11,6 +11,7 @@ postgresql = "42.7.7"
 helidon = "4.5.8"
 # Argon2id for marlin-accounts; the JDK has no Argon2.
 bouncycastle = "1.87"
+jedis = "8.1.0"
 
 [libraries]
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -24,5 +25,7 @@ testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgr
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
+jedis = { module = "redis.clients:jedis", version.ref = "jedis" }
+testcontainers-core = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 helidon-webserver = { module = "io.helidon.webserver:helidon-webserver", version.ref = "helidon" }

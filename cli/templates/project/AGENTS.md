@@ -38,6 +38,8 @@ Guidance for AI coding agents working in this Black Marlin project.
   Browser sign-in uses `Sessions` cookies: keep the `X-CSRF-Token` check, never turn CSRF off or
   read the session cookie yourself. Set cookies with `ctx.cookie(Cookie.of(...))`. Browser
   origins go in `marlin.cors.origins`, never `*` with credentials.
+- State that must hold across instances (locks, counters, shared caches) goes in `Redis` (marlin-redis),
+  always with a TTL; caches that other instances' changes make stale implement `Broadcast.Subscriber`.
 - Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never
   edit it: change the module and rebuild.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.

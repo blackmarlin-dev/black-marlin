@@ -46,6 +46,7 @@ templates! {
     ACCOUNTS_MODULE => "accounts/AccountsModule.java",
     ACCOUNTS_CONTROLLER => "accounts/AccountsController.java",
     ACCOUNTS_TEST => "accounts/AccountsControllerTest.java",
+    REDIS_MODULE => "redis/RedisModule.java",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",
