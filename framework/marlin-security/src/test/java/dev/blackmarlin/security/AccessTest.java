@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.Marlin;
 import dev.blackmarlin.security.app.OrdersModule;
+import dev.blackmarlin.testing.AccessContract;
 import dev.blackmarlin.testing.MarlinTest;
 import dev.blackmarlin.testing.TestApp;
 import dev.blackmarlin.testing.TestClient;
@@ -16,8 +17,11 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
 /** Deny by default at runtime: the generated access checks, JwtAuthenticator and test users. */
 @MarlinTest(OrdersModule.class)
@@ -33,6 +37,27 @@ class AccessTest {
 
     private static TestClient bearer(TestClient client, Map<String, Object> claims) {
         return client.withHeader("Authorization", "Bearer " + token(claims));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> everyProtectedRouteRefusesStrangers(TestApp app) {
+        return AccessContract.verify(app);
+    }
+
+    @Test
+    void theContractCoversEveryProtectedRoute(TestApp app) {
+        List<String> names = AccessContract.verify(app).map(DynamicTest::getDisplayName).toList();
+        assertEquals(List.of(
+            "GET /orders/{id} answers 401 without credentials",
+            "DELETE /orders/{id} answers 401 without credentials",
+            "DELETE /orders/{id} answers 403 without roles ADMIN or SUPPORT",
+            "POST /orders/{id}/refund answers 401 without credentials",
+            "POST /orders/{id}/refund answers 403 without permissions orders:read and orders:refund",
+            "POST /orders/{id}/audit answers 401 without credentials",
+            "POST /orders/{id}/audit answers 403 without roles ADMIN and AUDITOR, and permission orders:read",
+            "GET /orders/{id}/invoice answers 401 without credentials",
+            "POST /orders/{id}/cancel answers 401 without credentials",
+            "POST /orders/{id}/cancel answers 403 without permission orders:cancel"), names);
     }
 
     @Test
@@ -104,6 +129,28 @@ class AccessTest {
         assertEquals(403, client.as(auditor).post("/orders/7/audit", null).status());
         assertEquals(204, client.as(auditor.permissions("orders:read")).post("/orders/7/audit", null).status());
         assertEquals(403, client.as(TestUser.of("ada").roles("ADMIN").permissions("orders:read")).post("/orders/7/audit", null).status());
+    }
+
+    @Test
+    void aRuleReadsTheRouteParameter(TestClient client) {
+        assertEquals(200, client.as(TestUser.of("ada")).get("/orders/7/invoice").status());
+        TestResponse denied = client.as(TestUser.of("bob")).get("/orders/7/invoice");
+        assertEquals(403, denied.status());
+        assertTrue(denied.body().contains("This route needs permission orders:read-any or rule OwnsOrder."), denied.body());
+        // With match = ANY, the permission stands in for the rule.
+        assertEquals(200, client.as(TestUser.of("bob").permissions("orders:read-any")).get("/orders/7/invoice").status());
+        assertEquals(401, client.get("/orders/7/invoice").status());
+    }
+
+    @Test
+    void withMatchAllTheCallerNeedsThePermissionAndTheRule(TestClient client) {
+        TestResponse noPermission = client.as(TestUser.of("ada")).post("/orders/7/cancel", null);
+        assertEquals(403, noPermission.status());
+        assertTrue(noPermission.body().contains("This route needs permission orders:cancel."), noPermission.body());
+        TestResponse notOwner = client.as(TestUser.of("bob").permissions("orders:cancel")).post("/orders/7/cancel", null);
+        assertEquals(403, notOwner.status());
+        assertTrue(notOwner.body().contains("This route needs rule OwnsOrder."), notOwner.body());
+        assertEquals(204, client.as(TestUser.of("ada").permissions("orders:cancel")).post("/orders/7/cancel", null).status());
     }
 
     @Test

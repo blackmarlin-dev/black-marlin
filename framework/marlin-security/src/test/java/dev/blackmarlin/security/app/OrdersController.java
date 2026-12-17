@@ -1,6 +1,7 @@
 package dev.blackmarlin.security.app;
 
 import static dev.blackmarlin.annotations.Match.ALL;
+import static dev.blackmarlin.annotations.Match.ANY;
 
 import dev.blackmarlin.annotations.Authenticated;
 import dev.blackmarlin.annotations.Controller;
@@ -46,5 +47,16 @@ public class OrdersController {
     @Roles(value = {"ADMIN", "AUDITOR"}, match = ALL)
     @Permission("orders:read")
     public void audit(@Param String id) {
+    }
+
+    @Get("/{id}/invoice")
+    @Permission(value = "orders:read-any", rule = OwnsOrder.class, match = ANY)
+    public Map<String, String> invoice(@Param String id) {
+        return Map.of("order", id);
+    }
+
+    @Post("/{id}/cancel")
+    @Permission(value = "orders:cancel", rule = OwnsOrder.class, match = ALL)
+    public void cancel(@Param String id) {
     }
 }

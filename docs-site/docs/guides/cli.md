@@ -15,7 +15,8 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin dev` | `marlin start dev --watch` |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
-| `marlin routes` | Every route, handler and guard |
+| `marlin routes` | Every route, who may call it, handler and guards |
+| `marlin security lock` / `diff [--against <ref>]` | Record route access in `access.lock.json`; fail when a route became more open |
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
 | `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |

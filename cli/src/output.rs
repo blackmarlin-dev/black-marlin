@@ -5,11 +5,18 @@ use serde_json::Value;
 pub struct Output {
     pub json: Value,
     pub text: String,
+    /// Printed like any result, but the command exits with status 1 (a check that found problems).
+    pub failed: bool,
 }
 
 impl Output {
     pub fn new(json: Value, text: impl Into<String>) -> Self {
-        Self { json, text: text.into() }
+        Self { json, text: text.into(), failed: false }
+    }
+
+    pub fn failing(mut self) -> Self {
+        self.failed = true;
+        self
     }
 
     pub fn print(&self, as_json: bool) {

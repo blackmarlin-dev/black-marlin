@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted; S1 built · **Date:** 2026-12-17
+**Status:** accepted; S1 and S2 built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public
@@ -61,6 +61,30 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
   tests use `@WithUser`.
 - Test users (`@WithUser`, `client.as(TestUser...)`) travel in a header carrying a secret made
   for one `TestApp`, so only that app's client can use them.
+
+## As built (S2)
+- `Rule<T>` (`allows(Principal caller, T value)`) lives in core. The processor reads `T` from the
+  rule's declared supertype and passes the one route parameter assignable to it, or the one
+  `param` names; `Rule<Context>` gets the request. None, several, a raw `T` or an uninjectable
+  rule fail the build. Rules are providers when listed, else built once with their public
+  no-argument constructor.
+- Rules run inside the generated handler, after binding and validation, as plain Java
+  (`caller.hasPermission(...) || ownsOrder.allows(caller, id)`), and throw
+  `AccessCheck.denied(...)` for 403. With `match = ALL` the permission names stay in the access
+  middleware, so a caller without them is refused before binding; with `match = ANY` the names
+  are checked together with the rules, since either may let the caller in.
+- `@RoleCatalog` and `@PermissionCatalog` mark classes of `public static final String`
+  constants. Once one exists, unknown names fail the build with the closest name as a
+  suggestion. The catalogs go into the metadata's `catalog` section for S3's permission sync.
+- `AccessContract.verify(TestApp)` (marlin-testing) turns every protected route into dynamic
+  tests: 401 anonymously, and 403 for a signed-in stranger when the route names roles or
+  permissions. `marlin new` writes an `AccessTest` that calls it.
+- `marlin security lock` writes `access.lock.json`; `marlin security diff [--against <ref>]`
+  compares the compiled app with it (via `git show` for a ref) and exits 1 when a route is more
+  open: public, a requirement dropped, a name added to an ANY list or removed from an ALL list,
+  or ALL turned into ANY. Rules count as names in their `@Permission` requirement. New public
+  routes fail too; new protected, tighter and removed routes are listed. Stale metadata is an
+  error, so CI must build first.
 
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.
