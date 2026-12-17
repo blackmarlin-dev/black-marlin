@@ -17,7 +17,7 @@ flowchart TD
 
 ## Not planned
 
-A reactive API in the core, a home-grown ORM, HTTP parser or crypto, Rust inside the runtime before
+A reactive API in the core, a runtime ORM with sessions, proxies and lazy loading, a home-grown HTTP parser or crypto, Rust inside the runtime before
 1.0, industry blueprints, and performance claims that aren't backed by published benchmarks.
 
 The full vision is in `docs/01-vision.md` in the repository.

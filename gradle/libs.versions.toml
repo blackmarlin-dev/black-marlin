@@ -7,6 +7,8 @@ h2 = "2.3.232"
 flyway = "13.15.0"
 testcontainers = "2.0.5"
 postgresql = "42.7.7"
+# Helidon 27 needs Java 27; the 4.5 line targets Java 21 and runs on Marlin's Java 25 baseline.
+helidon = "4.5.8"
 
 [libraries]
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -20,3 +22,4 @@ testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgr
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
+helidon-webserver = { module = "io.helidon.webserver:helidon-webserver", version.ref = "helidon" }

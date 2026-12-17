@@ -36,6 +36,11 @@ pub struct NewArgs {
     #[arg(long, default_value = "text")]
     pub log_format: String,
 
+    /// HTTP engine: helidon (production default: Helidon WebServer) or jdk (the JDK's built-in
+    /// server, no dependencies; for tiny services and tools).
+    #[arg(long, default_value = "helidon")]
+    pub server: String,
+
     /// Database: none or postgres.
     #[arg(long, default_value = "none")]
     pub db: String,
@@ -80,6 +85,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     if log_format != "text" && log_format != "json" {
         bail!("unknown log format '{}'. Use text (readable console lines) or json (one JSON object per line).", args.log_format);
     }
+    let server = parse_server(&args.server)?;
     let package = args.package.clone().unwrap_or_else(|| format!("com.example.{}", names::package_segment(&name)));
     validate_package(&package)?;
 
@@ -94,6 +100,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ("marlinVersion", t::MARLIN_VERSION),
         ("architecture", arch.key()),
         ("logFormat", log_format.as_str()),
+        ("server", server),
         ("layoutRules", arch.agents_rules()),
     ];
     // The starter module follows the layout too: hello/HelloModule, the controller in its folder.
@@ -164,19 +171,28 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     };
 
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Logs:      {}\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
+        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
          Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
         dir.display(),
         arch.summary(),
+        if server == "helidon" { "helidon (Helidon WebServer)" } else { "jdk (the JDK's built-in server; switch to helidon for production traffic)" },
         if log_format == "json" { "json (one object per line; set marlin.log.format: text for readable lines)" } else { "text (set marlin.log.format: json for log collectors)" },
         if features.is_empty() { "none".to_string() } else { features.join(", ") },
         dir.display()
     );
     Ok(Output::new(
         json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",
-                "architecture": arch.key(), "logFormat": log_format, "features": features, "git": git, "committed": committed }),
+                "architecture": arch.key(), "server": server, "logFormat": log_format, "features": features, "git": git, "committed": committed }),
         text,
     ))
+}
+
+fn parse_server(value: &str) -> Result<&'static str> {
+    match value.trim().to_lowercase().as_str() {
+        "helidon" => Ok("helidon"),
+        "jdk" => Ok("jdk"),
+        _ => bail!("unknown server '{value}'. Use helidon (production default) or jdk (no dependencies)."),
+    }
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> bool {
@@ -206,12 +222,20 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
         }
         eprintln!("Use text (readable console lines) or json (one JSON object per line).");
     };
+    let server = loop {
+        let answer = ask("HTTP server [helidon, jdk]", Some("helidon"))?;
+        match parse_server(&answer) {
+            Ok(s) => break s,
+            Err(e) => eprintln!("{e}"),
+        }
+    };
     let db = ask("Database [none, postgres]", Some("none"))?;
     let features = ask("Extra capabilities, comma-separated [security, ai, native, format]", Some(""))?;
     args.name = Some(name);
     args.package = Some(package);
     args.arch = arch.key().to_string();
     args.log_format = log_format;
+    args.server = server.to_string();
     args.db = db;
     args.features = features.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     Ok(())

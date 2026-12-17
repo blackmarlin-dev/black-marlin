@@ -1,6 +1,6 @@
 # 0004. JDK HTTP server for the skeleton
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** accepted, updated by [0013](0013-two-engines-and-protocols-on-helidon.md) · **Date:** 2026-12-17
 
 ## Context
 The v1 engine is chosen by a spike between Helidon WebServer and Netty. The skeleton needed an

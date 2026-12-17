@@ -14,7 +14,9 @@ val javaVersion = 25
 
 subprojects {
     val isFrameworkLibrary = path.startsWith(":framework:") && name != "marlin-bom"
-    val isExample = path.startsWith(":examples:")
+    // Example and benchmark apps are both runnable applications.
+    val isExample = path.startsWith(":examples:") || (path.startsWith(":benchmarks:") && path.count { it == ':' } > 1)
+    val isTestSuite = path.startsWith(":tests:") && path.count { it == ':' } > 1
 
     if (isFrameworkLibrary) {
         apply(plugin = "java-library")
@@ -23,8 +25,11 @@ subprojects {
     if (isExample) {
         apply(plugin = "application")
     }
+    if (isTestSuite) {
+        apply(plugin = "java")
+    }
 
-    if (isFrameworkLibrary || isExample) {
+    if (isFrameworkLibrary || isExample || isTestSuite) {
         extensions.configure<JavaPluginExtension> {
             toolchain {
                 languageVersion.set(JavaLanguageVersion.of(javaVersion))

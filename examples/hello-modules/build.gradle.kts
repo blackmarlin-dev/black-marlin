@@ -6,7 +6,7 @@ application {
 
 dependencies {
     implementation(project(":framework:marlin-style-modules"))
-    implementation(project(":framework:marlin-server-jdk"))
+    implementation(project(":framework:marlin-server-helidon"))
     implementation(project(":framework:marlin-openapi"))
     implementation(project(":framework:marlin-logging"))
     runtimeOnly(project(":framework:marlin-dev"))

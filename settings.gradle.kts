@@ -22,6 +22,7 @@ include(
     "framework:marlin-style-modules",
     "framework:marlin-style-express",
     "framework:marlin-server-jdk",
+    "framework:marlin-server-helidon",
     "framework:marlin-data",
     "framework:marlin-flyway",
     "framework:marlin-security",
@@ -31,7 +32,13 @@ include(
     "framework:marlin-testcontainers",
     "framework:marlin-ai",
 
+    // Test suites that run against several modules; not published
+    "tests:engines",
+
     // Example applications
     "examples:hello-modules",
     "examples:support-agent",
+
+    // Benchmark apps (benchmarks/README.md)
+    "benchmarks:engines",
 )

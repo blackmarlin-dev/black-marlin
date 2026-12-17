@@ -302,8 +302,7 @@ public final class MarlinApp {
         declared.stream().map(this::effective).forEach(built::add);
         this.router = built;
 
-        Engine engine = ServiceLoader.load(Engine.class).findFirst().orElseThrow(() -> new IllegalStateException(
-            "No HTTP engine found. Add dev.blackmarlin:marlin-server-jdk to your dependencies."));
+        Engine engine = engine(config.getString("marlin.server.engine", ""));
 
         String bindHost = host != null ? host : config.getString("marlin.server.host", "0.0.0.0");
         int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", 8080);
@@ -314,14 +313,14 @@ public final class MarlinApp {
         HttpPipeline pipeline = new HttpPipeline(built, middlewares, interceptors, errorHandler, config, exposeErrors);
         RunningServer server;
         try {
-            server = engine.start(new ServerOptions(bindHost, bindPort), pipeline);
+            server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot listen on " + bindHost + ":" + bindPort
                 + ". Is another process using the port? Change marlin.server.port or set MARLIN_SERVER_PORT.", e);
         }
 
         List<Lifecycle> lifecycles = distinct(Lifecycle.class);
-        RunningApp app = new RunningApp(server, bindHost, grace, drainDelay, () -> state = State.STOPPING,
+        RunningApp app = new RunningApp(server, engine.name(), bindHost, grace, drainDelay, () -> state = State.STOPPING,
             pipeline::inFlight, () -> stopAll(lifecycles));
         this.running = app;
         for (Lifecycle l : lifecycles) {
@@ -339,6 +338,25 @@ public final class MarlinApp {
             LOG.log(System.Logger.Level.INFO, (Object) banner(app, engine.name(), uptime().toMillis()));
         }
         return app;
+    }
+
+    /**
+     * The engine named by {@code marlin.server.engine}, or the highest-priority one on the
+     * classpath, so an app with both engines gets Helidon unless it asks for the JDK server.
+     */
+    private static Engine engine(String wanted) {
+        List<Engine> engines = ServiceLoader.load(Engine.class).stream().map(ServiceLoader.Provider::get).toList();
+        if (engines.isEmpty()) {
+            throw new IllegalStateException("No HTTP engine found. Add dev.blackmarlin:marlin-server-helidon"
+                + " (production) or dev.blackmarlin:marlin-server-jdk (no dependencies) to your dependencies.");
+        }
+        if (wanted.isBlank()) {
+            return engines.stream().max(java.util.Comparator.comparingInt(Engine::priority)).orElseThrow();
+        }
+        return engines.stream().filter(e -> e.name().equals(wanted.strip())).findFirst().orElseThrow(() -> new IllegalStateException(
+            "marlin.server.engine is '" + wanted.strip() + "', but that engine isn't on the classpath. Available: "
+                + engines.stream().map(Engine::name).sorted().collect(java.util.stream.Collectors.joining(", "))
+                + ". Add dev.blackmarlin:marlin-server-" + wanted.strip() + " or change the setting."));
     }
 
     /** Providers that implement HealthCheck, found once the container is complete. */

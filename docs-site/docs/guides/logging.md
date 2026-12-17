@@ -13,7 +13,7 @@ New projects include `marlin-logging`, which prints one line per event in aligne
     docs       http://127.0.0.1:8080/docs
     dev ui     http://127.0.0.1:8080/_marlin
     profile    dev
-    routes     9 routes · modules style · jdk engine on virtual threads
+    routes     9 routes · modules style · helidon engine on virtual threads
 
 11:07:01.204  GET     /orders/42                200    3.1 ms
 11:07:01.531  POST    /orders                   400    1.0 ms   2 fields are invalid: customer, email
