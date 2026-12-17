@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted; S1–S3 built · **Date:** 2026-12-17
+**Status:** accepted; S1–S4 built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public
@@ -112,6 +112,23 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
   a code-defined role group gains a member, a permission group loses one, or a group moves to
   the database.
 - Cross-instance cache invalidation waits for marlin-redis (ADR 0016).
+
+## As built (S4)
+- `JwtAuthenticator` takes exactly one key source: `issuerUri` (OIDC discovery; the document's
+  `issuer` must match), `jwksUri`, `publicKey` (PEM or `PublicKey`), or `secret` (HS256).
+  `fromConfig(config, "auth")` reads `auth.jwt-secret`, `.issuer-uri`, `.jwks-uri`,
+  `.public-key`, `.issuer` and `.audience`, and `marlin add security` now uses it.
+- Algorithms: HS256 with a secret only; RS256/384/512 (keys of 2048 bits or more) and
+  ES256/384/512 with public keys only. A key's type must fit the token's `alg`, and a JWK's
+  `alg` and `use`, when present, must match. RSA-PSS and EdDSA are left out for now.
+- Provider tokens need `audience(...)` unless `anyAudience()` is called; the app doesn't start
+  otherwise.
+- JWKS: fetched lazily, refreshed every 10 minutes, fetched again for an unknown `kid` at most
+  every 30 seconds. On failure the last keys keep working; with none, requests get 503, and
+  further attempts wait 30 seconds so requests don't queue behind a dead provider.
+- API keys: `ApiKeyAuthenticator` looks keys up by `sha256:<hex>` (the format `shasum` prints),
+  from keys in code or config, or an `ApiKeyStore`. Keys can expire. A database-backed store
+  of issued keys comes with accounts (S5).
 
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.

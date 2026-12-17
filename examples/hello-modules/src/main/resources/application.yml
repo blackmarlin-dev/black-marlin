@@ -2,7 +2,8 @@
 app:
   name: Hello Black Marlin
   version: 0.1.0
-  api-key: ${API_KEY:dev-only-key}
+  # The SHA-256 of the X-Api-Key callers send. The default is the hash of "dev-only-key".
+  api-key-hash: ${API_KEY_HASH:sha256:b252a5182b56e1d178b5d2d64eee6e43342ace141fdb3916ea6841fa172e1496}
 
 marlin:
   server:

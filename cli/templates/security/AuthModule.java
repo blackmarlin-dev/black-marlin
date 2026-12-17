@@ -13,13 +13,14 @@ import dev.blackmarlin.security.JwtAuthenticator;
 @Module
 public final class AuthModule {
 
+    /**
+     * Set one of these in application.yml or .env:
+     * auth.jwt-secret (JWT_SECRET) for HS256 tokens this app signs, or auth.issuer-uri
+     * (AUTH_ISSUER_URI) and auth.audience (AUTH_AUDIENCE) for tokens from an OIDC identity
+     * provider such as Auth0, Keycloak, Entra ID, Cognito or Okta.
+     */
     @Provides
     static JwtAuthenticator jwt(Config config) {
-        return JwtAuthenticator.builder()
-            .secret(config.require("auth.jwt-secret"))
-            // Accept only tokens from your identity provider, meant for this API:
-            // .issuer("https://id.example.com")
-            // .audience("{{name}}")
-            .build();
+        return JwtAuthenticator.builder().fromConfig(config, "auth").build();
     }
 }
