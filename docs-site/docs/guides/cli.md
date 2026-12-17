@@ -22,6 +22,17 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin config [profile]` | Effective config with sources |
 | `marlin mcp` | MCP server over stdio for coding agents |
 
+## Add and remove
+
+`marlin add` tags every line it writes with `// marlin:<capability>` or wraps it in
+`# marlin:<capability>:start/end` markers, so `marlin remove` takes out exactly what was added.
+YAML keys go inside the sections the file already has: a `db:` block lands under your existing
+`db:`, never as a second one.
+
+Running `marlin add` again is safe. Lines already in `build.gradle.kts`, tagged or written by hand,
+are kept, and anything a newer CLI adds to the capability is filled in. After you upgrade the CLI,
+rerun `marlin add <capability>` to pick up new pieces.
+
 ## Generate
 
 | Kind | Aliases | Registered in the module's |
