@@ -26,6 +26,17 @@ pub fn run(project: &Project) -> Result<Output> {
     let mut add = |name, status, detail: String| checks.push(Check { name, status, detail });
 
     add("project", Status::Ok, format!("{} ({})", project.name, project.base_package));
+    if project.architecture_set {
+        add("architecture", Status::Ok, project.architecture.summary().to_string());
+    } else {
+        add(
+            "architecture",
+            Status::Warn,
+            "marlin.yml has no `architecture`, so `marlin g` uses feature (flat folders, as before). Add \
+             `architecture: feature` to keep that, or layer, hexagonal or modular for new code."
+                .into(),
+        );
+    }
 
     match java_major() {
         Some(v) if v >= 25 => add("jdk", Status::Ok, format!("Java {v}")),

@@ -1,4 +1,4 @@
-package {{basePkg}}.hello;
+package {{pkg}};
 
 import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Get;

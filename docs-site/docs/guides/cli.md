@@ -33,7 +33,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | guard | `gu` | `providers` |
 | validator | `va` | `providers` |
 | interceptor, middleware | `itc`, `mi` | register with `.use(...)` in Main |
-| entity, dto, exception | `en`, `dto`, `ex` | — |
+| entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
 | migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql` |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 
@@ -41,14 +41,49 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 
 Paths are packages counted from the base package in `marlin.yml`. Dots and slashes mean the same.
 
-- `-p user.service`: exactly `user/service/`.
+- `-p user.service`: the `user/service/` folder.
 - `-p user`: the `user` folder nearest the base package. Several at the same depth is an error that
   lists them (a prompt in a terminal); none creates it.
 - No `-p`: inside `src/main/java/...`, the current package; otherwise a folder named after the item
-  (`marlin g s users` writes `users/UsersService.java`). `--flat` skips the folder.
+  (`marlin g s users` writes `users/service/UsersService.java` in the layer layout).
+- The project's layout then adds its folder for the kind, unless the path already ends in it:
+  `-p payments` and `-p payments.service` both write `payments/service/RefundsService.java`.
+- `--flat` writes exactly where `-p` (or the current package) points, with no new folders.
 - The item is registered in the nearest module up the folder tree, else `AppModule`.
 - Names follow Java conventions: `user-service` becomes the package `userservice` and the class
   `UserServiceModule`.
+
+## Project layouts
+
+`marlin new <name> --arch <key>` chooses how each feature package is organised and saves it in
+`marlin.yml` as `architecture: <key>`. `marlin g` follows it from then on. Marlin never moves
+existing files, so changing the key only affects files generated afterwards.
+
+Here is `marlin g res payments` in each layout. The module stays at `payments/PaymentsModule.java`.
+
+| Class | `layer` (default) | `feature` | `hexagonal` (`hexa`) | `modular` (`mod`) |
+| --- | --- | --- | --- | --- |
+| `PaymentsController` | `controller/` | `payments/` | `adapter/web/` | `internal/` |
+| `PaymentsService` | `service/` | `payments/` | `application/` | `api/` |
+| `PaymentsRepository` | `repository/` | `payments/` | `domain/` (port interface) | `internal/` |
+| `Create/UpdatePaymentRequest` | `dto/` | `payments/` | `adapter/web/` | `api/` |
+| `Payment` | `entity/` | `payments/` | `domain/` | `api/` |
+| `PaymentNotFoundException` | `exception/` | `payments/` | `application/` | `api/` |
+| Enums (`marlin g enum`) | `enums/` | `payments/` | `domain/` | `api/` |
+
+- **hexagonal** adds `adapter/persistence/InMemoryPaymentsRepository`, which implements the
+  `PaymentsRepository` port. The service asks for the port, the module provides the adapter, and
+  the build binds them. The service takes plain values, so it doesn't depend on the web DTOs.
+- **modular**: other modules import `PaymentsModule` and inject what it exports. The build fails
+  if a module exports a class from its `internal` package, or another module lists one:
+
+  ```text
+  PaymentsModule exports PaymentsRepository from its internal package. Move PaymentsRepository to
+  the module's api package, or remove it from exports.
+  ```
+
+Projects created before `--arch` existed have no `architecture` key and keep the flat `feature`
+layout. `marlin doctor` suggests adding the key.
 
 `--dry-run` shows the plan. Generators never overwrite files, and refuse to run on a dirty git tree
 unless you pass `--force`.

@@ -4,12 +4,19 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
+use crate::arch::Arch;
+
 pub const PROJECT_FILE: &str = "marlin.yml";
 
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
     pub base_package: String,
+    /// From `architecture:` in marlin.yml. Projects made before the key existed use `feature`,
+    /// which matches the flat folders they were generated with.
+    pub architecture: Arch,
+    /// Whether marlin.yml names the architecture.
+    pub architecture_set: bool,
 }
 
 impl Project {
@@ -44,7 +51,12 @@ impl Project {
         let Some(base_package) = values.get("base-package").cloned() else {
             bail!("{PROJECT_FILE} needs a base-package, for example `base-package: com.acme.payments`");
         };
-        Ok(Project { root: root.to_path_buf(), name, base_package })
+        let architecture_set = values.contains_key("architecture");
+        let architecture = match values.get("architecture") {
+            Some(key) => Arch::parse(key).map_err(|e| anyhow::anyhow!("{PROJECT_FILE}: {e}"))?,
+            None => Arch::Feature,
+        };
+        Ok(Project { root: root.to_path_buf(), name, base_package, architecture, architecture_set })
     }
 
     pub fn java_main(&self) -> PathBuf {

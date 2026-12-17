@@ -36,4 +36,4 @@ behind an `IdempotencyStore` interface) and for `@UseInterceptors`.
   failure that the outer method catches doesn't mark the transaction for rollback.
 - A method returning `Promise` or another async type can't be `@Transactional`.
 - Interface injection has one rule: exactly one provider of the type. When there are two, inject
-  the class you want, or wait for explicit bindings (planned with the hexagonal layout).
+  the class you want, or wait for explicit bindings (planned; see ADR 0010).
