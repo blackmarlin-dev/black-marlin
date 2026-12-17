@@ -9,6 +9,7 @@ import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Query;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.annotations.UseGuards;
+import dev.blackmarlin.validation.Email;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,7 +23,7 @@ public class UsersController {
     }
 
     @Get
-    public List<User> findAll(@Query("email") String email) {
+    public List<User> findAll(@Query("email") @Email String email) {
         List<User> all = users.findAll();
         return email == null ? all : all.stream().filter(u -> u.email().equalsIgnoreCase(email)).toList();
     }

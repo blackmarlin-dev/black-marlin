@@ -11,6 +11,9 @@ final class Values {
     @SuppressWarnings({"unchecked", "rawtypes"})
     static Object convert(String raw, Class<?> type, String what) {
         if (raw == null) {
+            if (type.isPrimitive()) {
+                throw HttpStatusException.badRequest(what + " is required");
+            }
             return null;
         }
         try {

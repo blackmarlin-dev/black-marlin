@@ -9,6 +9,7 @@ module.exports = {
       collapsed: false,
       items: [
         'guides/modules',
+        'guides/requests',
         'guides/styles',
         'guides/configuration',
         'guides/cli',

@@ -7,7 +7,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Binds a query string parameter. A missing parameter is passed as {@code null}.
+ * Binds a query string parameter. A missing parameter is passed as {@code null}, or fails with
+ * 400 for a primitive parameter.
  */
 @Documented
 @Retention(RetentionPolicy.CLASS)

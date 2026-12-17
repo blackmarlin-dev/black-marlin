@@ -42,4 +42,14 @@ static JwtGuard jwtGuard(Config config) {
 ```
 
 Use `@UseGuards(JwtGuard.class)`. The guard verifies HS256 tokens, rejects expired ones with 401
-and sets `Principal.current(ctx)`. `RoleGuard.anyOf("ADMIN")` checks roles. OIDC is planned.
+and sets `Principal.current(ctx)`. Take the caller as a parameter with `@CurrentUser`:
+
+```java
+@Get("/me")
+@UseGuards(JwtGuard.class)
+public Profile me(@CurrentUser Principal user) {
+    return profiles.of(user.subject());
+}
+```
+
+Without a signed-in caller, `@CurrentUser` answers 401, so the parameter is never `null`. `RoleGuard.anyOf("ADMIN")` checks roles. OIDC is planned.

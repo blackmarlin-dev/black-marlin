@@ -36,4 +36,37 @@ class UsersControllerTest {
             assertTrue(response.body().contains("must be a UUID"));
         }
     }
+
+    @Test
+    void invalidBodiesListEveryProblem() {
+        try (TestApp app = TestApp.start(AppModule.class)) {
+            var response = app.client().withHeader("X-Api-Key", "test-key")
+                .post("/users", Map.of("name", " ", "email", "not-an-email"));
+            assertEquals(400, response.status());
+            assertEquals("application/problem+json", response.header("Content-Type").orElseThrow());
+            Map<?, ?> problem = (Map<?, ?>) response.json();
+            assertEquals("2 fields are invalid: name, email", problem.get("detail"));
+            assertEquals(java.util.List.of(
+                Map.of("field", "name", "message", "must not be blank"),
+                Map.of("field", "email", "message", "must be a valid email address")), problem.get("errors"));
+        }
+    }
+
+    @Test
+    void missingFieldsAreRequired() {
+        try (TestApp app = TestApp.start(AppModule.class)) {
+            var response = app.client().withHeader("X-Api-Key", "test-key").post("/users", Map.of("name", "Ada"));
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("\"detail\":\"email is required\""), response.body());
+        }
+    }
+
+    @Test
+    void queryParametersAreValidatedToo() {
+        try (TestApp app = TestApp.start(AppModule.class)) {
+            var response = app.client().get("/users?email=nope");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("email must be a valid email address"), response.body());
+        }
+    }
 }

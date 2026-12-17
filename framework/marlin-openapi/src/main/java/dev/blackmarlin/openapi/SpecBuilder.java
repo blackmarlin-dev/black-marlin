@@ -52,8 +52,8 @@ final class SpecBuilder {
                 Map<String, Object> parameter = new LinkedHashMap<>();
                 parameter.put("name", p.get("name"));
                 parameter.put("in", p.get("in"));
-                parameter.put("required", "path".equals(p.get("in")));
-                parameter.put("schema", schema((String) p.get("type")));
+                parameter.put("required", Boolean.TRUE.equals(p.get("required")) || "path".equals(p.get("in")));
+                parameter.put("schema", withConstraints(schema((String) p.get("type")), p.get("constraints")));
                 parameters.add(parameter);
             }
             if (!parameters.isEmpty()) {
@@ -80,9 +80,16 @@ final class SpecBuilder {
             ((Map<String, Object>) paths.computeIfAbsent(path, k -> new LinkedHashMap<>())).put(method, operation);
         }
 
-        schemas.put("Problem", Map.of("type", "object", "properties", Map.of(
-            "type", Map.of("type", "string"), "title", Map.of("type", "string"),
-            "status", Map.of("type", "integer"), "detail", Map.of("type", "string"))));
+        Map<String, Object> problem = new LinkedHashMap<>();
+        problem.put("type", Map.of("type", "string"));
+        problem.put("title", Map.of("type", "string"));
+        problem.put("status", Map.of("type", "integer"));
+        problem.put("detail", Map.of("type", "string"));
+        problem.put("errors", Map.of("type", "array", "description", "Every invalid field, on validation errors",
+            "items", Map.of("type", "object", "required", List.of("field", "message"), "properties", Map.of(
+                "field", Map.of("type", "string", "examples", List.of("lines[0].quantity")),
+                "message", Map.of("type", "string", "examples", List.of("must be greater than 0"))))));
+        schemas.put("Problem", Map.of("type", "object", "properties", problem));
 
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("openapi", "3.1.0");
@@ -96,10 +103,32 @@ final class SpecBuilder {
 
     private static Map<String, Object> objectSchema(List<Map<String, Object>> fields) {
         Map<String, Object> properties = new LinkedHashMap<>();
+        List<String> required = new ArrayList<>();
         for (Map<String, Object> field : fields) {
-            properties.put((String) field.get("name"), schema((String) field.get("type")));
+            String name = (String) field.get("name");
+            properties.put(name, withConstraints(schema((String) field.get("type")), field.get("constraints")));
+            if (Boolean.TRUE.equals(field.get("required"))) {
+                required.add(name);
+            }
         }
-        return Map.of("type", "object", "properties", properties);
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        if (!required.isEmpty()) {
+            schema.put("required", required);
+        }
+        return schema;
+    }
+
+    /** Adds the JSON Schema keywords the processor derived from constraint annotations. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> withConstraints(Map<String, Object> schema, Object constraints) {
+        if (!(constraints instanceof Map<?, ?> keywords) || keywords.isEmpty() || schema.containsKey("$ref")) {
+            return schema;
+        }
+        Map<String, Object> merged = new LinkedHashMap<>(schema);
+        merged.putAll((Map<String, Object>) keywords);
+        return merged;
     }
 
     /** Maps a Java type name, such as {@code java.util.List<com.acme.User>}, to a JSON schema. */

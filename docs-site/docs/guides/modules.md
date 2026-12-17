@@ -67,11 +67,14 @@ public class UsersController {
 | Annotation | Binds |
 | --- | --- |
 | `@Param` | A path parameter. String, UUID, int, long, double, boolean, enums. A bad value gets 400. |
-| `@Query` | A query parameter, or `null` when absent. |
-| `@Body` | The JSON body. Missing or invalid gets 400. |
-| `Context` | The request/response, when you need headers or full control. |
+| `@Query` | A query parameter, or `null` when absent (400 for a missing primitive). |
+| `@Header` | A request header, such as `@Header("X-Request-Id") String requestId`. |
+| `@Body` | The JSON body. Missing, malformed or [invalid](requests.md) gets 400 naming the field. |
+| `@CurrentUser` and your own | Any annotation marked [`@ParamSource`](requests.md#your-own-parameter-annotations). |
+| `Context` | The request/response, when you need full control. |
 
-Return a value to send it as JSON; return `void` for 204 (or the `@Status` you set). Throw
+Return a value to send it as JSON; return `void` for 204 (or the `@Status` you set). A
+`Promise<T>` or `CompletableFuture<T>` is awaited first; see [async and await](requests.md#async-and-await). Throw
 `HttpStatusException` for errors; clients get an RFC 9457 problem document.
 
 ## Guards
