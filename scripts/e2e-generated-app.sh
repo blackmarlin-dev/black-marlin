@@ -140,4 +140,15 @@ step "marlin add accounts: tokens and cookie sessions on Postgres, then marlin a
   ./gradlew --quiet build
 )
 
+step "marlin add redis: shared stores, tested against Redis in Docker"
+(
+  cd agent-api
+  "$marlin" add redis
+  grep -q "RedisModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: RedisModule isn't in AppModule's imports" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "Started Redis for tests" build/test-results/test/*.xml \
+    || { echo "error: the redis app's tests didn't start Redis" >&2; exit 1; }
+)
+
 step "OK: generated apps build and pass their tests ($work)"

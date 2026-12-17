@@ -74,6 +74,21 @@ const CAPABILITIES: &[Capability] = &[
                and issue API keys for services with IssuedApiKeys.issue.",
     },
     Capability {
+        name: "redis",
+        plugins: &[],
+        dependencies: &[
+            "implementation(\"dev.blackmarlin:marlin-redis\")",
+            "testImplementation(\"dev.blackmarlin:marlin-testcontainers\")",
+        ],
+        build_block: "",
+        config: "marlin:\n  redis:\n    url: ${REDIS_URL:redis://localhost:6379}\n    # Starts every key and channel, so apps can share a Redis.\n    prefix: \"{{name}}:\"\n",
+        test_config: "",
+        env: "# redis://[user:password@]host:6379[/db], or rediss:// for TLS.\nREDIS_URL=redis://localhost:6379\n",
+        note: "redis/RedisModule provides Redis: @Idempotent responses and cache invalidations are now shared by every instance, \
+               and /health/ready checks Redis. Inject Redis for your own keys. To keep browser sessions in Redis, \
+               build Sessions with new RedisSessionStore(redis) in AccountsModule. Tests start Redis in Docker.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -136,7 +151,7 @@ const CAPABILITIES: &[Capability] = &[
     },
 ];
 
-const PLANNED: &[&str] = &["redis", "kafka", "rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
+const PLANNED: &[&str] = &["kafka", "rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
 
 fn find(name: &str) -> Result<&'static Capability> {
     if let Some(c) = CAPABILITIES.iter().find(|c| c.name == name) {
@@ -213,6 +228,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "accounts" {
         writes.extend(accounts_files(project)?);
+    }
+    if name == "redis" {
+        writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
     }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
     if changed.is_empty() {
@@ -387,6 +405,25 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     Ok(writes)
 }
 
+/// A module from a template at `path` under the base package, registered in AppModule's imports.
+/// Nothing when the file exists, so reruns keep the developer's edits.
+fn module_file(project: &Project, path: &str, template: &str, class: &str, package: &str) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let file = base.join(path);
+    if file.exists() {
+        return Ok(vec![]);
+    }
+    let mut writes = vec![(file, crate::templates::fill(template, &[("basePkg", project.base_package.as_str())]))];
+    let app_module = base.join("AppModule.java");
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        let fqn = format!("{}.{package}.{class}", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", class, &fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
 /// The module to import for Db: one that already builds a Db, or a new `database/DatabaseModule`
 /// (added to `writes`, unless an earlier write in this run already creates it).
 fn database_module(project: &Project, writes: &mut Vec<(std::path::PathBuf, String)>) -> (String, String) {
@@ -459,6 +496,13 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: {} uses marlin-security, so delete it and AuthModule from AppModule's imports, or provide your own Authenticator.\n",
             project.relative(&auth)
+        ));
+    }
+    let redis = project.java_main().join(project.base_package.replace('.', "/")).join("redis/RedisModule.java");
+    if name == "redis" && redis.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and RedisModule from AppModule's imports, and any RedisSessionStore you use.\n",
+            project.relative(&redis)
         ));
     }
     let accounts = project.java_main().join(project.base_package.replace('.', "/")).join("accounts/AccountsModule.java");
@@ -543,6 +587,23 @@ mod tests {
             for block in [cap.config, cap.test_config] {
                 let roots = block.lines().filter(|l| !l.starts_with(' ') && !l.starts_with('#') && !l.is_empty()).count();
                 assert!(block.is_empty() || roots == 1, "{}: YAML blocks need exactly one root key", cap.name);
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_values_that_yaml_would_misread_are_quoted() {
+        // A plain value ending in ':' or containing ': ' is read as a mapping, so the app wouldn't start.
+        for cap in super::CAPABILITIES {
+            for block in [cap.config, cap.test_config] {
+                for line in block.lines() {
+                    let line = line.split(" #").next().unwrap_or("").trim();
+                    let Some((_, value)) = line.split_once(": ") else { continue };
+                    let value = value.trim();
+                    let quoted = value.starts_with('"') || value.starts_with('\'');
+                    assert!(quoted || !(value.ends_with(':') || value.contains(": ")),
+                        "{}: quote the value in `{line}`", cap.name);
+                }
             }
         }
     }

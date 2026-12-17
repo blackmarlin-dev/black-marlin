@@ -1,1 +1,2 @@
 dev.blackmarlin.testcontainers.PostgresTestResource
+dev.blackmarlin.testcontainers.RedisTestResource
