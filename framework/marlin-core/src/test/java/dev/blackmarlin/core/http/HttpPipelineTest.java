@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.config.Config;
-import dev.blackmarlin.core.spi.Exchange;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,57 +45,6 @@ class HttpPipelineTest {
         requests.removeHandler(capture);
     }
 
-    private static final class FakeExchange implements Exchange {
-        private final String method;
-        private final String path;
-        private final Map<String, String> requestHeaders;
-        int status;
-        Map<String, String> headers;
-
-        FakeExchange(String method, String path, Map<String, String> requestHeaders) {
-            this.method = method;
-            this.path = path;
-            this.requestHeaders = requestHeaders;
-        }
-
-        @Override
-        public String method() {
-            return method;
-        }
-
-        @Override
-        public String rawPath() {
-            return path;
-        }
-
-        @Override
-        public String rawQuery() {
-            return null;
-        }
-
-        @Override
-        public List<String> header(String name) {
-            String value = requestHeaders.get(name);
-            return value == null ? List.of() : List.of(value);
-        }
-
-        @Override
-        public byte[] body() {
-            return new byte[0];
-        }
-
-        @Override
-        public String remoteAddress() {
-            return "127.0.0.1";
-        }
-
-        @Override
-        public void respond(int status, Map<String, String> headers, byte[] body) {
-            this.status = status;
-            this.headers = headers;
-        }
-    }
-
     private static HttpPipeline pipeline(Middleware... global) {
         Router router = new Router();
         router.add(new Route(HttpMethod.GET, "/ok", List.of(), ctx -> ctx.text("ok"), "test", false));
@@ -112,7 +60,7 @@ class HttpPipelineTest {
     }
 
     private static FakeExchange get(HttpPipeline pipeline, String path, Map<String, String> headers) {
-        FakeExchange exchange = new FakeExchange("GET", path, headers);
+        FakeExchange exchange = new FakeExchange("GET", path, headers, "");
         pipeline.dispatch(exchange);
         return exchange;
     }

@@ -29,6 +29,25 @@ class UsersControllerTest {
     }
 
     @Test
+    void retryingACreateWithTheSameKeyReturnsTheSameUser() {
+        try (TestApp app = TestApp.start(AppModule.class)) {
+            var client = app.client().withHeader("X-Api-Key", "test-key").withHeader("Idempotency-Key", "signup-7f3c");
+            Map<String, String> body = Map.of("name", "Ada Lovelace", "email", "ada.l@example.com");
+
+            var first = client.post("/users", body);
+            var retry = client.post("/users", body);
+
+            assertEquals(201, first.status());
+            assertEquals(201, retry.status(), "without the key, the retry would be a 409 for the duplicate email");
+            assertEquals(first.json(User.class).id(), retry.json(User.class).id());
+            assertEquals("true", retry.header("Idempotent-Replayed").orElseThrow());
+
+            var reused = client.post("/users", Map.of("name", "Someone Else", "email", "else@example.com"));
+            assertEquals(422, reused.status());
+        }
+    }
+
+    @Test
     void badIdsAreRejectedWithAProblem() {
         try (TestApp app = TestApp.start(AppModule.class)) {
             var response = app.client().get("/users/not-a-uuid");

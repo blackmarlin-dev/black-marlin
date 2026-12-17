@@ -2,6 +2,7 @@ package dev.blackmarlin.data;
 
 import dev.blackmarlin.core.Lifecycle;
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.tx.Transactions;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -28,8 +29,13 @@ import java.util.function.Function;
  *
  * <p>Blocking calls are fine: requests run on virtual threads. The pool caps open connections;
  * a production pool (HikariCP-class) replaces this one before 1.0.
+ *
+ * <p>Inside a transaction ({@link #inTransaction}, or a {@code @Transactional} method), every
+ * call on this Db joins it, on one connection. Outside one, each call runs in its own. The
+ * transaction belongs to the thread that opened it: work handed to {@code async(...)} runs in
+ * its own transactions.
  */
-public final class Db implements Lifecycle, AutoCloseable {
+public final class Db implements Lifecycle, AutoCloseable, Transactions {
 
     private final String url;
     private final String user;
@@ -37,6 +43,8 @@ public final class Db implements Lifecycle, AutoCloseable {
     private final Semaphore permits;
     private final BlockingQueue<Connection> idle;
     private final long acquireTimeoutMs;
+    /** The transaction open on this thread, for this Db. */
+    private final ScopedValue<ConnectionTx> current = ScopedValue.newInstance();
 
     private Db(Builder b) {
         this.url = b.url;
@@ -63,25 +71,45 @@ public final class Db implements Lifecycle, AutoCloseable {
         return inTransaction(tx -> tx.update(sql, params));
     }
 
-    /** Runs work in one transaction: commits on return, rolls back on any exception. */
+    /** Runs work in one transaction, or the current one: commits on return, rolls back on any exception. */
     public <T> T inTransaction(Function<Tx, T> work) {
+        return inTransaction(() -> work.apply(current.get()));
+    }
+
+    /** Whether a transaction on this Db is open on the current thread. */
+    public boolean inTransaction() {
+        return current.isBound();
+    }
+
+    @Override
+    public <T, X extends Throwable> T inTransaction(Transactions.Work<T, X> work) throws X {
+        if (current.isBound()) {
+            return work.run();
+        }
         Connection connection = acquire();
-        boolean healthy = true;
         try {
             connection.setAutoCommit(false);
-            T result = work.apply(new ConnectionTx(connection));
-            connection.commit();
-            return result;
-        } catch (RuntimeException e) {
+        } catch (SQLException e) {
+            release(connection, false);
+            throw new DataException("Cannot start a transaction: " + e.getMessage(), e);
+        }
+        T result;
+        try {
+            result = ScopedValue.where(current, new ConnectionTx(connection)).call(work::run);
+        } catch (Throwable failure) {
             rollback(connection);
-            throw e;
+            release(connection, true);
+            throw failure;
+        }
+        try {
+            connection.commit();
         } catch (SQLException e) {
             rollback(connection);
-            healthy = false;
-            throw new DataException("Transaction failed: " + e.getMessage(), e);
-        } finally {
-            release(connection, healthy);
+            release(connection, false);
+            throw new DataException("Commit failed, so the transaction was rolled back: " + e.getMessage(), e);
         }
+        release(connection, true);
+        return result;
     }
 
     private Connection acquire() {

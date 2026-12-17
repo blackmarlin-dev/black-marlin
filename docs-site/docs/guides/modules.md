@@ -45,6 +45,11 @@ public final class DatabaseModule {
 
 `Config`, `MarlinApp` and `Container` are always available to inject.
 
+You can inject an interface or superclass when exactly one available provider is one. With
+`StripeGateway implements PaymentGateway` in providers, a constructor asking for
+`PaymentGateway` gets the `StripeGateway`. If two providers match, the build fails and names
+both. Inject the class you want instead.
+
 ## Controllers
 
 ```java
@@ -82,6 +87,9 @@ Return a value to send it as JSON; return `void` for 204 (or the `@Status` you s
 A guard implements `Guard` and is a provider. Return `false` for 403, or throw
 `HttpStatusException.unauthorized(...)` for 401.
 
+Interceptors (`@UseInterceptors`), `@Idempotent` routes and `@Transactional` methods are covered
+in [Interceptors, idempotency and transactions](interceptors.md).
+
 ## The generated wiring
 
 For each module the processor writes `<Module>_Wiring.java` under
@@ -109,3 +117,5 @@ public void wire(Container c, MarlinApp app) {
 | Wrong parameter | `@Param("uid") doesn't match the path /users/{id}. Path parameters: [id].` |
 | Two constructors | `UsersService has 2 public constructors. Keep exactly one: Black Marlin injects through it.` |
 | Route conflict | Fails at startup, naming both handlers. |
+| Two providers of an injected interface | `Checkout needs PaymentGateway, and StripeGateway and FakeGateway are all PaymentGateway. Inject the one you want by its class, or keep one of them in providers.` |
+| `final` transactional class | `PaymentsService uses @Transactional, so it can't be final: Black Marlin adds transactions in a generated subclass. Remove final from PaymentsService.` |

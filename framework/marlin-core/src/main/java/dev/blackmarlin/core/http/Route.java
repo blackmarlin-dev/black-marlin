@@ -7,17 +7,26 @@ import java.util.List;
  *
  * @param method      HTTP method
  * @param path        path pattern such as {@code /users/{id}}
- * @param middlewares route middleware, guards first, run after global middleware
- * @param handler     the handler
- * @param source      where the route was declared, for example {@code com.acme.UsersController#findOne}
- * @param internal    true for framework routes (health, Dev UI, OpenAPI), which the global prefix skips
+ * @param middlewares  route middleware, guards first, run after global middleware
+ * @param interceptors the route's own interceptors, class-level first, run after the middleware
+ * @param handler      the handler
+ * @param source       where the route was declared, for example {@code com.acme.UsersController#findOne}
+ * @param internal     true for framework routes (health, Dev UI, OpenAPI), which the global prefix
+ *                     and global interceptors skip
  */
-public record Route(HttpMethod method, String path, List<Middleware> middlewares, Handler handler,
-                    String source, boolean internal) {
+public record Route(HttpMethod method, String path, List<Middleware> middlewares, List<Interceptor> interceptors,
+                    Handler handler, String source, boolean internal) {
 
     public Route {
         path = normalize(path);
         middlewares = List.copyOf(middlewares);
+        interceptors = List.copyOf(interceptors);
+    }
+
+    /** A route without interceptors of its own. */
+    public Route(HttpMethod method, String path, List<Middleware> middlewares, Handler handler, String source,
+                 boolean internal) {
+        this(method, path, middlewares, List.of(), handler, source, internal);
     }
 
     /** Joins and normalizes path parts: one leading slash, no trailing slash, no empty segments. */

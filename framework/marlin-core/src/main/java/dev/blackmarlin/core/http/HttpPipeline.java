@@ -6,6 +6,7 @@ import dev.blackmarlin.core.spi.Exchange;
 import dev.blackmarlin.core.spi.RequestDispatcher;
 import dev.blackmarlin.core.validation.ValidationException;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -22,14 +23,21 @@ public final class HttpPipeline implements RequestDispatcher {
 
     private final Router router;
     private final List<Middleware> global;
+    private final List<Interceptor> globalInterceptors;
     private final ErrorHandler errorHandler;
     private final Config config;
     private final boolean exposeErrors;
 
     public HttpPipeline(Router router, List<Middleware> global, ErrorHandler errorHandler, Config config,
                         boolean exposeErrors) {
+        this(router, global, List.of(), errorHandler, config, exposeErrors);
+    }
+
+    public HttpPipeline(Router router, List<Middleware> global, List<Interceptor> globalInterceptors,
+                        ErrorHandler errorHandler, Config config, boolean exposeErrors) {
         this.router = router;
         this.global = List.copyOf(global);
+        this.globalInterceptors = List.copyOf(globalInterceptors);
         this.errorHandler = errorHandler;
         this.config = config;
         this.exposeErrors = exposeErrors;
@@ -84,7 +92,45 @@ public final class HttpPipeline implements RequestDispatcher {
         }
         ctx.pathParams(match.get().params());
         Route route = match.get().route();
-        runChain(ctx, route.middlewares(), 0, route.handler());
+        List<Interceptor> interceptors = interceptorsFor(route);
+        Handler handler = interceptors.isEmpty() ? route.handler() : c -> intercept(ctx, route, interceptors, 0);
+        runChain(ctx, route.middlewares(), 0, handler);
+    }
+
+    /**
+     * Global interceptors, then the route's own. Idempotency stays outermost, so it stores and
+     * replays the response the other interceptors produced.
+     */
+    private List<Interceptor> interceptorsFor(Route route) {
+        if (globalInterceptors.isEmpty() || route.internal()) {
+            return route.interceptors();
+        }
+        List<Interceptor> chain = new ArrayList<>();
+        route.interceptors().stream().filter(IdempotencyInterceptor.class::isInstance).forEach(chain::add);
+        chain.addAll(globalInterceptors);
+        route.interceptors().stream().filter(i -> !(i instanceof IdempotencyInterceptor)).forEach(chain::add);
+        return chain;
+    }
+
+    private static final Object NOT_CALLED = new Object();
+
+    /** Runs interceptor {@code index} around the rest; see {@link Interceptor} for how results apply. */
+    private static Object intercept(DefaultContext ctx, Route route, List<Interceptor> chain, int index)
+        throws Exception {
+        if (index == chain.size()) {
+            route.handler().handle(ctx);
+            return ctx.jsonValue();
+        }
+        Object[] inner = {NOT_CALLED};
+        Object out = chain.get(index).intercept(new Invocation(ctx, route, () -> {
+            inner[0] = intercept(ctx, route, chain, index + 1);
+            return inner[0];
+        }));
+        boolean replaced = inner[0] == NOT_CALLED ? out != null : out != inner[0];
+        if (replaced) {
+            ctx.json(out);
+        }
+        return out;
     }
 
     private static void runChain(Context ctx, List<Middleware> chain, int index, Handler handler) throws Exception {

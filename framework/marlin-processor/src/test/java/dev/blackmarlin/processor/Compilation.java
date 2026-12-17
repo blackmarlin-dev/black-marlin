@@ -30,6 +30,8 @@ final class Compilation {
     private final List<Diagnostic<? extends JavaFileObject>> diagnostics;
     private final Path sourceOutput;
     private final Path classOutput;
+    /** One loader per compilation, so classes loaded separately still see each other. */
+    private ClassLoader loader;
 
     private Compilation(boolean success, List<Diagnostic<? extends JavaFileObject>> diagnostics,
                         Path sourceOutput, Path classOutput) {
@@ -110,6 +112,20 @@ final class Compilation {
 
     boolean hasClass(String qualifiedName) {
         return Files.exists(classOutput.resolve(qualifiedName.replace('.', '/') + ".class"));
+    }
+
+    /** Loads a compiled class, so a test can run generated code. */
+    Class<?> load(String qualifiedName) {
+        assertSucceeded();
+        try {
+            if (loader == null) {
+                loader = new java.net.URLClassLoader(new java.net.URL[] {classOutput.toUri().toURL()},
+                    Compilation.class.getClassLoader());
+            }
+            return loader.loadClass(qualifiedName);
+        } catch (IOException | ClassNotFoundException e) {
+            throw new IllegalStateException("Cannot load " + qualifiedName, e);
+        }
     }
 
     boolean generatedAnything() {

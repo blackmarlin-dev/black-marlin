@@ -27,6 +27,10 @@ db.inTransaction(tx -> {
 });
 ```
 
+Inside a transaction, every call on the `Db` joins it. Usually you'll mark a service method
+`@Transactional` rather than call `inTransaction` yourself; see
+[transactions](interceptors.md#transactions).
+
 Blocking JDBC is fine: requests run on virtual threads. Migrations live in
 `src/main/resources/db/migration`; the Flyway integration is planned.
 
