@@ -35,6 +35,9 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Passwords and sign-in belong to `Accounts` (marlin-accounts, `marlin add accounts`): never hash
   passwords, compare them or mint tokens yourself, and never return `Account` (it holds the hash)
   from a route; map it to a view record. Service API keys come from `IssuedApiKeys.issue`.
+  Browser sign-in uses `Sessions` cookies: keep the `X-CSRF-Token` check, never turn CSRF off or
+  read the session cookie yourself. Set cookies with `ctx.cookie(Cookie.of(...))`. Browser
+  origins go in `marlin.cors.origins`, never `*` with credentials.
 - Generated wiring is readable Java under `build/generated/sources/annotationProcessor`. Never
   edit it: change the module and rebuild.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.

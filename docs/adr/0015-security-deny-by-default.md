@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted; S1–S4 and S5a built · **Date:** 2026-12-17
+**Status:** accepted; S1–S5 built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public
@@ -153,6 +153,30 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
 - `marlin add accounts` needs `postgres` and `security`. It writes the migration (the framework's
   SQL file, included by the CLI), `AccountsModule`, `AccountsController` with request records and
   a test, reuses a module that already builds a `Db`, and registers `AccountsModule`.
+
+## As built (S5b)
+- Core: `Cookie` (safe defaults, validated names, values and prefixes), `Context.cookie(name)`,
+  `ctx.cookie(Cookie)` and `responseHeader(name)`. The engine SPI's `respond` now takes
+  `Map<String, List<String>>`, so a response can carry several `Set-Cookie` lines; the engine
+  contract suite checks both engines. `ctx.header("Set-Cookie", ...)` is refused.
+- `@Body` refuses a `Content-Type` other than `application/json` or `+json` with 415. HTML
+  forms can't send those, so a form on another site can't post a JSON-shaped `text/plain` body
+  with the user's cookies (login CSRF included). A missing `Content-Type` is still read.
+- `Sessions` in marlin-security is both the session service and an `Authenticator`. The cookie
+  holds 32 random bytes and the `SessionStore` only their hash. CSRF is a per-session token
+  (synchronizer pattern), required for cookie-authenticated requests other than GET, HEAD and
+  OPTIONS; it is returned at sign-in and from `GET /auth/session`, not put in a second cookie.
+  Requests with `Authorization` skip the cookie. Idle 30 minutes and absolute 12 hours by
+  default; activity is written at most once a minute. Roles are copied into the session at
+  sign-in, as they are into tokens; database roles still come from the `AccessSource`.
+- `DatabaseSessionStore` and the `marlin_sessions` table live in marlin-accounts (marlin-security
+  holds no database code), in their own migration, so rerunning `marlin add accounts` on an
+  app from S5a adds it.
+- CORS: core's `Cors` is installed from `marlin.cors.*` ahead of other global middleware (after
+  the request logger), so preflights are answered before access checks. Origins are validated
+  at startup (no paths, trailing slashes or `null`); `https://*.example.com` matches subdomains;
+  error responses keep the CORS headers, also when an `ErrorHandler` resets the response;
+  disallowed preflights get 403 naming `marlin.cors.origins`. `marlin add cors` adds the keys.
 
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.

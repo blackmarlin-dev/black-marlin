@@ -74,6 +74,9 @@ pub const ACCESS_MIGRATION: &str = include_str!("../../framework/marlin-access/s
 /// The marlin-accounts tables; the framework's copy, so the migration and the database stores agree.
 pub const ACCOUNTS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_accounts.sql");
 
+/// The marlin_sessions table for DatabaseSessionStore; its own migration so apps that added accounts earlier get it on rerun.
+pub const SESSIONS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_sessions.sql");
+
 pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
 
 pub const GRADLE_WRAPPER_PROPERTIES: &str = "distributionBase=GRADLE_USER_HOME

@@ -180,6 +180,29 @@ abstract class EngineContract {
     }
 
     @Test
+    void severalCookiesAreSentAsSeparateHeadersAndCorsPreflightsAreAnswered() throws Exception {
+        MarlinApp marlin = app("--marlin.cors.origins=https://app.example.com", "--marlin.cors.credentials=true");
+        marlin.route(HttpMethod.POST, "/sign-in", List.of(), ctx -> {
+            ctx.cookie(dev.blackmarlin.core.http.Cookie.of("session", "s1"));
+            ctx.cookie(dev.blackmarlin.core.http.Cookie.of("theme", "dark").httpOnly(false));
+            ctx.text(ctx.cookie("previous").orElse("-"));
+        }, "test#signIn");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<String> response = send(app, "POST", "/sign-in", "", "Cookie", "a=1; previous=p0",
+            "Origin", "https://app.example.com");
+        assertEquals("p0", response.body());
+        assertEquals(List.of("session=s1; Path=/; Secure; HttpOnly; SameSite=Lax", "theme=dark; Path=/; Secure; SameSite=Lax"),
+            response.headers().allValues("Set-Cookie"));
+        assertEquals("https://app.example.com", response.headers().firstValue("Access-Control-Allow-Origin").orElse(null));
+
+        HttpResponse<String> preflight = send(app, "OPTIONS", "/sign-in", null, "Origin", "https://app.example.com",
+            "Access-Control-Request-Method", "POST");
+        assertEquals(204, preflight.statusCode());
+        assertEquals("true", preflight.headers().firstValue("Access-Control-Allow-Credentials").orElse(null));
+    }
+
+    @Test
     void theCallersAddressIsKnown() throws Exception {
         MarlinApp marlin = app();
         marlin.route(HttpMethod.GET, "/ip", List.of(), ctx -> ctx.text(ctx.remoteAddress()), "test#ip");

@@ -73,6 +73,27 @@ public List<Order> list(@Query @Min(1) @Max(100) Integer limit,
 A missing query parameter or header is `null`. For a primitive such as `int page` it's a 400
 ("Query parameter 'page' is required"), so use `Integer` when it's optional.
 
+### Cookies
+
+A handler that takes a `Context` reads and sets cookies. `Cookie.of` starts with the safe
+settings (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, gone when the browser closes), and
+several cookies can go in one response:
+
+```java
+@Post("/preferences")
+@Authenticated
+public void save(@Body Preferences prefs, Context ctx) {
+    ctx.cookie(Cookie.of("theme", prefs.theme()).httpOnly(false).maxAge(Duration.ofDays(365)));
+}
+
+String theme = ctx.cookie("theme").orElse("light");
+ctx.cookie(Cookie.expired("theme"));         // deletes it
+```
+
+Values must be cookie-safe ASCII (encode others with Base64), `SameSite.NONE` needs `Secure`,
+and `__Host-` names need `Secure`, `Path=/` and no domain; breaking a rule fails with the fix
+rather than a cookie the browser silently drops. For sign-in, use [sessions](security.md#cookie-sessions-for-browsers).
+
 ### Your own parameter annotations
 
 Like NestJS's `createParamDecorator`: mark an annotation with `@ParamSource` and give it a

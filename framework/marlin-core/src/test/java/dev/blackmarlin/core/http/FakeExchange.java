@@ -14,6 +14,7 @@ final class FakeExchange implements Exchange {
     private final byte[] body;
     int status;
     Map<String, String> headers;
+    Map<String, List<String>> allHeaders;
     byte[] responseBody;
 
     FakeExchange(String method, String path, Map<String, String> requestHeaders, String body) {
@@ -63,9 +64,12 @@ final class FakeExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, String> headers, byte[] body) {
+    public void respond(int status, Map<String, List<String>> headers, byte[] body) {
         this.status = status;
-        this.headers = Map.copyOf(headers);
+        this.allHeaders = Map.copyOf(headers);
+        Map<String, String> first = new java.util.LinkedHashMap<>();
+        headers.forEach((name, values) -> first.put(name, values.getFirst()));
+        this.headers = Map.copyOf(first);
         this.responseBody = body;
     }
 }

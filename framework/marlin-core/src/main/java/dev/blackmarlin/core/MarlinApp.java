@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.ServiceLoader;
 
 /**
@@ -364,7 +365,7 @@ public final class MarlinApp {
         Duration drainDelay = config.getDuration("marlin.server.drain-delay", Duration.ZERO);
         boolean exposeErrors = devOrTest;
 
-        HttpPipeline pipeline = new HttpPipeline(built, middlewares, interceptors, errorHandler, config, exposeErrors);
+        HttpPipeline pipeline = new HttpPipeline(built, withCors(middlewares), interceptors, errorHandler, config, exposeErrors);
         RunningServer server;
         try {
             server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);
@@ -411,6 +412,25 @@ public final class MarlinApp {
             "marlin.server.engine is '" + wanted.strip() + "', but that engine isn't on the classpath. Available: "
                 + engines.stream().map(Engine::name).sorted().collect(java.util.stream.Collectors.joining(", "))
                 + ". Add dev.blackmarlin:marlin-server-" + wanted.strip() + " or change the setting."));
+    }
+
+    /**
+     * The global middleware with CORS from {@code marlin.cors.*} added first, after the request
+     * logger, so preflight requests are answered before anything can refuse them.
+     */
+    private List<Middleware> withCors(List<Middleware> global) {
+        Optional<dev.blackmarlin.core.http.Cors> cors = dev.blackmarlin.core.http.Cors.fromConfig(config);
+        if (cors.isEmpty()) {
+            return global;
+        }
+        if (global.stream().anyMatch(dev.blackmarlin.core.http.Cors.class::isInstance)) {
+            throw new IllegalStateException("CORS is set up twice: marlin.cors.origins is set and the app also uses a Cors"
+                + " middleware. Keep one: remove the use(Cors...) call or the marlin.cors settings.");
+        }
+        List<Middleware> out = new ArrayList<>(global);
+        int at = out.indexOf(dev.blackmarlin.core.http.Middlewares.REQUEST_LOGGER) + 1;
+        out.add(at, cors.get());
+        return out;
     }
 
     /** Providers that implement HealthCheck, found once the container is complete. */

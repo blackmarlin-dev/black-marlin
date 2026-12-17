@@ -356,8 +356,8 @@ routes but no authenticator, it doesn't start, and the error says which route ne
 
 When the app keeps its own users instead of using an identity provider, `marlin add accounts`
 (after `marlin add postgres` and `marlin add security`) adds `marlin-accounts`, a migration with
-the `marlin_accounts`, `marlin_refresh_tokens` and `marlin_api_keys` tables, and an
-`accounts/AccountsController`:
+the `marlin_accounts`, `marlin_refresh_tokens`, `marlin_api_keys` and `marlin_sessions` tables,
+and an `accounts/AccountsController`:
 
 | Route | Does |
 | --- | --- |
@@ -365,8 +365,14 @@ the `marlin_accounts`, `marlin_refresh_tokens` and `marlin_api_keys` tables, and
 | `POST /auth/sign-in` | Returns `accessToken`, `refreshToken`, `tokenType` and `expiresIn` |
 | `POST /auth/refresh` | Swaps a refresh token for a new pair |
 | `POST /auth/sign-out` | Revokes the refresh token's sign-in |
+| `POST /auth/session` | Signs a browser in with a session cookie; returns `csrfToken` and `expiresAt` |
+| `GET /auth/session` | The session's `csrfToken` again, such as after a page reload |
+| `DELETE /auth/session` | Ends the session and deletes the cookie |
 | `GET /auth/me` | The signed-in account |
-| `POST /auth/me/password` | Changes the password and signs out every device |
+| `POST /auth/me/password` | Changes the password and signs out every device and session |
+
+Mobile apps and services use the tokens; browsers are better off with the session, because
+JavaScript never sees the cookie. Delete the routes your clients don't use.
 
 The controller is yours to change; the rules are in `Accounts`:
 
@@ -412,6 +418,78 @@ public Map<String, String> issue(@Body IssueKey request) {
 
 `keys.revoke(id)` stops a key at once, and `keys.issuedTo(subject)` lists a subject's keys
 without the keys themselves. Keys start with `mk_` so secret scanners can spot leaked ones.
+
+### Cookie sessions for browsers
+
+`Sessions` (marlin-security) keeps a session per sign-in and is also an authenticator: requests
+with the session cookie are signed in. `AccountsModule` provides one on the database, and
+`accounts.signIn(ctx, email, password)` checks the password and starts it.
+
+- **The cookie** is `__Host-session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no
+  `Domain`, and gone when the browser closes. It holds 32 random bytes; the table keeps only
+  their SHA-256 hash. Signing in again replaces it, so a cookie planted before sign-in is worthless.
+- **Timeouts**: a session ends 30 minutes after the last request (`marlin.sessions.idle-timeout`)
+  and 12 hours after sign-in however active (`absolute-timeout`). Signing out everywhere, a
+  password change and disabling the account end every session of the account.
+- **CSRF**: requests that change things (anything but GET, HEAD and OPTIONS) and are signed in
+  by the cookie must send the session's token in `X-CSRF-Token`, or get 403. Pages on other
+  sites can make the browser send the cookie, but they can't read the token. JSON bodies must
+  also come with `Content-Type: application/json` (415 otherwise), which HTML forms can't send.
+  `@Public` routes don't look at the cookie, so they need no token.
+- Requests with an `Authorization` header aren't signed in by the cookie, so the same browser
+  can also call with a token.
+
+In the browser:
+
+```js
+const res = await fetch("/auth/session", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ email, password }),
+});
+const { csrfToken } = await res.json();          // keep it in memory
+
+await fetch("/orders", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+  body: JSON.stringify(order),
+});
+```
+
+A frontend on another origin also needs `credentials: "include"` and CORS with credentials
+(below). On another *site*, not just another subdomain, the cookie needs
+`marlin.sessions.same-site: none` too. Sessions in one instance's memory are
+`InMemorySessionStore`; a Redis store comes with marlin-redis.
+
+## Calling from browsers (CORS)
+
+Browsers only let pages on other origins read the API's responses when the API allows it.
+`marlin add cors` adds the settings, read from `CORS_ORIGINS`:
+
+```yaml
+marlin:
+  cors:
+    origins: ${CORS_ORIGINS:}          # https://app.example.com,https://*.preview.example.com
+    credentials: ${CORS_CREDENTIALS:false}
+```
+
+With `origins` set, Marlin answers preflight `OPTIONS` requests before routing and access
+checks, and adds the CORS headers to every other response from those origins, errors included,
+so the page can read a 401 or 422. A preflight from an origin that isn't listed gets 403 saying
+which setting to change.
+
+| Key | Default |
+| --- | --- |
+| `origins` | None: CORS is off. Exact origins, `https://*.example.com` for subdomains, or `*` for any |
+| `credentials` | `false`. `true` lets pages send cookies; needs listed origins, not `*` |
+| `methods` | GET, HEAD, POST, PUT, PATCH, DELETE |
+| `headers` | Content-Type, Authorization, Idempotency-Key, X-CSRF-Token, X-Request-Id |
+| `expose-headers` | X-Request-Id, Location, Retry-After |
+| `max-age` | 10m: how long browsers reuse a preflight answer |
+
+Origins are written as browsers send them, without a path or trailing slash; the app doesn't
+start with `https://app.example.com/` or `null`, and the error says what to write. Responses
+carry `Vary: Origin` so caches keep each origin's answer apart.
 
 ## The caller in a handler
 

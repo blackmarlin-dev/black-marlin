@@ -10,7 +10,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | --- | --- |
 | `marlin new [name]` | Create a project; a wizard without a name |
 | `marlin g <kind> <name>` | Generate code and register it |
-| `marlin add <capability>` / `remove` | postgres, security, access, accounts, openapi, ai, dev-ui, native, format |
+| `marlin add <capability>` / `remove` | postgres, security, access, accounts, cors, openapi, ai, dev-ui, native, format |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
 | `marlin dev` | `marlin start dev --watch` |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |

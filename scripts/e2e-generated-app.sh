@@ -116,7 +116,7 @@ step "marlin add access: roles and groups in the database, migrated and tested o
     || { echo "error: the marlin-access migration didn't run on the test database" >&2; exit 1; }
 )
 
-step "marlin add accounts: register, sign in and refresh on Postgres"
+step "marlin add accounts: tokens and cookie sessions on Postgres, then marlin add cors"
 (
   cd agent-api
   "$marlin" add accounts
@@ -127,10 +127,17 @@ step "marlin add accounts: register, sign in and refresh on Postgres"
   grep -q "import com.example.agentapi.database.DatabaseModule;" src/main/java/com/example/agentapi/accounts/AccountsModule.java \
     || { echo "error: AccountsModule doesn't reuse the DatabaseModule marlin add access wrote" >&2; exit 1; }
   ./gradlew --quiet build
-  grep -q "Applied 3 migrations" build/test-results/test/*.xml \
-    || { echo "error: the marlin-accounts migration didn't run on the test database" >&2; exit 1; }
-  grep -q 'testcase name="registersSignsInAndRefreshes' build/test-results/test/*AccountsControllerTest*.xml \
+  grep -q "Applied 4 migrations" build/test-results/test/*.xml \
+    || { echo "error: the marlin-accounts and marlin-sessions migrations didn't run on the test database" >&2; exit 1; }
+  grep -q 'testcase name="browsersUseASessionCookieAndTheCsrfToken' build/test-results/test/*AccountsControllerTest*.xml \
     || { echo "error: the generated AccountsControllerTest didn't run" >&2; exit 1; }
+
+  "$marlin" add cors >/dev/null
+  [ "$(grep -c '^marlin:' src/main/resources/application.yml)" = 1 ] \
+    || { echo "error: marlin add cors wrote a second marlin: section" >&2; exit 1; }
+  grep -q 'origins: ${CORS_ORIGINS:}' src/main/resources/application.yml \
+    || { echo "error: marlin add cors didn't add marlin.cors.origins" >&2; exit 1; }
+  ./gradlew --quiet build
 )
 
 step "OK: generated apps build and pass their tests ($work)"

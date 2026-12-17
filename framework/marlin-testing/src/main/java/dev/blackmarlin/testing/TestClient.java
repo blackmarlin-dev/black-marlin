@@ -70,7 +70,10 @@ public final class TestClient {
             request.method(method, HttpRequest.BodyPublishers.noBody());
         } else {
             String json = body instanceof String s ? s : Json.write(body);
-            request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(json));
+            if (headers.keySet().stream().noneMatch("Content-Type"::equalsIgnoreCase)) {
+                request.header("Content-Type", "application/json");
+            }
+            request.method(method, HttpRequest.BodyPublishers.ofString(json));
         }
         try {
             HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());

@@ -5,12 +5,17 @@ import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.annotations.Authenticated;
 import dev.blackmarlin.annotations.Body;
 import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Delete;
 import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.access.CurrentUser;
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.http.Context;
+import dev.blackmarlin.core.http.HttpStatusException;
+import dev.blackmarlin.security.Session;
+import dev.blackmarlin.security.Sessions;
 import dev.blackmarlin.validation.NotBlank;
 import dev.blackmarlin.validation.Size;
 import java.time.Instant;
@@ -38,10 +43,16 @@ public class AccountsController {
         }
     }
 
-    private final Accounts accounts;
+    /** What a session sign-in returns; the cookie itself is HttpOnly, out of JavaScript's reach. */
+    public record SessionView(String csrfToken, Instant expiresAt) {
+    }
 
-    public AccountsController(Accounts accounts) {
+    private final Accounts accounts;
+    private final Sessions sessions;
+
+    public AccountsController(Accounts accounts, Sessions sessions) {
         this.accounts = accounts;
+        this.sessions = sessions;
     }
 
     @Post("/register")
@@ -68,6 +79,31 @@ public class AccountsController {
     @Status(204)
     public void signOut(@Body RefreshRequest request) {
         accounts.signOut(request.refreshToken());
+    }
+
+    /** For browsers: signs in with a session cookie. Keep the returned csrfToken for requests that change things. */
+    @Post("/session")
+    @Public
+    public SessionView startSession(@Body SignInRequest request, Context ctx) {
+        Sessions.Started started = accounts.signIn(ctx, request.email(), request.password());
+        return new SessionView(started.csrfToken(), started.expiresAt());
+    }
+
+    /** The session's CSRF token again, such as after a page reload. */
+    @Get("/session")
+    @Authenticated
+    public SessionView session(Context ctx) {
+        Session session = sessions.current(ctx).orElseThrow(() -> HttpStatusException.notFound(
+            "This request isn't signed in with a session cookie. Sign in with POST /auth/session."));
+        return new SessionView(session.csrfToken(), session.expiresAt());
+    }
+
+    /** Ends the session and deletes the cookie. Send the X-CSRF-Token header. */
+    @Delete("/session")
+    @Authenticated
+    @Status(204)
+    public void endSession(Context ctx) {
+        sessions.end(ctx);
     }
 
     @Get("/me")

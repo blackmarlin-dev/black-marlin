@@ -74,7 +74,7 @@ public class UsersController {
 | `@Param` | A path parameter. String, UUID, int, long, double, boolean, enums. A bad value gets 400. |
 | `@Query` | A query parameter, or `null` when absent (400 for a missing primitive). |
 | `@Header` | A request header, such as `@Header("X-Request-Id") String requestId`. |
-| `@Body` | The JSON body. Missing, malformed or [invalid](requests.md) gets 400 naming the field. |
+| `@Body` | The JSON body. Missing, malformed or [invalid](requests.md) gets 400 naming the field; a `Content-Type` other than `application/json` (or `+json`) gets 415. |
 | `@CurrentUser` and your own | Any annotation marked [`@ParamSource`](requests.md#your-own-parameter-annotations). |
 | `Context` | The request/response, when you need full control. |
 

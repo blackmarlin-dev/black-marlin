@@ -31,6 +31,7 @@ final class DefaultContext implements Context {
 
     private int status = 200;
     private final Map<String, String> responseHeaders = new LinkedHashMap<>();
+    private final Map<String, Cookie> cookies = new LinkedHashMap<>();
     private byte[] responseBody = new byte[0];
     private boolean responded;
     private final Map<String, Object> attributes = new HashMap<>();
@@ -61,7 +62,12 @@ final class DefaultContext implements Context {
         status = finalStatus();
         responseHeaders.putIfAbsent(REQUEST_ID_HEADER, requestId());
         byte[] body = method == HttpMethod.HEAD || status == 204 || status == 304 ? new byte[0] : responseBody;
-        exchange.respond(status, responseHeaders, body);
+        Map<String, List<String>> headers = new LinkedHashMap<>();
+        responseHeaders.forEach((name, value) -> headers.put(name, List.of(value)));
+        if (!cookies.isEmpty()) {
+            headers.put("Set-Cookie", cookies.values().stream().map(Cookie::toHeader).toList());
+        }
+        exchange.respond(status, headers, body);
     }
 
     /** The method exactly as the client sent it, including ones {@link #method()} doesn't know. */
@@ -86,10 +92,13 @@ final class DefaultContext implements Context {
         return responseBody;
     }
 
+    /** Clears the response for an error handler, keeping the CORS headers so browsers can read the error. */
     void reset() {
         jsonValue = null;
         problemDetail = null;
-        responseHeaders.clear();
+        responseHeaders.keySet().removeIf(name -> !name.regionMatches(true, 0, "Access-Control-", 0, 15)
+            && !name.equalsIgnoreCase("Vary"));
+        cookies.clear();
         responseBody = new byte[0];
         responded = false;
         status = 200;
@@ -203,6 +212,13 @@ final class DefaultContext implements Context {
 
     @Override
     public <T> T body(Class<T> type) {
+        // HTML forms can't send JSON content types, so this also stops forms on other sites posting
+        // a JSON-shaped text/plain body with the user's cookies.
+        Optional<String> contentType = header("Content-Type");
+        if (contentType.isPresent() && !isJson(contentType.get())) {
+            throw new HttpStatusException(415, "The body must be JSON: send it with Content-Type: application/json, not "
+                + contentType.get().strip() + ".");
+        }
         String text = bodyText();
         if (text.isBlank()) {
             throw HttpStatusException.badRequest("A JSON request body is required");
@@ -230,8 +246,47 @@ final class DefaultContext implements Context {
 
     @Override
     public Context header(String name, String value) {
+        if (name.equalsIgnoreCase("Set-Cookie")) {
+            throw new IllegalArgumentException("Set cookies with ctx.cookie(Cookie.of(name, value)), so several can be sent.");
+        }
+        responseHeaders.keySet().removeIf(existing -> existing.equalsIgnoreCase(name) && !existing.equals(name));
         responseHeaders.put(name, value);
         return this;
+    }
+
+    private static boolean isJson(String contentType) {
+        String media = contentType.split(";", 2)[0].strip().toLowerCase(java.util.Locale.ROOT);
+        return media.equals("application/json") || (media.startsWith("application/") && media.endsWith("+json"));
+    }
+
+    @Override
+    public Optional<String> responseHeader(String name) {
+        return responseHeaders.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(name))
+            .map(Map.Entry::getValue).findFirst();
+    }
+
+    @Override
+    public Context cookie(Cookie cookie) {
+        cookies.remove(cookie.name());
+        cookies.put(cookie.name(), cookie);
+        return this;
+    }
+
+    @Override
+    public Optional<String> cookie(String name) {
+        for (String header : exchange.header("Cookie")) {
+            for (String pair : header.split(";")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0 && pair.substring(0, eq).strip().equals(name)) {
+                    String value = pair.substring(eq + 1).strip();
+                    if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                        value = value.substring(1, value.length() - 1);
+                    }
+                    return Optional.of(value);
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     @Override
