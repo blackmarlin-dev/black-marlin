@@ -46,7 +46,9 @@ public final class TestApp implements AutoCloseable {
         this.app = app;
         TestAuthenticator users = new TestAuthenticator();
         app.container().register(TestAuthenticator.class, users);
-        this.running = app.listen(0);
+        // Loopback only: on 0.0.0.0 the OS may pick a port another local program holds on
+        // 127.0.0.1, and the client would reach that program instead of the app.
+        this.running = app.host("127.0.0.1").listen(0);
         this.client = new TestClient(running.url(), users);
     }
 

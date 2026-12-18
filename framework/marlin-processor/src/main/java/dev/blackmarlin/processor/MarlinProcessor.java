@@ -1356,7 +1356,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
                 boolean returnsValue = valueType.getKind() != TypeKind.VOID && !erasure(valueType).equals("java.lang.Void");
                 boolean download = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.Download");
-                if (download) {
+                boolean view = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.View");
+                if (view) {
+                    // A page: rendered by the app's template engine and sent as HTML.
+                    lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
+                    lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")
+                        .append(".render(").append(resultVar).append(");\n");
+                } else if (download) {
                     // A file or stream: sent as it's read, answering Range and conditional requests.
                     lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
                     lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")

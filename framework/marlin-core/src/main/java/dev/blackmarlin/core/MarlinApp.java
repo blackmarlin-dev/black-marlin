@@ -448,6 +448,12 @@ public final class MarlinApp {
             }
         }
 
+        List<dev.blackmarlin.core.spi.ViewRenderer> renderers = distinct(dev.blackmarlin.core.spi.ViewRenderer.class);
+        if (renderers.size() > 1) {
+            throw new IllegalStateException("Views can be rendered by one template engine, but "
+                + renderers.stream().map(x -> x.getClass().getSimpleName()).toList() + " are provided. Keep one provider.");
+        }
+
         Router built = new Router();
         declared.stream().map(this::effective).forEach(built::add);
         this.router = built;
@@ -464,6 +470,7 @@ public final class MarlinApp {
         audit = new dev.blackmarlin.core.audit.Audit(distinct(dev.blackmarlin.core.audit.AuditSink.class),
             config.getBoolean("marlin.audit.log", true), java.time.Clock.systemUTC()).install();
         pipeline.audit(audit);
+        pipeline.views(renderers.isEmpty() ? null : renderers.getFirst(), distinct(dev.blackmarlin.core.spi.ViewGlobals.class));
         requestObservers.forEach(pipeline::observe);
         RunningServer server;
         try {

@@ -89,6 +89,9 @@ final class SpecBuilder {
                 responses.put(status, Map.of("description", "The file", "content", binary));
                 responses.put("206", Map.of("description", "Part of the file, for a Range request", "content", binary));
                 responses.put("304", Map.of("description", "Not modified since the ETag or date the request sent"));
+            } else if ("dev.blackmarlin.core.http.View".equals(route.get("returns"))) {
+                responses.put(status, Map.of("description", "An HTML page",
+                    "content", Map.of("text/html", Map.of("schema", Map.of("type", "string")))));
             } else if (route.get("returns") != null) {
                 responses.put(status, Map.of("description", "Success",
                     "content", Map.of("application/json", Map.of("schema", schema((String) route.get("returns"))))));

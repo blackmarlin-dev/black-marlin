@@ -139,6 +139,32 @@ const CAPABILITIES: &[Capability] = &[
                With several instances or in containers, use s3. Tests keep files in memory.",
     },
     Capability {
+        name: "template",
+        plugins: &["id(\"gg.jte.gradle\") version \"3.2.5\""],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-template\")", "implementation(\"gg.jte:jte:3.2.5\")"],
+        build_block: "// jte: templates in src/main/jte become Java at build time, so a mistake in one fails the build.\njte {\n    generate()\n    contentType = gg.jte.ContentType.Html\n}\n",
+        config: "marlin:\n  template:\n    # jte: typed .jte templates in src/main/jte, compiled with the app. The dev profile reads them\n    # from the folder on each render.\n    engine: jte\n",
+        test_config: "",
+        env: "",
+        note: "template/TemplateModule provides Templates. Return View.of(\"welcome\").with(\"name\", name) from a route to answer \
+               with src/main/jte/welcome.jte in layout.jte; in `marlin dev` a refresh shows template edits. Each template's \
+               @param lines declare what it takes, and a mistake fails the build. Output is HTML-escaped; with cookie sessions, \
+               forms add <input type=\"hidden\" name=\"_csrf\" value=\"${csrfToken}\"> (declare @param String csrfToken).",
+    },
+    Capability {
+        name: "handlebars",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-template\")", "implementation(\"com.github.jknack:handlebars:4.6.1\")"],
+        build_block: "",
+        config: "marlin:\n  template:\n    # Handlebars: .hbs templates in src/main/resources/templates. The dev profile reads them from\n    # the folder on each render.\n    engine: handlebars\n",
+        test_config: "",
+        env: "",
+        note: "template/TemplateModule provides Templates. Return View.of(\"welcome\").with(\"name\", name) from a route to answer \
+               with src/main/resources/templates/welcome.hbs in layout.hbs; in `marlin dev` a refresh shows template edits. \
+               {{name}} is HTML-escaped and {{{name}}} isn't. With cookie sessions, forms add \
+               <input type=\"hidden\" name=\"_csrf\" value=\"{{csrfToken}}\">.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -227,6 +253,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "accounts" && !build.contains("// marlin:postgres") {
         bail!("accounts are kept in the database. Run `marlin add postgres` first, then `marlin add accounts`.");
     }
+    for (this, other) in [("template", "handlebars"), ("handlebars", "template")] {
+        if name == this && build.contains(&format!("// marlin:{other}")) {
+            bail!("This app already renders templates with {} (`marlin add {other}`). Run `marlin remove {other}` first; an app uses one engine.",
+                if other == "template" { "jte" } else { "Handlebars" });
+        }
+    }
     if name == "accounts" && !build.contains("// marlin:security") {
         bail!("accounts sign callers in with tokens that marlin-security checks. Run `marlin add security` first, then `marlin add accounts`.");
     }
@@ -289,6 +321,19 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "redis" {
         writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
+    }
+    if name == "template" || name == "handlebars" {
+        writes.extend(module_file(project, "template/TemplateModule.java", crate::templates::TEMPLATE_MODULE, "TemplateModule", "template")?);
+        let (dir, files) = if name == "template" {
+            (project.root.join("src/main/jte"), [("layout.jte", crate::templates::JTE_LAYOUT), ("welcome.jte", crate::templates::JTE_WELCOME)])
+        } else {
+            (project.resources().join("templates"), [("layout.hbs", crate::templates::HBS_LAYOUT), ("welcome.hbs", crate::templates::HBS_WELCOME)])
+        };
+        for (file, text) in files {
+            if !dir.join(file).exists() {
+                writes.push((dir.join(file), text.to_string()));
+            }
+        }
     }
     if name == "storage" {
         writes.extend(module_file(project, "storage/StorageModule.java", crate::templates::STORAGE_MODULE, "StorageModule", "storage")?);
@@ -697,6 +742,14 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
             project.relative(&accounts)
+        ));
+    }
+    let templates = project.java_main().join(project.base_package.replace('.', "/")).join("template/TemplateModule.java");
+    if (name == "template" || name == "handlebars") && templates.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and TemplateModule from AppModule's imports, the templates, and the routes that return View, \
+             which no longer render.\n",
+            project.relative(&templates)
         ));
     }
     let storage = project.java_main().join(project.base_package.replace('.', "/")).join("storage/StorageModule.java");

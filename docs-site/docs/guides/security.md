@@ -432,8 +432,10 @@ with the session cookie are signed in. `AccountsModule` provides one on the data
   and 12 hours after sign-in however active (`absolute-timeout`). Signing out everywhere, a
   password change and disabling the account end every session of the account.
 - **CSRF**: requests that change things (anything but GET, HEAD and OPTIONS) and are signed in
-  by the cookie must send the session's token in `X-CSRF-Token`, or get 403. Pages on other
-  sites can make the browser send the cookie, but they can't read the token. JSON bodies must
+  by the cookie must send the session's token in `X-CSRF-Token`, or get 403. Server-rendered
+  HTML forms send it in a hidden `_csrf` field instead: [rendered views](templates.md#forms-and-csrf)
+  get it as `csrfToken`. Pages on other sites can make the browser send the cookie, but they
+  can't read the token. JSON bodies must
   also come with `Content-Type: application/json` (415 otherwise), which HTML forms can't send.
   `@Public` routes don't look at the cookie, so they need no token.
 - Requests with an `Authorization` header aren't signed in by the cookie, so the same browser
@@ -549,7 +551,7 @@ at INFO, failures and denials at WARNING. With JSON logs each event is a line wi
 | `api-key.issued`, `api-key.revoked` | success | Issued keys; the key itself is never recorded |
 | `access.role-granted`, `access.permission-granted`, … | success | Every `AccessAdmin` change |
 | `access.denied` | denied | A 403 for a missing role, permission, group or rule |
-| `session.csrf-rejected` | denied | A cookie request without the right `X-CSRF-Token` |
+| `session.csrf-rejected` | denied | A cookie request without the right `X-CSRF-Token` or `_csrf` field |
 | `rate-limit.exceeded` | denied | The first refusal of a burst, not every one |
 
 Each event carries the caller (`actor`) when signed in, what it was done to (`target`), the

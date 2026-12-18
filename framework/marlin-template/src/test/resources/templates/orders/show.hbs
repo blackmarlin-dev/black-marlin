@@ -1,0 +1,5 @@
+{{> partials/header}}
+<h1>{{order.number}}</h1>
+<ul>{{#each order.items}}<li>{{this}}</li>{{/each}}</ul>
+{{#if (gt order.total 100)}}<b>big</b>
+{{/if}}
