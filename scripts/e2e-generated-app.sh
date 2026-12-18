@@ -18,6 +18,8 @@ step() { printf '\n==> %s\n' "$*"; }
 
 step "Publishing the framework to Maven Local"
 (cd "$repo" && ./gradlew --quiet publishToMavenLocal)
+# New apps then read the framework from Maven Local before Maven Central.
+export MARLIN_MAVEN_LOCAL=1
 
 step "Building the CLI"
 (cd "$repo/cli" && cargo build --quiet --release)

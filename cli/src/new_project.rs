@@ -104,8 +104,10 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         bail!("{} already exists and isn't empty", dir.display());
     }
     let pkg_path = package.replace('.', "/");
+    let maven_local = maven_local_repository();
     let values = [
         ("name", name.as_str()),
+        ("mavenLocal", maven_local),
         ("basePkg", package.as_str()),
         ("marlinVersion", t::MARLIN_VERSION),
         ("architecture", arch.key()),
@@ -198,6 +200,17 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
                 "architecture": arch.key(), "server": server, "logFormat": log_format, "features": features, "deployment": deployment, "git": git, "committed": committed }),
         text,
     ))
+}
+
+/// `MARLIN_MAVEN_LOCAL=1` makes new apps read the framework from Maven Local first: for working on
+/// Black Marlin itself, after `./gradlew publishToMavenLocal`. Apps otherwise use Maven Central only.
+fn maven_local_repository() -> &'static str {
+    match std::env::var("MARLIN_MAVEN_LOCAL") {
+        Ok(v) if !v.is_empty() && v != "0" => {
+            "    // MARLIN_MAVEN_LOCAL was set: the framework from `./gradlew publishToMavenLocal` comes first.\n    mavenLocal()\n"
+        }
+        _ => "",
+    }
 }
 
 fn parse_server(value: &str) -> Result<&'static str> {

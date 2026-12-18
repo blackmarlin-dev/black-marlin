@@ -125,7 +125,7 @@ app_size() {
 
 app_version() {
   case "$1" in
-    marlin) echo "Black Marlin $(sed -n 's/^ *version = "\(.*\)"/\1/p' "$root/build.gradle.kts" | head -1) on Helidon $(sed -n 's/^helidon = "\(.*\)"/\1/p' "$root/gradle/libs.versions.toml"), marlin-data" ;;
+    marlin) echo "Black Marlin $(sed -n 's/^version=//p' "$root/gradle.properties") on Helidon $(sed -n 's/^helidon = "\(.*\)"/\1/p' "$root/gradle/libs.versions.toml"), marlin-data" ;;
     spring-boot) echo "Spring Boot $(sed -n 's/.*springframework.boot") version "\(.*\)"/\1/p' "$here/spring-boot/build.gradle.kts"), Web MVC on Tomcat, virtual threads, Spring Data JPA" ;;
     quarkus) echo "Quarkus $(sed -n 's:.*<quarkus.version>\(.*\)</quarkus.version>.*:\1:p' "$here/quarkus/pom.xml"), Quarkus REST, Hibernate ORM with Panache" ;;
     nestjs) echo "NestJS $(node -p "require('$here/nestjs/package.json').dependencies['@nestjs/core']") on Express, TypeORM, $workers processes" ;;

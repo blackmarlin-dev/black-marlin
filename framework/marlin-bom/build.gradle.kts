@@ -8,7 +8,7 @@ plugins {
 dependencies {
     constraints {
         rootProject.subprojects
-            .filter { it.path.startsWith(":framework:") && it.name != "marlin-bom" }
+            .filter { it.path.startsWith(":framework:") && it.name !in setOf("marlin-bom", "marlin-style-express") }
             .forEach { api("${it.group}:${it.name}:${it.version}") }
     }
 }

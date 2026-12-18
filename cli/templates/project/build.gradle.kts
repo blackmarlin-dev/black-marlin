@@ -16,10 +16,7 @@ java {
 }
 
 repositories {
-    // Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal`
-    // in the black-marlin repository first.
-    mavenLocal()
-    mavenCentral()
+{{mavenLocal}}    mavenCentral()
 }
 
 val marlinVersion = "{{marlinVersion}}"
