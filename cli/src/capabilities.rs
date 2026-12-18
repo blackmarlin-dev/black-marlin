@@ -251,6 +251,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!("Kept {line} (already in build.gradle.kts)\n"));
     }
     text.push_str(&format!("Next: {}\n", cap.note));
+    if changed.iter().any(|c| c == "build.gradle.kts") {
+        text.push_str("New dependencies: if your editor marks their imports red, reload its Java project (VS Code: \"Java: Reload Projects\"; IntelliJ: \"Sync Gradle Changes\").\n");
+    }
     Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": cap.note }), text))
 }
 

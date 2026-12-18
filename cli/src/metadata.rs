@@ -16,19 +16,42 @@ pub struct Metadata {
     pub stale: bool,
 }
 
+const CANDIDATES: [&str; 2] = [
+    "build/classes/java/main/META-INF/marlin/marlin-metadata.json",
+    "target/classes/META-INF/marlin/marlin-metadata.json",
+];
+
+fn find(root: &Path) -> Option<PathBuf> {
+    CANDIDATES.iter().map(|c| root.join(c)).find(|p| p.is_file())
+}
+
+/// Marks the metadata as matching the sources after a successful build. Gradle skips compiling
+/// when a saved file's contents didn't change, so the file keeps its old time and would look stale.
+pub fn mark_built(project: &Project) {
+    mark_built_in(&project.root);
+}
+
+fn mark_built_in(root: &Path) {
+    if let Some(path) = find(root) {
+        if let Ok(file) = std::fs::File::options().append(true).open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+    }
+}
+
+fn stale(metadata: &Path, sources: &Path) -> bool {
+    let written = std::fs::metadata(metadata).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+    newest_java(sources) > written
+}
+
 pub fn load(project: &Project) -> Result<Metadata> {
-    let candidates = [
-        "build/classes/java/main/META-INF/marlin/marlin-metadata.json",
-        "target/classes/META-INF/marlin/marlin-metadata.json",
-    ];
-    let path = candidates.iter().map(|c| project.root.join(c)).find(|p| p.is_file());
+    let path = find(&project.root);
     let Some(path) = path else {
         bail!("no marlin-metadata.json yet. Compile the app first: `marlin build` or `./gradlew classes`.");
     };
     let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
     let value: Value = serde_json::from_str(&text).context("marlin-metadata.json isn't valid JSON; rebuild the app")?;
-    let written = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-    let stale = newest_java(&project.java_main()) > written;
+    let stale = stale(&path, &project.java_main());
     Ok(Metadata { value, path, stale })
 }
 
@@ -305,6 +328,24 @@ mod tests {
         assert_eq!(route_interceptors(&caller), vec!["RateLimit(100/PT1H)"]);
         let shared = json!({ "rateLimit": { "requests": 1, "per": "PT10S", "by": "ROUTE" } });
         assert_eq!(route_interceptors(&shared), vec!["RateLimit(1/PT10S shared)"]);
+    }
+
+    #[test]
+    fn a_successful_build_marks_the_metadata_current() {
+        let root = std::env::temp_dir().join(format!("marlin-metadata-{}", std::process::id()));
+        let metadata = root.join(CANDIDATES[0]);
+        let sources = root.join("src/main/java");
+        std::fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&sources).unwrap();
+        std::fs::write(&metadata, "{}").unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().append(true).open(&metadata).unwrap().set_modified(old).unwrap();
+        // Saved again with the same contents: Gradle won't recompile, so nothing rewrites the metadata.
+        std::fs::write(sources.join("App.java"), "class App {}").unwrap();
+        assert!(stale(&metadata, &sources));
+        mark_built_in(&root);
+        assert!(!stale(&metadata, &sources));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
