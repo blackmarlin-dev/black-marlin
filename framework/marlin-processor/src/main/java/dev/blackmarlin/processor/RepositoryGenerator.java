@@ -114,6 +114,11 @@ final class RepositoryGenerator {
         return queries;
     }
 
+    /** Writes the drafted migration, when {@code marlin g migration} asked for one. */
+    void writeDraft() {
+        schema.writeDraft();
+    }
+
     static boolean applies(TypeElement type) {
         return has(type, REPOSITORY);
     }
@@ -1031,8 +1036,19 @@ final class RepositoryGenerator {
                 return null;
             }
             AnnotationMirror via = annotation(c, D + "Via");
-            Relation r = via != null ? via(where, c, stringValue(via, "value"), root, target, many, fail)
-                : fromSchema(where, c, root, target, many, fail);
+            Relation r;
+            if (via != null) {
+                r = via(where, c, stringValue(via, "value"), root, target, many, fail);
+            } else if (schema.drafting()) {
+                // The migration being drafted may add the key, so what the snapshot lacks isn't an error yet.
+                r = fromSchema(where, c, root, target, many, (e, m) -> { });
+                if (r == null) {
+                    draftForeignKey(where, c, root, target, many);
+                    r = UNRESOLVED;
+                }
+            } else {
+                r = fromSchema(where, c, root, target, many, fail);
+            }
             if (r == null || r == UNRESOLVED) {
                 return r;
             }
@@ -1045,6 +1061,29 @@ final class RepositoryGenerator {
             String nestedLoad = loader(nested, target, fail);
             return nestedLoad == null ? null : new Relation(r.name(), target, r.rootKey(), r.targetKey(), many, r.path(),
                 r.duplicate(), nestedLoad, nested.getRecordComponents().getFirst().getSimpleName().toString());
+        }
+
+        /**
+         * In a draft build, the foreign key for a relation the snapshot has none for, when the column
+         * it would use is mapped: {@code customer_id} on the entity, or {@code order_id} on a list's rows.
+         */
+        private void draftForeignKey(String where, RecordComponentElement c, Entity root, Entity target, boolean many) {
+            List<SchemaCheck.Link> forward = many ? List.of() : schema.links(root.table(), target.table());
+            List<SchemaCheck.Link> reverse = schema.links(target.table(), root.table());
+            if (forward == null || reverse == null || !forward.isEmpty() || !reverse.isEmpty()) {
+                return;   // a key exists, so what's wrong is for the build to report
+            }
+            if (!many) {
+                String column = snake(c.getSimpleName().toString()) + "_" + target.id().column();
+                if (root.byColumn(column).isPresent()) {
+                    schema.draftForeignKey(where, root.table(), column, target.table(), target.id().column(), false);
+                }
+                return;
+            }
+            String column = snake(root.simple()) + "_" + root.id().column();
+            if (target.byColumn(column).isPresent()) {
+                schema.draftForeignKey(where, target.table(), column, root.table(), root.id().column(), true);
+            }
         }
 
         /** A relation through the column {@code @Via} names. */
@@ -1241,11 +1280,11 @@ final class RepositoryGenerator {
             return loaders.entrySet().stream().filter(x -> r.nested().equals(x.getValue())).findFirst().orElseThrow().getKey();
         }
 
-        /** Written while {@code marlin db sync} compiles without a schema; that build only collects queries. */
+        /** Written while {@code marlin db sync} or {@code g migration} compiles; those builds aren't run. */
         private String unresolvedLoader(String name, TypeElement shape, Entity root) {
             return "    private java.util.List<" + shape.getQualifiedName() + "> " + name + "(java.util.List<" + root.qualified()
-                + "> roots) {\n        throw new UnsupportedOperationException(" + q("Compiled by marlin db sync to read the"
-                + " queries. Build again to load " + shape.getSimpleName() + ".") + ");\n    }\n";
+                + "> roots) {\n        throw new UnsupportedOperationException(" + q("Compiled by marlin to read the queries"
+                + " or draft a migration. Build again to load " + shape.getSimpleName() + ".") + ");\n    }\n";
         }
 
         /** The mapper of a related entity's rows, written once. */

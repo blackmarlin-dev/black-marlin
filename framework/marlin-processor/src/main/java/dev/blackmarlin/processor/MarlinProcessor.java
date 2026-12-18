@@ -49,7 +49,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
     "dev.blackmarlin.data.Repository"})
-@SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION})
+@SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
+    SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
 
     static final String VERSION = "0.1.0";
@@ -355,6 +356,11 @@ public final class MarlinProcessor extends AbstractProcessor {
             finished = true;
             writeResources();
             SchemaCheck.writeQueries(processingEnv, repositories == null ? List.of() : repositories.queries());
+            if (repositories != null) {
+                repositories.writeDraft();
+            } else if (processingEnv.getOptions().get(SchemaCheck.DRAFT_OPTION) != null) {
+                SchemaCheck.load(processingEnv).writeDraft();
+            }
         }
         return false;
     }

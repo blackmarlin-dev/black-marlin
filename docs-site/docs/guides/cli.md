@@ -47,7 +47,7 @@ rerun `marlin add <capability>` to pick up new pieces.
 | validator | `va` | `providers` |
 | interceptor, middleware | `itc`, `mi` | register with `.use(...)` in Main |
 | entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
-| migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql` |
+| migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip) |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 
 ## Where files go

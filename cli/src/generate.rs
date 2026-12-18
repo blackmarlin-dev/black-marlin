@@ -50,6 +50,10 @@ pub struct GenerateArgs {
     /// Run even if the git working tree has uncommitted changes.
     #[arg(long)]
     pub force: bool,
+
+    /// For a migration: write an empty one, without drafting SQL from the @Table records.
+    #[arg(long)]
+    pub empty: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -236,7 +240,19 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         let dir = project.resources().join("db/migration");
         let next = next_migration_version(&dir);
         let file = dir.join(format!("V{next}__{}.sql", names::snake(&args.name)));
-        plan.files.push((file, fill(t::MIGRATION, &[("name", &names::snake(&args.name))])));
+        let name = names::snake(&args.name);
+        let drafted = if args.empty { None } else { crate::db::draft(project)? };
+        match drafted.as_deref().map(str::trim) {
+            Some("") => {
+                plan.notes.push("The @Table records match db/schema.json, so there was nothing to draft: the migration is yours to write.".into());
+                plan.files.push((file, fill(t::MIGRATION, &[("name", &name)])));
+            }
+            Some(sql) => {
+                plan.notes.push("Drafted from the difference between the @Table records and db/schema.json. Review it, then run `marlin db sync` and build.".into());
+                plan.files.push((file, format!("{}\n{sql}\n", fill(t::MIGRATION_DRAFT, &[("name", &name)]).trim_end())));
+            }
+            None => plan.files.push((file, fill(t::MIGRATION, &[("name", &name)]))),
+        }
         return Ok(plan);
     }
 
@@ -915,7 +931,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), path: path.map(Into::into), flat: false, dry_run: true, force: true }
+        GenerateArgs { kind: String::new(), name: name.into(), path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {

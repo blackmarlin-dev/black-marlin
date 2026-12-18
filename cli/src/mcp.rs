@@ -87,7 +87,9 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
-              "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" }, "project": project },
+              "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" },
+              "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
+              "project": project },
             "required": ["kind", "name"] } }
     ])
 }
@@ -116,6 +118,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 dry_run: args["dryRun"].as_bool().unwrap_or(false),
                 // Agents work in trees with pending edits; their changes are reviewed as a whole.
                 force: true,
+                empty: args["empty"].as_bool().unwrap_or(false),
             })
         }
         other => bail!("unknown tool {other}"),

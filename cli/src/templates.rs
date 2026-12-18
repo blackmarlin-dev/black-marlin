@@ -24,6 +24,7 @@ templates! {
     VALIDATOR => "java/validator.java",
     ENUM => "java/enum.java",
     MIGRATION => "java/migration.sql",
+    MIGRATION_DRAFT => "java/migration-draft.sql",
 
     RES_MODULE => "resource/Module.java",
     RES_ENTITY => "resource/Entity.java",

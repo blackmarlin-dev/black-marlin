@@ -230,7 +230,25 @@ class ResultShapesTest {
         Path queries = Files.createTempDirectory("marlin-shapes-sync").resolve("queries.json");
         Compilation c = compile(List.of("-Amarlin.sync=" + queries), FIND_DETAILS, "BookDetails", DETAILS);
         c.assertSucceeded();
-        assertTrue(c.generatedSource("shop.Books_Impl").contains("Compiled by marlin db sync to read the queries."));
+        assertTrue(c.generatedSource("shop.Books_Impl").contains("Compiled by marlin to read the queries or draft a migration."));
+    }
+
+    @Test
+    void aDraftAddsTheForeignKeysAShapeFollows() throws IOException {
+        Path file = Files.createTempDirectory("marlin-shapes-draft").resolve("draft.sql");
+        List<String> options = new ArrayList<>(snapshot(AUTHORS, books()));
+        options.add("-Amarlin.draft=" + file);
+        compile(options, FIND_DETAILS, "BookDetails", DETAILS).assertSucceeded();
+        String sql = Files.readString(file);
+        assertTrue(sql.contains("create table chapters ("), sql);
+        assertTrue(sql.endsWith("""
+            -- BookDetails.author follows books.author_id.
+            alter table books add foreign key (author_id) references authors (id);
+
+            -- BookDetails.chapters follows chapters.book_id.
+            alter table chapters add foreign key (book_id) references books (id);
+            create index on chapters (book_id);
+            """), sql);
     }
 
     // ------------------------------------------------------------------ what fails the build
