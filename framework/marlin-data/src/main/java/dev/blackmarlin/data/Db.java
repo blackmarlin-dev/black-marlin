@@ -264,13 +264,16 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
         @Override
         public <T> List<T> query(String sql, RowMapper<T> mapper, Object... params) {
+            long started = System.nanoTime();
             try (PreparedStatement statement = prepare(sql, params); ResultSet rows = statement.executeQuery()) {
                 List<T> out = new ArrayList<>();
                 while (rows.next()) {
                     out.add(mapper.map(rows));
                 }
+                dev.blackmarlin.core.query.QueryLog.record(sql, System.nanoTime() - started, out.size());
                 return out;
             } catch (SQLException e) {
+                dev.blackmarlin.core.query.QueryLog.record(sql, System.nanoTime() - started, -1);
                 throw new DataException("Query failed: " + sql + ": " + e.getMessage(), e);
             }
         }
@@ -286,9 +289,13 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
         @Override
         public int update(String sql, Object... params) {
+            long started = System.nanoTime();
             try (PreparedStatement statement = prepare(sql, params)) {
-                return statement.executeUpdate();
+                int rows = statement.executeUpdate();
+                dev.blackmarlin.core.query.QueryLog.record(sql, System.nanoTime() - started, rows);
+                return rows;
             } catch (SQLException e) {
+                dev.blackmarlin.core.query.QueryLog.record(sql, System.nanoTime() - started, -1);
                 throw new DataException("Update failed: " + sql + ": " + e.getMessage(), e);
             }
         }

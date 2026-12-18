@@ -1,0 +1,142 @@
+package dev.blackmarlin.core.query;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.Callable;
+
+/**
+ * The SQL statements one request ran, in order. Black Marlin binds a log for every request, and
+ * the data layer records each statement in it; {@code @QueryBudget}, the Dev UI and tests read
+ * it. Outside a request nothing is recorded unless the work runs inside {@link #capture}.
+ *
+ * <pre>{@code
+ * QueryLog log = QueryLog.capture(() -> orders.findDetailsById(id));
+ * assertEquals(3, log.count());
+ * }</pre>
+ */
+public final class QueryLog {
+
+    /** At most this many statements are kept per log; the count goes on. */
+    static final int KEEP = 200;
+
+    private static final ScopedValue<QueryLog> CURRENT = ScopedValue.newInstance();
+
+    /**
+     * One statement.
+     *
+     * @param sql    the SQL as sent, with {@code ?} placeholders and no values
+     * @param nanos  how long it took, from sending it to reading the last row
+     * @param rows   rows read or changed, or -1 when it failed
+     */
+    public record Statement(String sql, long nanos, int rows) {
+
+        public boolean failed() {
+            return rows < 0;
+        }
+    }
+
+    private final QueryLog parent;
+    private final List<Statement> statements = new ArrayList<>();
+    private int count;
+    private long nanos;
+
+    private QueryLog(QueryLog parent) {
+        this.parent = parent;
+    }
+
+    /** A new log for one request. */
+    public static QueryLog create() {
+        return new QueryLog(null);
+    }
+
+    /** Runs {@code work} with {@code log} as the current log. */
+    public static void run(QueryLog log, Runnable work) {
+        ScopedValue.where(CURRENT, log).run(work);
+    }
+
+    /**
+     * Runs {@code work} and returns the statements it ran. They also count in the surrounding
+     * request, if there is one.
+     */
+    public static QueryLog capture(Runnable work) {
+        QueryLog log = new QueryLog(CURRENT.isBound() ? CURRENT.get() : null);
+        ScopedValue.where(CURRENT, log).run(work);
+        return log;
+    }
+
+    /** The log statements are recorded in right now. */
+    public static Optional<QueryLog> current() {
+        return CURRENT.isBound() ? Optional.of(CURRENT.get()) : Optional.empty();
+    }
+
+    /**
+     * {@code task}, wrapped to record in the current log while it runs on another thread. Scoped
+     * values aren't inherited by new threads, so work handed to them carries the log this way.
+     */
+    public static <T> Callable<T> carry(Callable<T> task) {
+        if (!CURRENT.isBound()) {
+            return task;
+        }
+        QueryLog log = CURRENT.get();
+        return () -> ScopedValue.where(CURRENT, log).call(task::call);
+    }
+
+    /**
+     * Records a statement in the current log, if there is one. The data layer calls this; there's
+     * no need to call it from application code.
+     */
+    public static void record(String sql, long nanos, int rows) {
+        if (CURRENT.isBound()) {
+            CURRENT.get().add(new Statement(sql, nanos, rows));
+        }
+    }
+
+    private void add(Statement statement) {
+        synchronized (this) {
+            count++;
+            nanos += statement.nanos();
+            if (statements.size() < KEEP) {
+                statements.add(statement);
+            }
+        }
+        if (parent != null) {
+            parent.add(statement);
+        }
+    }
+
+    /** How many statements ran. */
+    public synchronized int count() {
+        return count;
+    }
+
+    /** The time spent in them. */
+    public synchronized Duration time() {
+        return Duration.ofNanos(nanos);
+    }
+
+    /** The statements, in order: the first 200 when more ran. */
+    public synchronized List<Statement> statements() {
+        return List.copyOf(statements);
+    }
+
+    /**
+     * The statements that ran more than once, with how often, most frequent first. The same SQL
+     * many times in one request is usually a query in a loop.
+     */
+    public synchronized Map<String, Integer> repeated() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (Statement s : statements) {
+            counts.merge(s.sql(), 1, Integer::sum);
+        }
+        Map<String, Integer> out = new LinkedHashMap<>();
+        counts.entrySet().stream().filter(e -> e.getValue() > 1)
+            .sorted(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder()))
+            .forEach(e -> out.put(e.getKey(), e.getValue()));
+        return out;
+    }
+}

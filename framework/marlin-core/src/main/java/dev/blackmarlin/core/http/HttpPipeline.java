@@ -31,6 +31,7 @@ public final class HttpPipeline implements RequestDispatcher {
     private final TrustedProxies proxies;
     private volatile dev.blackmarlin.core.audit.Audit audit = dev.blackmarlin.core.audit.Audit.logOnly();
     private final AtomicInteger inFlight = new AtomicInteger();
+    private volatile List<java.util.function.Consumer<CompletedRequest>> observers = List.of();
 
     public HttpPipeline(Router router, List<Middleware> global, ErrorHandler errorHandler, Config config,
                         boolean exposeErrors) {
@@ -60,6 +61,20 @@ public final class HttpPipeline implements RequestDispatcher {
     }
 
     /**
+     * Adds code that sees each request once its response is ready, with the SQL it ran. The Dev UI
+     * uses it; it runs on the request's thread, so it must be quick and must not throw.
+     *
+     * @param observer called once per request
+     * @return this pipeline
+     */
+    public synchronized HttpPipeline observe(java.util.function.Consumer<CompletedRequest> observer) {
+        List<java.util.function.Consumer<CompletedRequest>> next = new ArrayList<>(observers);
+        next.add(observer);
+        observers = List.copyOf(next);
+        return this;
+    }
+
+    /**
      * Requests being handled right now. Graceful shutdown reports it, and warns about any still
      * running when the grace period ends.
      *
@@ -73,12 +88,25 @@ public final class HttpPipeline implements RequestDispatcher {
     public void dispatch(Exchange exchange) {
         inFlight.incrementAndGet();
         try {
+            long started = System.nanoTime();
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
-            ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> {
+            dev.blackmarlin.core.query.QueryLog queries = dev.blackmarlin.core.query.QueryLog.create();
+            ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> dev.blackmarlin.core.query.QueryLog.run(queries, () -> {
                 process(ctx);
                 logRequest(ctx);
-            });
+            }));
+            if (!observers.isEmpty()) {
+                CompletedRequest done = new CompletedRequest(ctx.rawMethod(), ctx.path(), ctx.finalStatus(),
+                    java.time.Duration.ofNanos(System.nanoTime() - started), queries, java.time.Instant.now());
+                for (var observer : observers) {
+                    try {
+                        observer.accept(done);
+                    } catch (RuntimeException e) {
+                        LOG.log(System.Logger.Level.WARNING, "A request observer failed", e);
+                    }
+                }
+            }
             try {
                 ctx.commit();
             } catch (IOException e) {

@@ -10,6 +10,9 @@ import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Page;
 import dev.blackmarlin.data.PageRequest;
 import dev.blackmarlin.data.Tenants;
+import dev.blackmarlin.core.query.QueryLog;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestResponse;
 import dev.blackmarlin.tests.data.app.Author;
 import dev.blackmarlin.tests.data.app.Book;
 import dev.blackmarlin.tests.data.app.BookNote;
@@ -89,6 +92,38 @@ class ResultShapesTest {
         assertEquals(List.of("Compilers"), titled.stream().map(d -> d.book().title()).toList());
         assertEquals("Ada", titled.getFirst().editor().name());
         assertEquals("Parsing", titled.getFirst().chapters().getFirst().title());
+    }
+
+    @Test
+    void eachComponentIsOneQueryHoweverManyRows(Books books) {
+        QueryLog one = QueryLog.capture(() -> books.findDetailsById(engines));
+        assertEquals(4, one.count(), "the book, then author, editor and chapters: " + one.statements());
+        QueryLog all = QueryLog.capture(() -> books.details(books.findAll()));
+        assertEquals(4, all.count(), "three books cost the same: " + all.statements());
+        assertEquals(java.util.Map.of("select id, name from authors where id = any(?) order by id", 2), all.repeated(),
+            "author and editor both read authors, once each");
+        QueryLog noEditor = QueryLog.capture(() -> books.findDetailsById(notes));
+        assertEquals(3, noEditor.count(), "no editor ids, so no editor query: " + noEditor.statements());
+        QueryLog page = QueryLog.capture(() -> books.findDetailsByAuthorId(ada, PageRequest.of(0, 10)));
+        assertEquals(5, page.count(), "a page also counts its rows: " + page.statements());
+    }
+
+    @Test
+    void aRouteOverItsQueryBudgetFailsInTests(TestClient client) {
+        TestResponse loop = client.get("/books/authors-in-a-loop");
+        assertEquals(500, loop.status(), loop.body());
+        // The list, then per book: the book, its author, editor (when it has one) and chapters.
+        assertTrue(loop.body().contains("GET /books/authors-in-a-loop ran 12 SQL statements, over its @QueryBudget(4). This"
+            + " one ran 5 times: select id, name from authors where id = any(?)"), loop.body());
+        assertTrue(loop.body().contains("A query per row is usually a loop"), loop.body());
+
+        TestResponse shaped = client.get("/books/authors");
+        assertEquals(200, shaped.status(), shaped.body());
+        assertTrue(shaped.body().contains("\"Compilers\":\"Grace\""), shaped.body());
+
+        TestResponse chapters = client.get("/books/" + engines + "/chapters");
+        assertEquals(500, chapters.status(), "a route's own budget overrides the controller's");
+        assertTrue(chapters.body().contains("over its @QueryBudget(1). Load less per request"), chapters.body());
     }
 
     @Test

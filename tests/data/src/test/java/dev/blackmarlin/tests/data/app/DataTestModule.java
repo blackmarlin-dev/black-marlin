@@ -6,7 +6,7 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Tenants;
 
-@Module(providers = {Orders.class, Events.class, Notes.class, Books.class}, controllers = NotesController.class)
+@Module(providers = {Orders.class, Events.class, Notes.class, Books.class}, controllers = {NotesController.class, BooksController.class})
 public final class DataTestModule {
 
     private static final String SCHEMA = """

@@ -45,6 +45,7 @@ import javax.tools.StandardLocation;
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.Transactional",
+    "dev.blackmarlin.annotations.QueryBudget",
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
@@ -318,6 +319,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
                     error(element, "@RateLimit goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or"
                         + " @Delete to " + element.getSimpleName() + ", or remove @RateLimit.");
+                }
+            }
+        }
+        TypeElement budgetAnnotation = processingEnv.getElementUtils().getTypeElement(A + "QueryBudget");
+        if (budgetAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(budgetAnnotation)) {
+                if (element instanceof TypeElement) {
+                    if (annotation(element, A + "Controller") == null) {
+                        error(element, "@QueryBudget on a class goes on a @Controller, where it limits each route. Add"
+                            + " @Controller to " + element.getSimpleName() + ", or put @QueryBudget on its route methods.");
+                    }
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
+                    error(element, "@QueryBudget goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or"
+                        + " @Delete to " + element.getSimpleName() + ", or remove @QueryBudget.");
                 }
             }
         }
@@ -1052,6 +1067,22 @@ public final class MarlinProcessor extends AbstractProcessor {
                 guardExprs.addAll(classGuards);
                 guardExprs.addAll(guards(method, provided, external));
                 List<String> interceptorExprs = new ArrayList<>();
+                // Outermost, so it counts the statements of every interceptor inside it too.
+                AnnotationMirror budget = annotation(method, A + "QueryBudget");
+                if (budget == null) {
+                    budget = annotation(controller, A + "QueryBudget");
+                }
+                Integer budgetValue = budget == null ? null : (Integer) value(budget, "value").getValue();
+                if (budgetValue != null && budgetValue < 1) {
+                    fail(method, "@QueryBudget(" + budgetValue + ")" + (annotation(method, A + "QueryBudget") != null ? ""
+                        : " (from " + controller.getSimpleName() + ")") + " allows no SQL at all. Use 1 or more, or remove"
+                        + " @QueryBudget from a route that needs no database.");
+                    budgetValue = null;
+                }
+                if (budgetValue != null) {
+                    interceptorExprs.add("new dev.blackmarlin.core.http.QueryBudgetInterceptor(" + budgetValue + ", "
+                        + q(httpMethod + " " + path) + ")");
+                }
                 AnnotationMirror rateLimit = annotation(method, A + "RateLimit");
                 if (rateLimit == null) {
                     rateLimit = annotation(controller, A + "RateLimit");
@@ -1125,6 +1156,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                         + ",\"ttl\":" + q(string(idempotent, "ttl")) + "}")
                     + ",\"rateLimit\":" + (rateLimitExpr == null ? "null" : "{\"requests\":" + value(rateLimit, "requests").getValue()
                         + ",\"per\":" + q(string(rateLimit, "per")) + ",\"by\":" + q(rateLimitBy(rateLimit)) + "}")
+                    + ",\"queryBudget\":" + (budgetValue == null ? "null" : budgetValue)
                     + ",\"params\":[" + String.join(",", paramJson) + "]"
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
