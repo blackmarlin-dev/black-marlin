@@ -18,6 +18,7 @@ module.exports = {
         'guides/configuration',
         'guides/cli',
         'guides/dev-mode',
+        'guides/deployment',
         'guides/testing',
         'guides/security',
         'guides/data',

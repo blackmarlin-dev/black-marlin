@@ -162,7 +162,8 @@ fn find(name: &str) -> Result<&'static Capability> {
         bail!("'{name}' is planned but not built yet. It arrives once it ships in the framework.");
     }
     let known: Vec<&str> = CAPABILITIES.iter().map(|c| c.name).collect();
-    bail!("unknown capability '{name}'. Available: {}.", known.join(", "))
+    bail!("unknown capability '{name}'. Available: {}; deployment files: {}.", known.join(", "),
+        crate::deploy::TARGETS[..4].join(", "))
 }
 
 /// Adds a capability. Safe to run again: lines and blocks already present (tagged or added by hand)
@@ -251,6 +252,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!("Kept {line} (already in build.gradle.kts)\n"));
     }
     text.push_str(&format!("Next: {}\n", cap.note));
+    if let Some(hint) = crate::deploy::hint_after_capability(project, name) {
+        text.push_str(&format!("{hint}\n"));
+    }
     if changed.iter().any(|c| c == "build.gradle.kts") {
         text.push_str("New dependencies: if your editor marks their imports red, reload its Java project (VS Code: \"Java: Reload Projects\"; IntelliJ: \"Sync Gradle Changes\").\n");
     }

@@ -8,6 +8,7 @@ mod arch;
 mod capabilities;
 mod config_cmd;
 mod db;
+mod deploy;
 mod doctor;
 mod generate;
 mod keys;
@@ -59,11 +60,15 @@ enum Command {
     #[command(alias = "g")]
     Generate(generate::GenerateArgs),
 
-    /// Add a capability: postgres, redis, security, access, accounts, cors, openapi, ai, dev-ui, native, format.
+    /// Add a capability (postgres, redis, security, access, accounts, cors, openapi, ai, dev-ui,
+    /// native, format) or deployment files (docker, kubernetes, github-actions, gitlab-ci).
     Add {
         capability: String,
         #[arg(long)]
         dry_run: bool,
+        /// Deployment files: replace them even when you've edited them.
+        #[arg(long)]
+        force: bool,
     },
 
     /// Remove a capability added with `marlin add`.
@@ -196,9 +201,13 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             generate::run(&project, &args).map(Some)
         }
-        Command::Add { capability, dry_run } => {
+        Command::Add { capability, dry_run, force } => {
             let project = project::Project::find(dir.as_deref())?;
-            capabilities::add(&project, &capability, dry_run).map(Some)
+            if deploy::is_target(&capability) {
+                deploy::add(&project, &capability, force, dry_run).map(Some)
+            } else {
+                capabilities::add(&project, &capability, dry_run).map(Some)
+            }
         }
         Command::Remove { capability, dry_run } => {
             let project = project::Project::find(dir.as_deref())?;

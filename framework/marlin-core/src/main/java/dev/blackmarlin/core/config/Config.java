@@ -63,7 +63,8 @@ public final class Config {
         put(values, sources, Map.of(
             "marlin.server.host", "0.0.0.0",
             "marlin.server.port", "8080",
-            "marlin.server.shutdown-grace", "PT10S"), "default");
+            "marlin.server.shutdown-grace", "PT10S",
+            "marlin.server.drain-delay", "PT0S"), "default");
 
         mergeYaml(values, sources, "application.yml", workingDir, loader, false, profiles);
         for (String profile : profiles) {

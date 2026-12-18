@@ -164,6 +164,35 @@ step "marlin add redis: shared stores, tested against Redis in Docker"
     || { echo "error: the redis app's tests didn't start Redis" >&2; exit 1; }
 )
 
+step "marlin add docker, kubernetes and github-actions: deployment files from the app's services"
+(
+  cd agent-api
+  [ -f Dockerfile ] && [ -f .dockerignore ] || { echo "error: marlin new didn't write the Dockerfile" >&2; exit 1; }
+  "$marlin" add docker >/dev/null
+  grep -q "image: postgres:17-alpine" compose.yaml && grep -q "image: redis:8-alpine" compose.yaml \
+    && grep -q "DB_URL: jdbc:postgresql://postgres:5432/agent_api" compose.yaml \
+    || { echo "error: compose.yaml doesn't run the app's Postgres and Redis" >&2; exit 1; }
+  # An edited file is kept; --force replaces it.
+  echo "# mine" >> compose.yaml
+  "$marlin" add docker | grep -q "Kept compose.yaml" || { echo "error: marlin add docker replaced an edited compose.yaml" >&2; exit 1; }
+  "$marlin" add docker --force >/dev/null
+  ! grep -q "# mine" compose.yaml || { echo "error: --force didn't replace compose.yaml" >&2; exit 1; }
+  "$marlin" add kubernetes >/dev/null
+  [ -f k8s/overlays/dev/postgres.yaml ] && [ -f k8s/overlays/dev/redis.yaml ] \
+    || { echo "error: the dev overlay doesn't run Postgres and Redis" >&2; exit 1; }
+  grep -qx "k8s/overlays/\*/secrets.env" .gitignore || { echo "error: k8s secrets.env isn't git-ignored" >&2; exit 1; }
+  if command -v kubectl >/dev/null; then
+    kubectl kustomize k8s/overlays/dev | grep -q "kind: StatefulSet" \
+      || { echo "error: the dev overlay doesn't render" >&2; exit 1; }
+    cp k8s/overlays/prod/secrets.env.example k8s/overlays/prod/secrets.env
+    kubectl kustomize k8s/overlays/prod | grep -q "kind: PodDisruptionBudget" \
+      || { echo "error: the prod overlay doesn't render" >&2; exit 1; }
+    rm k8s/overlays/prod/secrets.env
+  fi
+  "$marlin" add github-actions >/dev/null
+  grep -q "ghcr.io" .github/workflows/ci.yml || { echo "error: the workflow doesn't publish the image" >&2; exit 1; }
+)
+
 step "marlin db sync: the build checks entities against db/schema.json"
 (
   cd agent-api

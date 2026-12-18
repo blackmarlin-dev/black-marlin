@@ -8,9 +8,10 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 
 | Command | What it does |
 | --- | --- |
-| `marlin new [name]` | Create a project; a wizard without a name |
+| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile |
 | `marlin g <kind> <name>` | Generate code and register it |
 | `marlin add <capability>` / `remove` | postgres, redis, security, access, accounts, cors, openapi, ai, dev-ui, native, format |
+| `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
 | `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)) |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |

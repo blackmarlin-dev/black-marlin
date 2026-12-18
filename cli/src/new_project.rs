@@ -64,6 +64,16 @@ pub struct NewArgs {
     /// Don't run `git init`.
     #[arg(long)]
     pub skip_git: bool,
+
+    /// Leave out the Dockerfile. `marlin add docker` writes it later, with compose.yaml for the
+    /// services the app uses by then.
+    #[arg(long)]
+    pub no_docker: bool,
+
+    /// CI pipeline: github (GitHub Actions), gitlab (GitLab CI) or none. `marlin add
+    /// github-actions` or `marlin add gitlab-ci` adds one later.
+    #[arg(long, default_value = "none")]
+    pub ci: String,
 }
 
 pub fn run(mut args: NewArgs) -> Result<Output> {
@@ -156,6 +166,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         capabilities::add(&project, feature, false)?;
     }
     generate::update_agents_md(&project)?;
+    let deployment = crate::deploy::for_new(&project, !args.no_docker, args.ci.trim())?;
 
     let mut git = false;
     let mut committed = false;
@@ -172,18 +183,19 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     };
 
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
+        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
          Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
         dir.display(),
         arch.summary(),
         if server == "helidon" { "helidon (Helidon WebServer)" } else { "jdk (the JDK's built-in server; switch to helidon for production traffic)" },
         if log_format == "json" { "json (one object per line; set marlin.log.format: text for readable lines)" } else { "text (set marlin.log.format: json for log collectors)" },
         if features.is_empty() { "none".to_string() } else { features.join(", ") },
+        if deployment.is_empty() { "none (marlin add docker, marlin add github-actions)".to_string() } else { deployment.join(", ") },
         dir.display()
     );
     Ok(Output::new(
         json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",
-                "architecture": arch.key(), "server": server, "logFormat": log_format, "features": features, "git": git, "committed": committed }),
+                "architecture": arch.key(), "server": server, "logFormat": log_format, "features": features, "deployment": deployment, "git": git, "committed": committed }),
         text,
     ))
 }
@@ -232,6 +244,13 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
     };
     let db = ask("Database [none, postgres]", Some("none"))?;
     let features = ask("Extra capabilities, comma-separated [security, ai, native, format]", Some(""))?;
+    let ci = loop {
+        let answer = ask("CI pipeline [none, github, gitlab]", Some("none"))?.to_lowercase();
+        if ["none", "github", "gitlab"].contains(&answer.as_str()) {
+            break answer;
+        }
+        eprintln!("Use none, github (GitHub Actions) or gitlab (GitLab CI).");
+    };
     args.name = Some(name);
     args.package = Some(package);
     args.arch = arch.key().to_string();
@@ -239,6 +258,7 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
     args.server = server.to_string();
     args.db = db;
     args.features = features.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    args.ci = ci;
     Ok(())
 }
 
