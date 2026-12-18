@@ -198,6 +198,21 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
 - The accounts template rate-limits register, sign-in, refresh, session sign-in (per IP) and
   password change (per account).
 
+## As built (S6b)
+- Core `dev.blackmarlin.core.audit`: `AuditEvent` (at, action, outcome SUCCESS/FAILURE/DENIED,
+  actor, target, request, requestId, ip, details), `AuditSink` providers, and `Audit`. The
+  static `Audit.success/failure/denied` find the app's audit through the request context (so
+  they work in `async` tasks too) and fill in the caller, request and client address; outside a
+  request they use the most recently started app's. Events go to the `dev.blackmarlin.audit`
+  logger, which marlin-logging renders as JSON fields, unless `marlin.audit.log` is false, and
+  to every sink; a failing sink is logged and never fails the request.
+- Recorded by Marlin: account register, sign-in (method, reason), lockout, refresh-token reuse,
+  sign-out, password, roles, disable/enable; API key issue and revoke; every `AccessAdmin`
+  change; `access.denied` for 403s; CSRF rejections; the first refusal of a rate-limit burst.
+  No passwords, tokens or keys, and no email for unknown-account sign-ins; 401s aren't recorded.
+- No database sink is built in: the guide shows a few-line `AuditSink`, which keeps the schema
+  the app's own.
+
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.
 - Groups need a constants class with `@RoleGroup.Members`/`.Stored` fields; small apps that use only

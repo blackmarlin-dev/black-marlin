@@ -56,6 +56,11 @@ public final class AccountsTestModule {
     }
 
     @Provides
+    static RecordedAudit audit() {
+        return new RecordedAudit();
+    }
+
+    @Provides
     static IssuedApiKeys issuedKeys(Db db) {
         return new IssuedApiKeys(db);
     }

@@ -27,6 +27,21 @@ class DatabaseAccessSourceTest {
     }
 
     @Test
+    void grantsAndRevokesAreAudited(AccessAdmin admin) {
+        java.util.List<dev.blackmarlin.core.audit.AuditEvent> events = new java.util.concurrent.CopyOnWriteArrayList<>();
+        dev.blackmarlin.core.audit.Audit before = dev.blackmarlin.core.audit.Audit.current();
+        new dev.blackmarlin.core.audit.Audit(List.of(events::add), false, java.time.Clock.systemUTC()).install();
+        try {
+            admin.grantRole("dot", "ANALYST");
+            admin.revokeRole("dot", "ANALYST");
+        } finally {
+            before.install();
+        }
+        assertEquals(List.of("access.role-granted dot {role=ANALYST}", "access.role-revoked dot {role=ANALYST}"),
+            events.stream().map(e -> e.action() + " " + e.target() + " " + e.details()).toList());
+    }
+
+    @Test
     void theTokensRolesStillCount(TestClient client) {
         assertEquals(200, client.as(TestUser.of("carl").roles("ANALYST")).get("/reports").status());
     }

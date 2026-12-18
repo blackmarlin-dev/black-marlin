@@ -48,6 +48,7 @@ public final class MarlinApp {
     private final List<dev.blackmarlin.core.http.Interceptor> interceptors = new ArrayList<>();
     private dev.blackmarlin.core.http.IdempotencyStore idempotencyStore;
     private dev.blackmarlin.core.http.RateLimitStore rateLimitStore;
+    private dev.blackmarlin.core.audit.Audit audit = dev.blackmarlin.core.audit.Audit.logOnly();
     private dev.blackmarlin.core.spi.Broadcast broadcast;
     private Router router;
     private String host;
@@ -198,6 +199,16 @@ public final class MarlinApp {
             rateLimitStore = new dev.blackmarlin.core.http.InMemoryRateLimitStore();
         }
         return rateLimitStore;
+    }
+
+    /**
+     * Where this app's audit events go: the audit log and the provided {@code AuditSink}s. Set
+     * when the app starts.
+     *
+     * @return the audit, which only logs before {@link #listen()}
+     */
+    public dev.blackmarlin.core.audit.Audit audit() {
+        return audit;
     }
 
     public MarlinApp onError(ErrorHandler handler) {
@@ -435,6 +446,9 @@ public final class MarlinApp {
         boolean exposeErrors = devOrTest;
 
         HttpPipeline pipeline = new HttpPipeline(built, withDefaults(middlewares), interceptors, errorHandler, config, exposeErrors);
+        audit = new dev.blackmarlin.core.audit.Audit(distinct(dev.blackmarlin.core.audit.AuditSink.class),
+            config.getBoolean("marlin.audit.log", true), java.time.Clock.systemUTC()).install();
+        pipeline.audit(audit);
         RunningServer server;
         try {
             server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);

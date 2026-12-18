@@ -1,6 +1,7 @@
 package dev.blackmarlin.accounts;
 
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.security.ApiKey;
 import dev.blackmarlin.security.ApiKeyStore;
@@ -9,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -72,13 +74,23 @@ public final class IssuedApiKeys implements ApiKeyStore {
         db.update("insert into marlin_api_keys (" + COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             details.id(), key.hash(), name, details.subject(), Names.join(details.roles()),
             Names.join(details.permissions()), Times.of(details.createdAt()), Times.of(expiresAt), null);
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("name", name);
+        audit.put("subject", details.subject());
+        audit.put("roles", Names.join(details.roles()));
+        audit.put("expires", expiresAt);
+        Audit.success("api-key.issued", details.id(), audit);
         return new Issued(details.id(), key.key(), details);
     }
 
     /** Stops the key working at once. False when there is no such key or it was already revoked. */
     public boolean revoke(String id) {
-        return db.update("update marlin_api_keys set revoked_at = ? where id = ? and revoked_at is null",
+        boolean revoked = db.update("update marlin_api_keys set revoked_at = ? where id = ? and revoked_at is null",
             Times.of(clock.instant()), id) == 1;
+        if (revoked) {
+            Audit.success("api-key.revoked", id, Map.of());
+        }
+        return revoked;
     }
 
     /** The keys issued to this subject, newest first, revoked ones included. */

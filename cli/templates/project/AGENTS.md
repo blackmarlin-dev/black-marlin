@@ -48,6 +48,9 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Routes anyone can call repeatedly (sign-in, sign-up, password reset, expensive searches) get
   `@RateLimit(requests = ..., per = "PT1M", by = RateLimit.By.IP)`. Behind a proxy, set
   `marlin.server.trusted-proxies` so `ctx.clientAddress()` and the limits see the real client.
+- Security-relevant actions of your own (refunds, exports, admin changes) get
+  `Audit.success("area.verb", targetId, Map.of(...))`; never put secrets in the details. Marlin
+  already records sign-ins, denials, rate limits, role and key changes.
 - Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
   environment through `${VAR}` placeholders. Never commit `.env`.
 - Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never

@@ -1,6 +1,7 @@
 package dev.blackmarlin.accounts;
 
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
@@ -48,7 +49,6 @@ import java.util.UUID;
  */
 public final class Accounts {
 
-    private static final System.Logger LOG = System.getLogger("dev.blackmarlin.accounts");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
 
@@ -106,14 +106,17 @@ public final class Accounts {
         Account account = new Account(UUID.randomUUID().toString(), normalized, hasher.hash(password), Set.of(),
             clock.instant(), 0, null, false);
         if (!accounts.create(account)) {
+            // No email in the event: the log shouldn't list who has an account.
+            Audit.failure("account.register", null, Map.of("reason", "email-taken"));
             throw HttpStatusException.conflict("An account with this email already exists. Sign in instead.");
         }
+        Audit.success("account.register", account.id(), Map.of());
         return account;
     }
 
     /** Signs in with email and password for tokens. 401 for either being wrong, 429 while locked. */
     public Tokens signIn(String email, String password) {
-        return issue(authenticate(email, password), ENCODER.encodeToString(random(16)));
+        return issue(authenticate(email, password, "token"), ENCODER.encodeToString(random(16)));
     }
 
     /**
@@ -124,7 +127,7 @@ public final class Accounts {
         if (sessions == null) {
             throw new IllegalStateException("Cookie sign-in needs Sessions: build Accounts with .sessions(sessions).");
         }
-        return sessions.start(ctx, principal(authenticate(email, password)));
+        return sessions.start(ctx, principal(authenticate(email, password, "session")));
     }
 
     /**
@@ -132,15 +135,23 @@ public final class Accounts {
      * unknown email and a wrong password, re-hashing), and returns the account.
      */
     public Account authenticate(String email, String password) {
+        return authenticate(email, password, "password");
+    }
+
+    /** {@link #authenticate(String, String)}, recording an {@code account.sign-in} event with {@code method}. */
+    private Account authenticate(String email, String password, String method) {
         Optional<Account> found = accounts.findByEmail(normalize(email));
         if (found.isEmpty()) {
             hasher.verify(password, decoyHash);
+            // The attempted email stays out of the log: it may be a password typed into the wrong field.
+            Audit.failure("account.sign-in", null, Map.of("method", method, "reason", "unknown-account"));
             throw wrongCredentials();
         }
         Account account = found.get();
         Instant now = clock.instant();
         if (account.lockedUntil() != null && now.isBefore(account.lockedUntil())) {
             long minutes = Math.max(1, (Duration.between(now, account.lockedUntil()).toSeconds() + 59) / 60);
+            Audit.denied("account.sign-in", account.id(), Map.of("method", method, "reason", "locked"));
             throw new HttpStatusException(429, "Too many wrong passwords. Try again in " + minutes + " minute"
                 + (minutes == 1 ? "" : "s") + ".");
         }
@@ -148,12 +159,13 @@ public final class Accounts {
             int failures = accounts.recordFailedSignIn(account.id());
             if (failures >= lockoutAfter) {
                 accounts.update(account.withFailures(0, now.plus(lockoutFor)));
-                LOG.log(System.Logger.Level.WARNING, "Account " + account.id() + " locked for " + lockoutFor
-                    + " after " + failures + " wrong passwords");
+                Audit.denied("account.locked", account.id(), Map.of("failures", failures, "for", lockoutFor));
             }
+            Audit.failure("account.sign-in", account.id(), Map.of("method", method, "reason", "wrong-password"));
             throw wrongCredentials();
         }
         if (account.disabled()) {
+            Audit.denied("account.sign-in", account.id(), Map.of("method", method, "reason", "disabled"));
             throw HttpStatusException.unauthorized("This account is disabled.");
         }
         Account signedIn = account.withFailures(0, null);
@@ -163,6 +175,7 @@ public final class Accounts {
         if (!signedIn.equals(account)) {
             accounts.update(signedIn);
         }
+        Audit.success("account.sign-in", account.id(), Map.of("method", method));
         return signedIn;
     }
 
@@ -184,8 +197,8 @@ public final class Accounts {
         }
         if (!refreshTokens.markUsed(hash, now)) {
             refreshTokens.revokeFamily(stored.family());
-            LOG.log(System.Logger.Level.WARNING, "A used refresh token of account " + stored.accountId()
-                + " was presented again; revoked every token from that sign-in");
+            // A stolen token, or a client that retried badly: either way that sign-in is over.
+            Audit.denied("account.refresh-token-reused", stored.accountId(), Map.of("action", "revoked-sign-in"));
             throw HttpStatusException.unauthorized("This refresh token was already used, so every token from that sign-in"
                 + " was revoked. Sign in again.");
         }
@@ -196,8 +209,10 @@ public final class Accounts {
 
     /** Revokes the sign-in a refresh token belongs to. Unknown tokens are ignored. */
     public void signOut(String refreshToken) {
-        refreshTokens.find(ApiKeys.hash(refreshToken == null ? "" : refreshToken))
-            .ifPresent(t -> refreshTokens.revokeFamily(t.family()));
+        refreshTokens.find(ApiKeys.hash(refreshToken == null ? "" : refreshToken)).ifPresent(t -> {
+            refreshTokens.revokeFamily(t.family());
+            Audit.success("account.sign-out", t.accountId(), Map.of());
+        });
     }
 
     /**
@@ -209,18 +224,21 @@ public final class Accounts {
         if (sessions != null) {
             sessions.endAllFor(accountId);
         }
+        Audit.success("account.sign-out-everywhere", accountId, Map.of());
     }
 
     /** Changes the password after checking the current one, and signs out everywhere: tokens and sessions. */
     public void changePassword(String accountId, String current, String replacement) {
         Account account = find(accountId);
         if (!hasher.verify(current, account.passwordHash())) {
+            Audit.failure("account.password-change", accountId, Map.of("reason", "wrong-password"));
             throw HttpStatusException.unauthorized("The current password is wrong.");
         }
         Violations violations = new Violations();
         checkPassword(replacement, violations);
         violations.throwIfAny();
         accounts.update(account.withPasswordHash(hasher.hash(replacement)));
+        Audit.success("account.password-change", accountId, Map.of());
         signOutEverywhere(accountId);
     }
 
@@ -233,6 +251,7 @@ public final class Accounts {
     public Account setRoles(String accountId, Set<String> roles) {
         Account updated = find(accountId).withRoles(Names.requireNames(roles));
         accounts.update(updated);
+        Audit.success("account.roles-change", accountId, Map.of("roles", Names.join(updated.roles())));
         return updated;
     }
 
@@ -240,6 +259,7 @@ public final class Accounts {
     public Account setDisabled(String accountId, boolean disabled) {
         Account updated = find(accountId).withDisabled(disabled);
         accounts.update(updated);
+        Audit.success(disabled ? "account.disabled" : "account.enabled", accountId, Map.of());
         if (disabled) {
             signOutEverywhere(accountId);
         }
