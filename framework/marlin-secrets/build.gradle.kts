@@ -6,7 +6,11 @@ dependencies {
     implementation(libs.jagged.framework)
     implementation(libs.jagged.x25519)
     implementation(libs.snakeyaml.engine)
+    // SigV4 and the AWS credentials chain, for AWS Secrets Manager.
+    implementation(project(":framework:marlin-aws"))
 
+    // Vault and the other stores in Docker for the store tests.
+    testImplementation(project(":framework:marlin-testcontainers"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

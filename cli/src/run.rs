@@ -258,7 +258,7 @@ fn build_and_spawn(
     Ok(Spawned::Running(cmd.spawn().with_context(|| format!("cannot start {}", launcher.display()))?))
 }
 
-fn launcher_path(project: &Project) -> PathBuf {
+pub fn launcher_path(project: &Project) -> PathBuf {
     let name = root_project_name(project);
     let script = if cfg!(windows) { format!("{name}.bat") } else { name.clone() };
     project.root.join("build/install").join(&name).join("bin").join(script)

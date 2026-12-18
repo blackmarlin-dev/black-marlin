@@ -1,4 +1,4 @@
-package dev.blackmarlin.storage;
+package dev.blackmarlin.aws;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -23,13 +23,16 @@ import javax.crypto.spec.SecretKeySpec;
  * AWS Signature Version 4, the signing S3 and most AWS APIs require: request headers and
  * presigned URLs.
  *
- * <p>{@link S3Storage} uses it for every request. To call another AWS API with marlin-client, add
- * {@link #interceptor()}:
+ * <p>marlin-storage's S3 storage and marlin-secrets' Secrets Manager source use it for every
+ * request. To call another AWS API with marlin-client, add {@link #interceptor()}:
  *
  * <pre>{@code
- * SigV4 aws = new SigV4(accessKey, secretKey, null, "eu-west-1", "sqs");
+ * SigV4 aws = new SigV4(AwsCredentialsProvider.standard(), "eu-west-1", "sqs");
  * Http sqs = Http.builder().baseUrl("https://sqs.eu-west-1.amazonaws.com").intercept(aws.interceptor()).build();
  * }</pre>
+ *
+ * <p>Each request is signed with the provider's current credentials, so temporary credentials
+ * from a role are refreshed without a restart.
  */
 public final class SigV4 {
 
@@ -45,9 +48,7 @@ public final class SigV4 {
     private static final String ALGORITHM = "AWS4-HMAC-SHA256";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
 
-    private final String accessKey;
-    private final String secretKey;
-    private final String sessionToken;
+    private final AwsCredentialsProvider credentials;
     private final String region;
     private final String service;
     private final Clock clock;
@@ -60,13 +61,25 @@ public final class SigV4 {
      * @param service      the service, such as {@code s3}
      */
     public SigV4(String accessKey, String secretKey, String sessionToken, String region, String service) {
-        this(accessKey, secretKey, sessionToken, region, service, Clock.systemUTC());
+        this(AwsCredentialsProvider.of(new AwsCredentials(accessKey, secretKey, sessionToken, null)), region, service);
+    }
+
+    /**
+     * @param credentials where the credentials come from, such as
+     *                    {@link AwsCredentialsProvider#standard()}
+     * @param region      the region, such as {@code us-east-1}
+     * @param service     the service, such as {@code secretsmanager}
+     */
+    public SigV4(AwsCredentialsProvider credentials, String region, String service) {
+        this(credentials, region, service, Clock.systemUTC());
     }
 
     SigV4(String accessKey, String secretKey, String sessionToken, String region, String service, Clock clock) {
-        this.accessKey = Objects.requireNonNull(accessKey, "accessKey");
-        this.secretKey = Objects.requireNonNull(secretKey, "secretKey");
-        this.sessionToken = sessionToken == null || sessionToken.isBlank() ? null : sessionToken;
+        this(AwsCredentialsProvider.of(new AwsCredentials(accessKey, secretKey, sessionToken, null)), region, service, clock);
+    }
+
+    SigV4(AwsCredentialsProvider credentials, String region, String service, Clock clock) {
+        this.credentials = Objects.requireNonNull(credentials, "credentials");
         this.region = Objects.requireNonNull(region, "region");
         this.service = Objects.requireNonNull(service, "service");
         this.clock = clock;
@@ -86,12 +99,13 @@ public final class SigV4 {
      *         {@code x-amz-security-token}
      */
     public Map<String, String> sign(String method, URI uri, Map<String, String> headers, String payloadHash) {
+        AwsCredentials keys = credentials.credentials();
         String time = TIME.format(clock.instant());
         Map<String, String> added = new LinkedHashMap<>();
         added.put("x-amz-date", time);
         added.put("x-amz-content-sha256", payloadHash);
-        if (sessionToken != null) {
-            added.put("x-amz-security-token", sessionToken);
+        if (keys.sessionToken() != null) {
+            added.put("x-amz-security-token", keys.sessionToken());
         }
         TreeMap<String, String> signed = new TreeMap<>();
         signed.put("host", host(uri));
@@ -101,14 +115,15 @@ public final class SigV4 {
         String scope = scope(time);
         String canonical = method + "\n" + canonicalPath(uri) + "\n" + canonicalQuery(uri.getRawQuery()) + "\n"
             + canonicalHeaders(signed) + "\n" + signedHeaders + "\n" + payloadHash;
-        added.put("Authorization", ALGORITHM + " Credential=" + accessKey + "/" + scope + ", SignedHeaders=" + signedHeaders
-            + ", Signature=" + signature(time, scope, canonical));
+        added.put("Authorization", ALGORITHM + " Credential=" + keys.accessKey() + "/" + scope + ", SignedHeaders=" + signedHeaders
+            + ", Signature=" + signature(keys, time, scope, canonical));
         return added;
     }
 
     /**
      * A URL that makes the request without credentials until it expires. The client must send
-     * {@code headers} with the same values.
+     * {@code headers} with the same values. With temporary credentials the URL stops working when
+     * they expire, even if {@code expires} is later.
      *
      * @param method  the HTTP method
      * @param uri     the full URL, with its query encoded
@@ -121,6 +136,7 @@ public final class SigV4 {
             throw new IllegalArgumentException("A presigned URL lasts between 1 second and 7 days, not " + expires
                 + ". Pick a lifetime in that range, such as Duration.ofMinutes(15).");
         }
+        AwsCredentials keys = credentials.credentials();
         String time = TIME.format(clock.instant());
         String scope = scope(time);
         TreeMap<String, String> signed = new TreeMap<>();
@@ -129,16 +145,16 @@ public final class SigV4 {
         String signedHeaders = String.join(";", signed.keySet());
         StringBuilder query = new StringBuilder(uri.getRawQuery() == null ? "" : uri.getRawQuery() + "&");
         query.append("X-Amz-Algorithm=").append(ALGORITHM)
-            .append("&X-Amz-Credential=").append(encode(accessKey + "/" + scope, true))
+            .append("&X-Amz-Credential=").append(encode(keys.accessKey() + "/" + scope, true))
             .append("&X-Amz-Date=").append(time)
             .append("&X-Amz-Expires=").append(expires.toSeconds())
             .append("&X-Amz-SignedHeaders=").append(encode(signedHeaders, true));
-        if (sessionToken != null) {
-            query.append("&X-Amz-Security-Token=").append(encode(sessionToken, true));
+        if (keys.sessionToken() != null) {
+            query.append("&X-Amz-Security-Token=").append(encode(keys.sessionToken(), true));
         }
         String canonical = method + "\n" + canonicalPath(uri) + "\n" + canonicalQuery(query.toString()) + "\n"
             + canonicalHeaders(signed) + "\n" + signedHeaders + "\n" + UNSIGNED_PAYLOAD;
-        query.append("&X-Amz-Signature=").append(signature(time, scope, canonical));
+        query.append("&X-Amz-Signature=").append(signature(keys, time, scope, canonical));
         String base = uri.toString();
         int cut = base.indexOf('?');
         return URI.create((cut < 0 ? base : base.substring(0, cut)) + "?" + query);
@@ -180,8 +196,12 @@ public final class SigV4 {
     /**
      * Percent-encodes {@code value} the way SigV4 expects: everything but letters, digits and
      * {@code -_.~} is encoded, and {@code /} too unless {@code slash} is false.
+     *
+     * @param value the text
+     * @param slash whether to encode {@code /}; false for an S3 key in a path
+     * @return the encoded text
      */
-    static String encode(String value, boolean slash) {
+    public static String encode(String value, boolean slash) {
         StringBuilder out = new StringBuilder(value.length() + 16);
         for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
             char c = (char) (b & 0xff);
@@ -208,9 +228,9 @@ public final class SigV4 {
         return time.substring(0, 8) + "/" + region + "/" + service + "/aws4_request";
     }
 
-    private String signature(String time, String scope, String canonical) {
+    private String signature(AwsCredentials keys, String time, String scope, String canonical) {
         String toSign = ALGORITHM + "\n" + time + "\n" + scope + "\n" + sha256Hex(canonical.getBytes(StandardCharsets.UTF_8));
-        byte[] key = hmac(("AWS4" + secretKey).getBytes(StandardCharsets.UTF_8), time.substring(0, 8));
+        byte[] key = hmac(("AWS4" + keys.secretKey()).getBytes(StandardCharsets.UTF_8), time.substring(0, 8));
         key = hmac(key, region);
         key = hmac(key, service);
         key = hmac(key, "aws4_request");

@@ -1,6 +1,6 @@
 package dev.blackmarlin.testcontainers;
 
-import dev.blackmarlin.storage.SigV4;
+import dev.blackmarlin.aws.SigV4;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;

@@ -362,6 +362,13 @@ public final class MarlinApp {
 
     // ---------------------------------------------------------------- start
 
+    /**
+     * Installs features, runs startup tasks, starts the server and every {@code onStart}. With
+     * {@code --marlin.config.check=true} it stops after installing features and exits instead,
+     * 0 when startup would get this far and 1 when it wouldn't.
+     *
+     * @return the running app
+     */
     public RunningApp listen() {
         return start(null);
     }
@@ -373,6 +380,18 @@ public final class MarlinApp {
     private synchronized RunningApp start(Integer explicitPort) {
         assertNotStarted();
 
+        if (ConfigCheck.requested(config)) {
+            try {
+                for (Feature feature : ServiceLoader.load(Feature.class)) {
+                    feature.install(this);
+                }
+            } catch (RuntimeException | Error e) {
+                ConfigCheck.failed(e);
+                throw e;
+            }
+            ConfigCheck.passed(config, container);
+            return null;
+        }
         for (Feature feature : ServiceLoader.load(Feature.class)) {
             feature.install(this);
         }

@@ -252,7 +252,7 @@ marlin:
 | `region` | `AWS_REGION`, then `us-east-1` | The bucket's region |
 | `endpoint` | AWS | The service's URL, for services other than AWS |
 | `path-style` | `true` with an endpoint | Puts the bucket in the path rather than the host name |
-| `access-key`, `secret-key`, `session-token` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | The credentials. Instance and pod roles aren't read yet, so set keys. |
+| `access-key`, `secret-key`, `session-token` | the AWS credentials chain | Keys for S3-compatible services. On AWS, leave them out: the chain reads `AWS_ACCESS_KEY_ID`, an EKS service account's role, `~/.aws/credentials`, an ECS task role or the EC2 instance profile, and refreshes role credentials before they expire. |
 
 S3 errors name the setting to fix: a wrong secret, a missing bucket or a bucket in another region.
 
@@ -300,10 +300,11 @@ client.postForm("/avatars", Map.of("image", TestClient.file("me.png", "image/png
 
 ### Signing other AWS calls
 
-`SigV4` signs requests for any AWS API. With marlin-client:
+`SigV4` (`dev.blackmarlin.aws`, in marlin-aws, which marlin-storage brings) signs requests for
+any AWS API, with credentials from the same chain S3 uses. With marlin-client:
 
 ```java
-SigV4 aws = new SigV4(accessKey, secretKey, null, "eu-west-1", "sqs");
+SigV4 aws = new SigV4(AwsCredentialsProvider.standard(), "eu-west-1", "sqs");
 Http sqs = Http.builder().baseUrl("https://sqs.eu-west-1.amazonaws.com").intercept(aws.interceptor()).build();
 ```
 

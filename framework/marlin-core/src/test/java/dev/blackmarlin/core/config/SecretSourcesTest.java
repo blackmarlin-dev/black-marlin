@@ -100,6 +100,45 @@ class SecretSourcesTest {
         }
     }
 
+    /** A store whose value the test changes; it asks to be polled every 50 ms. */
+    public static final class PolledSource implements SecretSource {
+        static final java.util.concurrent.atomic.AtomicReference<String> VALUE = new java.util.concurrent.atomic.AtomicReference<>("v1");
+
+        @Override
+        public void load(Context context, Sink sink) {
+            sink.put("shop.api-key", VALUE.get(), "polled store");
+        }
+
+        @Override
+        public java.util.Optional<java.time.Duration> poll(Context context) {
+            return java.util.Optional.of(java.time.Duration.ofMillis(50));
+        }
+    }
+
+    @Test
+    void aStoreThatAsksToBePolledReloadsOnItsOwn(@TempDir Path dir) throws Exception {
+        Path services = Files.createDirectories(dir.resolve("classes/META-INF/services"));
+        Files.writeString(services.resolve(SecretSource.class.getName()), PolledSource.class.getName() + "\n");
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {dir.resolve("classes").toUri().toURL()}, LOADER)) {
+            Config config = Config.load(dir, new String[] {"--marlin.config.reload.watch=false"}, Map.of(), loader);
+            assertEquals(java.util.Optional.of(java.time.Duration.ofMillis(50)), config.secretsPoll());
+            ConfigReloader reloader = new ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+            reloader.onStart();
+            try {
+                PolledSource.VALUE.set("v2");
+                java.time.Instant deadline = java.time.Instant.now().plusSeconds(10);
+                while (reloader.version() == 1 && java.time.Instant.now().isBefore(deadline)) {
+                    Thread.sleep(20);
+                }
+                assertEquals(2, reloader.version());
+                assertEquals("v2", reloader.current().get("shop.api-key").orElseThrow());
+                assertEquals("a poll of the secret stores", reloader.history().getLast().trigger());
+            } finally {
+                reloader.onStop();
+            }
+        }
+    }
+
     @Test
     void aSecretNeverShowsItself() {
         Secret secret = Secret.of("hunter2");

@@ -27,6 +27,18 @@ public interface SecretSource {
     void load(Context context, Sink sink);
 
     /**
+     * How often to read this source again for changes, for a store outside the app such as Vault.
+     * Each poll is a reload: new values are checked, then applied all at once, and keys no
+     * {@code Live} component or watcher reads are reported as needing a restart.
+     *
+     * @param context where the app runs and its settings
+     * @return the interval, or empty when only reloads read the source (the default)
+     */
+    default Optional<java.time.Duration> poll(Context context) {
+        return Optional.empty();
+    }
+
+    /**
      * What a source can see while config loads.
      *
      * @param workingDir the folder {@code ./config} is read from
@@ -50,5 +62,16 @@ public interface SecretSource {
          *               {@code secrets-prod.yml}
          */
         void put(String key, String value, String source);
+
+        /**
+         * Sets a value named like an environment variable, such as {@code DB_PASSWORD}: it sets
+         * {@code db.password}, or any key whose variable has that name, as a secret file named so
+         * would. The environment and {@code .env} still win.
+         *
+         * @param name   the variable's name; matched in upper case with {@code -} as {@code _}
+         * @param value  the value
+         * @param source where it came from
+         */
+        void putVariable(String name, String value, String source);
     }
 }

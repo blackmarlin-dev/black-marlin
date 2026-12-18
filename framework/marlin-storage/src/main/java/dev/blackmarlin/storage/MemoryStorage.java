@@ -1,5 +1,6 @@
 package dev.blackmarlin.storage;
 
+import dev.blackmarlin.aws.SigV4;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;

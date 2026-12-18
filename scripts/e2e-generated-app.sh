@@ -179,6 +179,24 @@ JAVA
     fi
     rm -f init.txt config.txt
 
+    step "marlin config check --strict: the app starts in check-only mode, reads its secrets, and stops before the port"
+    "$marlin" config check --profile test --strict > check.txt 2>&1 \
+      || { cat check.txt; echo "error: marlin config check --strict failed on a working config" >&2; exit 1; }
+    grep -q "Config check passed for profile test." check.txt && grep -q "1 key from secrets-test.yml" check.txt \
+      && grep -q "Nothing was started: no migrations, no onStart, no port." check.txt \
+      || { cat check.txt; echo "error: the check-only start didn't report the encrypted secret" >&2; exit 1; }
+    if grep -q "rk_test_51" check.txt; then
+      echo "error: marlin config check --strict showed a secret's value" >&2; exit 1
+    fi
+    # A store only the running app reads: the deployment's variables point at a Vault that isn't there.
+    printf 'MARLIN_SECRETS_VAULT_ADDRESS=http://127.0.0.1:1\nMARLIN_SECRETS_VAULT_PATHS=refunds\nVAULT_TOKEN=not-a-token\n' > deploy.env
+    if "$marlin" config check --profile test --strict --env-file deploy.env > check.txt 2>&1; then
+      echo "error: marlin config check --strict passed with an unreachable Vault" >&2; exit 1
+    fi
+    grep -q "Config check failed: startup would stop with:" check.txt && grep -q "Cannot reach 127.0.0.1 to read secrets" check.txt \
+      || { cat check.txt; echo "error: the check-only start didn't name the unreachable Vault" >&2; exit 1; }
+    rm -f check.txt deploy.env
+
     # The formatter calls javac internals, so a JDK upgrade can break it on every file.
     step "marlin add format, then marlin format: generated code formats and passes the check on this JDK"
     "$marlin" add format >/dev/null

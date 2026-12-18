@@ -42,6 +42,18 @@ public final class Marlin {
      * @return the app, not yet listening
      */
     public static MarlinApp create(Class<?> root, java.util.function.Consumer<MarlinApp> beforeWiring, String... args) {
+        if (!ConfigCheck.requested(args)) {
+            return wire(root, beforeWiring, args);
+        }
+        try {
+            return wire(root, beforeWiring, args);
+        } catch (RuntimeException | Error e) {
+            ConfigCheck.failed(e);
+            throw e;
+        }
+    }
+
+    private static MarlinApp wire(Class<?> root, java.util.function.Consumer<MarlinApp> beforeWiring, String... args) {
         Config config = Config.load(args);
         MarlinApp app = new MarlinApp(config);
         Style style = ServiceLoader.load(Style.class).stream()
