@@ -30,10 +30,11 @@ public final class QueryLog {
      * One statement.
      *
      * @param sql    the SQL as sent, with {@code ?} placeholders and no values
+     * @param start  when it was sent, in nanoseconds after the log began
      * @param nanos  how long it took, from sending it to reading the last row
      * @param rows   rows read or changed, or -1 when it failed
      */
-    public record Statement(String sql, long nanos, int rows) {
+    public record Statement(String sql, long start, long nanos, int rows) {
 
         public boolean failed() {
             return rows < 0;
@@ -41,6 +42,7 @@ public final class QueryLog {
     }
 
     private final QueryLog parent;
+    private final long began = System.nanoTime();
     private final List<Statement> statements = new ArrayList<>();
     private int count;
     private long nanos;
@@ -92,20 +94,20 @@ public final class QueryLog {
      */
     public static void record(String sql, long nanos, int rows) {
         if (CURRENT.isBound()) {
-            CURRENT.get().add(new Statement(sql, nanos, rows));
+            CURRENT.get().add(sql, System.nanoTime() - nanos, nanos, rows);
         }
     }
 
-    private void add(Statement statement) {
+    private void add(String sql, long sent, long took, int rows) {
         synchronized (this) {
             count++;
-            nanos += statement.nanos();
+            nanos += took;
             if (statements.size() < KEEP) {
-                statements.add(statement);
+                statements.add(new Statement(sql, Math.max(0, sent - began), took, rows));
             }
         }
         if (parent != null) {
-            parent.add(statement);
+            parent.add(sql, sent, took, rows);
         }
     }
 

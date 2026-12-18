@@ -236,3 +236,16 @@ It starts after the Helidon engine and the security work.
   statements, and so are all three books.
 - `MarlinApp.onRequestCompleted` lets features see each finished request with its `QueryLog`; the
   Dev UI's timeline uses it.
+
+## As built (E2: Dev UI query timeline)
+- `QueryLog.Statement` gains `start`, nanoseconds after its log began, so the Dev UI can draw a
+  timeline. A `capture` log counts from its own start; the request's log from the request's.
+- `CompletedRequest` gains the matched route's path and whether it is internal, so the Dev UI
+  skips its own requests and shows `/orders/{id}` next to `/orders/42`.
+- `marlin-dev` keeps the last 50 non-internal requests in memory and serves them at
+  `GET /_marlin/api/queries`. The Dev UI's **Queries** section lists them; each opens (native
+  `<details>`, so the keyboard and screen readers work without script) to its statements with a
+  bar, time, rows and SQL. Loops use the same rule as `@QueryBudget`: three or more runs of one
+  statement. Status, failures and repeats are spelled out in text, not only in color.
+- SQL values are never recorded, so the page shows nothing a log line wouldn't.
+

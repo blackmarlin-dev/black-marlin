@@ -5,6 +5,7 @@ dependencies {
     testImplementation(project(":framework:marlin-data"))
     testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(project(":framework:marlin-server-jdk"))
+    testImplementation(project(":framework:marlin-dev"))
     testImplementation(project(":framework:marlin-testcontainers"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

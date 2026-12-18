@@ -10,7 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The Dev UI at {@code /_marlin}: routes, effective config with sources, and health. Active in
+ * The Dev UI at {@code /_marlin}: the SQL recent requests ran, routes, effective config with
+ * sources, and health. Active in
  * the {@code dev} profile, or when {@code marlin.dev.enabled: true}. Never add this module to a
  * production build; {@code marlin build} leaves it out.
  */
@@ -37,6 +38,10 @@ public final class DevModeFeature implements Feature {
             info.put("globalPrefix", app.globalPrefix());
             ctx.json(info);
         }, "marlin-dev#info");
+        RecentRequests recent = new RecentRequests();
+        app.onRequestCompleted(recent::add);
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/queries", ctx -> ctx.json(Map.of(
+            "keep", RecentRequests.KEEP, "requests", recent.list())), "marlin-dev#queries");
         app.internalRoute(HttpMethod.GET, "/_marlin/api/routes", ctx -> {
             List<Map<String, Object>> routes = app.routes().stream().map(DevModeFeature::describe).toList();
             ctx.json(routes);
