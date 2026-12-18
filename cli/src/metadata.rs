@@ -55,6 +55,88 @@ pub fn load(project: &Project) -> Result<Metadata> {
     Ok(Metadata { value, path, stale })
 }
 
+/// One key a `@Config` record reads, from the metadata's `config` list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigKey {
+    pub key: String,
+    pub type_name: String,
+    /// `value`, `list` or `map`.
+    pub shape: String,
+    pub default: Option<String>,
+    pub required: bool,
+    pub description: String,
+    /// Held in `Live<T>`, so a reload changes it while the app runs.
+    pub live: bool,
+}
+
+impl ConfigKey {
+    /// Whether a key from the config files belongs to this one: the key, a list item, or a map entry.
+    pub fn covers(&self, candidate: &str) -> bool {
+        match self.shape.as_str() {
+            "list" => {
+                candidate == self.key
+                    || candidate.strip_prefix(&self.key).is_some_and(|rest| {
+                        rest.starts_with('[') && rest.ends_with(']') && rest[1..rest.len() - 1].chars().all(|c| c.is_ascii_digit())
+                    })
+            }
+            "map" => candidate.starts_with(&format!("{}.", self.key)),
+            _ => candidate == self.key,
+        }
+    }
+}
+
+/// A `@Config` record and its keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigRecord {
+    pub record: String,
+    pub prefix: String,
+    pub keys: Vec<ConfigKey>,
+}
+
+impl ConfigRecord {
+    pub fn simple_name(&self) -> &str {
+        simple(&self.record)
+    }
+
+    /// Whether a config key falls under this record's prefix.
+    pub fn owns(&self, key: &str) -> bool {
+        key == self.prefix || key.starts_with(&format!("{}.", self.prefix))
+    }
+}
+
+/// The `@Config` records in the metadata; empty for metadata written before typed config.
+pub fn config_records(value: &Value) -> Vec<ConfigRecord> {
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
+    value["config"]
+        .as_array()
+        .map(|records| {
+            records
+                .iter()
+                .map(|r| ConfigRecord {
+                    record: text(r, "record"),
+                    prefix: text(r, "prefix"),
+                    keys: r["keys"]
+                        .as_array()
+                        .map(|keys| {
+                            keys.iter()
+                                .map(|k| ConfigKey {
+                                    key: text(k, "key"),
+                                    type_name: text(k, "type"),
+                                    shape: text(k, "shape"),
+                                    default: k["default"].as_str().map(str::to_string),
+                                    required: k["required"].as_bool().unwrap_or(false),
+                                    description: text(k, "description"),
+                                    live: k["live"].as_bool().unwrap_or(false),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn newest_java(dir: &Path) -> SystemTime {
     let mut newest = SystemTime::UNIX_EPOCH;
     let mut stack = vec![dir.to_path_buf()];

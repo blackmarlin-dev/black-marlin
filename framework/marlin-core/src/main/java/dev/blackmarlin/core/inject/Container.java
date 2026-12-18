@@ -90,6 +90,29 @@ public final class Container {
         return type.cast(instance);
     }
 
+    /**
+     * The instance registered for {@code type}, created with {@code factory} the first time it's
+     * asked for. A test's override wins. Generated wiring uses this for objects several modules
+     * may ask for without any of them providing it, such as {@code @Config} records.
+     *
+     * @param type    the type
+     * @param factory creates it the first time
+     * @param <T>     the type
+     * @return the shared instance
+     */
+    public synchronized <T> T shared(Class<T> type, Supplier<? extends T> factory) {
+        Object existing = instances.get(type);
+        if (existing != null) {
+            return type.cast(existing);
+        }
+        T instance = overridden(type);
+        if (instance == null) {
+            instance = factory.get();
+        }
+        register(type, instance);
+        return instance;
+    }
+
     public synchronized <T> void register(Class<T> type, T instance) {
         if (instance == null) {
             throw new IllegalArgumentException("Cannot register null for " + type.getName());

@@ -52,7 +52,11 @@ Guidance for AI coding agents working in this Black Marlin project.
   `Audit.success("area.verb", targetId, Map.of(...))`; never put secrets in the details. Marlin
   already records sign-ins, denials, rate limits, role and key changes.
 - Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
-  environment through `${VAR}` placeholders. Never commit `.env`.
+  environment through `${VAR}` placeholders. Never commit `.env`. Read a feature's settings
+  through a record, not `config.getString`: `@Config("payments") record PaymentsConfig(URI
+  gatewayUrl, @Default("10s") Duration timeout) {}`, asked for in a constructor (no module lists
+  it). Keys are kebab case (`payments.gateway-url`, or `PAYMENTS_GATEWAY_URL`); unknown keys under
+  the prefix stop startup. Check a profile with `marlin config check --profile prod`.
 - Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never
   `System.out`. Don't add Logback: `marlin-logging` is the backend. Levels go in
   `marlin.log.levels.<package>` in application.yml. `marlin.log.format` is text or json (one

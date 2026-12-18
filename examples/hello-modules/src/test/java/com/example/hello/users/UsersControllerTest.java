@@ -48,6 +48,27 @@ class UsersControllerTest {
     }
 
     @Test
+    void usersConfigCapsSignUpsAndBlocksDomains() {
+        // The repository starts with Ada, so a cap of 2 leaves room for one sign-up.
+        try (TestApp app = TestApp.builder(AppModule.class).property("users.max-users", "2").start()) {
+            var client = app.client().withHeader("X-Api-Key", "test-key");
+            assertEquals(400, client.post("/users", Map.of("name", "Spam", "email", "x@mailinator.com")).status());
+            assertEquals(201, client.post("/users", Map.of("name", "Grace Hopper", "email", "grace@example.com")).status());
+            var full = client.post("/users", Map.of("name", "Alan Turing", "email", "alan@example.com"));
+            assertEquals(409, full.status());
+            assertTrue(full.body().contains("already has 2 users"), full.body());
+        }
+    }
+
+    @Test
+    void aTypoUnderUsersStopsStartupAndNamesTheKey() {
+        var e = org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+            () -> TestApp.builder(AppModule.class).property("users.max-user", "5").start().close());
+        assertTrue(e.getMessage().contains("users.max-user isn't a key of UsersConfig (from command line). Did you mean users.max-users?"),
+            e.getMessage());
+    }
+
+    @Test
     void badIdsAreRejectedWithAProblem() {
         try (TestApp app = TestApp.start(AppModule.class)) {
             var response = app.client().get("/users/not-a-uuid");

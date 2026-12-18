@@ -5,6 +5,11 @@ app:
   # The SHA-256 of the X-Api-Key callers send. The default is the hash of "dev-only-key".
   api-key-hash: ${API_KEY_HASH:sha256:b252a5182b56e1d178b5d2d64eee6e43342ace141fdb3916ea6841fa172e1496}
 
+# Read by UsersConfig (@Config("users")); USERS_MAX_USERS overrides it.
+users:
+  max-users: 1000
+  blocked-domains: [mailinator.com]
+
 marlin:
   server:
     port: 8080

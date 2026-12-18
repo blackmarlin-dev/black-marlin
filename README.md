@@ -14,7 +14,7 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 
 > **Status: 0.1 skeleton.** The NestJS style, core runtime, processor, compile-time validation,
 > `async`/`await` on virtual threads, interceptors, `@Idempotent` routes, `@Transactional`, the
-> Helidon and JDK engines, config profiles with `.env`, text or JSON logs, health endpoints, graceful shutdown,
+> Helidon and JDK engines, config profiles with `.env` and typed `@Config` records with `Live` values reloaded while the app runs, text or JSON logs, health endpoints, graceful shutdown,
 > Flyway migrations, OpenAPI with bundled Swagger UI, the Dev UI, `@MarlinTest` with provider
 > overrides and Postgres in Docker for tests, JDBC, deny-by-default access (roles, permissions, groups, typed rules,
 > roles in the database, generated access tests, `marlin security diff`), JWT sign-in (OIDC, JWKS, RS256/ES256, HS256), hashed API keys, accounts (Argon2id passwords, rotating refresh tokens, lockout, cookie sessions with CSRF), CORS, `@RateLimit`, security headers, trusted proxies, Redis for state shared by instances,

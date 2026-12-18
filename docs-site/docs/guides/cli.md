@@ -22,7 +22,8 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
 | `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |
-| `marlin config [profile]` | Effective config with sources |
+| `marlin config [profile]` | Effective config with sources, and each `@Config` record's keys |
+| `marlin config check [--profile p] [--strict]` | Unknown keys and values that don't convert, for a profile; with `--strict`, required keys nothing sets ([typed config](configuration.md#typed-config-records)) |
 | `marlin mcp` | MCP server over stdio for coding agents |
 
 ## Add and remove

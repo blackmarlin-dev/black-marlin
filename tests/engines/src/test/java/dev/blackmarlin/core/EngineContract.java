@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.config.ConfigReloader;
 import dev.blackmarlin.core.health.Health;
 import dev.blackmarlin.core.health.HealthCheck;
 import dev.blackmarlin.core.http.Context;
@@ -14,6 +15,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,6 +26,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * What every HTTP engine must do, run once per engine by the subclasses below: requests and
@@ -409,6 +412,26 @@ abstract class EngineContract {
         assertTrue(ready.body().contains("\"entries\":3"), ready.body());
         assertEquals(503, get(app, "/health").statusCode());
         assertEquals(200, get(app, "/health/live").statusCode());
+    }
+
+    @Test
+    void theConfigCheckJoinsHealthOnceAReloadChangesSomething(@TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("config"));
+        Files.writeString(dir.resolve("config/application.yml"), "shop:\n  name: north\n");
+        Config config = Config.load(dir, new String[] {"--marlin.server.port=0", "--marlin.server.host=127.0.0.1",
+            "--marlin.server.engine=" + engine(), "--marlin.health.details=true", "--marlin.config.reload.watch=false"},
+            Map.of(), EngineContract.class.getClassLoader());
+        MarlinApp marlin = new MarlinApp(config);
+        ConfigReloader reloader = marlin.container().get(ConfigReloader.class);
+        RunningApp app = listen(marlin);
+        assertFalse(get(app, "/health").body().contains("config"), "no reload yet, so no config check");
+
+        Files.writeString(dir.resolve("config/application.yml"), "shop:\n  name: south\n");
+        assertTrue(reloader.reload().applied());
+        String health = get(app, "/health").body();
+        assertTrue(health.contains("\"config\":{\"status\":\"UP\""), health);
+        assertTrue(health.contains("\"restartRequired\":[\"shop.name\"]"), health);
+        assertEquals(200, get(app, "/health/ready").statusCode());
     }
 
     @Test
