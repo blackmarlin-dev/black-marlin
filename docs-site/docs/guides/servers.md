@@ -56,6 +56,7 @@ engines that are available and the dependency to add.
 | Feature | `jdk` | `helidon` |
 | --- | --- | --- |
 | HTTP/1.1, keep-alive, graceful shutdown | Yes | Yes |
+| Streamed request and response bodies, Range requests | Yes | Yes |
 | TLS and mTLS | Planned | Planned |
 | Server-sent events | Planned | Planned |
 | WebSockets, HTTP/2, gRPC | No | Planned |
@@ -81,6 +82,7 @@ These apply to both engines:
 | `marlin.server.engine` | highest priority on the classpath | `helidon` or `jdk` |
 | `marlin.server.host` | `0.0.0.0` | Interface to listen on |
 | `marlin.server.port` | `8080` | Port; `0` picks a free one |
+| `marlin.server.max-body-size` | `10MB` | Largest request body; larger ones get 413 ([Files](files.md#request-body-size)) |
 | `marlin.server.shutdown-grace` | `10s` | Time for requests in progress to finish on shutdown |
 | `marlin.server.drain-delay` | `0s` | Time readiness reports DOWN before the server stops accepting requests |
 

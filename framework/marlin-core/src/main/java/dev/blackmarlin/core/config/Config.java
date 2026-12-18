@@ -250,6 +250,63 @@ public final class Config {
             .orElse(defaultValue);
     }
 
+    /**
+     * A size in bytes written as {@code 512B}, {@code 64KB}, {@code 10MB} or {@code 2GB}, or a plain
+     * number of bytes. Units are binary: 1 KB is 1,024 bytes.
+     *
+     * @param key          the config key
+     * @param defaultValue bytes when the key isn't set
+     * @return the size in bytes
+     */
+    public long getSize(String key, long defaultValue) {
+        return get(key).map(v -> parse(key, v, Config::parseSize, "a size such as 512KB, 10MB or 2GB")).orElse(defaultValue);
+    }
+
+    /**
+     * Parses a size such as {@code 10MB}, as {@link #getSize} reads it.
+     *
+     * @param text the size: a whole number, optionally followed by B, KB, MB, GB or TB
+     * @return the size in bytes
+     * @throws IllegalArgumentException when the text isn't a size
+     */
+    public static long parseSize(String text) {
+        var m = java.util.regex.Pattern.compile("(\\d+)\\s*(b|kb|mb|gb|tb)?").matcher(text.trim().toLowerCase(java.util.Locale.ROOT));
+        if (!m.matches()) {
+            throw new IllegalArgumentException("Not a size: '" + text + "'. Write it like 512KB, 10MB or 2GB.");
+        }
+        long n = Long.parseLong(m.group(1));
+        int shift = m.group(2) == null ? 0 : switch (m.group(2)) {
+            case "kb" -> 10;
+            case "mb" -> 20;
+            case "gb" -> 30;
+            case "tb" -> 40;
+            default -> 0;
+        };
+        if (shift > 0 && n > (Long.MAX_VALUE >> shift)) {
+            throw new IllegalArgumentException("Size '" + text + "' is too large.");
+        }
+        return n << shift;
+    }
+
+    /**
+     * Writes a byte count the way sizes are configured, such as {@code 10MB}, rounding down to
+     * one decimal: {@code 1.5MB}.
+     *
+     * @param bytes the size in bytes
+     * @return the size for messages
+     */
+    public static String formatSize(long bytes) {
+        String[] units = {"B", "KB", "MB", "GB", "TB"};
+        double value = bytes;
+        int unit = 0;
+        while (value >= 1024 && unit < units.length - 1) {
+            value /= 1024;
+            unit++;
+        }
+        double rounded = Math.floor(value * 10) / 10;
+        return (rounded == Math.floor(rounded) ? String.valueOf((long) rounded) : String.valueOf(rounded)) + units[unit];
+    }
+
     private static java.time.Duration duration(String text) {
         var m = java.util.regex.Pattern.compile("(\\d+)\\s*(ms|s|m|h)").matcher(text.trim().toLowerCase(java.util.Locale.ROOT));
         if (!m.matches()) {

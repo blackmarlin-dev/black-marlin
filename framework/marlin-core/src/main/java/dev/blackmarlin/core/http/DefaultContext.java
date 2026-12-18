@@ -4,7 +4,9 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.core.json.JsonException;
 import dev.blackmarlin.core.spi.Exchange;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +21,9 @@ import java.util.regex.Pattern;
 final class DefaultContext implements Context {
 
     static final String REQUEST_ID_HEADER = "X-Request-Id";
+    static final String MAX_BODY_SIZE = "marlin.server.max-body-size";
+    static final long DEFAULT_MAX_BODY_SIZE = 10L << 20;
+    private static final long[] UNSATISFIABLE = new long[0];
     private static final Pattern VALID_REQUEST_ID = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
 
     private final Exchange exchange;
@@ -33,6 +38,10 @@ final class DefaultContext implements Context {
     private Route route;
     private Map<String, String> query;
     private byte[] requestBody;
+    private boolean bodyTaken;
+    /** A streamed response body, from {@link #download}, sent by {@link #commit()}. */
+    private BodyWriter streamWriter;
+    private long streamLength;
 
     private int status = 200;
     private final Map<String, String> responseHeaders = new LinkedHashMap<>();
@@ -80,13 +89,18 @@ final class DefaultContext implements Context {
     void commit() throws IOException {
         status = finalStatus();
         responseHeaders.putIfAbsent(REQUEST_ID_HEADER, requestId());
-        byte[] body = method == HttpMethod.HEAD || status == 204 || status == 304 ? new byte[0] : responseBody;
+        boolean noBody = method == HttpMethod.HEAD || status == 204 || status == 304;
+        byte[] body = noBody ? new byte[0] : responseBody;
         Map<String, List<String>> headers = new LinkedHashMap<>();
         responseHeaders.forEach((name, value) -> headers.put(name, List.of(value)));
         if (!cookies.isEmpty()) {
             headers.put("Set-Cookie", cookies.values().stream().map(Cookie::toHeader).toList());
         }
-        exchange.respond(status, headers, body);
+        if (streamWriter != null && !noBody) {
+            exchange.respond(status, headers, streamLength, streamWriter);
+        } else {
+            exchange.respond(status, headers, body);
+        }
     }
 
     /** The method exactly as the client sent it, including ones {@link #method()} doesn't know. */
@@ -130,8 +144,14 @@ final class DefaultContext implements Context {
         responseHeaders.remove("Content-Type");
         cookies.clear();
         responseBody = new byte[0];
+        streamWriter = null;
         responded = false;
         status = 200;
+    }
+
+    /** Whether the response is a streamed {@link Download}, which can't be stored for replays. */
+    boolean streamed() {
+        return streamWriter != null;
     }
 
     @Override
@@ -234,13 +254,47 @@ final class DefaultContext implements Context {
     @Override
     public byte[] bodyBytes() {
         if (requestBody == null) {
-            try {
-                requestBody = exchange.body();
+            try (InputStream in = bodyStream()) {
+                requestBody = in.readAllBytes();
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot read the request body", e);
             }
         }
         return requestBody;
+    }
+
+    @Override
+    public InputStream bodyStream() {
+        return bodyStream(config.getSize(MAX_BODY_SIZE, DEFAULT_MAX_BODY_SIZE), MAX_BODY_SIZE);
+    }
+
+    /** The body, failing with 413 past {@code limit}; {@code key} is the setting that raises it. */
+    InputStream bodyStream(long limit, String key) {
+        if (requestBody != null) {
+            return new ByteArrayInputStream(requestBody);
+        }
+        if (bodyTaken) {
+            throw new IllegalStateException("The request body was already read as a stream. Read it once: keep the stream"
+                + " ctx.bodyStream() returned, or call ctx.bodyBytes() each time instead.");
+        }
+        bodyTaken = true;
+        Optional<String> declared = header("Content-Length");
+        if (declared.isPresent()) {
+            long size;
+            try {
+                size = Long.parseLong(declared.get().strip());
+            } catch (NumberFormatException e) {
+                throw HttpStatusException.badRequest("Content-Length must be a number of bytes, not '" + declared.get() + "'");
+            }
+            if (size > limit) {
+                throw LimitedInputStream.tooLarge(limit, key);
+            }
+        }
+        try {
+            return new LimitedInputStream(exchange.bodyStream(), limit, key);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the request body", e);
+        }
     }
 
     @Override
@@ -347,12 +401,150 @@ final class DefaultContext implements Context {
     public void bytes(byte[] body, String contentType) {
         responseHeaders.putIfAbsent("Content-Type", contentType);
         responseBody = body;
+        streamWriter = null;
         responded = true;
         jsonValue = null;
     }
 
     @Override
+    public void download(Download download) {
+        java.util.Objects.requireNonNull(download, "download");
+        jsonValue = null;
+        responseBody = new byte[0];
+        streamWriter = null;
+        responded = true;
+        header("Content-Type", download.contentType());
+        if (download.disposition() != null) {
+            header("Content-Disposition", download.disposition());
+        }
+        if (download.cacheControl() != null) {
+            header("Cache-Control", download.cacheControl());
+        }
+        if (download.etag() != null) {
+            header("ETag", download.etag());
+        }
+        if (download.lastModified() != null) {
+            header("Last-Modified", java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+                .format(download.lastModified().atZone(java.time.ZoneOffset.UTC)));
+        }
+        boolean read = method == HttpMethod.GET || method == HttpMethod.HEAD;
+        if (read && status == 200 && notModified(download)) {
+            status = 304;
+            return;
+        }
+        long length = download.length();
+        if (download.ranged()) {
+            header("Accept-Ranges", "bytes");
+            Optional<String> range = header("Range");
+            if (method == HttpMethod.GET && status == 200 && range.isPresent() && ifRangeHolds(download)) {
+                long[] span = range(range.get(), length);
+                if (span == UNSATISFIABLE) {
+                    status = 416;
+                    header("Content-Range", "bytes */" + length);
+                    return;
+                }
+                if (span != null) {
+                    status = 206;
+                    header("Content-Range", "bytes " + span[0] + "-" + span[1] + "/" + length);
+                    streamLength = span[1] - span[0] + 1;
+                    streamWriter = download.slice(span[0], streamLength);
+                    return;
+                }
+            }
+        }
+        streamLength = length;
+        streamWriter = download.whole();
+    }
+
+    private boolean notModified(Download download) {
+        Optional<String> ifNoneMatch = header("If-None-Match");
+        if (ifNoneMatch.isPresent()) {
+            return download.etag() != null && etagListed(ifNoneMatch.get(), download.etag());
+        }
+        Optional<String> ifModifiedSince = header("If-Modified-Since");
+        if (ifModifiedSince.isPresent() && download.lastModified() != null) {
+            java.time.Instant since = httpDate(ifModifiedSince.get());
+            return since != null && !download.lastModified().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).isAfter(since);
+        }
+        return false;
+    }
+
+    /** If-Range: send the range only if the client's copy is still current. */
+    private boolean ifRangeHolds(Download download) {
+        Optional<String> ifRange = header("If-Range");
+        if (ifRange.isEmpty()) {
+            return true;
+        }
+        String value = ifRange.get().strip();
+        if (value.startsWith("\"") || value.startsWith("W/")) {
+            // Strong comparison: a weak validator never matches.
+            return download.etag() != null && !download.etag().startsWith("W/") && value.equals(download.etag());
+        }
+        java.time.Instant date = httpDate(value);
+        return date != null && download.lastModified() != null
+            && download.lastModified().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).equals(date);
+    }
+
+    private static boolean etagListed(String header, String etag) {
+        String bare = etag.startsWith("W/") ? etag.substring(2) : etag;
+        for (String candidate : header.split(",")) {
+            String c = candidate.strip();
+            if (c.equals("*") || (c.startsWith("W/") ? c.substring(2) : c).equals(bare)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static java.time.Instant httpDate(String value) {
+        try {
+            return java.time.ZonedDateTime.parse(value.strip(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The first and last byte a {@code Range} header asks for, {@code null} to ignore it (not
+     * bytes, malformed, or several ranges), or {@link #UNSATISFIABLE}.
+     */
+    static long[] range(String header, long length) {
+        String value = header.strip();
+        if (!value.regionMatches(true, 0, "bytes=", 0, 6) || value.indexOf(',') >= 0) {
+            return null;
+        }
+        String spec = value.substring(6).strip();
+        int dash = spec.indexOf('-');
+        if (dash < 0) {
+            return null;
+        }
+        try {
+            String first = spec.substring(0, dash).strip();
+            String last = spec.substring(dash + 1).strip();
+            if (first.isEmpty()) {
+                long suffix = Long.parseLong(last);
+                if (suffix <= 0 || length == 0) {
+                    return UNSATISFIABLE;
+                }
+                return new long[] {Math.max(0, length - suffix), length - 1};
+            }
+            long start = Long.parseLong(first);
+            long end = last.isEmpty() ? Long.MAX_VALUE : Long.parseLong(last);
+            if (start < 0 || end < start) {
+                return null;
+            }
+            if (start >= length) {
+                return UNSATISFIABLE;
+            }
+            return new long[] {start, Math.min(end, length - 1)};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    @Override
     public void noContent() {
+        streamWriter = null;
         jsonValue = null;
         status = 204;
         responseBody = new byte[0];

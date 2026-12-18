@@ -168,6 +168,74 @@ abstract class EngineContract {
     }
 
     @Test
+    void largeDownloadsStreamAndRangesSeek() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("marlin-download", ".bin");
+        byte[] bytes = new byte[8 * 1024 * 1024 + 3];
+        new java.util.Random(7).nextBytes(bytes);
+        java.nio.file.Files.write(file, bytes);
+        try {
+            MarlinApp marlin = app();
+            marlin.route(HttpMethod.GET, "/file", List.of(), ctx -> ctx.download(
+                dev.blackmarlin.core.http.Download.file(file).filename("data.bin")), "test#file");
+            marlin.route(HttpMethod.GET, "/csv", List.of(), ctx -> ctx.download(dev.blackmarlin.core.http.Download.stream(
+                "text/csv", -1, out -> {
+                    for (int i = 0; i < 50_000; i++) {
+                        out.write((i + ",row\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                })), "test#csv");
+            RunningApp app = listen(marlin);
+
+            HttpResponse<byte[]> whole = http.send(HttpRequest.newBuilder(URI.create(app.url() + "/file")).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, whole.statusCode());
+            assertEquals(String.valueOf(bytes.length), whole.headers().firstValue("Content-Length").orElse(""));
+            assertTrue(java.util.Arrays.equals(bytes, whole.body()), "the file arrives intact");
+            assertEquals("attachment; filename=\"data.bin\"; filename*=UTF-8''data.bin",
+                whole.headers().firstValue("Content-Disposition").orElse(""));
+
+            HttpResponse<byte[]> part = http.send(HttpRequest.newBuilder(URI.create(app.url() + "/file"))
+                .header("Range", "bytes=1000-1999").build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(206, part.statusCode());
+            assertEquals("bytes 1000-1999/" + bytes.length, part.headers().firstValue("Content-Range").orElse(""));
+            assertTrue(java.util.Arrays.equals(java.util.Arrays.copyOfRange(bytes, 1000, 2000), part.body()));
+
+            HttpResponse<String> csv = get(app, "/csv");
+            assertEquals(200, csv.statusCode());
+            assertEquals(50_000, csv.body().lines().count(), "a body of unknown size is sent chunked");
+
+            HttpResponse<String> cached = get(app, "/file", "If-None-Match", whole.headers().firstValue("ETag").orElseThrow());
+            assertEquals(304, cached.statusCode());
+            assertEquals("", cached.body());
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    void bodiesOverTheLimitAreRefusedWith413() throws Exception {
+        MarlinApp marlin = app("--marlin.server.max-body-size=1MB");
+        marlin.route(HttpMethod.POST, "/echo", List.of(), ctx -> ctx.text(String.valueOf(ctx.bodyBytes().length)), "test#echo");
+        marlin.route(HttpMethod.POST, "/count", List.of(), ctx -> {
+            try (java.io.InputStream in = ctx.bodyStream()) {
+                ctx.text(String.valueOf(in.transferTo(java.io.OutputStream.nullOutputStream())));
+            }
+        }, "test#count");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<String> declared = send(app, "POST", "/echo", "x".repeat(1024 * 1024 + 1));
+        assertEquals(413, declared.statusCode());
+        assertTrue(declared.body().contains("raise marlin.server.max-body-size"), declared.body());
+
+        // No Content-Length: the body is counted as it's read.
+        HttpResponse<String> chunked = http.send(HttpRequest.newBuilder(URI.create(app.url() + "/count"))
+            .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(new byte[2 * 1024 * 1024])))
+            .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(413, chunked.statusCode());
+
+        assertEquals("1048576", send(app, "POST", "/count", "x".repeat(1024 * 1024)).body());
+    }
+
+    @Test
     void emptyResponsesAndErrorsKeepTheirStatus() throws Exception {
         MarlinApp marlin = app();
         marlin.route(HttpMethod.DELETE, "/items/{id}", List.of(), Context::noContent, "test#delete");

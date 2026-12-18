@@ -82,7 +82,13 @@ final class SpecBuilder {
             }
             Map<String, Object> responses = new LinkedHashMap<>();
             String status = String.valueOf(((Number) route.get("status")).intValue());
-            if (route.get("returns") != null) {
+            if ("dev.blackmarlin.core.http.Download".equals(route.get("returns"))) {
+                Map<String, Object> binary = Map.of("application/octet-stream",
+                    Map.of("schema", Map.of("type", "string", "format", "binary")));
+                responses.put(status, Map.of("description", "The file", "content", binary));
+                responses.put("206", Map.of("description", "Part of the file, for a Range request", "content", binary));
+                responses.put("304", Map.of("description", "Not modified since the ETag or date the request sent"));
+            } else if (route.get("returns") != null) {
                 responses.put(status, Map.of("description", "Success",
                     "content", Map.of("application/json", Map.of("schema", schema((String) route.get("returns"))))));
             } else {

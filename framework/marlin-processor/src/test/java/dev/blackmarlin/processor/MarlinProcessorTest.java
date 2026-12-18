@@ -423,4 +423,24 @@ class MarlinProcessorTest {
         assertFalse(compilation.succeeded());
         assertFalse(compilation.hasClass("app.AppModule_Wiring"));
     }
+
+    @Test
+    void aRouteReturningADownloadStreamsItInsteadOfWritingJson() {
+        Compilation compilation = compile(
+            "AppModule", "@Module(controllers = Files.class) public final class AppModule {}",
+            "Files", """
+                @dev.blackmarlin.annotations.Public
+                @Controller("/files")
+                public class Files {
+                    public Files() {}
+                    @Get("/{name}") public dev.blackmarlin.core.http.Download file(@Param String name) {
+                        return dev.blackmarlin.core.http.Download.bytes(new byte[0], "text/plain");
+                    }
+                }
+                """);
+        compilation.assertSucceeded();
+        String wiring = compilation.generatedSource("app.AppModule_Wiring");
+        assertTrue(wiring.contains(".download(result);"), wiring);
+        assertFalse(wiring.contains(".json(result)"), wiring);
+    }
 }

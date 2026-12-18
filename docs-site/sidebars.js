@@ -10,6 +10,7 @@ module.exports = {
       items: [
         'guides/modules',
         'guides/requests',
+        'guides/files',
         'guides/interceptors',
         'guides/logging',
         'guides/health-and-shutdown',

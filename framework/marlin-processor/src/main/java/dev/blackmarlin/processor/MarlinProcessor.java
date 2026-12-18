@@ -1306,7 +1306,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                     valueType = awaited;
                 }
                 boolean returnsValue = valueType.getKind() != TypeKind.VOID && !erasure(valueType).equals("java.lang.Void");
-                if (returnsValue) {
+                boolean download = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.Download");
+                if (download) {
+                    // A file or stream: sent as it's read, answering Range and conditional requests.
+                    lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
+                    lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")
+                        .append(".download(").append(resultVar).append(");\n");
+                } else if (returnsValue) {
                     lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
                     lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")
                         .append(".json(").append(resultVar).append(");\n");
