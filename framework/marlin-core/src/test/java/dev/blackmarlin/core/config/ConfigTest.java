@@ -33,6 +33,18 @@ class ConfigTest {
     }
 
     @Test
+    void lookupFallsBackToTheEnvironmentForKeysNoFileSets() {
+        Config config = Config.load(HERE, new String[] {"--payments.timeout=5s"}, Map.of("PAYMENTS_GATEWAY_URL", "https://pay"), LOADER);
+        assertTrue(config.get("payments.gateway-url").isEmpty(), "get keeps reading only files and flags");
+        assertEquals("https://pay", config.lookup("payments.gateway-url").orElseThrow());
+        assertEquals("environment PAYMENTS_GATEWAY_URL", config.lookupSource("payments.gateway-url").orElseThrow());
+        assertEquals("5s", config.lookup("payments.timeout").orElseThrow());
+        assertEquals("command line", config.lookupSource("payments.timeout").orElseThrow());
+        assertTrue(config.lookup("payments.region").isEmpty());
+        assertTrue(config.keys().contains("payments.timeout"));
+    }
+
+    @Test
     void commandLineWins() {
         Config config = Config.load(HERE, new String[] {"--marlin.server.port=7000"}, Map.of("MARLIN_SERVER_PORT", "9090"), LOADER);
         assertEquals(7000, config.getInt("marlin.server.port", 0));

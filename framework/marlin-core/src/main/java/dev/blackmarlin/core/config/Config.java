@@ -42,11 +42,24 @@ public final class Config {
     private final Map<String, String> values;
     private final Map<String, String> sources;
     private final List<String> profiles;
+    // Environment variables and .env entries, for keys no file mentions (see lookup).
+    private final Map<String, String> env;
+    private final Map<String, String> dotenv;
+    // What it was loaded from, so a reload reads the same files again.
+    private final Path workingDir;
+    private final String[] args;
+    private final ClassLoader loader;
 
-    private Config(Map<String, String> values, Map<String, String> sources, List<String> profiles) {
+    private Config(Map<String, String> values, Map<String, String> sources, List<String> profiles,
+                   Map<String, String> env, Map<String, String> dotenv, Path workingDir, String[] args, ClassLoader loader) {
+        this.workingDir = workingDir;
+        this.args = args.clone();
+        this.loader = loader;
         this.values = Collections.unmodifiableMap(values);
         this.sources = Collections.unmodifiableMap(sources);
         this.profiles = profiles;
+        this.env = Map.copyOf(env);
+        this.dotenv = Map.copyOf(dotenv);
     }
 
     /** Loads config from the classpath, ./config, .env files, the environment and the arguments. */
@@ -100,7 +113,7 @@ public final class Config {
         for (Map.Entry<String, String> e : values.entrySet()) {
             e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0));
         }
-        return new Config(values, sources, profiles);
+        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader);
     }
 
     private static void mergeYaml(Map<String, String> values, Map<String, String> sources, String name,
@@ -307,6 +320,18 @@ public final class Config {
         return (rounded == Math.floor(rounded) ? String.valueOf((long) rounded) : String.valueOf(rounded)) + units[unit];
     }
 
+    /**
+     * Parses a duration such as {@code 500ms}, {@code 10s}, {@code 2m}, {@code 1h} or {@code PT10S},
+     * as {@link #getDuration} reads it.
+     *
+     * @param text the duration
+     * @return the duration
+     * @throws RuntimeException when the text isn't a duration
+     */
+    public static java.time.Duration parseDuration(String text) {
+        return duration(text);
+    }
+
     private static java.time.Duration duration(String text) {
         var m = java.util.regex.Pattern.compile("(\\d+)\\s*(ms|s|m|h)").matcher(text.trim().toLowerCase(java.util.Locale.ROOT));
         if (!m.matches()) {
@@ -336,6 +361,84 @@ public final class Config {
         }
     }
 
+    /**
+     * A key's value like {@link #get}, or, when no file or flag sets the key, the environment
+     * variable or {@code .env} entry named after it ({@code payments.gateway-url} is
+     * {@code PAYMENTS_GATEWAY_URL}). Typed {@code @Config} records read their keys this way, so a
+     * deployment can set any of them without a YAML line.
+     *
+     * @param key the config key
+     * @return the value, or empty when nothing sets it
+     */
+    public Optional<String> lookup(String key) {
+        Optional<String> value = get(key);
+        if (value.isPresent() || values.containsKey(key)) {
+            return value;
+        }
+        String name = envName(key);
+        String fallback = env.containsKey(name) ? env.get(name) : dotenv.get(name);
+        return Optional.ofNullable(fallback).filter(v -> !v.isEmpty());
+    }
+
+    /**
+     * Where {@link #lookup} found a key, for messages: a file, {@code environment NAME},
+     * {@code .env NAME} or {@code command line}.
+     *
+     * @param key the config key
+     * @return the source, or empty when nothing sets the key
+     */
+    public Optional<String> lookupSource(String key) {
+        if (values.containsKey(key)) {
+            return source(key);
+        }
+        String name = envName(key);
+        if (env.containsKey(name)) {
+            return Optional.of("environment " + name);
+        }
+        return dotenv.containsKey(name) ? Optional.of(".env " + name) : Optional.empty();
+    }
+
+    /**
+     * The environment variable that sets a key: {@code payments.gateway-url} is
+     * {@code PAYMENTS_GATEWAY_URL}.
+     *
+     * @param key the config key
+     * @return the variable's name
+     */
+    public static String variable(String key) {
+        return envName(key);
+    }
+
+    /**
+     * Every key set by a file or a command-line flag, including list items such as
+     * {@code key[0]}. Keys set only by environment variables aren't listed.
+     *
+     * @return the keys, sorted
+     */
+    public java.util.SortedSet<String> keys() {
+        return Collections.unmodifiableSortedSet(new TreeSet<>(values.keySet()));
+    }
+
+    /**
+     * Reads the same files, environment and arguments again, for a reload. The environment is
+     * the one the app started with: a running process can't see new variables.
+     *
+     * @return the config as the files say now
+     * @throws ConfigException when a file can't be read or a placeholder isn't set
+     */
+    public Config reload() {
+        return load(workingDir, args, env, loader);
+    }
+
+    /**
+     * The folder {@code ./config} is read from.
+     *
+     * @return the working directory the config was loaded in
+     */
+    public Path workingDir() {
+        return workingDir;
+    }
+
     /** Active profiles in order, for example {@code [prod, eu]}. */
     public List<String> profiles() {
         return profiles;
@@ -360,6 +463,17 @@ public final class Config {
     /** All keys with their sources, for {@code marlin config} and the Dev UI. */
     public Map<String, String> sources() {
         return sources;
+    }
+
+    /**
+     * Whether a key's name looks secret (it contains secret, password, token, key or credential),
+     * so its value is shown as {@code ******}.
+     *
+     * @param key the config key
+     * @return true when the value should be hidden
+     */
+    public static boolean isSecretKey(String key) {
+        return isSecret(key);
     }
 
     private static boolean isSecret(String key) {

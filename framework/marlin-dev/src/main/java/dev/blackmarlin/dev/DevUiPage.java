@@ -78,6 +78,13 @@ final class DevUiPage {
             .jobs td { padding: 12px 10px; }
             .job-name { font-weight: 600; overflow-wrap: anywhere; }
             .source { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+            #typed-config .record th { color: var(--ink); background: var(--ground); font-size: 14px; }
+            #typed-config .record .prefix { color: var(--muted); font-weight: 400; margin-left: 8px; }
+            #typed-config .about { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
+            #typed-config .unset { color: var(--muted); font-style: italic; }
+            #typed-config .live { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--blue); border-radius: 4px; color: var(--blue); font-size: 12px; font-family: system-ui, sans-serif; }
+            #config-restart { color: var(--amber); }
+            #config-status.error { color: var(--red); white-space: pre-wrap; }
             .jobs .schedule div + div { margin-top: 4px; }
             .jobs .schedule code { white-space: nowrap; }
             .jobs .facts { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
@@ -218,6 +225,19 @@ final class DevUiPage {
               </div>
             </section>
             <section><h2>Routes</h2><table><thead><tr><th>Method</th><th>Path</th><th>Handler</th></tr></thead><tbody id="routes"></tbody></table></section>
+            <section aria-labelledby="typed-config-title">
+              <div class="head">
+                <div><h2 id="typed-config-title">Typed config</h2>
+                  <p class="hint" id="config-version"></p>
+                  <p class="hint" id="config-restart" hidden></p></div>
+                <button type="button" id="config-reload">Reload config</button>
+              </div>
+              <p id="config-status" class="hint" role="status"></p>
+              <p class="hint" id="typed-config-empty" hidden>No <code>@Config</code> records are read yet. Declare one, such as
+                <code>@Config("payments") record PaymentsConfig(URI gatewayUrl, @Default("10s") Duration timeout) {}</code>, and ask
+                for it in a constructor.</p>
+              <table id="typed-config" hidden><thead><tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Value</th><th scope="col">Source</th></tr></thead></table>
+            </section>
             <section><h2>Configuration</h2><table><thead><tr><th>Key</th><th>Value</th><th>Source</th></tr></thead><tbody id="config"></tbody></table></section>
             <section><h2>Links</h2><p><a href="/docs">API docs (Swagger UI)</a> · <a href="/openapi.json">OpenAPI spec</a> · <a href="/health">Health</a></p></section>
           </main>
@@ -698,6 +718,59 @@ final class DevUiPage {
             fetch("/_marlin/api/routes").then(r => r.json()).then(routes => {
               const body = document.getElementById("routes");
               routes.filter(r => !r.internal).forEach(r => { const tr = document.createElement("tr"); tr.append(cell(r.method, "method"), cell(r.path), cell(r.source)); body.append(tr); });
+            });
+            function loadTypedConfig() {
+              return fetch("/_marlin/api/config/records").then(r => r.json()).then(data => {
+              const records = data.records;
+              const table = document.getElementById("typed-config");
+              table.querySelectorAll("tbody").forEach(b => b.remove());
+              document.getElementById("config-version").textContent = "Version " + data.version
+                + (data.last && data.last.applied ? " · last change " + new Date(data.last.at).toLocaleTimeString([], { hour12: false }) + ", from " + data.last.trigger : "");
+              const restart = document.getElementById("config-restart");
+              restart.hidden = data.restartRequired.length === 0;
+              restart.textContent = "Changed, but read at startup, so the app still uses the old value until it restarts: " + data.restartRequired.join(", ");
+              document.getElementById("typed-config-empty").hidden = records.length > 0;
+              table.hidden = records.length === 0;
+              records.forEach(rec => {
+                const body = el("tbody");
+                const head = el("th", { scope: "colgroup", colSpan: 4 }, rec.record, el("span", { className: "prefix" }, rec.prefix + ".*"));
+                body.append(el("tr", { className: "record" }, head));
+                rec.keys.forEach(k => {
+                  const key = cell(k.key);
+                  if (k.description) key.append(el("span", { className: "about" }, k.description));
+                  const value = k.value === null ? el("td", {}, el("span", { className: "unset" }, "not set")) : cell(k.value);
+                  const type = cell(k.type);
+                  if (k.live) type.append(el("span", { className: "live", title: "Changes while the app runs" }, "live"));
+                  body.append(el("tr", {}, key, type, value, el("td", { className: "source" }, k.source)));
+                });
+                table.append(body);
+              });
+              });
+            }
+            loadTypedConfig();
+            document.getElementById("config-reload").addEventListener("click", () => {
+              const button = document.getElementById("config-reload");
+              const status = document.getElementById("config-status");
+              if (button.getAttribute("aria-disabled") === "true") return;
+              button.setAttribute("aria-disabled", "true");
+              status.className = "hint";
+              status.textContent = "Reloading…";
+              fetch("/_marlin/api/config/reload", { method: "POST", headers: { "X-Marlin-Dev": "1" } })
+                .then(r => r.ok ? r.json() : Promise.reject(new Error("The server answered " + r.status)))
+                .then(c => {
+                  if (!c.applied) {
+                    status.className = "hint error";
+                    status.textContent = "Rejected, nothing changed:\\n" + c.error;
+                  } else if (c.changed.length === 0) {
+                    status.textContent = "Nothing changed since version " + c.version + ".";
+                  } else {
+                    status.textContent = "Version " + c.version + ": " + c.changed.length + " key" + (c.changed.length === 1 ? "" : "s") + " changed"
+                      + (c.live.length ? "; live now: " + c.live.join(", ") : "") + ".";
+                  }
+                  return loadTypedConfig();
+                })
+                .catch(e => { status.className = "hint error"; status.textContent = "Couldn't reload: " + e.message; })
+                .finally(() => { button.removeAttribute("aria-disabled"); });
             });
             fetch("/_marlin/api/config").then(r => r.json()).then(config => {
               const body = document.getElementById("config");

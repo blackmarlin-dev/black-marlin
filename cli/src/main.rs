@@ -140,11 +140,31 @@ enum Command {
     /// Check the JDK, the build, config, metadata freshness and .env safety.
     Doctor,
 
-    /// Show which config files a profile loads, and their values.
-    Config { profile: Option<String> },
+    /// Show which config files a profile loads, their values, and the @Config records' keys.
+    #[command(args_conflicts_with_subcommands = true)]
+    Config {
+        #[command(subcommand)]
+        action: Option<ConfigAction>,
+        /// Comma-separated profiles, such as prod or prod,eu.
+        profile: Option<String>,
+    },
 
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Check a profile against the @Config records: unknown keys, values that don't convert, and
+    /// required keys nothing sets. Run it in CI before deploying.
+    Check {
+        /// Comma-separated profiles, such as prod.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Fail when a required key isn't set by the files, .env or the environment here.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -270,9 +290,12 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             doctor::run(&project).map(Some)
         }
-        Command::Config { profile } => {
+        Command::Config { action, profile } => {
             let project = project::Project::find(dir.as_deref())?;
-            config_cmd::run(&project, profile.as_deref()).map(Some)
+            match action {
+                Some(ConfigAction::Check { profile, strict }) => config_cmd::check(&project, profile.as_deref(), strict).map(Some),
+                None => config_cmd::run(&project, profile.as_deref()).map(Some),
+            }
         }
         Command::Mcp => mcp::serve(dir).map(|_| None),
     }

@@ -90,6 +90,9 @@ public final class MarlinApp {
         container.register(Config.class, config);
         container.register(MarlinApp.class, this);
         container.register(Container.class, container);
+        // Reloads config while the app runs; a Lifecycle (watches ./config), a HealthCheck and a Broadcast subscriber.
+        container.register(dev.blackmarlin.core.config.ConfigReloader.class,
+            new dev.blackmarlin.core.config.ConfigReloader(config, container));
     }
 
     // ---------------------------------------------------------------- configuration
@@ -559,9 +562,15 @@ public final class MarlinApp {
         return -1;
     }
 
-    /** Providers that implement HealthCheck, found once the container is complete. */
+    /**
+     * Providers that implement HealthCheck, found once the container is complete. The config
+     * check joins once a reload has changed something, so an app that never reloads keeps a bare
+     * readiness answer.
+     */
     private List<HealthCheck> healthChecks() {
-        return distinct(HealthCheck.class);
+        return distinct(HealthCheck.class).stream()
+            .filter(c -> !(c instanceof dev.blackmarlin.core.config.ConfigReloader r) || r.version() > 1)
+            .toList();
     }
 
     /** Providers of a type, each once even when registered under several types. */

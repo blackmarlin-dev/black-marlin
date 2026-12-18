@@ -70,6 +70,92 @@ for arch in layer feature hexagonal modular; do
   grep -q 'failures="0" errors="0"' build/test-results/test/*GithubClientTest.xml \
     || { echo "error: shop-$arch's GithubClientTest failed" >&2; exit 1; }
   if [ "$arch" = feature ]; then
+    step "@Config record: injected, read at startup, and checked by marlin config check and the app's tests"
+    service="$(find src/main/java -name RefundsService.java)"
+    service_test="$(find src/test/java -name RefundsServiceTest.java)"
+    pkg="$(sed -n 's/^package \(.*\);/\1/p' "$service")"
+    cat > "$(dirname "$service")/RefundsConfig.java" <<JAVA
+package $pkg;
+
+import dev.blackmarlin.annotations.Config;
+import dev.blackmarlin.annotations.Default;
+import dev.blackmarlin.core.config.Live;
+import dev.blackmarlin.validation.Min;
+import java.util.List;
+
+/**
+ * Refund rules, from the refunds.* keys.
+ *
+ * @param windowDays how many days after a payment it can be refunded; a reload changes it
+ * @param currencies the currencies refunds are paid in
+ */
+@Config("refunds")
+public record RefundsConfig(@Default("30") @Min(1) Live<Integer> windowDays, List<String> currencies) {
+}
+JAVA
+    cat > "$service" <<JAVA
+package $pkg;
+
+import dev.blackmarlin.annotations.Injectable;
+
+@Injectable
+public class RefundsService {
+
+    private final RefundsConfig config;
+
+    public RefundsService(RefundsConfig config) {
+        this.config = config;
+    }
+
+    public boolean allowed(int daysSincePayment, String currency) {
+        return daysSincePayment <= config.windowDays().get() && config.currencies().contains(currency);
+    }
+}
+JAVA
+    cat > "$service_test" <<JAVA
+package $pkg;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.blackmarlin.testing.TestApp;
+import org.junit.jupiter.api.Test;
+
+class RefundsServiceTest {
+
+    @Test
+    void readsItsRulesFromConfig() {
+        try (TestApp app = TestApp.start($(sed -n 's/^package \(.*\);/\1/p' "$(find src/main/java -name AppModule.java)").AppModule.class)) {
+            RefundsService refunds = app.get(RefundsService.class);
+            assertTrue(refunds.allowed(14, "EUR"));
+            assertFalse(refunds.allowed(15, "EUR"));
+            assertFalse(refunds.allowed(1, "GBP"));
+        }
+    }
+}
+JAVA
+    printf '\nrefunds:\n  window-days: 14\n  currencies: [EUR, USD]\n' >> src/main/resources/application.yml
+    ./gradlew --quiet test --tests '*RefundsServiceTest'
+    "$marlin" config | tee config.txt
+    grep -qE "refunds.window-days +int +14 +\(src/main/resources/application.yml, live\)" config.txt \
+      || { echo "error: marlin config doesn't show refunds.window-days from application.yml" >&2; exit 1; }
+    "$marlin" config check | grep -q "Checked 1 @Config record(s), 2 keys" \
+      || { echo "error: marlin config check didn't check RefundsConfig" >&2; exit 1; }
+    cp src/main/resources/application.yml application.yml.orig
+    sed -i.bak 's/  window-days: 14/  window-day: 14/' src/main/resources/application.yml && rm -f src/main/resources/application.yml.bak
+    if "$marlin" config check > check.txt 2>&1; then
+      echo "error: marlin config check passed with refunds.window-day, a key RefundsConfig doesn't have" >&2; exit 1
+    fi
+    grep -q "refunds.window-day isn't a key of RefundsConfig (from src/main/resources/application.yml). Did you mean refunds.window-days?" check.txt \
+      || { cat check.txt; echo "error: marlin config check didn't name the typo and the fix" >&2; exit 1; }
+    if ./gradlew --quiet test --tests '*RefundsServiceTest' > test.txt 2>&1; then
+      echo "error: the app's tests passed with a typo under refunds.*" >&2; exit 1
+    fi
+    grep -q "Did you mean refunds.window-days?" build/test-results/test/*RefundsServiceTest.xml \
+      || { echo "error: the failing test didn't report the typo and the fix" >&2; exit 1; }
+    mv application.yml.orig src/main/resources/application.yml
+    rm -f config.txt check.txt test.txt
+
     # The formatter calls javac internals, so a JDK upgrade can break it on every file.
     step "marlin add format, then marlin format: generated code formats and passes the check on this JDK"
     "$marlin" add format >/dev/null

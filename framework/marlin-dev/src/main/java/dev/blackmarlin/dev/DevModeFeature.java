@@ -2,9 +2,15 @@ package dev.blackmarlin.dev;
 
 import dev.blackmarlin.core.Marlin;
 import dev.blackmarlin.core.MarlinApp;
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.config.ConfigKey;
+import dev.blackmarlin.core.config.ConfigRecords;
+import dev.blackmarlin.core.config.ConfigReloader;
 import dev.blackmarlin.core.http.HttpMethod;
+import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.http.Route;
 import dev.blackmarlin.core.spi.Feature;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +22,9 @@ import java.util.Map;
  * production build; {@code marlin build} leaves it out.
  */
 public final class DevModeFeature implements Feature {
+
+    /** The header the Dev UI sends with actions, so a cross-site form can't trigger them. */
+    private static final String DEV_HEADER = "X-Marlin-Dev";
 
     @Override
     public String name() {
@@ -52,6 +61,71 @@ public final class DevModeFeature implements Feature {
                 "value", value, "source", app.config().source(key).orElse("unknown"))));
             ctx.json(out);
         }, "marlin-dev#config");
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/config/records", ctx -> {
+            ConfigReloader reloader = app.container().get(ConfigReloader.class);
+            Config current = reloader.current();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("version", reloader.version());
+            out.put("restartRequired", reloader.restartRequired());
+            out.put("last", reloader.history().stream().findFirst().map(DevModeFeature::change).orElse(null));
+            out.put("records", app.container().find(ConfigRecords.class)
+                .map(records -> records.all().stream().map(b -> record(current, b)).toList()).orElse(List.of()));
+            ctx.json(out);
+        }, "marlin-dev#config-records");
+        app.internalRoute(HttpMethod.POST, "/_marlin/api/config/reload", ctx -> {
+            if (ctx.header(DEV_HEADER).isEmpty()) {
+                throw new HttpStatusException(403, "Send the " + DEV_HEADER + " header to reload config; the Dev UI does.");
+            }
+            ctx.json(change(app.container().get(ConfigReloader.class).reload()));
+        }, "marlin-dev#config-reload");
+    }
+
+    private static Map<String, Object> change(ConfigReloader.Change c) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("version", c.version());
+        out.put("at", c.at().toString());
+        out.put("applied", c.applied());
+        out.put("changed", c.changed());
+        out.put("live", c.live());
+        out.put("restartRequired", c.restartRequired());
+        out.put("error", c.error());
+        out.put("trigger", c.trigger());
+        return out;
+    }
+
+    /** A @Config record's keys with their values, masked when they look secret, and where each came from. */
+    private static Map<String, Object> record(Config config, ConfigRecords.Bound<?> bound) {
+        List<Map<String, Object>> keys = new ArrayList<>();
+        for (ConfigKey key : bound.reader().keys()) {
+            String value = switch (key.shape()) {
+                case VALUE -> config.lookup(key.key()).orElse(key.defaultValue());
+                case LIST -> {
+                    List<String> items = config.getList(key.key());
+                    yield items.isEmpty() ? config.lookup(key.key()).orElse(null) : String.join(", ", items);
+                }
+                case MAP -> {
+                    List<String> entries = config.keys().stream().filter(key::covers)
+                        .map(k -> k.substring(key.key().length() + 1) + "=" + config.get(k).orElse("")).toList();
+                    yield entries.isEmpty() ? null : String.join(", ", entries);
+                }
+            };
+            String source = config.lookupSource(key.key())
+                .or(() -> config.keys().stream().filter(key::covers).findFirst().flatMap(config::source))
+                .orElse(value != null && key.defaultValue() != null ? "@Default" : "not set");
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("key", key.key());
+            row.put("type", key.type());
+            row.put("value", value == null ? null : Config.isSecretKey(key.key()) ? "******" : value);
+            row.put("source", source);
+            row.put("description", key.description());
+            row.put("live", key.live());
+            keys.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("record", bound.reader().type().getSimpleName());
+        out.put("prefix", bound.reader().prefix());
+        out.put("keys", keys);
+        return out;
     }
 
     private static Map<String, Object> describe(Route route) {

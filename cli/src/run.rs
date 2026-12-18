@@ -42,6 +42,7 @@ pub fn build(project: &Project, native: bool) -> Result<()> {
     }
     gradle(project, &["build", "installDist"])?;
     crate::metadata::mark_built(project);
+    crate::config_cmd::check_after_build(project)?;
     let name = root_project_name(project);
     eprintln!("Built build/install/{name}. Run it with build/install/{name}/bin/{name}, or `marlin start <profile>`.");
     Ok(())

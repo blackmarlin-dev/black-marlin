@@ -44,6 +44,7 @@ import javax.tools.StandardLocation;
  * registers each wiring with {@link java.util.ServiceLoader}.
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
+    "dev.blackmarlin.annotations.Config",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.QueryBudget",
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
@@ -200,6 +201,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
     private static final Set<String> CORE_TYPES = Set.of(
         "dev.blackmarlin.core.config.Config",
+        "dev.blackmarlin.core.config.ConfigReloader",
         "dev.blackmarlin.core.MarlinApp",
         "dev.blackmarlin.core.inject.Container");
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();
@@ -232,6 +234,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Group> permissionGroups = new TreeMap<>();
     private boolean finished;
     private Validation validation;
+    private ConfigRecordGenerator configRecords;
     private TransactionalSubclass transactional;
 
     private RepositoryGenerator repositories;
@@ -329,6 +332,19 @@ public final class MarlinProcessor extends AbstractProcessor {
         return forms;
     }
 
+    private ConfigRecordGenerator configRecords() {
+        if (configRecords == null) {
+            configRecords = new ConfigRecordGenerator(processingEnv, validation());
+        }
+        return configRecords;
+    }
+
+    /** Whether {@code type} names a {@code @Config} record, which wiring reads instead of a module providing it. */
+    private boolean isConfigRecord(String type) {
+        TypeElement element = processingEnv.getElementUtils().getTypeElement(type);
+        return element != null && ConfigRecordGenerator.applies(element);
+    }
+
     private Validation validation() {
         if (validation == null) {
             validation = new Validation(processingEnv);
@@ -366,6 +382,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenClients.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     clients().ensure(type, this::error);
+                }
+            }
+        }
+        // Config records get their reader whether or not anything injects them yet.
+        TypeElement configAnnotation = processingEnv.getElementUtils().getTypeElement(ConfigRecordGenerator.CONFIG);
+        if (configAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(configAnnotation)) {
+                if (element instanceof TypeElement type) {
+                    configRecords().ensure(type, this::error);
                 }
             }
         }
@@ -735,7 +760,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             all.addAll(controllerNodes.values());
             for (Node node : all) {
                 for (String dep : node.deps()) {
-                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)) {
+                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)
+                        || isConfigRecord(dep)) {
                         continue;
                     }
                     if (dep.equals(RepositoryGenerator.TENANTS)) {
@@ -897,7 +923,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 for (String dep : node.deps()) {
                     String resolved = dep;
                     TypeElement wanted = elements.getTypeElement(dep);
-                    if (!provided.containsKey(dep) && !external.contains(dep) && !CORE_TYPES.contains(dep) && wanted != null) {
+                    if (!provided.containsKey(dep) && !external.contains(dep) && !CORE_TYPES.contains(dep) && wanted != null
+                        && !ConfigRecordGenerator.applies(wanted)) {
                         List<String> candidates = new ArrayList<>();
                         Set<String> available = new LinkedHashSet<>(provided.keySet());
                         available.addAll(external);
@@ -939,6 +966,12 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         private Node classNode(TypeElement type, Set<String> usedVars, String list) {
             String name = type.getQualifiedName().toString();
+            if (ConfigRecordGenerator.applies(type)) {
+                fail(module, type.getSimpleName() + " is a @Config record: it's read from config wherever a constructor asks for it,"
+                    + " so no module lists it. Remove it from " + list + ".");
+                broken.add(name);
+                return null;
+            }
             if (RepositoryGenerator.applies(type)) {
                 listedRepositories.add(name);
                 if (!list.equals("providers")) {
@@ -1730,6 +1763,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String dep = parts[0];
                 Node local = provided.get(dep);
                 String value = local != null ? local.var() : containerVar + ".get(" + dep + ".class)";
+                TypeElement depType = local == null ? processingEnv.getElementUtils().getTypeElement(dep) : null;
+                if (depType != null && ConfigRecordGenerator.applies(depType)) {
+                    value = "dev.blackmarlin.core.config.ConfigRecords.bind(" + containerVar + ", " + dep + ".class, "
+                        + configRecords().readerName(depType) + ".READER)";
+                }
                 if (parts.length > 1) {
                     value = containerVar + ".resolve(" + parts[1] + ".class, " + value + ")";
                 }
@@ -2043,6 +2081,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ", \"permissions\": " + (permissionCatalogClasses.isEmpty() ? "null" : qList(List.copyOf(permissionCatalog))) + "},\n"
                     + "  \"groups\": [" + String.join(",", java.util.stream.Stream.concat(roleGroups.values().stream(),
                         permissionGroups.values().stream()).map(Group::json).toList()) + "],\n"
+                    + "  \"config\": [" + String.join(",", configRecords == null ? List.of() : configRecords.metadata()) + "],\n"
                     + "  \"schemas\": " + schemas + "\n}\n");
             }
         } catch (IOException e) {
@@ -2125,6 +2164,11 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     private static String qualified(Element element) {
         return element instanceof TypeElement t ? t.getQualifiedName().toString() : element.toString();
+    }
+
+    /** The annotation of {@code type} on {@code element}, or null; for the other generators. */
+    static AnnotationMirror annotationOn(Element element, String type) {
+        return annotation(element, type);
     }
 
     private static AnnotationMirror annotation(Element element, String type) {
