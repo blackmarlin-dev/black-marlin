@@ -40,6 +40,7 @@ pub fn build(project: &Project, native: bool) -> Result<()> {
         return gradle(project, &["nativeCompile"]);
     }
     gradle(project, &["build", "installDist"])?;
+    crate::metadata::mark_built(project);
     let name = root_project_name(project);
     eprintln!("Built build/install/{name}. Run it with build/install/{name}/bin/{name}, or `marlin start <profile>`.");
     Ok(())
@@ -116,6 +117,7 @@ fn build_and_spawn(project: &Project, launcher: &Path, profile: Option<&str>, ke
         }
         bail!("the build failed");
     }
+    crate::metadata::mark_built(project);
     let mut cmd = Command::new(launcher);
     cmd.current_dir(&project.root).stdin(Stdio::inherit());
     if let Some(p) = profile {
