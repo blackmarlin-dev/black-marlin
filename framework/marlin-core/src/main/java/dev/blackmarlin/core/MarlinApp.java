@@ -47,6 +47,7 @@ public final class MarlinApp {
     private final List<Middleware> middlewares = new ArrayList<>();
     private final List<dev.blackmarlin.core.http.Interceptor> interceptors = new ArrayList<>();
     private dev.blackmarlin.core.http.IdempotencyStore idempotencyStore;
+    private dev.blackmarlin.core.http.RateLimitStore rateLimitStore;
     private dev.blackmarlin.core.spi.Broadcast broadcast;
     private Router router;
     private String host;
@@ -172,6 +173,31 @@ public final class MarlinApp {
             idempotencyStore = new dev.blackmarlin.core.http.InMemoryIdempotencyStore();
         }
         return idempotencyStore;
+    }
+
+    /**
+     * Sets where {@code @RateLimit} routes count requests. Without this, a provided
+     * {@code RateLimitStore} (such as marlin-redis's) is used, or one in this process's memory,
+     * which counts per instance; several instances need a shared store.
+     *
+     * @param store the store
+     * @return this app
+     */
+    public MarlinApp rateLimitStore(dev.blackmarlin.core.http.RateLimitStore store) {
+        this.rateLimitStore = store;
+        return this;
+    }
+
+    /**
+     * The store {@code @RateLimit} routes use, created in memory on first use if none was set.
+     *
+     * @return the store
+     */
+    public synchronized dev.blackmarlin.core.http.RateLimitStore rateLimitStore() {
+        if (rateLimitStore == null) {
+            rateLimitStore = new dev.blackmarlin.core.http.InMemoryRateLimitStore();
+        }
+        return rateLimitStore;
     }
 
     public MarlinApp onError(ErrorHandler handler) {
@@ -385,6 +411,17 @@ public final class MarlinApp {
             }
         }
 
+        if (rateLimitStore == null) {
+            List<dev.blackmarlin.core.http.RateLimitStore> stores = distinct(dev.blackmarlin.core.http.RateLimitStore.class);
+            if (stores.size() > 1) {
+                throw new IllegalStateException("@RateLimit routes can use one RateLimitStore, but "
+                    + stores.stream().map(x -> x.getClass().getSimpleName()).toList() + " are provided. Keep one provider.");
+            }
+            if (!stores.isEmpty()) {
+                rateLimitStore = stores.getFirst();
+            }
+        }
+
         Router built = new Router();
         declared.stream().map(this::effective).forEach(built::add);
         this.router = built;
@@ -397,7 +434,7 @@ public final class MarlinApp {
         Duration drainDelay = config.getDuration("marlin.server.drain-delay", Duration.ZERO);
         boolean exposeErrors = devOrTest;
 
-        HttpPipeline pipeline = new HttpPipeline(built, withCors(middlewares), interceptors, errorHandler, config, exposeErrors);
+        HttpPipeline pipeline = new HttpPipeline(built, withDefaults(middlewares), interceptors, errorHandler, config, exposeErrors);
         RunningServer server;
         try {
             server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);
@@ -447,22 +484,42 @@ public final class MarlinApp {
     }
 
     /**
-     * The global middleware with CORS from {@code marlin.cors.*} added first, after the request
-     * logger, so preflight requests are answered before anything can refuse them.
+     * The global middleware with CORS from {@code marlin.cors.*} and the security headers added
+     * first, after the request logger, so preflight requests are answered before anything can
+     * refuse them and every response, errors too, carries the headers.
      */
-    private List<Middleware> withCors(List<Middleware> global) {
-        Optional<dev.blackmarlin.core.http.Cors> cors = dev.blackmarlin.core.http.Cors.fromConfig(config);
-        if (cors.isEmpty()) {
-            return global;
-        }
-        if (global.stream().anyMatch(dev.blackmarlin.core.http.Cors.class::isInstance)) {
-            throw new IllegalStateException("CORS is set up twice: marlin.cors.origins is set and the app also uses a Cors"
-                + " middleware. Keep one: remove the use(Cors...) call or the marlin.cors settings.");
-        }
+    private List<Middleware> withDefaults(List<Middleware> global) {
         List<Middleware> out = new ArrayList<>(global);
         int at = out.indexOf(dev.blackmarlin.core.http.Middlewares.REQUEST_LOGGER) + 1;
-        out.add(at, cors.get());
+        Optional<dev.blackmarlin.core.http.Cors> cors = dev.blackmarlin.core.http.Cors.fromConfig(config);
+        if (cors.isPresent()) {
+            if (global.stream().anyMatch(dev.blackmarlin.core.http.Cors.class::isInstance)) {
+                throw new IllegalStateException("CORS is set up twice: marlin.cors.origins is set and the app also uses a Cors"
+                    + " middleware. Keep one: remove the use(Cors...) call or the marlin.cors settings.");
+            }
+            out.add(at++, cors.get());
+        } else {
+            int own = indexOf(out, dev.blackmarlin.core.http.Cors.class);
+            if (own >= at) {
+                at = own + 1;
+            }
+        }
+        if (indexOf(out, dev.blackmarlin.core.http.SecurityHeaders.class) < 0) {
+            Optional<dev.blackmarlin.core.http.SecurityHeaders> headers = dev.blackmarlin.core.http.SecurityHeaders.fromConfig(config);
+            if (headers.isPresent()) {
+                out.add(at, headers.get());
+            }
+        }
         return out;
+    }
+
+    private static int indexOf(List<Middleware> list, Class<?> type) {
+        for (int i = 0; i < list.size(); i++) {
+            if (type.isInstance(list.get(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** Providers that implement HealthCheck, found once the container is complete. */

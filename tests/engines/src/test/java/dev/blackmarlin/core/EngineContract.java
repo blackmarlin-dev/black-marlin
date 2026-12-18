@@ -210,6 +210,39 @@ abstract class EngineContract {
     }
 
     @Test
+    void behindATrustedProxyTheClientAddressComesFromXForwardedFor() throws Exception {
+        MarlinApp marlin = app("--marlin.server.trusted-proxies=127.0.0.1");
+        marlin.route(HttpMethod.GET, "/ip", List.of(), ctx -> ctx.text(ctx.clientAddress()), "test#ip");
+        RunningApp app = listen(marlin);
+        assertEquals("203.0.113.7", get(app, "/ip", "X-Forwarded-For", "6.6.6.6, 203.0.113.7").body());
+        assertEquals("127.0.0.1", get(app, "/ip").body());
+
+        MarlinApp untrusted = app();
+        untrusted.route(HttpMethod.GET, "/ip", List.of(), ctx -> ctx.text(ctx.clientAddress()), "test#ip");
+        assertEquals("127.0.0.1", get(listen(untrusted), "/ip", "X-Forwarded-For", "203.0.113.7").body(),
+            "without trusted proxies anyone could claim any address");
+    }
+
+    @Test
+    void securityHeadersAndRateLimitsReachTheClient() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.POST, "/sign-in", List.of(), List.of(new dev.blackmarlin.core.http.RateLimitInterceptor(
+                marlin::rateLimitStore, 2, java.time.Duration.ofMinutes(1), dev.blackmarlin.core.http.RateLimitInterceptor.By.IP)),
+            ctx -> ctx.text("ok"), "test#signIn");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<String> first = send(app, "POST", "/sign-in", "");
+        assertEquals("nosniff", first.headers().firstValue("X-Content-Type-Options").orElse(null));
+        assertEquals("no-store", first.headers().firstValue("Cache-Control").orElse(null));
+        assertEquals("1", first.headers().firstValue("RateLimit-Remaining").orElse(null));
+        send(app, "POST", "/sign-in", "");
+        HttpResponse<String> refused = send(app, "POST", "/sign-in", "");
+        assertEquals(429, refused.statusCode());
+        assertTrue(refused.headers().firstValue("Retry-After").isPresent());
+        assertEquals("DENY", refused.headers().firstValue("X-Frame-Options").orElse(null), "errors carry them too");
+    }
+
+    @Test
     void manyRequestsAtOnceAreServedInParallel() throws Exception {
         MarlinApp marlin = app();
         CountDownLatch all = new CountDownLatch(50);

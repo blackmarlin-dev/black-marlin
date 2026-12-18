@@ -28,6 +28,7 @@ public final class HttpPipeline implements RequestDispatcher {
     private final ErrorHandler errorHandler;
     private final Config config;
     private final boolean exposeErrors;
+    private final TrustedProxies proxies;
     private final AtomicInteger inFlight = new AtomicInteger();
 
     public HttpPipeline(Router router, List<Middleware> global, ErrorHandler errorHandler, Config config,
@@ -43,6 +44,7 @@ public final class HttpPipeline implements RequestDispatcher {
         this.errorHandler = errorHandler;
         this.config = config;
         this.exposeErrors = exposeErrors;
+        this.proxies = TrustedProxies.fromConfig(config);
     }
 
     /**
@@ -59,7 +61,7 @@ public final class HttpPipeline implements RequestDispatcher {
     public void dispatch(Exchange exchange) {
         inFlight.incrementAndGet();
         try {
-            DefaultContext ctx = new DefaultContext(exchange, config);
+            DefaultContext ctx = new DefaultContext(exchange, config, proxies);
             ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> {
                 process(ctx);
                 logRequest(ctx);
@@ -97,6 +99,7 @@ public final class HttpPipeline implements RequestDispatcher {
 
     private void route(Context context) throws Exception {
         DefaultContext ctx = (DefaultContext) context;
+        ctx.markBaseline();
         if (ctx.method() == null) {
             throw new HttpStatusException(405, "Method not supported");
         }
@@ -117,17 +120,23 @@ public final class HttpPipeline implements RequestDispatcher {
     }
 
     /**
-     * Global interceptors, then the route's own. Idempotency stays outermost, so it stores and
-     * replays the response the other interceptors produced.
+     * Rate limits first, so refused requests do no work; then idempotency, so it stores and
+     * replays the response the other interceptors produced; then global interceptors and the
+     * route's own.
      */
     private List<Interceptor> interceptorsFor(Route route) {
-        if (globalInterceptors.isEmpty() || route.internal()) {
+        if ((globalInterceptors.isEmpty() || route.internal()) && route.interceptors().size() < 2) {
             return route.interceptors();
         }
         List<Interceptor> chain = new ArrayList<>();
+        route.interceptors().stream().filter(RateLimitInterceptor.class::isInstance).forEach(chain::add);
         route.interceptors().stream().filter(IdempotencyInterceptor.class::isInstance).forEach(chain::add);
-        chain.addAll(globalInterceptors);
-        route.interceptors().stream().filter(i -> !(i instanceof IdempotencyInterceptor)).forEach(chain::add);
+        if (!route.internal()) {
+            chain.addAll(globalInterceptors);
+        }
+        route.interceptors().stream()
+            .filter(i -> !(i instanceof RateLimitInterceptor) && !(i instanceof IdempotencyInterceptor))
+            .forEach(chain::add);
         return chain;
     }
 

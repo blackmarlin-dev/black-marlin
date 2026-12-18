@@ -96,6 +96,20 @@ final class SpecBuilder {
                 responses.put("422", Map.of("description", "This Idempotency-Key was already used for a different"
                     + " request", "content", problemContent));
             }
+            Map<String, Object> rateLimit = (Map<String, Object>) route.get("rateLimit");
+            if (rateLimit != null) {
+                Map<String, Object> integer = Map.of("schema", Map.of("type", "integer"));
+                Map<String, Object> headers = new LinkedHashMap<>();
+                headers.put("Retry-After", withDescription(integer, "Seconds to wait before retrying"));
+                headers.put("RateLimit-Limit", withDescription(integer, "Requests allowed per window"));
+                headers.put("RateLimit-Remaining", withDescription(integer, "Requests left in the window"));
+                headers.put("RateLimit-Reset", withDescription(integer, "Seconds until the window ends"));
+                responses.put("429", Map.of("description", "Too many requests: " + rateLimit.get("requests") + " per "
+                    + rateLimit.get("per") + " " + rateLimitScope(rateLimit.get("by")) + "; retry after Retry-After seconds",
+                    "headers", headers,
+                    "content", Map.of("application/problem+json", Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")))));
+                operation.put("x-marlin-rate-limit", rateLimit);
+            }
             Map<String, Object> access = (Map<String, Object>) route.get("access");
             if (access != null && !Boolean.TRUE.equals(access.get("public"))) {
                 Map<String, Object> problemContent = Map.of("application/problem+json",
@@ -210,5 +224,19 @@ final class SpecBuilder {
 
     private static String simple(String qualified) {
         return qualified.substring(qualified.lastIndexOf('.') + 1);
+    }
+
+    private static Map<String, Object> withDescription(Map<String, Object> header, String description) {
+        Map<String, Object> out = new LinkedHashMap<>(header);
+        out.put("description", description);
+        return out;
+    }
+
+    private static String rateLimitScope(Object by) {
+        return switch (String.valueOf(by)) {
+            case "IP" -> "per client address";
+            case "ROUTE" -> "for all callers together";
+            default -> "per caller";
+        };
     }
 }

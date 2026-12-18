@@ -484,12 +484,47 @@ which setting to change.
 | `credentials` | `false`. `true` lets pages send cookies; needs listed origins, not `*` |
 | `methods` | GET, HEAD, POST, PUT, PATCH, DELETE |
 | `headers` | Content-Type, Authorization, Idempotency-Key, X-CSRF-Token, X-Request-Id |
-| `expose-headers` | X-Request-Id, Location, Retry-After |
+| `expose-headers` | X-Request-Id, Location, Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Idempotent-Replayed |
 | `max-age` | 10m: how long browsers reuse a preflight answer |
 
 Origins are written as browsers send them, without a path or trailing slash; the app doesn't
 start with `https://app.example.com/` or `null`, and the error says what to write. Responses
 carry `Vary: Origin` so caches keep each origin's answer apart.
+
+## Security headers
+
+Every response, errors included, carries headers that tell browsers to treat it as API data:
+
+| Header | Default |
+| --- | --- |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Content-Security-Policy` | `frame-ancestors 'none'` |
+| `Referrer-Policy` | `no-referrer` |
+| `Cache-Control` | `no-store` |
+| `Strict-Transport-Security` | `max-age=31536000` (browsers only apply it over HTTPS) |
+
+A handler that sets one of these headers itself wins, such as `Cache-Control: max-age=60` on a
+public catalogue. Change a default, or drop it with `off`, using the header's name in lower case:
+
+```yaml
+marlin:
+  security-headers:
+    strict-transport-security: max-age=63072000; includeSubDomains
+    cache-control: off
+```
+
+`marlin.security-headers.enabled: false` turns them all off, for an app behind a gateway that
+sets its own.
+
+## Limiting sign-in attempts
+
+`marlin add accounts` puts `@RateLimit` on the routes anyone can call: 10 sign-ins a minute per
+client address, 10 registrations an hour, 30 refreshes a minute, and 5 password changes per
+15 minutes per account. Together with the lockout after repeated wrong passwords, that slows
+password guessing both against one account and across many. Behind a proxy, set
+`marlin.server.trusted-proxies` so the limit counts clients, not the proxy. See
+[Rate limits](interceptors.md#rate-limits).
 
 ## The caller in a handler
 

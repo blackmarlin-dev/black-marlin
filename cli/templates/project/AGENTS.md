@@ -45,6 +45,9 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Errors: throw `HttpStatusException` (or a subclass); clients get RFC 9457 problem JSON.
 - Writes that must not run twice (payments, orders) get `@Idempotent`. Service methods that make
   several database changes get `@Transactional`; the class and method must not be final.
+- Routes anyone can call repeatedly (sign-in, sign-up, password reset, expensive searches) get
+  `@RateLimit(requests = ..., per = "PT1M", by = RateLimit.By.IP)`. Behind a proxy, set
+  `marlin.server.trusted-proxies` so `ctx.clientAddress()` and the limits see the real client.
 - Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
   environment through `${VAR}` placeholders. Never commit `.env`.
 - Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never

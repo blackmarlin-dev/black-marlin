@@ -145,9 +145,20 @@ fn access_summary(route: &Value) -> String {
     }
 }
 
-/// What wraps a route's handler: `Idempotent` first (it runs outermost), then the interceptors.
+/// What wraps a route's handler, outermost first: the rate limit, `Idempotent`, then the
+/// interceptors.
 fn route_interceptors(route: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    let limit = &route["rateLimit"];
+    if limit.is_object() {
+        let requests = limit["requests"].as_i64().unwrap_or(0);
+        let per = limit["per"].as_str().unwrap_or("?");
+        out.push(match limit["by"].as_str() {
+            Some("IP") => format!("RateLimit({requests}/{per} per IP)"),
+            Some("ROUTE") => format!("RateLimit({requests}/{per} shared)"),
+            _ => format!("RateLimit({requests}/{per})"),
+        });
+    }
     if route["idempotent"].is_object() {
         out.push("Idempotent".to_string());
     }
@@ -283,11 +294,26 @@ mod tests {
     }
 
     #[test]
+    fn the_rate_limit_runs_before_idempotency() {
+        let route = json!({
+            "rateLimit": { "requests": 5, "per": "PT1M", "by": "IP" },
+            "idempotent": { "required": true, "ttl": "PT24H" },
+            "interceptors": []
+        });
+        assert_eq!(route_interceptors(&route), vec!["RateLimit(5/PT1M per IP)", "Idempotent"]);
+        let caller = json!({ "rateLimit": { "requests": 100, "per": "PT1H", "by": "CALLER" } });
+        assert_eq!(route_interceptors(&caller), vec!["RateLimit(100/PT1H)"]);
+        let shared = json!({ "rateLimit": { "requests": 1, "per": "PT10S", "by": "ROUTE" } });
+        assert_eq!(route_interceptors(&shared), vec!["RateLimit(1/PT10S shared)"]);
+    }
+
+    #[test]
     fn routes_from_older_metadata_have_no_interceptors() {
         assert!(route_interceptors(&json!({ "guards": [] })).is_empty());
         assert_eq!(access_summary(&json!({ "access": { "summary": "public" } })), "PUBLIC");
         assert_eq!(access_summary(&json!({ "access": { "summary": "roles ADMIN or SUPPORT" } })), "roles ADMIN or SUPPORT");
         assert_eq!(access_summary(&json!({})), "-");
         assert!(route_interceptors(&json!({ "idempotent": null, "interceptors": [] })).is_empty());
+        assert!(route_interceptors(&json!({ "rateLimit": null, "idempotent": null })).is_empty());
     }
 }

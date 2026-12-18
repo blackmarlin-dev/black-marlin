@@ -131,6 +131,10 @@ step "marlin add accounts: tokens and cookie sessions on Postgres, then marlin a
     || { echo "error: the marlin-accounts and marlin-sessions migrations didn't run on the test database" >&2; exit 1; }
   grep -q 'testcase name="browsersUseASessionCookieAndTheCsrfToken' build/test-results/test/*AccountsControllerTest*.xml \
     || { echo "error: the generated AccountsControllerTest didn't run" >&2; exit 1; }
+  grep -rq "RateLimitInterceptor(app::rateLimitStore, 10" build/generated \
+    || { echo "error: the sign-in routes aren't rate limited in the generated wiring" >&2; exit 1; }
+  "$marlin" routes | grep -q "RateLimit(10/PT1M per IP)" \
+    || { echo "error: marlin routes doesn't show the sign-in rate limit" >&2; exit 1; }
 
   "$marlin" add cors >/dev/null
   [ "$(grep -c '^marlin:' src/main/resources/application.yml)" = 1 ] \

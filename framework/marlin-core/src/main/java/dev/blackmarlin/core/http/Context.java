@@ -67,7 +67,23 @@ public interface Context {
      */
     Optional<String> cookie(String name);
 
+    /**
+     * The address of the peer that opened the connection: the client, or a proxy in front of
+     * the app.
+     *
+     * @return the IP address, or an empty string when the engine doesn't know it
+     */
     String remoteAddress();
+
+    /**
+     * The client's address. It's {@link #remoteAddress()} unless that's one of
+     * {@code marlin.server.trusted-proxies}; then it's the right-most {@code X-Forwarded-For}
+     * address that isn't a trusted proxy. Without trusted proxies the header is ignored, since
+     * any caller can send it.
+     *
+     * @return the client's IP address
+     */
+    String clientAddress();
 
     /**
      * An id for this request, for matching log lines to it. It's the incoming {@code X-Request-Id}
