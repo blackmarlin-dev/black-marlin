@@ -1,0 +1,1565 @@
+package dev.blackmarlin.processor;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.RecordComponentElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+
+/**
+ * Generates {@code <Repository>_Impl} for each {@code @Repository} interface: plain JDBC on
+ * {@code Db}, with the SQL in constants at the top. The wiring creates it in place of the
+ * interface. Every query of a {@code @TenantId} entity filters by the current tenant.
+ */
+final class RepositoryGenerator {
+
+    static final String D = "dev.blackmarlin.data.";
+    static final String REPOSITORY = D + "Repository";
+    static final String DB = D + "Db";
+    static final String TENANTS = D + "Tenants";
+    private static final String CRUD = D + "CrudRepository";
+    private static final String PAGE = D + "Page";
+    private static final String PAGE_REQUEST = D + "PageRequest";
+    private static final String SORT = D + "Sort";
+    private static final Pattern FULL_STATEMENT = Pattern.compile("(?is)^\\s*(select|with|insert|update|delete)\\b.*");
+
+    /** What the wiring needs to create the implementation. */
+    record Result(String implName, boolean tenants) {
+    }
+
+    /** How one Java type is read from and written to a column. */
+    private record Codec(String read, String write, String sqlType) {
+
+        String read(String column) {
+            return read.replace("%c", column);
+        }
+
+        String write(String value) {
+            return write.replace("%v", value);
+        }
+    }
+
+    private record Prop(String name, String column, TypeMirror type, Codec codec, boolean id, boolean version,
+                        boolean createdAt, boolean updatedAt, boolean tenant) {
+
+        String accessor(String var) {
+            return var + "." + name + "()";
+        }
+    }
+
+    private record Entity(TypeElement type, String simple, String qualified, String table, List<Prop> props, Prop id,
+                          Prop version, Prop createdAt, Prop updatedAt, Prop tenant) {
+
+        Optional<Prop> prop(String name) {
+            return props.stream().filter(p -> p.name().equals(name)).findFirst();
+        }
+
+        String columns() {
+            return String.join(", ", props.stream().map(Prop::column).toList());
+        }
+
+        boolean uuidId() {
+            return id.type().toString().equals("java.util.UUID");
+        }
+
+        /** Whether a null id means the database generates it. */
+        boolean generatedId() {
+            return !uuidId() && !id.type().getKind().isPrimitive();
+        }
+    }
+
+    private final ProcessingEnvironment env;
+    private final Map<String, Optional<Result>> done = new HashMap<>();
+
+    RepositoryGenerator(ProcessingEnvironment env) {
+        this.env = env;
+    }
+
+    static boolean applies(TypeElement type) {
+        return has(type, REPOSITORY);
+    }
+
+    /** The implementation's name: {@code Outer.Inner} becomes {@code Outer_Inner_Impl}. */
+    String name(TypeElement type) {
+        String pkg = env.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+        String binary = type.getQualifiedName().toString().substring(pkg.isEmpty() ? 0 : pkg.length() + 1);
+        return (pkg.isEmpty() ? "" : pkg + ".") + binary.replace('.', '_') + "_Impl";
+    }
+
+    /**
+     * Checks the repository and writes its implementation once.
+     *
+     * @return the implementation, or empty after reporting errors through {@code fail}
+     */
+    Optional<Result> ensure(TypeElement repo, BiConsumer<Element, String> fail) {
+        String key = repo.getQualifiedName().toString();
+        if (!done.containsKey(key)) {
+            done.put(key, generate(repo, fail));
+        }
+        return done.get(key);
+    }
+
+    // ------------------------------------------------------------------ checking the repository
+
+    private Optional<Result> generate(TypeElement repo, BiConsumer<Element, String> fail) {
+        String simple = repo.getSimpleName().toString();
+        if (repo.getKind() != ElementKind.INTERFACE) {
+            fail.accept(repo, "@Repository goes on an interface that extends CrudRepository; Black Marlin writes the class."
+                + " Make " + simple + " an interface.");
+            return Optional.empty();
+        }
+        if (!repo.getTypeParameters().isEmpty()) {
+            fail.accept(repo, "Repository " + simple + " can't have type parameters. Name the entity and id:"
+                + " extends CrudRepository<Order, UUID>.");
+            return Optional.empty();
+        }
+        DeclaredType crud = null;
+        for (TypeMirror parent : repo.getInterfaces()) {
+            if (parent instanceof DeclaredType declared
+                && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(CRUD)) {
+                crud = declared;
+            }
+        }
+        if (crud == null || crud.getTypeArguments().size() != 2) {
+            fail.accept(repo, simple + " has @Repository but doesn't extend CrudRepository<Entity, Id>. Add"
+                + " `extends CrudRepository<Order, UUID>` with your entity and its id type.");
+            return Optional.empty();
+        }
+        if (!(env.getTypeUtils().asElement(crud.getTypeArguments().get(0)) instanceof TypeElement entityType)) {
+            fail.accept(repo, simple + " must name an entity record in CrudRepository<Entity, Id>.");
+            return Optional.empty();
+        }
+        Entity entity = entity(entityType, repo, fail);
+        if (entity == null) {
+            return Optional.empty();
+        }
+        TypeMirror idArg = crud.getTypeArguments().get(1);
+        if (!env.getTypeUtils().isSameType(boxed(entity.id().type()), idArg)) {
+            fail.accept(repo, simple + " extends CrudRepository<" + entity.simple() + ", " + MarlinProcessor.simple(idArg.toString())
+                + ">, but " + entity.simple() + "'s @Id " + entity.id().name() + " is " + MarlinProcessor.simple(boxed(
+                entity.id().type()).toString()) + ". Use CrudRepository<" + entity.simple() + ", "
+                + MarlinProcessor.simple(boxed(entity.id().type()).toString()) + ">.");
+            return Optional.empty();
+        }
+
+        String impl = name(repo);
+        Writer w = new Writer(entity, impl);
+        boolean ok = true;
+        for (Element member : env.getElementUtils().getAllMembers(repo)) {
+            if (member.getKind() != ElementKind.METHOD) {
+                continue;
+            }
+            ExecutableElement method = (ExecutableElement) member;
+            TypeElement owner = (TypeElement) method.getEnclosingElement();
+            String ownerName = owner.getQualifiedName().toString();
+            if (ownerName.equals("java.lang.Object") || ownerName.equals(CRUD)) {
+                continue;
+            }
+            boolean hasQuery = has(method, D + "Query");
+            if (!method.getModifiers().contains(Modifier.ABSTRACT)) {
+                if (hasQuery) {
+                    fail.accept(method, "@Query on " + method.getSimpleName() + " does nothing: it has a body. Remove the body"
+                        + " to let Black Marlin generate it, or remove @Query.");
+                    ok = false;
+                }
+                continue;
+            }
+            ok &= hasQuery ? w.query(method, fail) : w.derived(method, fail);
+        }
+        if (!ok) {
+            return Optional.empty();
+        }
+        if (env.getElementUtils().getTypeElement(impl) == null) {
+            write(repo, entityType, impl, w.render(repo));
+        }
+        return Optional.of(new Result(impl, entity.tenant() != null));
+    }
+
+    private Entity entity(TypeElement type, TypeElement repo, BiConsumer<Element, String> fail) {
+        String simple = type.getSimpleName().toString();
+        AnnotationMirror table = annotation(type, D + "Table");
+        if (type.getKind() != ElementKind.RECORD || table == null) {
+            fail.accept(repo, repo.getSimpleName() + " stores " + simple + ", which must be a record with @Table(\"table_name\")."
+                + (type.getKind() == ElementKind.RECORD ? " Add @Table to " + simple + "." : " Make " + simple + " a record."));
+            return null;
+        }
+        String tableName = stringValue(table, "value");
+        if (!tableName.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?")) {
+            fail.accept(type, "@Table(\"" + tableName + "\") isn't a table name. Use letters, digits and underscores, such as"
+                + " orders or sales.orders.");
+            return null;
+        }
+        List<Prop> props = new ArrayList<>();
+        boolean ok = true;
+        Set<String> columns = new HashSet<>();
+        for (RecordComponentElement component : type.getRecordComponents()) {
+            String name = component.getSimpleName().toString();
+            AnnotationMirror column = annotation(component, D + "Column");
+            String columnName = column == null ? snake(name) : stringValue(column, "value");
+            if (!columns.add(columnName)) {
+                fail.accept(component, simple + " maps two components to column " + columnName + ". Give one a different"
+                    + " @Column name.");
+                ok = false;
+            }
+            Codec codec = codec(component.asType(), has(component, D + "Json"), simple + "." + name, component, fail);
+            if (codec == null) {
+                ok = false;
+                continue;
+            }
+            props.add(new Prop(name, columnName, component.asType(), codec, has(component, D + "Id"), has(component, D + "Version"),
+                has(component, D + "CreatedAt"), has(component, D + "UpdatedAt"), has(component, D + "TenantId")));
+        }
+        if (!ok) {
+            return null;
+        }
+        Prop id = single(props, Prop::id, "@Id", type, simple, fail, true);
+        Prop version = single(props, Prop::version, "@Version", type, simple, fail, false);
+        Prop created = single(props, Prop::createdAt, "@CreatedAt", type, simple, fail, false);
+        Prop updated = single(props, Prop::updatedAt, "@UpdatedAt", type, simple, fail, false);
+        Prop tenant = single(props, Prop::tenant, "@TenantId", type, simple, fail, false);
+        if (id == null && props.stream().noneMatch(Prop::id)) {
+            return null;
+        }
+        if (version != null && !List.of("int", "long").contains(version.type().toString())) {
+            fail.accept(type, simple + "." + version.name() + " is @Version, so it must be an int or long.");
+            return null;
+        }
+        for (Prop time : java.util.Arrays.asList(created, updated)) {
+            if (time != null && !List.of("java.time.Instant", "java.time.OffsetDateTime").contains(time.type().toString())) {
+                fail.accept(type, simple + "." + time.name() + " is set by the database clock, so it must be an Instant or"
+                    + " OffsetDateTime.");
+                return null;
+            }
+        }
+        if (tenant != null && !List.of("java.lang.String", "java.util.UUID", "java.lang.Long").contains(tenant.type().toString())) {
+            fail.accept(type, simple + "." + tenant.name() + " is @TenantId, so it must be a String, UUID or Long.");
+            return null;
+        }
+        if (id == null) {
+            return null;
+        }
+        if (id.codec().sqlType() == null) {
+            fail.accept(type, simple + "." + id.name() + " is the @Id, so it must be a UUID, a number or a String.");
+            return null;
+        }
+        return new Entity(type, simple, type.getQualifiedName().toString(), tableName, props, id, version, created, updated, tenant);
+    }
+
+    private static Prop single(List<Prop> props, java.util.function.Predicate<Prop> test, String what, TypeElement type,
+                               String simple, BiConsumer<Element, String> fail, boolean required) {
+        List<Prop> found = props.stream().filter(test).toList();
+        if (found.size() > 1) {
+            fail.accept(type, simple + " has " + found.size() + " " + what + " components (" + String.join(", ",
+                found.stream().map(Prop::name).toList()) + "). Keep one.");
+            return null;
+        }
+        if (found.isEmpty() && required) {
+            fail.accept(type, simple + " has no " + what + ". Mark its primary key, such as `@Id UUID id`.");
+            return null;
+        }
+        return found.isEmpty() ? null : found.getFirst();
+    }
+
+    /** How a type is read and written, or null after reporting that it isn't supported. */
+    private Codec codec(TypeMirror type, boolean json, String where, Element element, BiConsumer<Element, String> fail) {
+        if (json) {
+            if (type instanceof DeclaredType declared && declared.getTypeArguments().isEmpty()) {
+                return new Codec("dev.blackmarlin.data.Columns.json(row, %c, " + type + ".class)",
+                    "dev.blackmarlin.data.Sql.json(%v)", null);
+            }
+            fail.accept(element, where + " is @Json, so its type must be a plain class or record, not " + type
+                + ". Wrap the list or map in a record.");
+            return null;
+        }
+        Codec codec = plainCodec(type);
+        if (codec == null) {
+            fail.accept(element, where + " is a " + type + ", which marlin-data can't map to a column. Use a String, UUID,"
+                + " number, boolean, BigDecimal, java.time type, byte[], enum, or a List of String, UUID, Integer or Long;"
+                + " or mark it @Json to store it as jsonb.");
+        }
+        return codec;
+    }
+
+    private Codec plainCodec(TypeMirror type) {
+        switch (type.getKind()) {
+            case INT -> {
+                return new Codec("row.getInt(%c)", "%v", "integer");
+            }
+            case LONG -> {
+                return new Codec("row.getLong(%c)", "%v", "bigint");
+            }
+            case SHORT -> {
+                return new Codec("row.getShort(%c)", "%v", "smallint");
+            }
+            case DOUBLE -> {
+                return new Codec("row.getDouble(%c)", "%v", "double precision");
+            }
+            case FLOAT -> {
+                return new Codec("row.getFloat(%c)", "%v", "real");
+            }
+            case BOOLEAN -> {
+                return new Codec("row.getBoolean(%c)", "%v", "boolean");
+            }
+            case ARRAY -> {
+                return ((ArrayType) type).getComponentType().getKind() == TypeKind.BYTE
+                    ? new Codec("row.getBytes(%c)", "%v", null) : null;
+            }
+            case DECLARED -> {
+                // handled below
+            }
+            default -> {
+                return null;
+            }
+        }
+        DeclaredType declared = (DeclaredType) type;
+        TypeElement element = (TypeElement) declared.asElement();
+        String name = element.getQualifiedName().toString();
+        if (element.getKind() == ElementKind.ENUM) {
+            return new Codec("dev.blackmarlin.data.Columns.enumValue(row, %c, " + name + "::valueOf)", "%v", "text");
+        }
+        if (name.equals("java.util.List") && declared.getTypeArguments().size() == 1) {
+            String item = declared.getTypeArguments().getFirst().toString();
+            String sqlType = switch (item) {
+                case "java.lang.String" -> "text";
+                case "java.util.UUID" -> "uuid";
+                case "java.lang.Integer" -> "integer";
+                case "java.lang.Long" -> "bigint";
+                default -> null;
+            };
+            return sqlType == null ? null : new Codec("dev.blackmarlin.data.Columns.list(row, %c, " + item + ".class)",
+                "dev.blackmarlin.data.Sql.array(\"" + sqlType + "\", %v)", null);
+        }
+        return switch (name) {
+            case "java.lang.String" -> new Codec("row.getString(%c)", "%v", "text");
+            case "java.util.UUID" -> new Codec("row.getObject(%c, java.util.UUID.class)", "%v", "uuid");
+            case "java.lang.Integer" -> new Codec("dev.blackmarlin.data.Columns.integer(row, %c)", "%v", "integer");
+            case "java.lang.Long" -> new Codec("dev.blackmarlin.data.Columns.longValue(row, %c)", "%v", "bigint");
+            case "java.lang.Short" -> new Codec("row.getObject(%c, java.lang.Short.class)", "%v", "smallint");
+            case "java.lang.Double" -> new Codec("row.getObject(%c, java.lang.Double.class)", "%v", "double precision");
+            case "java.lang.Boolean" -> new Codec("row.getObject(%c, java.lang.Boolean.class)", "%v", "boolean");
+            case "java.math.BigDecimal" -> new Codec("row.getBigDecimal(%c)", "%v", "numeric");
+            case "java.time.Instant" -> new Codec("dev.blackmarlin.data.Columns.instant(row, %c)", "%v", "timestamptz");
+            case "java.time.OffsetDateTime" -> new Codec("row.getObject(%c, java.time.OffsetDateTime.class)", "%v", "timestamptz");
+            case "java.time.LocalDate" -> new Codec("row.getObject(%c, java.time.LocalDate.class)", "%v", "date");
+            case "java.time.LocalDateTime" -> new Codec("row.getObject(%c, java.time.LocalDateTime.class)", "%v", "timestamp");
+            case "java.time.LocalTime" -> new Codec("row.getObject(%c, java.time.LocalTime.class)", "%v", "time");
+            default -> null;
+        };
+    }
+
+    // ------------------------------------------------------------------ the generated class
+
+    /** Collects the constants, methods and mappers of one implementation. */
+    private final class Writer {
+
+        private final Entity e;
+        private final String implSimple;
+        private final Map<String, String> constants = new LinkedHashMap<>();
+        private final List<String> methods = new ArrayList<>();
+        private final Map<String, String> mappers = new LinkedHashMap<>();
+
+        Writer(Entity e, String impl) {
+            this.e = e;
+            this.implSimple = MarlinProcessor.simple(impl);
+            mappers.put(e.qualified(), mapper("map", e.qualified(), e.props().stream()
+                .map(p -> new Column(p.column(), p.codec())).toList()));
+            crud();
+        }
+
+        private record Column(String label, Codec codec) {
+        }
+
+        private String mapper(String name, String type, List<Column> columns) {
+            StringBuilder s = new StringBuilder();
+            s.append("    /** Reads one row into a ").append(MarlinProcessor.simple(type)).append(". */\n");
+            s.append("    static ").append(type).append(' ').append(name)
+                .append("(java.sql.ResultSet row) throws java.sql.SQLException {\n");
+            s.append("        return new ").append(type).append("(\n");
+            List<String> reads = columns.stream().map(c -> "            " + c.codec().read(q(c.label()))).toList();
+            s.append(String.join(",\n", reads)).append(");\n");
+            s.append("    }\n");
+            return s.toString();
+        }
+
+        private String constant(String name, String sql) {
+            String key = name;
+            for (int i = 2; constants.containsKey(key) && !constants.get(key).equals(sql); i++) {
+                key = name + "_" + i;
+            }
+            constants.put(key, sql);
+            return key;
+        }
+
+        private List<String> names() {
+            return e.props().stream().map(Prop::name).toList();
+        }
+
+        private boolean tenant() {
+            return e.tenant() != null;
+        }
+
+        private String tenantColumn() {
+            return e.tenant().column();
+        }
+
+        /** {@code select <columns> from <table>} with the condition and, when filtered, the tenant. */
+        private String where(String condition, boolean filtered) {
+            List<String> parts = new ArrayList<>();
+            if (!condition.isBlank()) {
+                parts.add(condition.toLowerCase(Locale.ROOT).contains(" or ") ? "(" + condition + ")" : condition);
+            }
+            if (filtered) {
+                parts.add(tenantColumn() + " = ?");
+            }
+            return parts.isEmpty() ? "" : " where " + String.join(" and ", parts);
+        }
+
+        /** For tenant-scoped entities, the line that reads the current tenant (null across tenants). */
+        private String prelude() {
+            return tenant() ? "        String tenant = tenants.scope();\n" : "";
+        }
+
+        /**
+         * The SQL constant for a statement: for tenant-scoped entities, the filtered one, or the
+         * {@code _ACROSS_TENANTS} one inside {@code tenants.acrossTenants}.
+         */
+        private String sql(String name, java.util.function.Function<Boolean, String> sql) {
+            if (!tenant()) {
+                return constant(name, sql.apply(false));
+            }
+            String filtered = constant(name, sql.apply(true));
+            String across = constant(filtered + "_ACROSS_TENANTS", sql.apply(false));
+            return "(tenant == null ? " + across + " : " + filtered + ")";
+        }
+
+        /** The parameters as trailing arguments, with the tenant last when filtered. */
+        private String args(List<String> params) {
+            if (tenant()) {
+                return ", " + array(params);
+            }
+            return params.isEmpty() ? "" : ", " + String.join(", ", params);
+        }
+
+        /** The parameters as one array, with the tenant last when filtered. */
+        private String array(List<String> params) {
+            StringBuilder s = new StringBuilder(tenant() ? "params(tenant" : "new Object[] {");
+            for (int i = 0; i < params.size(); i++) {
+                s.append(tenant() || i > 0 ? ", " : "").append(params.get(i));
+            }
+            return s.append(tenant() ? ")" : "}").toString();
+        }
+
+        private String select(String columns) {
+            return "select " + columns + " from " + e.table();
+        }
+
+        private String entityType() {
+            return e.qualified();
+        }
+
+        private String idType() {
+            return boxed(e.id().type()).toString();
+        }
+
+        private String mapRef() {
+            return implSimple + "::map";
+        }
+
+        // -------------------------------------------------------------- CrudRepository
+
+        private void crud() {
+            String cols = e.columns();
+            String id = e.id().column();
+            String t = entityType();
+            String entityName = q(e.simple());
+
+            List<String> byId = List.of("id");
+            methods.add(method("java.util.Optional<" + t + "> findById(" + idType() + " id)", prelude()
+                + "        return db.queryOne(" + sql("FIND_BY_ID", f -> select(cols) + where(id + " = ?", f)) + ", " + mapRef()
+                + args(byId) + ");\n"));
+            methods.add(method(t + " getById(" + idType() + " id)",
+                "        return findById(id).orElseThrow(() -> dev.blackmarlin.data.Repositories.notFound(" + entityName + ", id));\n"));
+            methods.add(method("java.util.List<" + t + "> findAllById(java.util.List<" + idType() + "> ids)", prelude()
+                + "        return db.query(" + sql("FIND_ALL_BY_ID", f -> select(cols) + where(id + " = any(?)", f) + " order by " + id)
+                + ", " + mapRef() + args(List.of("dev.blackmarlin.data.Sql.array(" + q(e.id().codec().sqlType()) + ", ids)")) + ");\n"));
+            methods.add(method("java.util.List<" + t + "> findAll()", prelude()
+                + "        return db.query(" + sql("FIND_ALL", f -> select(cols) + where("", f) + " order by " + id) + ", "
+                + mapRef() + args(List.of()) + ");\n"));
+            String sortable = sortable();
+            String all = sql("FIND_ALL_UNORDERED", f -> select(cols) + where("", f));
+            methods.add(method("java.util.List<" + t + "> findAll(dev.blackmarlin.data.Sort sort)", prelude()
+                + "        return db.query(" + all + " + " + orderBy("sort") + ", " + mapRef() + args(List.of()) + ");\n"));
+            methods.add(method("dev.blackmarlin.data.Page<" + t + "> findAll(dev.blackmarlin.data.PageRequest page)", prelude()
+                + "        java.util.List<" + t + "> items = db.query(" + all + " + " + orderBy("page.sort()")
+                + " + \" limit ? offset ?\",\n            " + mapRef() + ", dev.blackmarlin.data.Repositories.withPage("
+                + array(List.of()) + ", page));\n"
+                + "        return new dev.blackmarlin.data.Page<>(items, page.page(), page.size(), count());\n"));
+            methods.add(method("long count()", prelude()
+                + "        return db.queryOne(" + sql("COUNT", f -> "select count(*) from " + e.table() + where("", f))
+                + ", row -> row.getLong(1)" + args(List.of()) + ").orElseThrow();\n"));
+            methods.add(method("boolean existsById(" + idType() + " id)", prelude()
+                + "        return db.queryOne(" + sql("EXISTS_BY_ID", f -> "select exists(select 1 from " + e.table()
+                + where(id + " = ?", f) + ")") + ", row -> row.getBoolean(1)" + args(byId) + ").orElseThrow();\n"));
+            methods.add(method("boolean deleteById(" + idType() + " id)", prelude()
+                + "        return db.update(" + sql("DELETE_BY_ID", f -> "delete from " + e.table() + where(id + " = ?", f))
+                + args(byId) + ") > 0;\n"));
+            insert();
+            update();
+            upsert();
+            constants.put("SORTABLE_MARKER", sortable);
+        }
+
+        private String orderBy(String sortExpr) {
+            return "dev.blackmarlin.data.Repositories.orderBy(" + sortExpr + ", SORTABLE, " + q(e.id().column()) + ", "
+                + q(e.simple()) + ")";
+        }
+
+        private String sortable() {
+            List<String> entries = new ArrayList<>();
+            for (Prop p : e.props()) {
+                if (p.codec().sqlType() != null) {
+                    entries.add("java.util.Map.entry(" + q(p.name()) + ", " + q(p.column()) + ")");
+                }
+            }
+            return String.join(",\n        ", entries);
+        }
+
+        /** The columns written on insert, in order, and their value placeholders. */
+        private List<Prop> insertProps(boolean withId) {
+            return e.props().stream().filter(p -> !p.updatedAt() && (withId || !p.id())).toList();
+        }
+
+        private String insertSql(boolean withId) {
+            List<Prop> props = insertProps(withId);
+            List<String> columns = new ArrayList<>(props.stream().map(Prop::column).toList());
+            if (e.updatedAt() != null) {
+                columns.add(e.updatedAt().column());
+            }
+            return "insert into " + e.table() + " (" + String.join(", ", columns) + ")";
+        }
+
+        private String valuesRow(boolean withId) {
+            List<String> values = new ArrayList<>();
+            for (Prop p : insertProps(withId)) {
+                values.add(p.createdAt() ? "coalesce(?::timestamptz, now())" : "?");
+            }
+            if (e.updatedAt() != null) {
+                values.add("now()");
+            }
+            return "(" + String.join(", ", values) + ")";
+        }
+
+        private String valueOf(Prop p, String var) {
+            if (p.id() && e.uuidId()) {
+                return "(" + p.accessor(var) + " == null ? dev.blackmarlin.data.Ids.uuidV7() : " + p.accessor(var) + ")";
+            }
+            if (p.tenant()) {
+                return "tenantFor(" + p.accessor(var) + ")";
+            }
+            return p.codec().write(p.accessor(var));
+        }
+
+        private void insert() {
+            String t = entityType();
+            String returning = " returning " + e.columns();
+            String withId = constant("INSERT", insertSql(true) + " values " + valuesRow(true) + returning);
+            StringBuilder values = new StringBuilder();
+            values.append("    /** The insert parameters of one row. */\n");
+            values.append("    private Object[] insertValues(").append(t).append(" row, boolean withId) {\n");
+            values.append("        java.util.List<Object> values = new java.util.ArrayList<>();\n");
+            for (Prop p : insertProps(true)) {
+                if (p.id() && e.generatedId()) {
+                    values.append("        if (withId) {\n            values.add(").append(valueOf(p, "row")).append(");\n        }\n");
+                } else {
+                    values.append("        values.add(").append(valueOf(p, "row")).append(");\n");
+                }
+            }
+            values.append("        return values.toArray();\n    }\n");
+            methods.add(values.toString());
+
+            String body;
+            if (e.generatedId()) {
+                String generated = constant("INSERT_GENERATED_ID", insertSql(false) + " values " + valuesRow(false) + returning);
+                body = "        boolean withId = " + e.id().accessor("entity") + " != null;\n"
+                    + "        try {\n"
+                    + "            return db.queryOne(withId ? " + withId + " : " + generated + ", " + mapRef()
+                    + ", insertValues(entity, withId)).orElseThrow();\n";
+            } else {
+                body = "        try {\n"
+                    + "            return db.queryOne(" + withId + ", " + mapRef() + ", insertValues(entity, true)).orElseThrow();\n";
+            }
+            body += "        } catch (dev.blackmarlin.data.DataException e) {\n"
+                + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + ");\n"
+                + "        }\n";
+            methods.add(method(t + " insert(" + t + " entity)", body));
+
+            String columnsPerRow = Integer.toString(insertProps(true).size());
+            StringBuilder all = new StringBuilder();
+            all.append("        if (entities.isEmpty()) {\n            return java.util.List.of();\n        }\n");
+            if (e.generatedId()) {
+                all.append("        long given = entities.stream().filter(r -> ").append(e.id().accessor("r")).append(" != null).count();\n");
+                all.append("        if (given != 0 && given != entities.size()) {\n");
+                all.append("            throw new IllegalArgumentException(\"insertAll needs every ").append(e.simple())
+                    .append(" with an id, or none: the database generates missing ones.\");\n");
+                all.append("        }\n");
+                all.append("        boolean withId = given > 0;\n");
+            } else {
+                all.append("        boolean withId = true;\n");
+            }
+            all.append("        int perStatement = dev.blackmarlin.data.Repositories.rowsPerInsert(").append(columnsPerRow).append(");\n");
+            all.append("        java.util.List<").append(t).append("> out = new java.util.ArrayList<>(entities.size());\n");
+            all.append("        for (int from = 0; from < entities.size(); from += perStatement) {\n");
+            all.append("            java.util.List<").append(t).append("> chunk = entities.subList(from, Math.min(entities.size(), from + perStatement));\n");
+            all.append("            java.util.List<Object[]> rows = chunk.stream().map(r -> insertValues(r, withId)).toList();\n");
+            all.append("            String sql = dev.blackmarlin.data.Repositories.multiRowInsert(withId ? ").append(q(insertSql(true)))
+                .append(" : ").append(q(insertSql(false))).append(",\n                withId ? ").append(q(valuesRow(true)))
+                .append(" : ").append(q(valuesRow(false))).append(", chunk.size(), ").append(q(returning.strip())).append(");\n");
+            all.append("            try {\n");
+            all.append("                out.addAll(db.query(sql, ").append(mapRef())
+                .append(", dev.blackmarlin.data.Repositories.flatten(rows)));\n");
+            all.append("            } catch (dev.blackmarlin.data.DataException e) {\n");
+            all.append("                throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(");\n");
+            all.append("            }\n");
+            all.append("        }\n");
+            all.append("        return out;\n");
+            String allBody = all.toString();
+            if (!e.generatedId()) {
+                allBody = allBody.replace("withId ? " + q(insertSql(true)) + " : " + q(insertSql(false)), q(insertSql(true)))
+                    .replace("withId ? " + q(valuesRow(true)) + " : " + q(valuesRow(false)), q(valuesRow(true)));
+            }
+            methods.add(method("java.util.List<" + t + "> insertAll(java.util.List<" + t + "> entities)", allBody));
+        }
+
+        /** The columns {@code update} sets from the record: not the id, tenant, creation time or version. */
+        private List<Prop> updatedProps() {
+            return e.props().stream().filter(p -> !p.id() && !p.tenant() && !p.createdAt() && !p.version() && !p.updatedAt())
+                .toList();
+        }
+
+        private List<String> setClauses(String prefix) {
+            List<String> sets = new ArrayList<>();
+            for (Prop p : updatedProps()) {
+                sets.add(p.column() + " = " + (prefix == null ? "?" : prefix + p.column()));
+            }
+            if (e.updatedAt() != null) {
+                sets.add(e.updatedAt().column() + " = now()");
+            }
+            if (e.version() != null) {
+                sets.add(e.version().column() + " = " + (prefix == null ? "" : "existing.") + e.version().column() + " + 1");
+            }
+            return sets;
+        }
+
+        private void update() {
+            String t = entityType();
+            List<String> params = new ArrayList<>();
+            for (Prop p : updatedProps()) {
+                params.add(p.codec().write(p.accessor("entity")));
+            }
+            params.add(e.id().accessor("entity"));
+            String condition = e.id().column() + " = ?";
+            if (e.version() != null) {
+                condition += " and " + e.version().column() + " = ?";
+                params.add(e.version().accessor("entity"));
+            }
+            String finalCondition = condition;
+            String sets = String.join(", ", setClauses(null));
+            String statement = sql("UPDATE", f -> "update " + e.table() + " set " + sets + where(finalCondition, f)
+                + " returning " + e.columns());
+            methods.add(method(t + " update(" + t + " entity)", prelude() + "        try {\n"
+                + "            return updated(db.queryOne(" + statement + ", " + mapRef() + args(params) + "), entity);\n"
+                + "        } catch (dev.blackmarlin.data.DataException e) {\n"
+                + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + ");\n"
+                + "        }\n"));
+            StringBuilder updated = new StringBuilder();
+            updated.append("    /** The updated row, or why there was none. */\n");
+            updated.append("    private ").append(t).append(" updated(java.util.Optional<").append(t).append("> row, ").append(t)
+                .append(" entity) {\n");
+            updated.append("        if (row.isPresent()) {\n            return row.get();\n        }\n");
+            if (e.version() != null) {
+                updated.append("        if (existsById(").append(e.id().accessor("entity")).append(")) {\n");
+                updated.append("            throw dev.blackmarlin.data.Repositories.stale(").append(q(e.simple())).append(", ")
+                    .append(e.id().accessor("entity")).append(", ").append(e.version().accessor("entity")).append(");\n");
+                updated.append("        }\n");
+            }
+            updated.append("        throw dev.blackmarlin.data.Repositories.notFound(").append(q(e.simple())).append(", ")
+                .append(e.id().accessor("entity")).append(");\n");
+            updated.append("    }\n");
+            methods.add(updated.toString());
+        }
+
+        private void upsert() {
+            String t = entityType();
+            String guard = tenant() ? " where existing." + tenantColumn() + " = excluded." + tenantColumn() : "";
+            String head = insertSql(true).replaceFirst("^insert into " + Pattern.quote(e.table()) + " ",
+                Matcher.quoteReplacement("insert into " + e.table() + " as existing "));
+            String sql = constant("UPSERT", head + " values " + valuesRow(true) + " on conflict (" + e.id().column()
+                + ") do update set " + String.join(", ", setClauses("excluded.")) + guard + " returning " + e.columns());
+            StringBuilder body = new StringBuilder();
+            if (e.generatedId()) {
+                body.append("        if (").append(e.id().accessor("entity")).append(" == null) {\n");
+                body.append("            return insert(entity);\n        }\n");
+            }
+            body.append("        try {\n");
+            body.append("            return db.queryOne(").append(sql).append(", ").append(mapRef())
+                .append(", insertValues(entity, true)).orElseThrow(() -> dev.blackmarlin.core.http.HttpStatusException.conflict(\n");
+            body.append("                \"A ").append(e.simple()).append(" with this id already exists.\"));\n");
+            body.append("        } catch (dev.blackmarlin.data.DataException e) {\n");
+            body.append("            throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(");\n");
+            body.append("        }\n");
+            methods.add(method(t + " upsert(" + t + " entity)", body.toString()));
+        }
+
+        private String method(String signature, String body) {
+            return "    @Override\n    public " + signature + " {\n" + body + "    }\n";
+        }
+
+        private String method(ExecutableElement m, String body) {
+            List<String> params = new ArrayList<>();
+            for (VariableElement p : m.getParameters()) {
+                params.add(p.asType() + " " + p.getSimpleName());
+            }
+            return "    @Override\n    public " + m.getReturnType() + " " + m.getSimpleName() + "(" + String.join(", ", params)
+                + ") {\n" + body + "    }\n";
+        }
+
+        // -------------------------------------------------------------- results
+
+        /** How a method's result is shaped. */
+        private record Shape(Kind kind, String element, String mapper, List<Prop> columns) {
+        }
+
+        private enum Kind { LIST, OPTIONAL, PAGE, SCALAR }
+
+        /**
+         * The entity, or a record of some of its properties, as a method returns it; null after
+         * reporting a return type that doesn't fit.
+         */
+        private Shape entityShape(ExecutableElement m, BiConsumer<Element, String> fail) {
+            TypeMirror returned = m.getReturnType();
+            String name = m.getSimpleName().toString();
+            String wrapper = returned instanceof DeclaredType d ? ((TypeElement) d.asElement()).getQualifiedName().toString() : "";
+            Kind kind = switch (wrapper) {
+                case "java.util.List" -> Kind.LIST;
+                case "java.util.Optional" -> Kind.OPTIONAL;
+                case PAGE -> Kind.PAGE;
+                default -> null;
+            };
+            if (kind == null || ((DeclaredType) returned).getTypeArguments().size() != 1) {
+                fail.accept(m, name + " returns " + returned + ". Return List<" + e.simple() + ">, Optional<" + e.simple()
+                    + "> or Page<" + e.simple() + ">, or the same with a record of some of " + e.simple() + "'s components.");
+                return null;
+            }
+            TypeMirror item = ((DeclaredType) returned).getTypeArguments().getFirst();
+            String itemName = item.toString();
+            if (itemName.equals(e.qualified())) {
+                return new Shape(kind, itemName, implSimple + "::map", e.props());
+            }
+            if (!(env.getTypeUtils().asElement(item) instanceof TypeElement record) || record.getKind() != ElementKind.RECORD) {
+                fail.accept(m, name + " returns " + returned + ", but " + MarlinProcessor.simple(itemName) + " isn't "
+                    + e.simple() + " or a record of its components.");
+                return null;
+            }
+            List<Prop> columns = new ArrayList<>();
+            for (RecordComponentElement c : record.getRecordComponents()) {
+                Optional<Prop> prop = e.prop(c.getSimpleName().toString());
+                if (prop.isEmpty() || !env.getTypeUtils().isSameType(prop.get().type(), c.asType())) {
+                    fail.accept(m, name + " returns " + record.getSimpleName() + ", whose component " + c.getSimpleName()
+                        + (prop.isEmpty() ? " isn't a component of " + e.simple() : " has a different type than in " + e.simple())
+                        + ". Projections take " + e.simple() + "'s components by name and type; use @Query for other shapes.");
+                    return null;
+                }
+                columns.add(prop.get());
+            }
+            String mapperName = "map" + record.getSimpleName();
+            mappers.putIfAbsent(itemName, mapper(mapperName, itemName,
+                columns.stream().map(p -> new Column(p.column(), p.codec())).toList()));
+            return new Shape(kind, itemName, implSimple + "::" + mapperName, columns);
+        }
+
+        private String columnsOf(Shape shape) {
+            return String.join(", ", shape.columns().stream().map(Prop::column).toList());
+        }
+
+        // -------------------------------------------------------------- derived queries
+
+        private static final List<Op> OPS = new ArrayList<>();
+
+        private record Op(String words, String sql, int params, boolean pattern, boolean before, boolean after, boolean in) {
+        }
+
+        static {
+            op("IsNotNull|NotNull", "%c is not null", 0);
+            op("IsNull|Null", "%c is null", 0);
+            op("IsTrue|True", "%c = true", 0);
+            op("IsFalse|False", "%c = false", 0);
+            OPS.add(new Op("NotIn|IsNotIn", "not (%c = any(?))", 1, false, false, false, true));
+            OPS.add(new Op("In|IsIn", "%c = any(?)", 1, false, false, false, true));
+            op("IsNot|Not", "%c <> ?", 1);
+            op("LessThanEqual|IsLessThanEqual", "%c <= ?", 1);
+            op("LessThan|IsLessThan|Before|IsBefore", "%c < ?", 1);
+            op("GreaterThanEqual|IsGreaterThanEqual", "%c >= ?", 1);
+            op("GreaterThan|IsGreaterThan|After|IsAfter", "%c > ?", 1);
+            op("Between|IsBetween", "%c between ? and ?", 2);
+            op("NotLike|IsNotLike", "%c not like ?", 1);
+            op("Like|IsLike", "%c like ?", 1);
+            OPS.add(new Op("StartingWith|StartsWith|IsStartingWith", "%c like ?", 1, true, false, true, false));
+            OPS.add(new Op("EndingWith|EndsWith|IsEndingWith", "%c like ?", 1, true, true, false, false));
+            OPS.add(new Op("Containing|Contains|IsContaining", "%c like ?", 1, true, true, true, false));
+            op("Is|Equals|IsEquals", "%c = ?", 1);
+            OPS.sort(Comparator.comparingInt((Op o) -> -wordCount(o.words())));
+        }
+
+        private static void op(String words, String sql, int params) {
+            OPS.add(new Op(words, sql, params, false, false, false, false));
+        }
+
+        private static int wordCount(String alternatives) {
+            int most = 0;
+            for (String w : alternatives.split("\\|")) {
+                most = Math.max(most, camel(w).size());
+            }
+            return most;
+        }
+
+        private static final Pattern NAME = Pattern.compile("(find|count|exists|delete)(First|Top)?(\\d*)(All)?By(.+)");
+
+        boolean derived(ExecutableElement m, BiConsumer<Element, String> fail) {
+            String name = m.getSimpleName().toString();
+            Matcher matcher = NAME.matcher(name);
+            if (!matcher.matches()) {
+                fail.accept(m, name + " isn't a query " + e.simple() + "'s repository can generate. Name it like findByStatus,"
+                    + " countByCustomerId or existsByEmail, add @Query with SQL, or give it a body as a default method.");
+                return false;
+            }
+            String verb = matcher.group(1);
+            Integer limit = matcher.group(2) == null ? null : matcher.group(3).isEmpty() ? 1 : Integer.parseInt(matcher.group(3));
+            String rest = matcher.group(5);
+            String order = null;
+            int orderAt = rest.lastIndexOf("OrderBy");
+            if (orderAt >= 0) {
+                order = rest.substring(orderAt + "OrderBy".length());
+                rest = rest.substring(0, orderAt);
+            }
+            List<VariableElement> params = new ArrayList<>(m.getParameters());
+            VariableElement sort = trailing(params, SORT);
+            VariableElement page = trailing(params, PAGE_REQUEST);
+
+            List<String> conditions = new ArrayList<>();
+            List<String> bound = new ArrayList<>();
+            int next = 0;
+            List<String> words = camel(rest);
+            int i = 0;
+            String joiner = null;
+            StringBuilder where = new StringBuilder();
+            while (i < words.size()) {
+                int matchedWords = 0;
+                Prop prop = null;
+                for (int k = words.size() - i; k >= 1; k--) {
+                    String candidate = String.join("", words.subList(i, i + k));
+                    Optional<Prop> found = e.props().stream().filter(p -> p.name().equalsIgnoreCase(candidate)).findFirst();
+                    if (found.isPresent()) {
+                        prop = found.get();
+                        matchedWords = k;
+                        break;
+                    }
+                }
+                if (prop == null) {
+                    String attempt = String.join("", words.subList(i, words.size())).split("(?=And[A-Z])|(?=Or[A-Z])")[0];
+                    fail.accept(m, name + " refers to '" + decapitalize(attempt) + "', which isn't a component of " + e.simple()
+                        + closest(attempt, names()) + ". Components: " + String.join(", ", e.props().stream().map(Prop::name).toList()) + ".");
+                    return false;
+                }
+                i += matchedWords;
+                Op op = null;
+                int opWords = 0;
+                for (Op candidate : OPS) {
+                    for (String alt : candidate.words().split("\\|")) {
+                        List<String> altWords = camel(alt);
+                        if (i + altWords.size() <= words.size() && words.subList(i, i + altWords.size()).equals(altWords)
+                            && altWords.size() > opWords) {
+                            op = candidate;
+                            opWords = altWords.size();
+                        }
+                    }
+                }
+                if (op == null) {
+                    op = new Op("", "%c = ?", 1, false, false, false, false);
+                }
+                i += opWords;
+                boolean ignoreCase = false;
+                if (i + 1 < words.size() && words.get(i).equals("Ignore") && words.get(i + 1).equals("Case")) {
+                    ignoreCase = true;
+                    i += 2;
+                } else if (i < words.size() && words.get(i).equals("IgnoringCase")) {
+                    ignoreCase = true;
+                    i += 1;
+                }
+                if (ignoreCase && !prop.type().toString().equals("java.lang.String")) {
+                    fail.accept(m, name + " ignores case on " + prop.name() + ", which isn't a String. Remove IgnoreCase.");
+                    return false;
+                }
+                String column = ignoreCase ? "lower(" + prop.column() + ")" : prop.column();
+                String fragment = op.sql().replace("%c", column);
+                if (ignoreCase) {
+                    fragment = fragment.replace("?", "lower(?)");
+                }
+                for (int n = 0; n < op.params(); n++) {
+                    if (next >= params.size()) {
+                        fail.accept(m, name + " needs a parameter for " + prop.name() + " but has only " + params.size()
+                            + ". Add it, in the order the name uses them.");
+                        return false;
+                    }
+                    VariableElement param = params.get(next++);
+                    String value = param.getSimpleName().toString();
+                    if (op.in()) {
+                        TypeMirror itemType = collectionItem(param.asType());
+                        if (itemType == null || !assignable(itemType, prop.type())) {
+                            fail.accept(param, name + " needs a List of " + MarlinProcessor.simple(boxed(prop.type()).toString())
+                                + " for " + prop.name() + (op.sql().startsWith("not") ? "NotIn" : "In") + ", not " + param.asType() + ".");
+                            return false;
+                        }
+                        if (prop.codec().sqlType() == null) {
+                            fail.accept(param, name + " can't use In on " + prop.name() + ": its type can't be sent as an array.");
+                            return false;
+                        }
+                        bound.add("dev.blackmarlin.data.Sql.array(" + q(prop.codec().sqlType()) + ", java.util.List.copyOf("
+                            + value + "))");
+                    } else {
+                        if (!assignable(param.asType(), prop.type())) {
+                            fail.accept(param, name + " compares " + prop.name() + " (" + MarlinProcessor.simple(prop.type().toString())
+                                + ") with parameter " + value + " (" + MarlinProcessor.simple(param.asType().toString())
+                                + "). Give the parameter the component's type.");
+                            return false;
+                        }
+                        bound.add(op.pattern() ? "dev.blackmarlin.data.Repositories.like(" + value + ", " + op.before() + ", "
+                            + op.after() + ")" : prop.codec().write(value));
+                    }
+                }
+                if (joiner != null) {
+                    where.append(' ').append(joiner).append(' ');
+                }
+                where.append(fragment);
+                conditions.add(fragment);
+                joiner = null;
+                if (i < words.size()) {
+                    if (words.get(i).equals("And")) {
+                        joiner = "and";
+                    } else if (words.get(i).equals("Or")) {
+                        joiner = "or";
+                    } else {
+                        fail.accept(m, name + " has '" + String.join("", words.subList(i, words.size())) + "' where And, Or,"
+                            + " OrderBy or the end was expected.");
+                        return false;
+                    }
+                    i++;
+                    if (i == words.size()) {
+                        fail.accept(m, name + " ends with " + (joiner.equals("and") ? "And" : "Or") + ". Add a condition after it.");
+                        return false;
+                    }
+                }
+            }
+            if (next != params.size()) {
+                fail.accept(params.get(next), name + " has " + params.size() + " parameters, but its name uses " + next
+                    + ". Remove " + params.get(next).getSimpleName() + ", or use it in the name.");
+                return false;
+            }
+            String orderSql = "";
+            if (order != null) {
+                List<String> orderWords = camel(order);
+                List<String> parts = new ArrayList<>();
+                int j = 0;
+                while (j < orderWords.size()) {
+                    Prop prop = null;
+                    int matched = 0;
+                    for (int k = orderWords.size() - j; k >= 1; k--) {
+                        String candidate = String.join("", orderWords.subList(j, j + k));
+                        Optional<Prop> found = e.props().stream().filter(p -> p.name().equalsIgnoreCase(candidate)).findFirst();
+                        if (found.isPresent()) {
+                            prop = found.get();
+                            matched = k;
+                            break;
+                        }
+                    }
+                    if (prop == null) {
+                        fail.accept(m, name + " orders by '" + decapitalize(String.join("", orderWords.subList(j, orderWords.size())))
+                            + "', which isn't a component of " + e.simple() + closest(String.join("", orderWords.subList(j,
+                            orderWords.size())), names()) + ".");
+                        return false;
+                    }
+                    j += matched;
+                    boolean desc = false;
+                    if (j < orderWords.size() && (orderWords.get(j).equals("Asc") || orderWords.get(j).equals("Desc"))) {
+                        desc = orderWords.get(j).equals("Desc");
+                        j++;
+                    }
+                    parts.add(prop.column() + (desc ? " desc" : ""));
+                }
+                orderSql = " order by " + String.join(", ", parts);
+            }
+            if (sort != null && order != null) {
+                fail.accept(sort, name + " has both OrderBy in its name and a Sort parameter. Keep one.");
+                return false;
+            }
+            if (page != null && limit != null) {
+                fail.accept(page, name + " has both " + (limit == 1 ? "First" : "Top" + limit) + " and a PageRequest. Keep one.");
+                return false;
+            }
+            String condition = where.toString();
+            String limitSql = limit == null ? "" : " limit " + limit;
+            String constName = constantName(name);
+
+            switch (verb) {
+                case "count" -> {
+                    String type = m.getReturnType().toString();
+                    if (!List.of("long", "int", "java.lang.Long", "java.lang.Integer").contains(type)) {
+                        fail.accept(m, name + " counts rows, so it returns long, not " + type + ".");
+                        return false;
+                    }
+                    boolean small = type.contains("nt");
+                    methods.add(method(m, prelude() + "        return " + (small ? "Math.toIntExact(" : "") + "db.queryOne("
+                        + sql(constName, f -> "select count(*) from " + e.table() + where(condition, f)) + ", row -> row.getLong(1)"
+                        + args(bound) + ").orElseThrow()" + (small ? ")" : "") + ";\n"));
+                    return noExtras(m, sort, page, order, limit, fail);
+                }
+                case "exists" -> {
+                    if (!List.of("boolean", "java.lang.Boolean").contains(m.getReturnType().toString())) {
+                        fail.accept(m, name + " checks whether rows exist, so it returns boolean.");
+                        return false;
+                    }
+                    methods.add(method(m, prelude() + "        return db.queryOne(" + sql(constName,
+                        f -> "select exists(select 1 from " + e.table() + where(condition, f) + ")") + ", row -> row.getBoolean(1)"
+                        + args(bound) + ").orElseThrow();\n"));
+                    return noExtras(m, sort, page, order, limit, fail);
+                }
+                case "delete" -> {
+                    String type = m.getReturnType().toString();
+                    if (!List.of("long", "int", "void").contains(type)) {
+                        fail.accept(m, name + " deletes rows, so it returns long (how many), int or void.");
+                        return false;
+                    }
+                    String prefix = type.equals("void") ? "" : "return " + (type.equals("long") ? "(long) " : "");
+                    methods.add(method(m, prelude() + "        " + prefix + "db.update(" + sql(constName,
+                        f -> "delete from " + e.table() + where(condition, f)) + args(bound) + ");\n"));
+                    return noExtras(m, sort, page, order, limit, fail);
+                }
+                default -> {
+                    Shape shape = entityShape(m, fail);
+                    if (shape == null) {
+                        return false;
+                    }
+                    if (shape.kind() == Kind.PAGE && page == null) {
+                        fail.accept(m, name + " returns a Page, so it needs a PageRequest parameter last.");
+                        return false;
+                    }
+                    if (shape.kind() == Kind.OPTIONAL && limit != null && limit > 1) {
+                        fail.accept(m, name + " returns one row, so use First, not Top" + limit + ".");
+                        return false;
+                    }
+                    if (shape.kind() == Kind.OPTIONAL && page != null) {
+                        fail.accept(page, name + " returns one row, so it can't take a PageRequest.");
+                        return false;
+                    }
+                    String columns = columnsOf(shape);
+                    String finalOrder = orderSql;
+                    methods.add(method(m, find(constName, f -> select(columns) + where(condition, f), finalOrder, limitSql, bound,
+                        shape, sort == null ? null : sort.getSimpleName().toString(), page == null ? null
+                            : page.getSimpleName().toString(), f -> "select count(*) from " + e.table() + where(condition, f))));
+                    return true;
+                }
+            }
+        }
+
+        private boolean noExtras(ExecutableElement m, VariableElement sort, VariableElement page, String order, Integer limit,
+                                 BiConsumer<Element, String> fail) {
+            if (sort != null || page != null || order != null || limit != null) {
+                fail.accept(m, m.getSimpleName() + " returns a single value, so ordering, First/Top, Sort and PageRequest do"
+                    + " nothing. Remove them.");
+                return false;
+            }
+            return true;
+        }
+
+        /** The body of a method that loads rows, as a list, an optional or a page. */
+        private String find(String constName, java.util.function.Function<Boolean, String> sql, String order, String limit,
+                            List<String> args, Shape shape, String sortParam, String pageParam,
+                            java.util.function.Function<Boolean, String> countSql) {
+            String mapper = shape.mapper();
+            String paged = pageParam == null ? "" : (order.isEmpty() ? " + " + orderBy(pageParam + ".sort()") : "")
+                + " + \" limit ? offset ?\"";
+            return switch (shape.kind()) {
+                case OPTIONAL -> prelude() + "        return db.queryOne(" + sql(constName, f -> sql.apply(f) + order + limit)
+                    + ", " + mapper + args(args) + ");\n";
+                case LIST -> {
+                    if (pageParam != null) {
+                        yield prelude() + "        return db.query(" + sql(constName, f -> sql.apply(f) + order) + paged + ",\n"
+                            + "            " + mapper + ", dev.blackmarlin.data.Repositories.withPage(" + array(args) + ", "
+                            + pageParam + "));\n";
+                    }
+                    if (sortParam != null) {
+                        yield prelude() + "        return db.query(" + sql(constName, sql) + " + " + orderBy(sortParam)
+                            + (limit.isEmpty() ? "" : " + " + q(limit)) + ", " + mapper + args(args) + ");\n";
+                    }
+                    yield prelude() + "        return db.query(" + sql(constName, f -> sql.apply(f) + order + limit) + ", "
+                        + mapper + args(args) + ");\n";
+                }
+                case PAGE -> prelude()
+                    + "        java.util.List<" + shape.element() + "> items = db.query(" + sql(constName, f -> sql.apply(f) + order)
+                    + paged + ",\n            " + mapper + ", dev.blackmarlin.data.Repositories.withPage(" + array(args) + ", "
+                    + pageParam + "));\n"
+                    + "        long total = db.queryOne(" + sql(constName + "_COUNT", countSql) + ", row -> row.getLong(1)"
+                    + args(args) + ").orElseThrow();\n"
+                    + "        return new dev.blackmarlin.data.Page<>(items, " + pageParam + ".page(), " + pageParam
+                    + ".size(), total);\n";
+                case SCALAR -> throw new IllegalStateException("not a row shape");
+            };
+        }
+
+        // -------------------------------------------------------------- @Query
+
+        boolean query(ExecutableElement m, BiConsumer<Element, String> fail) {
+            String name = m.getSimpleName().toString();
+            AnnotationMirror annotation = annotation(m, D + "Query");
+            String text = stringValue(annotation, "value").strip();
+            boolean across = Boolean.TRUE.equals(value(annotation, "acrossTenants"));
+            if (text.isEmpty()) {
+                fail.accept(m, "@Query on " + name + " is empty. Write the SQL, or a condition such as \"status = :status\".");
+                return false;
+            }
+            boolean full = FULL_STATEMENT.matcher(text).matches();
+            List<VariableElement> params = new ArrayList<>(m.getParameters());
+            VariableElement sort = trailing(params, SORT);
+            VariableElement page = trailing(params, PAGE_REQUEST);
+            Parsed parsed = named(text);
+            Map<String, VariableElement> byName = new LinkedHashMap<>();
+            params.forEach(p -> byName.put(p.getSimpleName().toString(), p));
+            List<String> args = new ArrayList<>();
+            boolean usesTenant = false;
+            for (String n : parsed.names()) {
+                if (n.equals("tenant") && tenant() && !byName.containsKey("tenant")) {
+                    usesTenant = true;
+                    args.add("tenant(tenants.current())");
+                    continue;
+                }
+                VariableElement p = byName.get(n);
+                if (p == null) {
+                    fail.accept(m, "@Query on " + name + " uses :" + n + ", but " + name + " has no parameter " + n + "."
+                        + " Parameters: " + (byName.isEmpty() ? "none" : String.join(", ", byName.keySet())) + ".");
+                    return false;
+                }
+                args.add(bindParam(p));
+            }
+            for (String p : byName.keySet()) {
+                if (!parsed.names().contains(p)) {
+                    fail.accept(byName.get(p), "Parameter " + p + " of " + name + " isn't used in its @Query. Add :" + p
+                        + " to the SQL, or remove the parameter.");
+                    return false;
+                }
+            }
+            String constName = constantName(name);
+            if (!full) {
+                return shorthand(m, parsed.sql(), args, sort, page, constName, fail);
+            }
+            if (sort != null || page != null) {
+                fail.accept(sort != null ? sort : page, name + " takes a " + (sort != null ? "Sort" : "PageRequest")
+                    + ", which only works with the short @Query form (a condition on " + e.table() + "). Write ORDER BY and"
+                    + " LIMIT in the SQL instead.");
+                return false;
+            }
+            if (tenant() && !usesTenant && !across) {
+                fail.accept(m, "@Query on " + name + " doesn't filter by tenant, but " + e.simple() + " is tenant-scoped. Add "
+                    + tenantColumn() + " = :tenant to the SQL, or set acrossTenants = true if it's meant to read every tenant"
+                    + " (calls then need tenants.acrossTenants).");
+                return false;
+            }
+            String guard = tenant() && across && !usesTenant
+                ? "        if (tenants.scope() != null) {\n            throw new dev.blackmarlin.data.DataException(" + q(
+                implSimple.replace("_Impl", "") + "." + name + " works on every tenant: call it inside"
+                    + " tenants.acrossTenants(reason, () -> ...).") + ", null);\n        }\n"
+                : "";
+            String sqlConst = constant(constName, parsed.sql());
+            String joined = args.isEmpty() ? "" : ", " + String.join(", ", args);
+            boolean modifying = !text.toLowerCase(Locale.ROOT).matches("(?s)^\\s*(select|with)\\b.*")
+                && !text.toLowerCase(Locale.ROOT).matches("(?s).*\\breturning\\b.*");
+            String type = m.getReturnType().toString();
+            if (modifying) {
+                if (!List.of("int", "long", "void").contains(type)) {
+                    fail.accept(m, name + " changes rows, so it returns int or long (how many) or void, not " + type
+                        + ". Add RETURNING to the SQL to get rows back.");
+                    return false;
+                }
+                String prefix = type.equals("void") ? "" : "return " + (type.equals("long") ? "(long) " : "");
+                methods.add(method(m, guard + "        " + prefix + "db.update(" + sqlConst + joined + ");\n"));
+                return true;
+            }
+            Returned result = resultShape(m, fail);
+            if (result == null) {
+                return false;
+            }
+            String call = switch (result.kind()) {
+                case LIST -> "return db.query(" + sqlConst + ", " + result.mapper() + joined + ");";
+                case OPTIONAL -> "return db.queryOne(" + sqlConst + ", " + result.mapper() + joined + ");";
+                case SCALAR -> "return db.queryOne(" + sqlConst + ", " + result.mapper() + joined + ").orElseThrow(() ->\n"
+                    + "            new dev.blackmarlin.data.DataException(" + q(name + " returned no row.") + ", null));";
+                case PAGE -> throw new IllegalStateException();
+            };
+            methods.add(method(m, guard + "        " + call + "\n"));
+            return true;
+        }
+
+        private boolean shorthand(ExecutableElement m, String sql, List<String> args, VariableElement sort,
+                                  VariableElement page, String constName, BiConsumer<Element, String> fail) {
+            String lower = sql.toLowerCase(Locale.ROOT);
+            int at = lower.lastIndexOf("order by");
+            String condition = at < 0 ? sql : sql.substring(0, at).strip();
+            String order = at < 0 ? "" : " " + sql.substring(at).strip();
+            if (lower.startsWith("where ")) {
+                fail.accept(m, "@Query on " + m.getSimpleName() + " starts with WHERE. Write only the condition, such as"
+                    + " \"status = :status\", or a full SELECT.");
+                return false;
+            }
+            Shape shape = entityShape(m, fail);
+            if (shape == null) {
+                return false;
+            }
+            if (sort != null && !order.isEmpty()) {
+                fail.accept(sort, m.getSimpleName() + " has ORDER BY in its @Query and a Sort parameter. Keep one.");
+                return false;
+            }
+            if (shape.kind() == Kind.PAGE && page == null) {
+                fail.accept(m, m.getSimpleName() + " returns a Page, so it needs a PageRequest parameter last.");
+                return false;
+            }
+            String columns = columnsOf(shape);
+            // Written by hand, so parenthesized when the tenant filter is added: an OR can't escape it.
+            java.util.function.Function<Boolean, String> cond = f -> f && !condition.toLowerCase(Locale.ROOT).contains(" or ")
+                ? "(" + condition + ")" : condition;
+            methods.add(method(m, find(constName, f -> select(columns) + where(cond.apply(f), f), order, "", args, shape,
+                sort == null ? null : sort.getSimpleName().toString(), page == null ? null : page.getSimpleName().toString(),
+                f -> "select count(*) from " + e.table() + where(cond.apply(f), f))));
+            return true;
+        }
+
+        private record Returned(Kind kind, String mapper) {
+        }
+
+        /** What a full SELECT returns: rows of a record, or one value per row. */
+        private Returned resultShape(ExecutableElement m, BiConsumer<Element, String> fail) {
+            TypeMirror returned = m.getReturnType();
+            String wrapper = returned instanceof DeclaredType d ? ((TypeElement) d.asElement()).getQualifiedName().toString() : "";
+            Kind kind = wrapper.equals("java.util.List") ? Kind.LIST : wrapper.equals("java.util.Optional") ? Kind.OPTIONAL : Kind.SCALAR;
+            TypeMirror item = kind == Kind.SCALAR ? returned : ((DeclaredType) returned).getTypeArguments().getFirst();
+            if (item.toString().equals(e.qualified())) {
+                return new Returned(kind, implSimple + "::map");
+            }
+            if (env.getTypeUtils().asElement(item) instanceof TypeElement record && record.getKind() == ElementKind.RECORD) {
+                List<Column> columns = new ArrayList<>();
+                for (RecordComponentElement c : record.getRecordComponents()) {
+                    AnnotationMirror column = annotation(c, D + "Column");
+                    Codec codec = codec(c.asType(), has(c, D + "Json"), record.getSimpleName() + "." + c.getSimpleName(), m, fail);
+                    if (codec == null) {
+                        return null;
+                    }
+                    columns.add(new Column(column == null ? snake(c.getSimpleName().toString()) : stringValue(column, "value"), codec));
+                }
+                String mapperName = "map" + record.getSimpleName();
+                mappers.putIfAbsent(item.toString(), mapper(mapperName, item.toString(), columns));
+                return new Returned(kind, implSimple + "::" + mapperName);
+            }
+            Codec codec = plainCodec(item);
+            if (codec == null || item.toString().startsWith("java.util.List")) {
+                fail.accept(m, m.getSimpleName() + " returns " + returned + ". A @Query returns List, Optional or one value of a"
+                    + " record (columns map to its components by name), " + e.simple() + ", or a single column's type.");
+                return null;
+            }
+            return new Returned(kind, "row -> " + codec.read("1"));
+        }
+
+        private String bindParam(VariableElement p) {
+            TypeMirror type = p.asType();
+            TypeMirror item = collectionItem(type);
+            if (item != null) {
+                Codec codec = plainCodec(item);
+                if (codec != null && codec.sqlType() != null) {
+                    return "dev.blackmarlin.data.Sql.array(" + q(codec.sqlType()) + ", java.util.List.copyOf(" + p.getSimpleName() + "))";
+                }
+            }
+            return p.getSimpleName().toString();
+        }
+
+        // -------------------------------------------------------------- rendering
+
+        String render(TypeElement repo) {
+            String pkg = env.getElementUtils().getPackageOf(repo).getQualifiedName().toString();
+            StringBuilder s = new StringBuilder();
+            if (!pkg.isEmpty()) {
+                s.append("package ").append(pkg).append(";\n\n");
+            }
+            s.append("import javax.annotation.processing.Generated;\n\n");
+            s.append("/**\n");
+            s.append(" * {@link ").append(repo.getQualifiedName()).append("} on table ").append(e.table())
+                .append(", generated by Black Marlin.\n");
+            if (tenant()) {
+                s.append(" * Every query filters by ").append(tenantColumn())
+                    .append(" from Tenants; the _ACROSS_TENANTS statements run only inside tenants.acrossTenants.\n");
+            }
+            s.append(" * Don't edit this file: change ").append(repo.getSimpleName()).append(" or ").append(e.simple())
+                .append(" and rebuild.\n");
+            s.append(" */\n");
+            s.append("@Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n");
+            s.append("public final class ").append(implSimple).append(" implements ").append(repo.getQualifiedName()).append(" {\n\n");
+            String sortable = constants.remove("SORTABLE_MARKER");
+            constants.forEach((k, v) -> s.append("    private static final String ").append(k).append(" =\n        ")
+                .append(q(v)).append(";\n"));
+            s.append("    /** Properties a Sort may name, and their columns. */\n");
+            s.append("    private static final java.util.Map<String, String> SORTABLE = java.util.Map.ofEntries(\n        ")
+                .append(sortable).append(");\n\n");
+            s.append("    private final ").append(DB).append(" db;\n");
+            if (tenant()) {
+                s.append("    private final ").append(TENANTS).append(" tenants;\n");
+            }
+            s.append("\n    public ").append(implSimple).append("(").append(DB).append(" db")
+                .append(tenant() ? ", " + TENANTS + " tenants" : "").append(") {\n");
+            s.append("        this.db = db;\n");
+            if (tenant()) {
+                s.append("        this.tenants = tenants;\n");
+            }
+            s.append("    }\n");
+            for (String method : methods) {
+                s.append('\n').append(method);
+            }
+            if (tenant()) {
+                String type = e.tenant().type().toString();
+                String convert = switch (type) {
+                    case "java.util.UUID" -> "java.util.UUID.fromString(id)";
+                    case "java.lang.Long" -> "Long.valueOf(id)";
+                    default -> "id";
+                };
+                s.append("\n    /** The values, then the tenant when there is one. */\n");
+                s.append("    private static Object[] params(String tenant, Object... values) {\n");
+                s.append("        if (tenant == null) {\n            return values;\n        }\n");
+                s.append("        Object[] out = java.util.Arrays.copyOf(values, values.length + 1);\n");
+                s.append("        out[values.length] = tenant(tenant);\n");
+                s.append("        return out;\n    }\n");
+                s.append("\n    /** The tenant id as the ").append(e.tenant().column()).append(" column holds it. */\n");
+                s.append("    private static ").append(type).append(" tenant(String id) {\n");
+                s.append("        return ").append(convert).append(";\n    }\n");
+                s.append("\n    /** The tenant a new row gets: the current one, which a row set for another tenant can't override. */\n");
+                s.append("    private ").append(type).append(" tenantFor(").append(type).append(" given) {\n");
+                s.append("        String scope = tenants.scope();\n");
+                s.append("        if (scope == null) {\n");
+                s.append("            if (given == null) {\n");
+                s.append("                throw new dev.blackmarlin.data.DataException(").append(q("Set " + e.simple() + "."
+                    + e.tenant().name() + " when writing inside tenants.acrossTenants: there's no current tenant to use.")).append(", null);\n");
+                s.append("            }\n            return given;\n        }\n");
+                s.append("        ").append(type).append(" current = tenant(scope);\n");
+                s.append("        if (given != null && !given.equals(current)) {\n");
+                s.append("            throw new dev.blackmarlin.core.http.HttpStatusException(403, \"Can't write a ").append(e.simple())
+                    .append(" of tenant \" + given\n                + \" while working for tenant \" + current + \". Leave ").append(e.tenant().name())
+                    .append(" empty to use the current tenant.\");\n");
+                s.append("        }\n        return current;\n    }\n");
+            }
+            for (String mapper : mappers.values()) {
+                s.append('\n').append(mapper);
+            }
+            s.append("}\n");
+            return s.toString();
+        }
+    }
+
+    // ------------------------------------------------------------------ SQL text
+
+    /** SQL with {@code :name} turned into {@code ?}, and the names in order. */
+    private record Parsed(String sql, List<String> names) {
+    }
+
+    /** Replaces {@code :name} outside quotes, leaving {@code ::type} casts alone. */
+    static Parsed named(String sql) {
+        StringBuilder out = new StringBuilder();
+        List<String> names = new ArrayList<>();
+        char quote = 0;
+        for (int i = 0; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (quote != 0) {
+                out.append(c);
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+                out.append(c);
+                continue;
+            }
+            if (c == ':' && i + 1 < sql.length() && sql.charAt(i + 1) == ':') {
+                out.append("::");
+                i++;
+                continue;
+            }
+            if (c == ':' && i + 1 < sql.length() && Character.isJavaIdentifierStart(sql.charAt(i + 1))) {
+                int end = i + 1;
+                while (end < sql.length() && Character.isJavaIdentifierPart(sql.charAt(end))) {
+                    end++;
+                }
+                names.add(sql.substring(i + 1, end));
+                out.append('?');
+                i = end - 1;
+                continue;
+            }
+            out.append(c);
+        }
+        return new Parsed(out.toString().replaceAll("\\s+", " ").strip(), names);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private VariableElement trailing(List<VariableElement> params, String type) {
+        for (int i = params.size() - 1; i >= 0 && i >= params.size() - 2; i--) {
+            if (params.get(i).asType().toString().equals(type)) {
+                return params.remove(i);
+            }
+        }
+        return null;
+    }
+
+    private TypeMirror collectionItem(TypeMirror type) {
+        if (!(type instanceof DeclaredType declared) || declared.getTypeArguments().size() != 1) {
+            return null;
+        }
+        TypeElement collection = env.getElementUtils().getTypeElement("java.util.Collection");
+        if (!env.getTypeUtils().isAssignable(env.getTypeUtils().erasure(type), env.getTypeUtils().erasure(collection.asType()))) {
+            return null;
+        }
+        return declared.getTypeArguments().getFirst();
+    }
+
+    private boolean assignable(TypeMirror from, TypeMirror to) {
+        return env.getTypeUtils().isAssignable(boxed(from), boxed(to));
+    }
+
+    private TypeMirror boxed(TypeMirror type) {
+        return type.getKind().isPrimitive()
+            ? env.getTypeUtils().boxedClass((javax.lang.model.type.PrimitiveType) type).asType() : type;
+    }
+
+    private void write(TypeElement repo, TypeElement entity, String impl, String source) {
+        try {
+            var file = env.getFiler().createSourceFile(impl, repo, entity);
+            try (java.io.Writer writer = file.openWriter()) {
+                writer.write(source);
+            }
+        } catch (IOException e) {
+            env.getMessager().printMessage(javax.tools.Diagnostic.Kind.ERROR, "Cannot write " + impl + ": " + e.getMessage(), repo);
+        }
+    }
+
+    /** {@code " (did you mean x?)"} when a component name is close to what was written. */
+    private static String closest(String attempt, List<String> names) {
+        String best = null;
+        int bestDistance = Integer.MAX_VALUE;
+        for (String name : names) {
+            int d = distance(attempt.toLowerCase(Locale.ROOT), name.toLowerCase(Locale.ROOT));
+            if (d < bestDistance) {
+                best = name;
+                bestDistance = d;
+            }
+        }
+        return best != null && bestDistance <= Math.max(2, attempt.length() / 3) ? " (did you mean " + best + "?)" : "";
+    }
+
+    private static int distance(String a, String b) {
+        int[] prev = new int[b.length() + 1];
+        int[] cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) {
+            prev[j] = j;
+        }
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] t = prev;
+            prev = cur;
+            cur = t;
+        }
+        return prev[b.length()];
+    }
+
+    static List<String> camel(String text) {
+        List<String> out = new ArrayList<>();
+        Matcher m = Pattern.compile("[A-Z][a-z0-9]*|[a-z0-9]+").matcher(text);
+        while (m.find()) {
+            out.add(m.group());
+        }
+        return out;
+    }
+
+    static String snake(String name) {
+        return name.replaceAll("([a-z0-9])([A-Z])", "$1_$2").replaceAll("([A-Z])([A-Z][a-z])", "$1_$2").toLowerCase(Locale.ROOT);
+    }
+
+    private static String decapitalize(String s) {
+        return s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private static String constantName(String method) {
+        return snake(method).toUpperCase(Locale.ROOT);
+    }
+
+    static String q(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"";
+    }
+
+    private static boolean has(Element element, String annotation) {
+        return annotation(element, annotation) != null;
+    }
+
+    private static AnnotationMirror annotation(Element element, String type) {
+        for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
+            if (((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().contentEquals(type)) {
+                return mirror;
+            }
+        }
+        return null;
+    }
+
+    private Object value(AnnotationMirror mirror, String key) {
+        for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry
+            : env.getElementUtils().getElementValuesWithDefaults(mirror).entrySet()) {
+            if (entry.getKey().getSimpleName().contentEquals(key)) {
+                return entry.getValue().getValue();
+            }
+        }
+        return null;
+    }
+
+    private String stringValue(AnnotationMirror mirror, String key) {
+        Object v = value(mirror, key);
+        return v == null ? "" : v.toString();
+    }
+}

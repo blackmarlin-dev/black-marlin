@@ -60,6 +60,12 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Health: `/health/live` (the process answers), `/health/ready` (started, not shutting down, and
   every provider implementing `HealthCheck` is up; `Db` is one). Add a `HealthCheck` provider for
   other dependencies the app can't work without.
+- Data access: a `@Table` record and a `@Repository` interface extending `CrudRepository<Row, Id>`,
+  listed in the module's providers; Black Marlin generates the JDBC at build time. Writes are
+  explicit (`insert`, `update`, `upsert`; no cascades). Add queries by method name
+  (`findByStatusOrderByCreatedAtDesc`) or `@Query` (import `dev.blackmarlin.data.Query`, not the
+  HTTP one): a condition like `"status = :status"` or full SQL. `@TenantId` rows are filtered by
+  the current tenant in every query; never bypass it with raw `Db` SQL.
 - Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
   <name>`). Flyway runs it once at startup. Never edit a migration that has already run.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the

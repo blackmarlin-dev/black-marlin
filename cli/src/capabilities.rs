@@ -427,7 +427,7 @@ fn module_file(project: &Project, path: &str, template: &str, class: &str, packa
 
 /// The module to import for Db: one that already builds a Db, or a new `database/DatabaseModule`
 /// (added to `writes`, unless an earlier write in this run already creates it).
-fn database_module(project: &Project, writes: &mut Vec<(std::path::PathBuf, String)>) -> (String, String) {
+pub(crate) fn database_module(project: &Project, writes: &mut Vec<(std::path::PathBuf, String)>) -> (String, String) {
     if let Some((pkg, class)) = db_module(project) {
         return (class.clone(), format!("import {pkg}.{class};\n"));
     }

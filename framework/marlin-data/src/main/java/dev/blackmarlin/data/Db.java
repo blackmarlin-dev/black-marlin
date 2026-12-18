@@ -29,6 +29,9 @@ import java.util.function.Function;
  * List<User> users = db.query("select id, name from users", r -> new User(r.getLong(1), r.getString(2)));
  * }</pre>
  *
+ * <p>Parameters can be anything the JDBC driver takes, plus {@code Instant}s, enums (as their
+ * name), and {@link Sql#array} and {@link Sql#json} values.
+ *
  * <p>Blocking calls are fine: requests run on virtual threads. The pool caps open connections;
  * a production pool (HikariCP-class) replaces this one before 1.0.
  *
@@ -192,6 +195,10 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         }
     }
 
+    private static Object arrayElement(Object value) {
+        return value instanceof Enum<?> e ? e.name() : value;
+    }
+
     @Override
     public void onStop() {
         close();
@@ -245,9 +252,23 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         private PreparedStatement prepare(String sql, Object... params) throws SQLException {
             PreparedStatement statement = connection.prepareStatement(sql);
             for (int i = 0; i < params.length; i++) {
-                statement.setObject(i + 1, params[i]);
+                bind(statement, i + 1, params[i]);
             }
             return statement;
+        }
+
+        /** Binds what the driver takes as is, plus Instants, enums, arrays and JSON. */
+        private void bind(PreparedStatement statement, int index, Object value) throws SQLException {
+            switch (value) {
+                case java.time.Instant instant -> statement.setObject(index, instant.atOffset(java.time.ZoneOffset.UTC));
+                case Enum<?> constant -> statement.setString(index, constant.name());
+                case Sql.ArrayValue array when array.values() == null -> statement.setNull(index, java.sql.Types.ARRAY);
+                case Sql.ArrayValue array -> statement.setArray(index,
+                    connection.createArrayOf(array.type(), array.values().stream().map(Db::arrayElement).toArray()));
+                case Sql.JsonValue json when json.json() == null -> statement.setNull(index, java.sql.Types.OTHER);
+                case Sql.JsonValue json -> statement.setObject(index, json.json(), java.sql.Types.OTHER);
+                case null, default -> statement.setObject(index, value);
+            }
         }
     }
 
