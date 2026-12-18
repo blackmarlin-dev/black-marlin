@@ -139,4 +139,19 @@ class ConfigTest {
         var error = assertThrows(ConfigException.class, () -> Yaml.parse("app:\n\tname: x\n", "application.yml"));
         assertEquals("application.yml line 2: use spaces, not tabs, for indentation", error.getMessage());
     }
+
+    @Test
+    void sizesAreWrittenWithBinaryUnits() {
+        Config config = Config.load(HERE, new String[] {"--s.a=512KB", "--s.b=10mb", "--s.c=2 GB", "--s.d=100", "--s.e=lots"}, Map.of(), LOADER);
+        assertEquals(512L * 1024, config.getSize("s.a", 0));
+        assertEquals(10L << 20, config.getSize("s.b", 0));
+        assertEquals(2L << 30, config.getSize("s.c", 0));
+        assertEquals(100, config.getSize("s.d", 0));
+        assertEquals(7, config.getSize("s.missing", 7));
+        ConfigException e = org.junit.jupiter.api.Assertions.assertThrows(ConfigException.class, () -> config.getSize("s.e", 0));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("a size such as 512KB, 10MB or 2GB"), e.getMessage());
+        assertEquals("10MB", Config.formatSize(10L << 20));
+        assertEquals("1.5KB", Config.formatSize(1536));
+        assertEquals("999B", Config.formatSize(999));
+    }
 }

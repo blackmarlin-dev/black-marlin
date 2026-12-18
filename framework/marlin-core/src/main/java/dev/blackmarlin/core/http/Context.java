@@ -94,7 +94,19 @@ public interface Context {
      */
     String requestId();
 
+    /**
+     * The whole request body. A body over {@code marlin.server.max-body-size} (10MB by default)
+     * fails with 413.
+     */
     byte[] bodyBytes();
+
+    /**
+     * The request body as a stream, for bodies too large to hold in memory. Read it once; the same
+     * size limit as {@link #bodyBytes()} applies while reading.
+     *
+     * @return the body; closing it is optional
+     */
+    java.io.InputStream bodyStream();
 
     String bodyText();
 
@@ -135,6 +147,14 @@ public interface Context {
     void html(String html);
 
     void bytes(byte[] body, String contentType);
+
+    /**
+     * Sends a body as a stream, such as a file, answering {@code Range} and conditional requests
+     * when the download supports them. Returning a {@link Download} from a route does the same.
+     *
+     * @param download the body and its headers
+     */
+    void download(Download download);
 
     /** Sends 204 No Content. */
     void noContent();

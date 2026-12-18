@@ -96,7 +96,8 @@ public final class IdempotencyInterceptor implements Interceptor {
             throw failure;
         }
         int status = ctx.finalStatus();
-        if (status >= 500) {
+        if (status >= 500 || ctx.streamed()) {
+            // A streamed download isn't kept for replays: a retry with the key runs again.
             idempotency.release(storeKey);
         } else {
             Map<String, String> headers = new LinkedHashMap<>(ctx.responseHeaders());

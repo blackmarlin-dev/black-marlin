@@ -1,0 +1,75 @@
+# 0021. Files: streamed bodies, uploads, and storage
+
+**Status:** accepted; streamed bodies and downloads built, uploads and storage next · **Date:** 2026-12-18
+
+## Context
+Until now both engines read the whole request body into memory, with no size limit, and sent
+responses as byte arrays. That rules out uploads, file downloads and large exports, and lets
+any client make the app hold a body of any size.
+
+The user asked for a powerful file module: uploads like NestJS's, and storage on disk or on
+S3-compatible services. The HTTP client ([0018](0018-http-client-generated-on-java-net-http.md))
+left streamed request bodies for this step.
+
+## Decision
+
+### Streamed bodies (built)
+- **The engine SPI streams both ways.**
+  - `Exchange.bodyStream()` gives the request body as it arrives.
+  - `Exchange.respond(status, headers, length, BodyWriter)` writes a body as it's sent: with
+    `Content-Length` when the length is known, chunked otherwise.
+  - Both are default methods that buffer, so an exchange written for tests keeps working. Both
+    first-party engines override them.
+- **A limit on every request body: `marlin.server.max-body-size`, 10MB by default.**
+  - A declared `Content-Length` over the limit is refused before any of the body is read.
+  - A chunked body is counted as it's read.
+  - Either way the answer is 413, and the message names the setting. Sizes are written `512KB`,
+    `10MB` or `2GB` (`Config.getSize`).
+- **`Download` is the type for files and streams.**
+  - A route that returns it is sent with `ctx.download(...)` in the generated wiring, instead
+    of as JSON.
+  - Four sources: `file(path)`, `bytes(...)`, `ranged(type, length, opener)` and
+    `stream(type, length, writer)`.
+  - A download that can be read from an offset answers single `Range` requests with 206, and
+    `If-Range` is honoured. Several ranges get the whole body, which RFC 9110 allows.
+  - ETag and `Last-Modified` give 304s.
+  - `filename(...)` writes `Content-Disposition` with an ASCII fallback and the RFC 6266
+    `filename*` UTF-8 form.
+  - OpenAPI documents the route as an `application/octet-stream` body, with 206 and 304.
+- **Streamed responses aren't kept by `@Idempotent`.** Storing them would mean buffering them.
+  A retry with the same key runs the route again.
+
+### Uploads (next)
+- **`@Form` records bind forms and files; `@Body` stays JSON-only.**
+  - `@Body` refuses other content types with 415. That stops other sites posting forms with
+    the user's cookies, so forms get their own explicit annotation.
+  - A record bound by `@Form` reads `multipart/form-data` or
+    `application/x-www-form-urlencoded`.
+  - Text fields convert the way query parameters do.
+  - A component of type `Upload` (or `List<Upload>`) takes a file part. It's allowed only in
+    `@Form` records, since JSON can't carry files.
+  - The processor generates the binding, so there's no reflection, and the existing validation
+    annotations apply.
+  - New checks for files: `@MaxSize("5MB")`, and `@ContentType("image/*")`, which is tested
+    against the file's first bytes, not the type the client claims.
+- **The multipart parser is in core and streams.**
+  - Small parts stay in memory; larger ones are spooled to temporary files, deleted when the
+    request ends.
+  - Limits are config (`marlin.uploads.*`), and every error names the key that raises it.
+
+### Storage (next)
+- **A new module, `marlin-storage`.** It has one `Storage` interface with three
+  implementations: local disk, S3-compatible services (AWS S3, MinIO, R2, Spaces), and memory
+  for tests.
+- **S3 requests are signed with SigV4.** The signer is an interceptor of the HTTP client,
+  built on the JDK's HMAC-SHA256.
+- **Presigned URLs** let browsers upload and download directly.
+- **Objects come back as `Download.ranged`,** so a stored video can be streamed with seeking.
+
+## Consequences
+- Apps that accepted bodies over 10MB must raise `marlin.server.max-body-size`. That's
+  acceptable before 1.0.
+- `Context` gained `bodyStream()` and `download(...)`, and the engine SPI gained two default
+  methods. Third-party engines don't exist yet, so this costs nothing now.
+- A handler that returns a `String` is still written as JSON. Plain text goes through
+  `ctx.text(...)`. A text return type is a possible follow-up.
