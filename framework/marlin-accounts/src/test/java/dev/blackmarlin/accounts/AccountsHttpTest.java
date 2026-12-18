@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.accounts.app.AccountsTestModule;
+import dev.blackmarlin.accounts.app.RecordedAudit;
+import dev.blackmarlin.core.audit.AuditEvent;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.testing.MarlinTest;
 import dev.blackmarlin.testing.TestClient;
 import dev.blackmarlin.testing.TestResponse;
 import dev.blackmarlin.testing.TestUser;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -158,6 +161,71 @@ class AccountsHttpTest {
         TestResponse form = client.withHeader("Content-Type", "text/plain")
             .send("POST", "/auth/session", "{\"email\":\"ivy@example.com\",\"password\":\"correct horse battery\"}");
         assertEquals(415, form.status(), form.body());
+    }
+
+    @Test
+    void signInsLockoutsAndCsrfRejectionsAreAuditedWithoutSecrets(TestClient client, RecordedAudit audit) {
+        String id = (String) client.post("/auth/register", Map.of("email", "jo@example.com", "password", "correct horse battery"))
+            .json(Map.class).get("id");
+        for (int i = 0; i < 5; i++) {
+            client.post("/auth/sign-in", Map.of("email", "jo@example.com", "password", "guess-" + i));
+        }
+        client.post("/auth/sign-in", Map.of("email", "jo@example.com", "password", "correct horse battery"));
+
+        List<String> seen = audit.about(id).stream()
+            .map(e -> e.action() + " " + e.outcome().label() + " " + e.details().getOrDefault("reason", "")).toList();
+        String wrong = "account.sign-in failure wrong-password";
+        // The fifth wrong password locks the account, then fails like the others.
+        assertEquals(List.of("account.register success ", wrong, wrong, wrong, wrong, "account.locked denied ", wrong,
+            "account.sign-in denied locked"), seen);
+        AuditEvent attempt = audit.about(id).get(1);
+        assertEquals("POST /auth/sign-in", attempt.request());
+        assertEquals("127.0.0.1", attempt.ip());
+        assertEquals("token", attempt.details().get("method"));
+
+        client.post("/auth/sign-in", Map.of("email", "nobody@example.com", "password", "hunter2-hunter2"));
+        AuditEvent unknown = audit.events.getLast();
+        assertEquals("unknown-account", unknown.details().get("reason"));
+        assertEquals(null, unknown.target());
+        assertTrue(audit.events.stream().map(AuditEvent::toString)
+                .noneMatch(e -> e.contains("example.com") || e.contains("guess-") || e.contains("hunter2") || e.contains("horse")),
+            "no emails or passwords in audit events: " + audit.events);
+
+        client.post("/auth/register", Map.of("email", "kim@example.com", "password", "correct horse battery"));
+        TestResponse started = client.post("/auth/session", Map.of("email", "kim@example.com", "password", "correct horse battery"));
+        String cookie = started.header("Set-Cookie").orElseThrow().split(";")[0];
+        assertEquals(403, client.withHeader("Cookie", cookie).delete("/auth/session").status());
+        AuditEvent csrf = audit.events.getLast();
+        assertEquals("session.csrf-rejected", csrf.action());
+        assertEquals("missing-token", csrf.details().get("reason"));
+    }
+
+    @Test
+    void keyAndRoleChangesAreAudited(TestClient client, RecordedAudit audit, Accounts accounts) {
+        String id = (String) client.post("/auth/register", Map.of("email", "lou@example.com", "password", "correct horse battery"))
+            .json(Map.class).get("id");
+        accounts.setRoles(id, Set.of("SUPPORT", "ADMIN"));
+        accounts.setDisabled(id, true);
+        assertEquals(List.of("account.register", "account.roles-change", "account.disabled", "account.sign-out-everywhere"),
+            audit.about(id).stream().map(AuditEvent::action).toList());
+        assertEquals("ADMIN SUPPORT", audit.about(id).get(1).details().get("roles"));
+
+        TestResponse issued = client.as(TestUser.of("admin").roles("ADMIN"))
+            .post("/api-keys", Map.of("name", "audit-sync", "service", "audit"));
+        String keyId = (String) issued.json(Map.class).get("id");
+        String key = (String) issued.json(Map.class).get("key");
+        AuditEvent issuedEvent = audit.about(keyId).getFirst();
+        assertEquals("api-key.issued", issuedEvent.action());
+        assertEquals("admin", issuedEvent.actor());
+        assertEquals("service:audit", issuedEvent.details().get("subject"));
+        assertTrue(!issuedEvent.toString().contains(key), "the key itself is never recorded");
+        client.as(TestUser.of("admin").roles("ADMIN")).delete("/api-keys/" + keyId);
+        assertEquals("api-key.revoked", audit.about(keyId).getLast().action());
+
+        assertEquals(403, client.as(TestUser.of("someone")).post("/api-keys", Map.of("name", "x", "service", "y")).status());
+        AuditEvent denied = audit.events.getLast();
+        assertEquals("access.denied", denied.action());
+        assertEquals("someone", denied.actor());
     }
 
     private static Map<?, ?> signIn(TestClient client, String email, String password) {

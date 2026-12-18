@@ -129,6 +129,9 @@ public final class Sessions implements Authenticator {
         if (changesThings(ctx.method())) {
             String sent = ctx.header(CSRF_HEADER).orElse("");
             if (!MessageDigest.isEqual(sent.getBytes(StandardCharsets.UTF_8), session.csrfToken().getBytes(StandardCharsets.UTF_8))) {
+                // The page that sent it may be another site's, riding on the user's cookie.
+                dev.blackmarlin.core.audit.Audit.denied("session.csrf-rejected", session.subject(),
+                    Map.of("reason", sent.isEmpty() ? "missing-token" : "wrong-token"));
                 throw new HttpStatusException(403, (sent.isEmpty() ? "Missing " : "Wrong ") + CSRF_HEADER + " header. Requests"
                     + " signed in with the session cookie that change things must send the csrfToken returned at sign-in.");
             }

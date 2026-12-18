@@ -10,7 +10,8 @@ import java.util.function.Supplier;
  * and {@code RateLimit-Reset} (seconds until the current window ends).
  *
  * <p>Refused requests count too, so a client that retries at once stays refused: it should wait
- * for {@code Retry-After}.
+ * for {@code Retry-After}. The first refusal of a burst is recorded as a
+ * {@code rate-limit.exceeded} audit event.
  */
 public final class RateLimitInterceptor implements Interceptor {
 
@@ -69,6 +70,11 @@ public final class RateLimitInterceptor implements Interceptor {
         ctx.header(RESET_HEADER, Long.toString(seconds(length - elapsed)));
         if (estimate > requests) {
             long wait = seconds(retryAfterMillis(requests, counts.current(), counts.previous(), elapsed, length));
+            if (estimate - 1 <= requests) {
+                // Only the first refusal in a burst: a client hammering the route doesn't flood the audit log.
+                dev.blackmarlin.core.audit.Audit.denied("rate-limit.exceeded", null, java.util.Map.of(
+                    "limit", requests + " per " + describe(window), "by", by.name().toLowerCase(java.util.Locale.ROOT)));
+            }
             ctx.header("Retry-After", Long.toString(wait));
             throw new HttpStatusException(429, "Too many requests: " + route.method() + " "
                 + route.path() + " allows " + requests + " per " + describe(window) + ". Retry after " + wait

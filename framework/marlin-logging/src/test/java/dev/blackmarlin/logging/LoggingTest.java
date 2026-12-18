@@ -51,6 +51,18 @@ class LoggingTest {
     }
 
     @Test
+    void auditEventsAreJsonFields() {
+        Logging.configure(new LogSettings(Level.INFO, Map.of(), false, true, false, "com.example", true));
+        new dev.blackmarlin.core.audit.Audit(java.util.List.of(), true, java.time.Clock.systemUTC())
+            .record("account.sign-in", dev.blackmarlin.core.audit.AuditEvent.Outcome.FAILURE, "acc-1",
+                Map.of("reason", "wrong-password"));
+        String line = output();
+        assertTrue(line.contains("\"level\":\"WARN\",\"logger\":\"dev.blackmarlin.audit\""), line);
+        assertTrue(line.contains("\"message\":\"account.sign-in failure\",\"action\":\"account.sign-in\",\"outcome\":\"failure\","
+            + "\"target\":\"acc-1\",\"reason\":\"wrong-password\"}"), line);
+    }
+
+    @Test
     void slf4jUsesMarlin() {
         Logger log = LoggerFactory.getLogger("com.example.orders.OrdersService");
         assertInstanceOf(MarlinServiceProvider.Slf4jLogger.class, log);

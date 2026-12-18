@@ -44,10 +44,11 @@ public final class AccessCheck implements Middleware {
     }
 
     /**
-     * The 403 for a caller who lacks {@code what}, such as "role ADMIN". The generated wiring
-     * throws it when a {@link Rule} says no.
+     * The 403 for a caller who lacks {@code what}, such as "role ADMIN", recorded as an
+     * {@code access.denied} audit event. The generated wiring throws it when a {@link Rule} says no.
      */
     public static HttpStatusException denied(String what) {
+        dev.blackmarlin.core.audit.Audit.denied("access.denied", null, java.util.Map.of("needs", what));
         return new HttpStatusException(403, "This route needs " + what + ".");
     }
 

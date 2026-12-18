@@ -29,6 +29,7 @@ public final class HttpPipeline implements RequestDispatcher {
     private final Config config;
     private final boolean exposeErrors;
     private final TrustedProxies proxies;
+    private volatile dev.blackmarlin.core.audit.Audit audit = dev.blackmarlin.core.audit.Audit.logOnly();
     private final AtomicInteger inFlight = new AtomicInteger();
 
     public HttpPipeline(Router router, List<Middleware> global, ErrorHandler errorHandler, Config config,
@@ -48,6 +49,17 @@ public final class HttpPipeline implements RequestDispatcher {
     }
 
     /**
+     * Sets the audit that requests record events to; MarlinApp sets the app's.
+     *
+     * @param audit the app's audit
+     * @return this pipeline
+     */
+    public HttpPipeline audit(dev.blackmarlin.core.audit.Audit audit) {
+        this.audit = audit;
+        return this;
+    }
+
+    /**
      * Requests being handled right now. Graceful shutdown reports it, and warns about any still
      * running when the grace period ends.
      *
@@ -62,6 +74,7 @@ public final class HttpPipeline implements RequestDispatcher {
         inFlight.incrementAndGet();
         try {
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
+            ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> {
                 process(ctx);
                 logRequest(ctx);

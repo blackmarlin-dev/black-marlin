@@ -107,6 +107,11 @@ Every response carries an `X-Request-Id` header. A plausible id sent by the clie
 kept; otherwise Black Marlin makes one. Warnings and errors logged during a request end with
 `req <id>`, and so does the request line of a 5xx, so you can find the error behind a 500.
 
+Security events, such as sign-ins, denied requests and role changes, go to the
+`dev.blackmarlin.audit` logger with their fields (`action`, `outcome`, `actor`, `target`, `ip`).
+Send that logger somewhere longer-lived than the console with an `AuditSink`; see
+[Audit events](security.md#audit-events).
+
 ## Stack traces
 
 A stack trace shows the frame that threw and every frame from your code, which is any class in

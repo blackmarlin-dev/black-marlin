@@ -48,7 +48,7 @@ public final class MarlinLoggerFinder extends System.LoggerFinder {
             return ours != dev.blackmarlin.logging.Level.OFF && levels.shows(ours);
         }
 
-        /** Core logs requests and the banner as objects, so they can be laid out here. */
+        /** Core logs requests, the banner and audit events as objects, so they can be laid out here. */
         @Override
         public void log(System.Logger.Level level, Object obj) {
             if (!isLoggable(level)) {
@@ -57,6 +57,8 @@ public final class MarlinLoggerFinder extends System.LoggerFinder {
             switch (obj) {
                 case RequestLog request -> Logging.request(dev.blackmarlin.logging.Level.of(level), request);
                 case StartupBanner banner -> Logging.banner(banner);
+                case dev.blackmarlin.core.audit.AuditEvent audit ->
+                    Logging.log(dev.blackmarlin.logging.Level.of(level), name, audit.summary(), null, audit.fields());
                 case null, default ->
                     Logging.log(dev.blackmarlin.logging.Level.of(level), name, String.valueOf(obj), null, List.of());
             }

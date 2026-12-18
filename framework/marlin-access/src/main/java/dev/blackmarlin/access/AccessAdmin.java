@@ -1,7 +1,9 @@
 package dev.blackmarlin.access;
 
+import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.data.Db;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Grants and revokes access stored by {@link DatabaseAccessSource}: roles of users, permissions of
@@ -30,11 +32,13 @@ public final class AccessAdmin {
     public void grantRole(String subject, String role) {
         insert("marlin_user_roles", "subject", subject, "role", role);
         source.invalidate(subject);
+        Audit.success("access.role-granted", subject, Map.of("role", role));
     }
 
     public void revokeRole(String subject, String role) {
         db.update("delete from marlin_user_roles where subject = ? and role = ?", subject, role);
         source.invalidate(subject);
+        Audit.success("access.role-revoked", subject, Map.of("role", role));
     }
 
     /** The roles granted to {@code subject} in the database, sorted; without inherited roles or token roles. */
@@ -46,11 +50,13 @@ public final class AccessAdmin {
     public void grantPermission(String role, String permission) {
         insert("marlin_role_permissions", "role", role, "permission", permission);
         source.invalidateAll();
+        Audit.success("access.permission-granted", role, Map.of("permission", permission));
     }
 
     public void revokePermission(String role, String permission) {
         db.update("delete from marlin_role_permissions where role = ? and permission = ?", role, permission);
         source.invalidateAll();
+        Audit.success("access.permission-revoked", role, Map.of("permission", permission));
     }
 
     /** The permissions granted to {@code role} directly, sorted. */
@@ -66,11 +72,13 @@ public final class AccessAdmin {
         }
         insert("marlin_role_inherits", "role", role, "inherits", inherited);
         source.invalidateAll();
+        Audit.success("access.role-inherited", role, Map.of("inherits", inherited));
     }
 
     public void stopInheriting(String role, String inherited) {
         db.update("delete from marlin_role_inherits where role = ? and inherits = ?", role, inherited);
         source.invalidateAll();
+        Audit.success("access.role-uninherited", role, Map.of("inherits", inherited));
     }
 
     /** Holding {@code role} grants every permission of the permission group. */
@@ -81,27 +89,33 @@ public final class AccessAdmin {
         }
         insert("marlin_role_permission_groups", "role", role, "group_name", group);
         source.invalidateAll();
+        Audit.success("access.permission-group-granted", role, Map.of("group", group));
     }
 
     public void revokePermissionGroup(String role, String group) {
         db.update("delete from marlin_role_permission_groups where role = ? and group_name = ?", role, group);
         source.invalidateAll();
+        Audit.success("access.permission-group-revoked", role, Map.of("group", group));
     }
 
     public void addToRoleGroup(String group, String role) {
         addMember(group, "role", role);
+        Audit.success("access.group-member-added", group, Map.of("role", role));
     }
 
     public void removeFromRoleGroup(String group, String role) {
         removeMember(group, "role", role);
+        Audit.success("access.group-member-removed", group, Map.of("role", role));
     }
 
     public void addToPermissionGroup(String group, String permission) {
         addMember(group, "permission", permission);
+        Audit.success("access.group-member-added", group, Map.of("permission", permission));
     }
 
     public void removeFromPermissionGroup(String group, String permission) {
         removeMember(group, "permission", permission);
+        Audit.success("access.group-member-removed", group, Map.of("permission", permission));
     }
 
     /** The members of a stored group, sorted. */
