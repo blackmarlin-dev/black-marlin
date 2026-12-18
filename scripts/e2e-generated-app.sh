@@ -80,6 +80,13 @@ grep -q "Started Postgres for tests" agent-api/build/test-results/test/*.xml \
   || { echo "error: the postgres app's tests didn't start Postgres" >&2; exit 1; }
 grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \
   || { echo "error: Flyway didn't migrate the test database" >&2; exit 1; }
+# With Postgres the resource's repository is a @Repository interface; the processor writes
+# OrdersRepository_Impl and the controller test runs it against the migrated table.
+grep -q "public interface OrdersRepository extends CrudRepository<Order, UUID>" \
+  "$(find agent-api/src/main/java -name OrdersRepository.java)" \
+  || { echo "error: marlin g res didn't write a @Repository interface in the postgres app" >&2; exit 1; }
+find agent-api/build/generated -name OrdersRepository_Impl.java | grep -q . \
+  || { echo "error: the processor didn't generate OrdersRepository_Impl" >&2; exit 1; }
 
 step "marlin security lock, then diff fails when a route becomes more open"
 (

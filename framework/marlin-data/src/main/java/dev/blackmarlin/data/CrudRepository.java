@@ -1,0 +1,55 @@
+package dev.blackmarlin.data;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * The operations every {@link Repository} has. Writes are explicit: {@link #insert} adds a row,
+ * {@link #update} changes one that exists, and {@link #upsert} does either when you mean that.
+ * Nothing is tracked or flushed later, and saving a record never writes other tables.
+ *
+ * @param <T>  the entity, a {@link Table} record
+ * @param <ID> the type of its {@link Id}
+ */
+public interface CrudRepository<T, ID> {
+
+    Optional<T> findById(ID id);
+
+    /** The row, or 404 naming the entity and id. */
+    T getById(ID id);
+
+    List<T> findAllById(List<ID> ids);
+
+    /** Every row, ordered by id. Use {@link #findAll(PageRequest)} on large tables. */
+    List<T> findAll();
+
+    List<T> findAll(Sort sort);
+
+    Page<T> findAll(PageRequest page);
+
+    long count();
+
+    boolean existsById(ID id);
+
+    /**
+     * Adds the row and returns it as stored, with generated ids, {@link CreatedAt} times and
+     * defaults filled in. 409 when the id or another unique value is taken.
+     */
+    T insert(T entity);
+
+    /** Adds the rows with as few statements as possible and returns them as stored, in order. */
+    List<T> insertAll(List<T> entities);
+
+    /**
+     * Changes every column of the row with this id, except the id, the tenant and
+     * {@link CreatedAt}, and returns it as stored. 404 when there's no such row; with a
+     * {@link Version}, 409 when someone else changed it since it was read.
+     */
+    T update(T entity);
+
+    /** Inserts the row, or updates it when its id exists. No version check. */
+    T upsert(T entity);
+
+    /** Deletes the row; false when there was none. */
+    boolean deleteById(ID id);
+}

@@ -337,6 +337,16 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
     let table = names::snake(&plural_name);
     let plural_lower = names::kebab(&plural_name).replace('-', " ");
     let hexagonal = arch == Arch::Hexagonal;
+    // With Postgres, the repository is a generated @Repository interface on the app's Db.
+    // Hexagonal resources keep their in-memory adapter: the domain record stays free of @Table.
+    let data = !hexagonal && has_postgres(project);
+    let (db_module, db_module_fqn) = if data {
+        let (class, import) = crate::capabilities::database_module(project, &mut plan.files);
+        let fqn = import.trim().trim_start_matches("import ").trim_end_matches(';').to_string();
+        (class, fqn)
+    } else {
+        (String::new(), String::new())
+    };
     let repository_class = if hexagonal { format!("InMemory{plural}Repository") } else { format!("{plural}Repository") };
 
     // The classes in each role, so files in other packages can import them.
@@ -355,8 +365,9 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
     };
     use Role::*;
     let mut files: Vec<(Role, String, &str, Vec<Role>)> = vec![
-        (Module, format!("{plural}Module.java"), t::RES_MODULE, vec![Controller, Service, RepositoryAdapter]),
-        (Entity, format!("{singular}.java"), t::RES_ENTITY, vec![]),
+        (Module, format!("{plural}Module.java"), if data { t::RES_DATA_MODULE } else { t::RES_MODULE },
+            vec![Controller, Service, RepositoryAdapter]),
+        (Entity, format!("{singular}.java"), if data { t::RES_DATA_ENTITY } else { t::RES_ENTITY }, vec![]),
         (Dto, format!("Create{singular}Request.java"), t::RES_CREATE, vec![]),
         (Dto, format!("Update{singular}Request.java"), t::RES_UPDATE, vec![]),
         (Exception, format!("{singular}NotFoundException.java"), t::RES_NOT_FOUND, vec![]),
@@ -370,8 +381,10 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
         ]);
     } else {
         files.extend([
-            (Repository, format!("{plural}Repository.java"), t::RES_REPOSITORY, vec![Entity]),
-            (Service, format!("{plural}Service.java"), t::RES_SERVICE, vec![Repository, Entity, Exception, Dto]),
+            (Repository, format!("{plural}Repository.java"), if data { t::RES_DATA_REPOSITORY } else { t::RES_REPOSITORY },
+                vec![Entity]),
+            (Service, format!("{plural}Service.java"), if data { t::RES_DATA_SERVICE } else { t::RES_SERVICE },
+                vec![Repository, Entity, Exception, Dto]),
             (Controller, format!("{plural}Controller.java"), t::RES_CONTROLLER, vec![Service, Entity, Dto]),
         ]);
     }
@@ -387,8 +400,12 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
             ("path", path.as_str()),
             ("table", table.as_str()),
             ("repositoryClass", repository_class.as_str()),
+            ("dbModule", db_module.as_str()),
         ];
         let mut source = with_access(&fill(template, &values), secured);
+        if template == t::RES_DATA_MODULE && !db_module_fqn.starts_with(&format!("{file_pkg}.")) {
+            source = add_import(&source, &db_module_fqn);
+        }
         for &role in uses {
             let role_pkg = project.package_of(&arch.place(&dir, role));
             if role_pkg != file_pkg {
@@ -411,7 +428,7 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
     let migrations = project.resources().join("db/migration");
     plan.files.push((
         migrations.join(format!("V{}__create_{table}.sql", next_migration_version(&migrations))),
-        render(t::RES_MIGRATION, "", &[]),
+        render(if data { t::RES_DATA_MIGRATION } else { t::RES_MIGRATION }, "", &[]),
     ));
     if let Some(module) = nearest_module(project, &parent) {
         plan.registrations.push(Registration {
@@ -611,6 +628,11 @@ fn check_clean_tree(project: &Project) -> Result<()> {
 // ---------------------------------------------------------------- access (ADR 0015)
 
 /// Whether `marlin add security` ran, so new controllers default to signed-in callers.
+/// Whether `marlin add postgres` has run: the app has marlin-data.
+fn has_postgres(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-data"))
+}
+
 fn has_security(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("// marlin:security"))
 }
@@ -878,7 +900,12 @@ mod tests {
     }
 
     fn project(arch: &str) -> Project {
-        let root = std::env::temp_dir().join(format!("marlin-gen-test-{arch}-{}", std::process::id()));
+        project_in(arch, "")
+    }
+
+    /// A project in its own folder, so tests running in parallel don't share files.
+    fn project_in(arch: &str, tag: &str) -> Project {
+        let root = std::env::temp_dir().join(format!("marlin-gen-test-{arch}{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let base = root.join("src/main/java/com/acme/shop");
         std::fs::create_dir_all(&base).unwrap();
@@ -898,6 +925,31 @@ mod tests {
             .find(|(p, _)| project.relative(p) == rel)
             .map(|(_, c)| c.as_str())
             .unwrap_or_else(|| panic!("{rel} not planned; got {:?}", plan.files.iter().map(|(p, _)| project.relative(p)).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn with_postgres_resources_get_a_generated_repository() {
+        let p = project_in("layer", "-postgres");
+        std::fs::write(p.root.join("build.gradle.kts"), "dependencies {\n    implementation(\"dev.blackmarlin:marlin-data\")\n}\n").unwrap();
+        let planned = super::plan(&p, Kind::Resource, &args("payments", None)).unwrap();
+        let repository = file(&planned, &p, "payments/repository/PaymentsRepository.java");
+        assert!(repository.contains("@Repository\npublic interface PaymentsRepository extends CrudRepository<Payment, UUID>"), "{repository}");
+        assert!(repository.contains("import com.acme.shop.payments.entity.Payment;"), "{repository}");
+        let entity = file(&planned, &p, "payments/entity/Payment.java");
+        assert!(entity.contains("@Table(\"payments\")") && entity.contains("@Version long version"), "{entity}");
+        let module = file(&planned, &p, "payments/PaymentsModule.java");
+        assert!(module.contains("imports = DatabaseModule.class"), "{module}");
+        assert!(module.contains("import com.acme.shop.database.DatabaseModule;"), "{module}");
+        assert!(module.contains("PaymentsRepository.class"), "{module}");
+        file(&planned, &p, "database/DatabaseModule.java");
+        let migration = planned.files.iter().find(|(f, _)| f.to_string_lossy().contains("__create_payments.sql")).unwrap();
+        assert!(migration.1.contains("version     bigint not null default 0"), "{}", migration.1);
+
+        // Hexagonal keeps its in-memory adapter.
+        let hex = project_in("hexagonal", "-postgres");
+        std::fs::write(hex.root.join("build.gradle.kts"), "implementation(\"dev.blackmarlin:marlin-data\")\n").unwrap();
+        let planned = super::plan(&hex, Kind::Resource, &args("payments", None)).unwrap();
+        assert!(!planned.files.iter().any(|(f, _)| f.ends_with("DatabaseModule.java")));
     }
 
     #[test]

@@ -46,7 +46,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
-    "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored"})
+    "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
+    "dev.blackmarlin.data.Repository"})
 public final class MarlinProcessor extends AbstractProcessor {
 
     static final String VERSION = "0.1.0";
@@ -227,6 +228,17 @@ public final class MarlinProcessor extends AbstractProcessor {
     private Validation validation;
     private TransactionalSubclass transactional;
 
+    private RepositoryGenerator repositories;
+    private final Set<String> listedRepositories = new HashSet<>();
+    private final Map<String, Element> seenRepositories = new LinkedHashMap<>();
+
+    private RepositoryGenerator repositories() {
+        if (repositories == null) {
+            repositories = new RepositoryGenerator(processingEnv);
+        }
+        return repositories;
+    }
+
     private TransactionalSubclass transactional() {
         if (transactional == null) {
             transactional = new TransactionalSubclass(processingEnv);
@@ -300,8 +312,21 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenTransactional.putIfAbsent(qualified(owner), owner);
             }
         }
+        TypeElement repositoryAnnotation = processingEnv.getElementUtils().getTypeElement(RepositoryGenerator.REPOSITORY);
+        if (repositoryAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(repositoryAnnotation)) {
+                seenRepositories.putIfAbsent(qualified(element), element);
+            }
+        }
         if (round.processingOver()) {
             // Checked last so every module has been seen.
+            seenRepositories.forEach((name, element) -> {
+                if (!listedRepositories.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getSimpleName() + " is a @Repository but no @Module lists it in providers, so nothing can"
+                            + " inject it. Add it to the providers of the module that owns its table.", element);
+                }
+            });
             seenTransactional.forEach((name, element) -> {
                 if (!transactionalProviders.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
@@ -548,7 +573,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                     if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep)) {
                         continue;
                     }
-                    if (dep.equals(TransactionalSubclass.TRANSACTIONS)) {
+                    if (dep.equals(RepositoryGenerator.TENANTS)) {
+                        fail(node.origin(), simple(node.type()) + " stores a @TenantId entity, so it needs Tenants to know the"
+                            + " current tenant, but " + module.getSimpleName() + " doesn't provide one. Add"
+                            + " `@Provides static Tenants tenants() { return Tenants.fromClaim(\"tenant\"); }` to a module,"
+                            + " naming the token claim that holds the tenant id.");
+                    } else if (dep.equals(RepositoryGenerator.DB)) {
+                        fail(node.origin(), simple(node.type()) + " is a @Repository, so it needs a Db, but " + module.getSimpleName()
+                            + " doesn't provide one and none of its imports export one. Import the module that provides your"
+                            + " Db (marlin add postgres creates DatabaseModule).");
+                    } else if (dep.equals(TransactionalSubclass.TRANSACTIONS)) {
                         fail(node.origin(), simple(node.type()) + " uses @Transactional, so it needs a Transactions provider"
                             + " such as Db, but " + module.getSimpleName() + " doesn't provide one and none of its imports"
                             + " export one. Import the module that provides your Db, or provide a Db here.");
@@ -700,6 +734,24 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         private Node classNode(TypeElement type, Set<String> usedVars, String list) {
             String name = type.getQualifiedName().toString();
+            if (RepositoryGenerator.applies(type)) {
+                listedRepositories.add(name);
+                if (!list.equals("providers")) {
+                    fail(module, type.getSimpleName() + " is a @Repository, so it goes in providers, not " + list + ".");
+                    return null;
+                }
+                var repository = repositories().ensure(type, this::fail);
+                if (repository.isEmpty()) {
+                    return null;
+                }
+                List<String> deps = new ArrayList<>(List.of(RepositoryGenerator.DB));
+                if (repository.get().tenants()) {
+                    deps.add(RepositoryGenerator.TENANTS);
+                }
+                return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
+                    "new " + repository.get().implName() + "(" + String.join(", ", deps.stream().map(d -> "%" + d + "%").toList())
+                        + ")");
+            }
             if (type.getKind() != ElementKind.CLASS || type.getModifiers().contains(Modifier.ABSTRACT)) {
                 fail(module, type.getSimpleName() + " in " + list + " is an interface or abstract class. Provide it"
                     + " with a @Provides method in " + module.getSimpleName() + ".");

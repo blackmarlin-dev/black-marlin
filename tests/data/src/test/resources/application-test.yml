@@ -1,0 +1,3 @@
+marlin:
+  flyway:
+    enabled: false

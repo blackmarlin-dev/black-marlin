@@ -20,11 +20,13 @@ public final class TestUser {
     private final String subject;
     private final Set<String> roles;
     private final Set<String> permissions;
+    private final Map<String, Object> claims;
 
-    private TestUser(String subject, Set<String> roles, Set<String> permissions) {
+    private TestUser(String subject, Set<String> roles, Set<String> permissions, Map<String, Object> claims) {
         this.subject = subject;
         this.roles = roles;
         this.permissions = permissions;
+        this.claims = claims;
     }
 
     /** A caller with this subject and no roles or permissions. */
@@ -32,29 +34,43 @@ public final class TestUser {
         if (subject == null || subject.isBlank()) {
             throw new IllegalArgumentException("A test user needs a subject, such as TestUser.of(\"ada\").");
         }
-        return new TestUser(subject, Set.of(), Set.of());
+        return new TestUser(subject, Set.of(), Set.of(), Map.of());
     }
 
     /** This caller with these roles added. */
     public TestUser roles(String... roles) {
         Set<String> all = new LinkedHashSet<>(this.roles);
         all.addAll(List.of(roles));
-        return new TestUser(subject, all, permissions);
+        return new TestUser(subject, all, permissions, claims);
     }
 
     /** This caller with these permissions added. */
     public TestUser permissions(String... permissions) {
         Set<String> all = new LinkedHashSet<>(this.permissions);
         all.addAll(List.of(permissions));
-        return new TestUser(subject, roles, all);
+        return new TestUser(subject, roles, all, claims);
+    }
+
+    /**
+     * This caller with a claim added, as a token would carry it, such as the tenant:
+     * {@code TestUser.of("ada").claim("tenant", "acme")}.
+     *
+     * @param name  the claim name
+     * @param value a string, number, boolean or list of them
+     * @return the caller with the claim
+     */
+    public TestUser claim(String name, Object value) {
+        Map<String, Object> all = new java.util.LinkedHashMap<>(claims);
+        all.put(name, value);
+        return new TestUser(subject, roles, permissions, all);
     }
 
     Principal principal() {
-        return new Principal(subject, roles, permissions, Map.of());
+        return new Principal(subject, roles, permissions, claims);
     }
 
     @Override
     public String toString() {
-        return subject + " " + roles + " " + permissions;
+        return subject + " " + roles + " " + permissions + (claims.isEmpty() ? "" : " " + claims);
     }
 }

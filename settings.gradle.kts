@@ -37,6 +37,7 @@ include(
 
     // Test suites that run against several modules; not published
     "tests:engines",
+    "tests:data",
 
     // Example applications
     "examples:hello-modules",

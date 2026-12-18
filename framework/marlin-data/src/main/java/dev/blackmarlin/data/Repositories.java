@@ -1,0 +1,109 @@
+package dev.blackmarlin.data;
+
+import dev.blackmarlin.core.http.HttpStatusException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.StringJoiner;
+
+/**
+ * What generated repositories share, so their code stays short. Not meant for application code.
+ */
+public final class Repositories {
+
+    /** Postgres takes at most 65,535 parameters in one statement; batches stay well under it. */
+    static final int MAX_PARAMETERS = 30_000;
+
+    private Repositories() {
+    }
+
+    /** The 404 for a missing row. */
+    public static HttpStatusException notFound(String entity, Object id) {
+        return HttpStatusException.notFound("No " + entity + " with id " + id + ".");
+    }
+
+    /** The 409 for an update whose version is stale. */
+    public static HttpStatusException stale(String entity, Object id, long version) {
+        return HttpStatusException.conflict(entity + " " + id + " was changed by someone else after you read it (you"
+            + " had version " + version + "). Load it again and reapply your change.");
+    }
+
+    /** A constraint violation as 409 naming the constraint; other errors unchanged. */
+    public static RuntimeException translate(DataException e, String entity) {
+        String constraint = e.constraint() == null ? "" : " (" + e.constraint() + ")";
+        return switch (e.sqlState() == null ? "" : e.sqlState()) {
+            case "23505" -> HttpStatusException.conflict("A " + entity + " with this id or another unique value already"
+                + " exists" + constraint + ".");
+            case "23503" -> HttpStatusException.conflict("This " + entity + " refers to a row that doesn't exist, or other"
+                + " rows still refer to it" + constraint + ".");
+            case "23514" -> HttpStatusException.conflict("This " + entity + " breaks a check in the database" + constraint + ".");
+            default -> e;
+        };
+    }
+
+    /**
+     * The {@code order by} clause for a sort by property names, ending with the id so pages don't
+     * overlap. An unknown property is a 400 listing the ones that work.
+     *
+     * @param sort     the sort, from code or a client
+     * @param columns  property name to column, for every sortable property
+     * @param idColumn the id column
+     * @param entity   the entity's name, for the error
+     * @return {@code " order by ..."}
+     */
+    public static String orderBy(Sort sort, Map<String, String> columns, String idColumn, String entity) {
+        StringJoiner out = new StringJoiner(", ", " order by ", "");
+        boolean id = false;
+        for (Sort.Order order : sort == null ? List.<Sort.Order>of() : sort.orders()) {
+            String column = columns.get(order.property());
+            if (column == null) {
+                throw HttpStatusException.badRequest("Can't sort " + entity + " by '" + order.property() + "'. Sort by one of: "
+                    + String.join(", ", new java.util.TreeSet<>(columns.keySet())) + ".");
+            }
+            out.add(column + (order.ascending() ? "" : " desc"));
+            id |= column.equals(idColumn);
+        }
+        if (!id) {
+            out.add(idColumn);
+        }
+        return out.toString();
+    }
+
+    /** {@code " limit ? offset ?"} values for a page. */
+    public static Object[] withPage(Object[] params, PageRequest page) {
+        Object[] out = java.util.Arrays.copyOf(params, params.length + 2);
+        out[params.length] = page.size();
+        out[params.length + 1] = page.offset();
+        return out;
+    }
+
+    /** How many rows of {@code columns} parameters fit in one insert. */
+    public static int rowsPerInsert(int columns) {
+        return Math.max(1, MAX_PARAMETERS / Math.max(1, columns));
+    }
+
+    /** {@code head + " values (?, ?), (?, ?) " + tail} for {@code rows} rows. */
+    public static String multiRowInsert(String head, String row, int rows, String tail) {
+        StringJoiner values = new StringJoiner(", ", head + " values ", " " + tail);
+        for (int i = 0; i < rows; i++) {
+            values.add(row);
+        }
+        return values.toString();
+    }
+
+    /** The values of several rows in one array, in order. */
+    public static Object[] flatten(List<Object[]> rows) {
+        List<Object> out = new ArrayList<>();
+        rows.forEach(r -> out.addAll(java.util.Arrays.asList(r)));
+        return out.toArray();
+    }
+
+    /** {@code value} for a {@code like} pattern, with {@code %}, {@code _} and {@code \} matched literally. */
+    public static String like(String value, boolean anyBefore, boolean anyAfter) {
+        if (value == null) {
+            return null;
+        }
+        String escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return (anyBefore ? "%" : "") + escaped + (anyAfter ? "%" : "");
+    }
+}

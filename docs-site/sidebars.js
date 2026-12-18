@@ -20,6 +20,7 @@ module.exports = {
         'guides/dev-mode',
         'guides/testing',
         'guides/security',
+        'guides/data',
         'guides/data-and-security',
         'guides/redis',
         'guides/agentic',

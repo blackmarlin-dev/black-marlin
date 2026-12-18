@@ -33,7 +33,8 @@ final class TestAuthenticator implements Authenticator {
 
     String header(TestUser user) {
         Principal p = user.principal();
-        String json = Json.write(Map.of("sub", p.subject(), "roles", List.copyOf(p.roles()), "permissions", List.copyOf(p.permissions())));
+        String json = Json.write(Map.of("sub", p.subject(), "roles", List.copyOf(p.roles()), "permissions", List.copyOf(p.permissions()),
+            "claims", p.claims()));
         return secret + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -52,7 +53,7 @@ final class TestAuthenticator implements Authenticator {
         Map<String, Object> user = (Map<String, Object>) Json.parse(
             new String(Base64.getUrlDecoder().decode(value.get().substring(dot + 1)), StandardCharsets.UTF_8));
         return Optional.of(new Principal((String) user.get("sub"), Set.copyOf((List<String>) user.get("roles")),
-            Set.copyOf((List<String>) user.get("permissions")), Map.of()));
+            Set.copyOf((List<String>) user.get("permissions")), (Map<String, Object>) user.getOrDefault("claims", Map.of())));
     }
 
     @Override
