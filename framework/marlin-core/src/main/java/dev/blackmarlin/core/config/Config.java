@@ -8,11 +8,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -25,6 +30,8 @@ import java.util.stream.Stream;
  *   <li>built-in defaults</li>
  *   <li>{@code application.yml}</li>
  *   <li>{@code application-<profile>.yml} for each active profile, in order</li>
+ *   <li>secrets: files in {@code marlin.secrets.dirs} ({@code /run/secrets} when it exists), then
+ *       each {@link SecretSource}, such as marlin-secrets' encrypted {@code secrets-<profile>.yml}</li>
  *   <li>{@code .env}, then {@code .env.<profile>}</li>
  *   <li>environment variables</li>
  *   <li>command-line flags such as {@code --marlin.server.port=9000}</li>
@@ -38,6 +45,16 @@ public final class Config {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z0-9_.-]+)(?::([^}]*))?}");
     private static final List<String> SECRET_HINTS = List.of("secret", "password", "token", "key", "credential");
+    // Keys @Config records read as Secret, registered as readers are created.
+    private static final Set<String> SECRET_TYPED = ConcurrentHashMap.newKeySet();
+    private static final long MAX_SECRET_FILE = 1024 * 1024;
+
+    /**
+     * What secret sources set: keys they added (masked), files named like environment variables
+     * (for keys no YAML line mentions), and the folders read, which a reload watches.
+     */
+    private record Secrets(Set<String> keys, Map<String, String> vars, Map<String, String> varSources, List<Path> dirs) {
+    }
 
     private final Map<String, String> values;
     private final Map<String, String> sources;
@@ -49,9 +66,12 @@ public final class Config {
     private final Path workingDir;
     private final String[] args;
     private final ClassLoader loader;
+    private final Secrets secrets;
 
     private Config(Map<String, String> values, Map<String, String> sources, List<String> profiles,
-                   Map<String, String> env, Map<String, String> dotenv, Path workingDir, String[] args, ClassLoader loader) {
+                   Map<String, String> env, Map<String, String> dotenv, Path workingDir, String[] args, ClassLoader loader,
+                   Secrets secrets) {
+        this.secrets = secrets;
         this.workingDir = workingDir;
         this.args = args.clone();
         this.loader = loader;
@@ -85,6 +105,9 @@ public final class Config {
         }
 
         Map<String, String> dotenv = Dotenv.load(workingDir, profiles);
+        Function<String, Optional<String>> setting = key -> setting(key, args, env, dotenv, values);
+        Secrets secrets = loadSecrets(workingDir, profiles, loader, setting, values, sources);
+
         for (String key : List.copyOf(values.keySet())) {
             String envName = envName(key);
             if (env.containsKey(envName)) {
@@ -93,6 +116,10 @@ public final class Config {
             } else if (dotenv.containsKey(envName)) {
                 values.put(key, dotenv.get(envName));
                 sources.put(key, ".env " + envName);
+            } else if (secrets.vars().containsKey(envName)) {
+                values.put(key, secrets.vars().get(envName));
+                sources.put(key, secrets.varSources().get(envName));
+                secrets.keys().add(key);
             }
         }
 
@@ -108,12 +135,134 @@ public final class Config {
         }
 
         // Placeholders resolve against real environment variables first, then .env, then other keys.
+        // Secret values are taken as written: a generated password may contain ${.
         Map<String, String> lookup = new LinkedHashMap<>(dotenv);
         lookup.putAll(env);
         for (Map.Entry<String, String> e : values.entrySet()) {
-            e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0));
+            if (!secrets.keys().contains(e.getKey())) {
+                e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0));
+            }
         }
-        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader);
+        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader, secrets);
+    }
+
+    /** A setting from the flags, environment, .env or the YAML read so far; a YAML list reads as comma-separated. */
+    private static Optional<String> setting(String key, String[] args, Map<String, String> env, Map<String, String> dotenv,
+                                            Map<String, String> values) {
+        for (int i = args.length - 1; i >= 0; i--) {
+            if (args[i].startsWith("--" + key + "=")) {
+                return Optional.of(args[i].substring(key.length() + 3));
+            }
+        }
+        String name = envName(key);
+        if (env.containsKey(name)) {
+            return Optional.of(env.get(name));
+        }
+        if (dotenv.containsKey(name)) {
+            return Optional.of(dotenv.get(name));
+        }
+        if (values.containsKey(key)) {
+            return Optional.of(values.get(key));
+        }
+        List<String> items = new java.util.ArrayList<>();
+        for (int i = 0; values.containsKey(key + "[" + i + "]"); i++) {
+            items.add(values.get(key + "[" + i + "]"));
+        }
+        return items.isEmpty() ? Optional.empty() : Optional.of(String.join(",", items));
+    }
+
+    /** Reads secret files, then every SecretSource, into values. */
+    private static Secrets loadSecrets(Path workingDir, List<String> profiles, ClassLoader loader,
+                                       Function<String, Optional<String>> setting, Map<String, String> values,
+                                       Map<String, String> sources) {
+        Secrets secrets = new Secrets(new HashSet<>(), new LinkedHashMap<>(), new LinkedHashMap<>(), new java.util.ArrayList<>());
+        Optional<String> dirs = setting.apply("marlin.secrets.dirs");
+        if (dirs.isPresent()) {
+            for (String dir : dirs.get().split(",")) {
+                if (dir.isBlank()) {
+                    continue;
+                }
+                Path folder = workingDir.resolve(dir.strip());
+                if (!Files.isDirectory(folder)) {
+                    throw new ConfigException("marlin.secrets.dirs lists " + dir.strip() + ", which isn't a folder"
+                        + (folder.isAbsolute() ? "" : " (looked in " + folder.toAbsolutePath() + ")")
+                        + ". Fix the path, or remove it from marlin.secrets.dirs.");
+                }
+                secrets.dirs().add(folder);
+            }
+        } else if (Files.isDirectory(Path.of("/run/secrets"))) {
+            secrets.dirs().add(Path.of("/run/secrets"));
+        }
+        for (Path folder : secrets.dirs()) {
+            readSecretFiles(folder, values, sources, secrets);
+        }
+
+        SecretSource.Context context = new SecretSource.Context(workingDir, List.copyOf(profiles), loader, setting);
+        SecretSource.Sink sink = (key, value, source) -> {
+            values.put(key, value);
+            sources.put(key, source);
+            secrets.keys().add(key);
+        };
+        boolean installed = false;
+        for (SecretSource source : ServiceLoader.load(SecretSource.class, loader)) {
+            installed = true;
+            source.load(context, sink);
+        }
+        if (!installed) {
+            for (String profile : profiles) {
+                String name = "secrets-" + profile + ".yml";
+                if (loader.getResource(name) != null || Files.isRegularFile(workingDir.resolve("config").resolve(name))) {
+                    throw new ConfigException(name + " holds encrypted secrets, but marlin-secrets, which decrypts them,"
+                        + " isn't installed. Run `marlin add secrets`, or add dev.blackmarlin:marlin-secrets to the dependencies.");
+                }
+            }
+        }
+        return secrets;
+    }
+
+    /**
+     * One key per file, as Docker and Kubernetes mount secrets. A name with a dot is the key
+     * ({@code payments.api-key}); any other name is matched like an environment variable
+     * ({@code PAYMENTS_API_KEY} or {@code payments_api_key}). One trailing newline is dropped.
+     */
+    private static void readSecretFiles(Path folder, Map<String, String> values, Map<String, String> sources, Secrets secrets) {
+        List<Path> files;
+        try (Stream<Path> list = Files.list(folder)) {
+            files = list.sorted().toList();
+        } catch (IOException e) {
+            throw new ConfigException("Cannot list the secrets folder " + folder + ": " + e.getMessage()
+                + ". Check that the app's user can read it.", e);
+        }
+        for (Path file : files) {
+            String name = file.getFileName().toString();
+            // Kubernetes keeps ..data and timestamped folders next to the files it mounts.
+            if (name.startsWith(".") || !Files.isRegularFile(file)) {
+                continue;
+            }
+            String value;
+            try {
+                if (Files.size(file) > MAX_SECRET_FILE) {
+                    throw new ConfigException("The secret file " + file + " is larger than 1 MB. Secret files hold one value each;"
+                        + " move other files out of " + folder + ".");
+                }
+                value = Files.readString(file);
+            } catch (IOException e) {
+                throw new ConfigException("Cannot read the secret file " + file + ": " + e.getMessage()
+                    + ". Check that the app's user can read it.", e);
+            }
+            value = value.endsWith("\r\n") ? value.substring(0, value.length() - 2)
+                : value.endsWith("\n") ? value.substring(0, value.length() - 1) : value;
+            String source = "secret file " + file;
+            if (name.contains(".")) {
+                values.put(name, value);
+                sources.put(name, source);
+                secrets.keys().add(name);
+            } else {
+                String variable = name.toUpperCase(java.util.Locale.ROOT).replace('-', '_');
+                secrets.vars().put(variable, value);
+                secrets.varSources().put(variable, source);
+            }
+        }
     }
 
     private static void mergeYaml(Map<String, String> values, Map<String, String> sources, String name,
@@ -376,7 +525,8 @@ public final class Config {
             return value;
         }
         String name = envName(key);
-        String fallback = env.containsKey(name) ? env.get(name) : dotenv.get(name);
+        String fallback = env.containsKey(name) ? env.get(name)
+            : dotenv.containsKey(name) ? dotenv.get(name) : secrets.vars().get(name);
         return Optional.ofNullable(fallback).filter(v -> !v.isEmpty());
     }
 
@@ -395,7 +545,10 @@ public final class Config {
         if (env.containsKey(name)) {
             return Optional.of("environment " + name);
         }
-        return dotenv.containsKey(name) ? Optional.of(".env " + name) : Optional.empty();
+        if (dotenv.containsKey(name)) {
+            return Optional.of(".env " + name);
+        }
+        return Optional.ofNullable(secrets.varSources().get(name));
     }
 
     /**
@@ -466,17 +619,51 @@ public final class Config {
     }
 
     /**
-     * Whether a key's name looks secret (it contains secret, password, token, key or credential),
-     * so its value is shown as {@code ******}.
+     * Whether a key's value is shown as {@code ******}: its name looks secret (it contains secret,
+     * password, token, key or credential), or a {@code @Config} record reads it as a
+     * {@link Secret}. {@link #isSecret(String)} also knows the keys secret sources set.
      *
      * @param key the config key
      * @return true when the value should be hidden
      */
     public static boolean isSecretKey(String key) {
-        return isSecret(key);
+        if (looksSecret(key)) {
+            return true;
+        }
+        for (String secret : SECRET_TYPED) {
+            if (key.equals(secret) || key.startsWith(secret + "[") || key.startsWith(secret + ".")) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private static boolean isSecret(String key) {
+    /**
+     * Whether this config hides a key's value: {@link #isSecretKey(String)}, or a secret file or
+     * {@link SecretSource} set it.
+     *
+     * @param key the config key
+     * @return true when the value should be hidden
+     */
+    public boolean isSecret(String key) {
+        return isSecretKey(key) || secrets.keys().contains(key) || secrets.vars().containsKey(envName(key));
+    }
+
+    /**
+     * Folders secret files are read from, which a reload watches.
+     *
+     * @return the folders, possibly none
+     */
+    public List<Path> secretDirs() {
+        return List.copyOf(secrets.dirs());
+    }
+
+    /** Masks a key everywhere; called for keys {@code @Config} records read as {@link Secret}. */
+    static void markSecret(String key) {
+        SECRET_TYPED.add(key);
+    }
+
+    private static boolean looksSecret(String key) {
         String lower = key.toLowerCase();
         return SECRET_HINTS.stream().anyMatch(lower::contains);
     }

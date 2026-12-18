@@ -1,6 +1,6 @@
 # 0024. Config: typed records, live values, and secrets that rotate
 
-**Status:** accepted; C1 and C2 built · **Date:** 2026-12-18
+**Status:** accepted; C1, C2 and C3 built · **Date:** 2026-12-18
 
 ## Context
 Config is read by key name at runtime (`config.getString("payments.url", ...)`). Nothing knows
@@ -124,6 +124,35 @@ A `Secret` component can be `Live<Secret>` to get the same behaviour in app code
 - The Dev UI's **Typed config** section shows the version, the restart-required keys and a
   **Reload config** button (`POST /_marlin/api/config/reload`, which requires the `X-Marlin-Dev`
   header). `marlin config` marks live keys, from the metadata's `live` field.
+
+## As built (C3)
+- `Secret` (core) prints and serializes as `******`, compares in constant time, and has one hash
+  code for every value. Records register their `Secret` keys when read, so `Config.isSecretKey`,
+  `describe()`, the Dev UI and `marlin config` (from the metadata's new `secret` field) mask them.
+  `@Default` on a `Secret` fails the build.
+- Config errors no longer echo a rejected value when the key is secret, by type or by name (a
+  `@Min` on `token-length` used to print it).
+- Secret sources sit between the YAML files and `.env`. Core reads secret files
+  (`marlin.secrets.dirs`, else `/run/secrets` when it exists; a name with a dot is a key, any other
+  is matched like an environment variable) and loads `SecretSource` implementations through
+  `ServiceLoader`, so jagged stays out of core. Keys a source sets are masked and skip placeholder
+  resolution. The reloader watches the secret folders too.
+- The encrypted file is `secrets-<profile>.yml` next to `application-<profile>.yml`, on the
+  classpath (or in `./config`), not `config/secrets.<profile>.yml`: `./config` isn't in the image
+  `marlin add docker` builds, and an encrypted file is safe to package. Core fails startup, naming
+  `marlin add secrets`, when the file exists and no source is installed.
+- Keys are classic X25519 age keys. age 0.13 deprecates them in favour of post-quantum hybrid keys,
+  which jagged 1.0.0 can't decrypt; the CLI enables the crate's `legacy` feature. Moving to
+  post-quantum keys waits for a Java implementation, and the file format won't change: recipients
+  can be mixed.
+- The private key comes from `MARLIN_SECRETS_KEY`, `marlin.secrets.key-file`, or
+  `.marlin/keys/<profile>.key`, which `marlin secrets init` writes (mode 600) and `.gitignore`
+  excludes, as new projects' `.gitignore` does too.
+- `marlin secrets set` reads the value from a hidden prompt, stdin or `--from-file`, never an
+  argument, which shell history would keep. `add-recipient` decrypts with this machine's key and
+  encrypts every value again. There's no `remove-recipient`: revoking means changing the secrets.
+- Reload audits record `secret` instead of a hash for secret keys: a short hash of a short secret
+  can be checked against guesses.
 
 ## Not doing
 - **A config server.** Files, mounted secrets, Redis broadcast and the secret stores already

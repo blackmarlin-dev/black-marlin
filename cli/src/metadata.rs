@@ -67,6 +67,8 @@ pub struct ConfigKey {
     pub description: String,
     /// Held in `Live<T>`, so a reload changes it while the app runs.
     pub live: bool,
+    /// Read as a `Secret`, so its value is never shown.
+    pub secret: bool,
 }
 
 impl ConfigKey {
@@ -127,6 +129,7 @@ pub fn config_records(value: &Value) -> Vec<ConfigRecord> {
                                     required: k["required"].as_bool().unwrap_or(false),
                                     description: text(k, "description"),
                                     live: k["live"].as_bool().unwrap_or(false),
+                                    secret: k["secret"].as_bool().unwrap_or(false),
                                 })
                                 .collect()
                         })

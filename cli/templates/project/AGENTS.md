@@ -56,7 +56,12 @@ Guidance for AI coding agents working in this Black Marlin project.
   through a record, not `config.getString`: `@Config("payments") record PaymentsConfig(URI
   gatewayUrl, @Default("10s") Duration timeout) {}`, asked for in a constructor (no module lists
   it). Keys are kebab case (`payments.gateway-url`, or `PAYMENTS_GATEWAY_URL`); unknown keys under
-  the prefix stop startup. Check a profile with `marlin config check --profile prod`.
+  the prefix stop startup. Check a profile with `marlin config check --profile prod`. A value that
+  must change without a restart is `Live<T>` (read it with `.get()` each time). Passwords and API
+  keys are `Secret` components (call `.reveal()` where used; never log or store the result) and
+  never get a `@Default`. With marlin-secrets, `marlin secrets set <key> --profile prod` encrypts
+  one into `secrets-prod.yml`; never write a secret value into a file or a command line yourself,
+  and never read or print `.marlin/keys/`.
 - Logging: SLF4J (`private static final Logger log = LoggerFactory.getLogger(X.class)`), never
   `System.out`. Don't add Logback: `marlin-logging` is the backend. Levels go in
   `marlin.log.levels.<package>` in application.yml. `marlin.log.format` is text or json (one

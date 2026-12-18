@@ -60,7 +60,7 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
      * @param changed         every key whose value changed
      * @param live            the changed keys a {@code Live} component read, now in effect
      * @param restartRequired the changed keys read only at startup
-     * @param hashes          a short SHA-256 of each changed key's new value, never the value
+     * @param hashes          a short SHA-256 of each changed key's new value, never the value; {@code secret} for secrets
      * @param error           why it was rejected, or null
      * @param trigger         what started it: a file, another instance, a call
      */
@@ -164,7 +164,9 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
         List<String> live = changed.stream().filter(this::isLive).toList();
         List<String> restart = changed.stream().filter(k -> !isLive(k)).toList();
         Map<String, String> hashes = new LinkedHashMap<>();
-        changed.forEach(k -> hashes.put(k, value(fresh, k).map(ConfigReloader::shortHash).orElse("unset")));
+        // A hash of a short secret could be checked against guesses, so secrets get none.
+        changed.forEach(k -> hashes.put(k, fresh.isSecret(k) ? "secret"
+            : value(fresh, k).map(ConfigReloader::shortHash).orElse("unset")));
         Change change = new Change(version, Instant.now(), true, changed, live, restart, hashes, null, trigger);
         remember(change);
         LOG.log(System.Logger.Level.INFO, "Config v" + version + " (" + trigger + "): " + changed.size() + " key"
@@ -314,7 +316,10 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
 
     // ------------------------------------------------------------------ watching folders
 
-    /** Watches {@code ./config} and {@code marlin.config.watch}, unless {@code marlin.config.reload.watch} is false. */
+    /**
+     * Watches {@code ./config}, the secret folders and {@code marlin.config.watch}, unless
+     * {@code marlin.config.reload.watch} is false.
+     */
     @Override
     public void onStart() throws IOException {
         if (!startup.getBoolean("marlin.config.reload.watch", true)) {
@@ -324,6 +329,11 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
         Path config = startup.workingDir().resolve("config");
         if (Files.isDirectory(config)) {
             folders.add(config);
+        }
+        for (Path secrets : startup.secretDirs()) {
+            if (!folders.contains(secrets)) {
+                folders.add(secrets);
+            }
         }
         for (String folder : startup.getList("marlin.config.watch")) {
             Path path = startup.workingDir().resolve(folder);

@@ -156,6 +156,29 @@ JAVA
     mv application.yml.orig src/main/resources/application.yml
     rm -f config.txt check.txt test.txt
 
+    step "marlin secrets: a value the CLI encrypts is decrypted by marlin-secrets in the app's tests, and never shown"
+    "$marlin" add secrets >/dev/null
+    "$marlin" secrets init --profile test > init.txt
+    grep -q "Created src/main/resources/secrets-test.yml for the test profile" init.txt \
+      || { cat init.txt; echo "error: marlin secrets init didn't create the test profile's file" >&2; exit 1; }
+    grep -qx "/.marlin/keys/" .gitignore || { echo "error: .gitignore doesn't keep .marlin/keys out of git" >&2; exit 1; }
+    printf 'rk_test_51\n' | "$marlin" secrets set refunds.api-key --profile test >/dev/null
+    if grep -q "rk_test_51" src/main/resources/secrets-test.yml; then
+      echo "error: secrets-test.yml holds the value in plain text" >&2; exit 1
+    fi
+    config_file="$(find src/main/java -name RefundsConfig.java)"
+    perl -pi -e 's/^import dev\.blackmarlin\.core\.config\.Live;/import dev.blackmarlin.core.config.Live;\nimport dev.blackmarlin.core.config.Secret;\nimport java.util.Optional;/;
+      s/List<String> currencies\)/List<String> currencies, Optional<Secret> apiKey)/' "$config_file"
+    perl -pi -e 's/^(\s+)assertFalse\(refunds\.allowed\(1, "GBP"\)\);/$1assertFalse(refunds.allowed(1, "GBP"));\n$1RefundsConfig config = app.get(RefundsConfig.class);\n$1org.junit.jupiter.api.Assertions.assertEquals("rk_test_51", config.apiKey().orElseThrow().reveal());\n$1assertTrue(config.toString().contains("apiKey=Optional[******]"), config.toString());/' "$service_test"
+    ./gradlew --quiet test --tests '*RefundsServiceTest'
+    "$marlin" config test > config.txt
+    grep -qE "refunds.api-key +Secret +\*\*\*\*\*\* +\(secrets-test.yml, encrypted\)" config.txt \
+      || { cat config.txt; echo "error: marlin config doesn't show refunds.api-key as an encrypted, masked secret" >&2; exit 1; }
+    if grep -q "rk_test_51" config.txt; then
+      echo "error: marlin config showed a secret's value" >&2; exit 1
+    fi
+    rm -f init.txt config.txt
+
     # The formatter calls javac internals, so a JDK upgrade can break it on every file.
     step "marlin add format, then marlin format: generated code formats and passes the check on this JDK"
     "$marlin" add format >/dev/null

@@ -12,6 +12,7 @@ name = "marlin"
 path = "src/main.rs"
 
 [dependencies]
+age = { version = "0.13", default-features = false, features = ["armor", "legacy"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
