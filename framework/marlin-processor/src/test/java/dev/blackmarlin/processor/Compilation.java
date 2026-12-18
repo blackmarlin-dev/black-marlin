@@ -43,6 +43,11 @@ final class Compilation {
 
     /** Compiles {@code sources}, keyed by fully qualified class name. */
     static Compilation compile(Map<String, String> sources) {
+        return compile(sources, List.of());
+    }
+
+    /** Compiles {@code sources} with extra javac options, such as {@code -Amarlin.schema=...}. */
+    static Compilation compile(Map<String, String> sources, List<String> extraOptions) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
         try {
@@ -51,11 +56,12 @@ final class Compilation {
             Path classes = Files.createDirectories(root.resolve("classes"));
             List<JavaFileObject> units = new ArrayList<>();
             sources.forEach((name, code) -> units.add(new Source(name, code)));
-            List<String> options = List.of(
+            List<String> options = new ArrayList<>(List.of(
                 "-classpath", System.getProperty("java.class.path"),
                 "-d", classes.toString(),
                 "-s", generated.toString(),
-                "-Xlint:-options");
+                "-Xlint:-options"));
+            options.addAll(extraOptions);
             JavaCompiler.CompilationTask task = compiler.getTask(null, null, collector, options, null, units);
             // Setting the processor explicitly turns off service discovery, so it runs exactly once.
             task.setProcessors(List.of(new MarlinProcessor()));

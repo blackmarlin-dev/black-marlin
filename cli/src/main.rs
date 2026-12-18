@@ -7,6 +7,7 @@
 mod arch;
 mod capabilities;
 mod config_cmd;
+mod db;
 mod doctor;
 mod generate;
 mod mcp;
@@ -114,6 +115,12 @@ enum Command {
         action: SecurityAction,
     },
 
+    /// Database tools: `marlin db sync` writes db/schema.json, which the build checks entities against.
+    Db {
+        #[command(subcommand)]
+        action: DbAction,
+    },
+
     /// Show the module graph.
     Graph {
         /// text, mermaid or json.
@@ -132,6 +139,16 @@ enum Command {
 
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum DbAction {
+    /// Apply the migrations to a throwaway Postgres in Docker and write db/schema.json. Commit it.
+    Sync {
+        /// The Postgres image; match the one your tests and production use.
+        #[arg(long, default_value = db::DEFAULT_IMAGE)]
+        image: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -223,6 +240,12 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             match action {
                 SecurityAction::Lock => security::lock(&project).map(Some),
                 SecurityAction::Diff { against } => security::diff(&project, against.as_deref()).map(Some),
+            }
+        }
+        Command::Db { action } => {
+            let project = project::Project::find(dir.as_deref())?;
+            match action {
+                DbAction::Sync { image } => db::sync(&project, &image).map(Some),
             }
         }
         Command::Graph { format } => {

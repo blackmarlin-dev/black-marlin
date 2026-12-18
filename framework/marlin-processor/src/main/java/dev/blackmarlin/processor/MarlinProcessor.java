@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -48,6 +49,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
     "dev.blackmarlin.data.Repository"})
+@SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
 
     static final String VERSION = "0.1.0";
@@ -504,6 +506,8 @@ public final class MarlinProcessor extends AbstractProcessor {
         private final String pkg;
         private final String wiringName;
         private boolean ok = true;
+        /** Providers that failed their own checks; what depends on them isn't reported again. */
+        private final Set<String> broken = new HashSet<>();
         // Generated code names types by their qualified names, and a local variable shadows a
         // package of the same name (a variable `app` hides package `app`). Locals are therefore
         // chosen to avoid the first segment of every package this module refers to.
@@ -577,7 +581,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             all.addAll(controllerNodes.values());
             for (Node node : all) {
                 for (String dep : node.deps()) {
-                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep)) {
+                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)) {
                         continue;
                     }
                     if (dep.equals(RepositoryGenerator.TENANTS)) {
@@ -602,7 +606,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             for (TypeElement export : exports) {
                 String type = export.getQualifiedName().toString();
-                if (!provided.containsKey(type) && !external.contains(type)) {
+                if (!provided.containsKey(type) && !external.contains(type) && !broken.contains(type)) {
                     fail(module, module.getSimpleName() + " exports " + export.getSimpleName()
                         + ", but neither provides it nor imports a module that exports it. Add " + export.getSimpleName()
                         + " to providers, or remove it from exports.");
@@ -750,6 +754,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 var repository = repositories().ensure(type, this::fail);
                 if (repository.isEmpty()) {
                     ok = false;   // the repository's own errors are already reported
+                    broken.add(name);
                     return null;
                 }
                 List<String> deps = new ArrayList<>(List.of(RepositoryGenerator.DB));

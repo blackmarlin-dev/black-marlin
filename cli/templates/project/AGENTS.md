@@ -69,7 +69,9 @@ Guidance for AI coding agents working in this Black Marlin project.
   not `page()`. `@TenantId` rows are filtered by
   the current tenant in every query; never bypass it with raw `Db` SQL.
 - Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
-  <name>`). Flyway runs it once at startup. Never edit a migration that has already run.
+  <name>`). Flyway runs it once at startup. Never edit a migration that has already run. If the
+  project has `db/schema.json`, run `marlin db sync` after adding a migration (it needs Docker)
+  and commit the file: the build checks `@Table` records against it and fails when it's stale.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
   `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
   module instead of AppModule to start only that slice. Replace a provider with

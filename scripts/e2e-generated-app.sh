@@ -164,4 +164,39 @@ step "marlin add redis: shared stores, tested against Redis in Docker"
     || { echo "error: the redis app's tests didn't start Redis" >&2; exit 1; }
 )
 
+step "marlin db sync: the build checks entities against db/schema.json"
+(
+  cd agent-api
+  "$marlin" db sync
+  grep -q '"name": "orders"' db/schema.json \
+    || { echo "error: marlin db sync didn't write the orders table to db/schema.json" >&2; exit 1; }
+  "$marlin" db sync >/dev/null
+  [ "$(grep -c '^// marlin:db-schema' build.gradle.kts)" = 1 ] \
+    || { echo "error: marlin db sync didn't wire the build exactly once" >&2; exit 1; }
+  ./gradlew --quiet build
+
+  order=$(find src/main/java -name Order.java)
+  cp "$order" "$order.orig"
+  sed -i.bak 's/^    String name,$/    @dev.blackmarlin.data.Column("nmae") String name,/' "$order" && rm -f "$order.bak"
+  grep -q '"nmae"' "$order" || { echo "error: couldn't rename the column in $order" >&2; exit 1; }
+  if ./gradlew --quiet compileJava >build.log 2>&1; then
+    echo "error: the build passed although Order.name maps to a column that doesn't exist" >&2; exit 1
+  fi
+  grep -q "Order.name maps to column nmae, which orders doesn't have. Did you mean name?" build.log \
+    || { echo "error: the build didn't report the unknown column:" >&2; cat build.log >&2; exit 1; }
+  mv "$order.orig" "$order"
+
+  echo "alter table orders add column note text;" > src/main/resources/db/migration/V900__add_order_note.sql
+  if ./gradlew --quiet compileJava >build.log 2>&1; then
+    echo "error: the build passed although db/schema.json is older than the migrations" >&2; exit 1
+  fi
+  grep -q "db/schema.json is out of date: V900__add_order_note.sql is new. Run \`marlin db sync\`" build.log \
+    || { echo "error: the build didn't report the stale snapshot:" >&2; cat build.log >&2; exit 1; }
+  "$marlin" db sync >/dev/null
+  grep -q '"name": "note"' db/schema.json \
+    || { echo "error: marlin db sync didn't pick up the new migration" >&2; exit 1; }
+  ./gradlew --quiet build
+  rm build.log
+)
+
 step "OK: generated apps build and pass their tests ($work)"

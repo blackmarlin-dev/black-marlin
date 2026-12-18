@@ -1,0 +1,598 @@
+package dev.blackmarlin.processor;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+import javax.tools.Diagnostic;
+
+/**
+ * Checks {@code @Table} records against {@code db/schema.json}, the schema {@code marlin db sync}
+ * read from a database with every migration applied. The build passes the file with
+ * {@code -Amarlin.schema} and the migrations folder with {@code -Amarlin.migrations}; without
+ * them nothing is checked. A snapshot older than the migrations fails the build, so the checks
+ * never run against a schema that no longer exists.
+ */
+final class SchemaCheck {
+
+    static final String SCHEMA_OPTION = "marlin.schema";
+    static final String MIGRATIONS_OPTION = "marlin.migrations";
+    private static final String SYNC = "Run `marlin db sync`, then commit db/schema.json.";
+
+    /** One record component as the repository maps it. */
+    record Mapped(String component, String column, TypeMirror type, boolean json, boolean id, boolean version,
+                  Element element) {
+    }
+
+    private record Column(String name, String type, boolean isEnum, boolean nullable, boolean hasDefault,
+                          boolean identity, boolean generated) {
+    }
+
+    private record Table(String schema, String name, Map<String, Column> columns, List<String> primaryKey) {
+
+        String qualified() {
+            return schema.equals("public") ? name : schema + "." + name;
+        }
+    }
+
+    private final ProcessingEnvironment env;
+    /** Tables by {@code schema.name}; null when there is nothing to check against. */
+    private Map<String, Table> tables;
+
+    private SchemaCheck(ProcessingEnvironment env) {
+        this.env = env;
+    }
+
+    /** Reads the snapshot named by the build options and reports a stale or broken one. */
+    static SchemaCheck load(ProcessingEnvironment env) {
+        SchemaCheck check = new SchemaCheck(env);
+        String schema = env.getOptions().get(SCHEMA_OPTION);
+        if (schema == null || schema.isBlank()) {
+            return check;
+        }
+        Path file = Path.of(schema);
+        if (!Files.isRegularFile(file)) {
+            env.getMessager().printMessage(Diagnostic.Kind.WARNING, file + " doesn't exist, so the build can't check @Table"
+                + " records against the database. Run `marlin db sync` to write it.");
+            return check;
+        }
+        Object parsed;
+        try {
+            parsed = new JsonReader(Files.readString(file)).read();
+        } catch (IOException | IllegalArgumentException e) {
+            env.getMessager().printMessage(Diagnostic.Kind.ERROR, file + " can't be read (" + e.getMessage() + "). " + SYNC);
+            return check;
+        }
+        if (!(parsed instanceof Map<?, ?> root) || !Double.valueOf(1).equals(root.get("version"))) {
+            env.getMessager().printMessage(Diagnostic.Kind.ERROR, file + " isn't a schema this processor reads. " + SYNC);
+            return check;
+        }
+        String migrations = env.getOptions().get(MIGRATIONS_OPTION);
+        if (migrations != null && !migrations.isBlank()) {
+            String stale = stale(root.get("migrations"), Path.of(migrations));
+            if (stale != null) {
+                env.getMessager().printMessage(Diagnostic.Kind.ERROR, "db/schema.json is out of date: " + stale + ". " + SYNC);
+                return check;
+            }
+        }
+        check.tables = tables(root.get("tables"));
+        return check;
+    }
+
+    boolean active() {
+        return tables != null;
+    }
+
+    // ------------------------------------------------------------------ staleness
+
+    /** What changed between the snapshot's migrations and the folder, or null when nothing did. */
+    private static String stale(Object recorded, Path folder) {
+        Map<String, String> before = new TreeMap<>();
+        if (recorded instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m && m.get("file") instanceof String f && m.get("sha256") instanceof String h) {
+                    before.put(f, h);
+                }
+            }
+        }
+        Map<String, String> now = new TreeMap<>();
+        if (Files.isDirectory(folder)) {
+            try (Stream<Path> files = Files.list(folder)) {
+                for (Path path : files.filter(Files::isRegularFile).toList()) {
+                    String name = path.getFileName().toString();
+                    if (name.matches("(V[0-9][0-9._]*__.+|R__.+)\\.sql")) {
+                        now.put(name, sha256(path));
+                    }
+                }
+            } catch (IOException e) {
+                return "the migrations in " + folder + " can't be read (" + e.getMessage() + ")";
+            }
+        }
+        List<String> changes = new ArrayList<>();
+        now.forEach((file, hash) -> {
+            if (!before.containsKey(file)) {
+                changes.add(file + " is new");
+            } else if (!before.get(file).equals(hash)) {
+                changes.add(file + " changed");
+            }
+        });
+        before.keySet().stream().filter(f -> !now.containsKey(f)).forEach(f -> changes.add(f + " was removed"));
+        return changes.isEmpty() ? null : String.join(", ", changes);
+    }
+
+    private static String sha256(Path file) throws IOException {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Every JDK has SHA-256", e);
+        }
+    }
+
+    private static Map<String, Table> tables(Object value) {
+        Map<String, Table> tables = new LinkedHashMap<>();
+        if (!(value instanceof List<?> list)) {
+            return tables;
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> t)) {
+                continue;
+            }
+            Map<String, Column> columns = new LinkedHashMap<>();
+            if (t.get("columns") instanceof List<?> cs) {
+                for (Object c : cs) {
+                    if (c instanceof Map<?, ?> m) {
+                        String name = (String) m.get("name");
+                        columns.put(name, new Column(name, (String) m.get("type"), Boolean.TRUE.equals(m.get("enum")),
+                            !Boolean.FALSE.equals(m.get("nullable")), m.get("default") != null,
+                            Boolean.TRUE.equals(m.get("identity")), Boolean.TRUE.equals(m.get("generated"))));
+                    }
+                }
+            }
+            List<String> key = new ArrayList<>();
+            if (t.get("primaryKey") instanceof List<?> pk) {
+                pk.forEach(k -> key.add((String) k));
+            }
+            Table table = new Table((String) t.get("schema"), (String) t.get("name"), columns, key);
+            tables.put(table.schema() + "." + table.name(), table);
+        }
+        return tables;
+    }
+
+    // ------------------------------------------------------------------ the entity checks
+
+    /**
+     * Checks one entity's table and columns.
+     *
+     * @param generatedId whether a null id means the database generates it
+     * @return false after reporting errors through {@code fail}
+     */
+    boolean check(TypeElement type, String tableName, List<Mapped> mapped, boolean generatedId,
+                  BiConsumer<Element, String> fail) {
+        if (tables == null) {
+            return true;
+        }
+        String simple = type.getSimpleName().toString();
+        // Unquoted identifiers fold to lower case in Postgres, and the generated SQL doesn't quote.
+        String folded = tableName.toLowerCase(Locale.ROOT);
+        String key = folded.contains(".") ? folded : "public." + folded;
+        Table table = tables.get(key);
+        if (table == null) {
+            fail.accept(type, simple + " is @Table(\"" + tableName + "\"), but db/schema.json has no table " + folded + "."
+                + closest(folded, tables.values().stream().map(Table::qualified).toList())
+                + " Fix the name, or add a migration that creates it and run `marlin db sync`.");
+            return false;
+        }
+        boolean ok = true;
+        Set<String> mappedColumns = new java.util.HashSet<>();
+        for (Mapped m : mapped) {
+            String columnName = m.column().toLowerCase(Locale.ROOT);
+            mappedColumns.add(columnName);
+            String where = simple + "." + m.component();
+            Column column = table.columns().get(columnName);
+            if (column == null) {
+                fail.accept(m.element(), where + " maps to column " + columnName + ", which " + table.qualified()
+                    + " doesn't have." + closest(columnName, List.copyOf(table.columns().keySet()))
+                    + " Name the column with @Column(\"...\"), or add it in a new migration and run `marlin db sync`.");
+                ok = false;
+                continue;
+            }
+            String place = table.qualified() + "." + column.name();
+            if (column.generated()) {
+                fail.accept(m.element(), place + " is a generated column, so inserts and updates can't write it, and "
+                    + where + " would write it. Remove " + m.component() + " from " + simple + ", or read it with a @Query.");
+                ok = false;
+                continue;
+            }
+            if (column.isEnum()) {
+                fail.accept(m.element(), place + " is the Postgres enum " + column.type() + ". marlin-data stores enums as"
+                    + " text, so writing " + where + " would fail. In a new migration, change the column to text with a"
+                    + " check constraint listing the values.");
+                ok = false;
+                continue;
+            }
+            String base = base(column.type());
+            List<String> accepted = accepted(m.type(), m.json());
+            if (!accepted.contains(base)) {
+                fail.accept(m.element(), where + " (" + describe(m) + ") maps to " + place + ", which is " + column.type() + ". "
+                    + suggestion(base) + ", or change the column to " + accepted.getFirst() + " in a new migration.");
+                ok = false;
+                continue;
+            }
+            if (column.nullable() && m.type().getKind().isPrimitive()) {
+                fail.accept(m.element(), where + " (" + m.type() + ") maps to " + place + ", which allows null, and "
+                    + m.type() + " can't hold null. " + (m.version()
+                        ? "A @Version column must be NOT NULL: add NOT NULL DEFAULT 0 in a new migration."
+                        : "Use " + boxed(m.type()) + ", or add NOT NULL to the column in a new migration."));
+                ok = false;
+            }
+            if (m.id()) {
+                if (!table.primaryKey().equals(List.of(column.name()))) {
+                    fail.accept(m.element(), where + " is the @Id, but " + (table.primaryKey().isEmpty()
+                        ? table.qualified() + " has no primary key. Add PRIMARY KEY (" + column.name() + ")"
+                        : "the primary key of " + table.qualified() + " is (" + String.join(", ", table.primaryKey())
+                            + "). marlin-data needs a single-column primary key on the @Id: make it PRIMARY KEY ("
+                            + column.name() + ")") + " in a new migration.");
+                    ok = false;
+                }
+                if (generatedId && !column.hasDefault() && !column.identity()) {
+                    fail.accept(m.element(), where + " (" + MarlinProcessor.simple(m.type().toString())
+                        + ") is the @Id, so a null id means the database generates it, but " + place + " has no default or identity."
+                        + " Declare it `" + base + " generated by default as identity` in a new migration, or set the id"
+                        + " yourself and make it a primitive.");
+                    ok = false;
+                }
+            }
+        }
+        for (Column column : table.columns().values()) {
+            if (!column.nullable() && !column.hasDefault() && !column.identity() && !column.generated()
+                && !mappedColumns.contains(column.name())) {
+                fail.accept(type, table.qualified() + "." + column.name() + " is NOT NULL with no default, but " + simple
+                    + " has no component for it, so every insert would fail. Add `" + suggestedType(base(column.type())) + " "
+                    + camel(column.name()) + "` to " + simple + ", or give the column a default in a new migration.");
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    /** The column type without length, precision or array bounds: {@code character varying(20)[]} is {@code character varying[]}. */
+    private static String base(String type) {
+        return type.replaceAll("\\([^)]*\\)", "").replaceAll("\\s+\\[", "[").trim();
+    }
+
+    private static final List<String> TEXT = List.of("text", "character varying", "character", "citext", "name");
+
+    /** The column types a component can map to, the natural one first. */
+    private List<String> accepted(TypeMirror type, boolean json) {
+        if (json) {
+            return List.of("jsonb", "json");
+        }
+        switch (type.getKind()) {
+            case INT -> {
+                return List.of("integer", "smallint");
+            }
+            case LONG -> {
+                return List.of("bigint", "integer", "smallint");
+            }
+            case SHORT -> {
+                return List.of("smallint");
+            }
+            case DOUBLE -> {
+                return List.of("double precision", "real");
+            }
+            case FLOAT -> {
+                return List.of("real");
+            }
+            case BOOLEAN -> {
+                return List.of("boolean");
+            }
+            case ARRAY -> {
+                return ((ArrayType) type).getComponentType().getKind() == TypeKind.BYTE ? List.of("bytea") : List.of();
+            }
+            case DECLARED -> {
+                // below
+            }
+            default -> {
+                return List.of();
+            }
+        }
+        DeclaredType declared = (DeclaredType) type;
+        TypeElement element = (TypeElement) declared.asElement();
+        if (element.getKind() == ElementKind.ENUM) {
+            return TEXT;
+        }
+        String name = element.getQualifiedName().toString();
+        if (name.equals("java.util.List") && declared.getTypeArguments().size() == 1) {
+            return switch (declared.getTypeArguments().getFirst().toString()) {
+                case "java.lang.String" -> List.of("text[]", "character varying[]", "citext[]");
+                case "java.util.UUID" -> List.of("uuid[]");
+                case "java.lang.Integer" -> List.of("integer[]");
+                case "java.lang.Long" -> List.of("bigint[]");
+                default -> List.of();
+            };
+        }
+        return switch (name) {
+            case "java.lang.String" -> TEXT;
+            case "java.util.UUID" -> List.of("uuid");
+            case "java.lang.Integer" -> List.of("integer", "smallint");
+            case "java.lang.Long" -> List.of("bigint", "integer", "smallint");
+            case "java.lang.Short" -> List.of("smallint");
+            case "java.lang.Double" -> List.of("double precision", "real");
+            case "java.lang.Boolean" -> List.of("boolean");
+            case "java.math.BigDecimal" -> List.of("numeric");
+            case "java.time.Instant", "java.time.OffsetDateTime" -> List.of("timestamp with time zone");
+            case "java.time.LocalDateTime" -> List.of("timestamp without time zone");
+            case "java.time.LocalDate" -> List.of("date");
+            case "java.time.LocalTime" -> List.of("time without time zone");
+            default -> List.of();
+        };
+    }
+
+    /** The Java type that fits a column type, for error messages. */
+    private static String suggestedType(String base) {
+        return switch (base) {
+            case "text", "character varying", "character", "citext", "name" -> "String";
+            case "uuid" -> "UUID";
+            case "integer" -> "int";
+            case "bigint" -> "long";
+            case "smallint" -> "short";
+            case "double precision" -> "double";
+            case "real" -> "float";
+            case "boolean" -> "boolean";
+            case "numeric" -> "BigDecimal";
+            case "timestamp with time zone" -> "Instant";
+            case "timestamp without time zone" -> "LocalDateTime";
+            case "date" -> "LocalDate";
+            case "time without time zone" -> "LocalTime";
+            case "bytea" -> "byte[]";
+            case "jsonb", "json" -> "@Json SomeRecord";
+            case "text[]", "character varying[]", "citext[]" -> "List<String>";
+            case "uuid[]" -> "List<UUID>";
+            case "integer[]" -> "List<Integer>";
+            case "bigint[]" -> "List<Long>";
+            default -> null;
+        };
+    }
+
+    private static String suggestion(String base) {
+        String type = suggestedType(base);
+        return type == null ? "marlin-data has no Java type for " + base : "Make the component " + type;
+    }
+
+    private static String describe(Mapped m) {
+        String simple = MarlinProcessor.simple(m.type().toString());
+        return m.json() ? "@Json " + simple : simple;
+    }
+
+    private String boxed(TypeMirror primitive) {
+        return MarlinProcessor.simple(env.getTypeUtils().boxedClass((javax.lang.model.type.PrimitiveType) primitive)
+            .getQualifiedName().toString());
+    }
+
+    private static String camel(String column) {
+        StringBuilder s = new StringBuilder();
+        boolean upper = false;
+        for (char c : column.toCharArray()) {
+            if (c == '_') {
+                upper = true;
+            } else {
+                s.append(upper ? Character.toUpperCase(c) : c);
+                upper = false;
+            }
+        }
+        return s.toString();
+    }
+
+    /** " Did you mean x?" for the closest name within a few edits, or "". */
+    private static String closest(String name, List<String> candidates) {
+        String best = null;
+        int bestDistance = Integer.MAX_VALUE;
+        for (String candidate : candidates) {
+            int d = distance(name, candidate);
+            if (d < bestDistance) {
+                best = candidate;
+                bestDistance = d;
+            }
+        }
+        return best != null && bestDistance <= Math.max(2, name.length() / 3) ? " Did you mean " + best + "?" : "";
+    }
+
+    private static int distance(String a, String b) {
+        int[] prev = new int[b.length() + 1];
+        int[] cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) {
+            prev[j] = j;
+        }
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] swap = prev;
+            prev = cur;
+            cur = swap;
+        }
+        return prev[b.length()];
+    }
+
+    // ------------------------------------------------------------------ JSON
+
+    /** Enough JSON for db/schema.json: objects, arrays, strings, numbers (as Double), booleans, null. */
+    static final class JsonReader {
+
+        private final String s;
+        private int i;
+
+        JsonReader(String s) {
+            this.s = s;
+        }
+
+        Object read() {
+            Object value = value();
+            space();
+            if (i != s.length()) {
+                throw error("unexpected text after the JSON");
+            }
+            return value;
+        }
+
+        private Object value() {
+            space();
+            if (i >= s.length()) {
+                throw error("unexpected end");
+            }
+            char c = s.charAt(i);
+            return switch (c) {
+                case '{' -> object();
+                case '[' -> array();
+                case '"' -> string();
+                case 't' -> literal("true", Boolean.TRUE);
+                case 'f' -> literal("false", Boolean.FALSE);
+                case 'n' -> literal("null", null);
+                default -> number();
+            };
+        }
+
+        private Map<String, Object> object() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            i++;
+            space();
+            if (peek('}')) {
+                i++;
+                return map;
+            }
+            while (true) {
+                space();
+                if (!peek('"')) {
+                    throw error("expected a key");
+                }
+                String key = string();
+                space();
+                expect(':');
+                map.put(key, value());
+                space();
+                if (peek(',')) {
+                    i++;
+                } else {
+                    expect('}');
+                    return map;
+                }
+            }
+        }
+
+        private List<Object> array() {
+            List<Object> list = new ArrayList<>();
+            i++;
+            space();
+            if (peek(']')) {
+                i++;
+                return list;
+            }
+            while (true) {
+                list.add(value());
+                space();
+                if (peek(',')) {
+                    i++;
+                } else {
+                    expect(']');
+                    return list;
+                }
+            }
+        }
+
+        private String string() {
+            i++;
+            StringBuilder out = new StringBuilder();
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') {
+                    return out.toString();
+                }
+                if (c != '\\') {
+                    out.append(c);
+                    continue;
+                }
+                if (i >= s.length()) {
+                    break;
+                }
+                char e = s.charAt(i++);
+                switch (e) {
+                    case 'n' -> out.append('\n');
+                    case 't' -> out.append('\t');
+                    case 'r' -> out.append('\r');
+                    case 'b' -> out.append('\b');
+                    case 'f' -> out.append('\f');
+                    case 'u' -> {
+                        if (i + 4 > s.length()) {
+                            throw error("bad \\u escape");
+                        }
+                        out.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                        i += 4;
+                    }
+                    default -> out.append(e);
+                }
+            }
+            throw error("unterminated string");
+        }
+
+        private Object literal(String word, Object value) {
+            if (!s.startsWith(word, i)) {
+                throw error("unexpected character");
+            }
+            i += word.length();
+            return value;
+        }
+
+        private Double number() {
+            int start = i;
+            while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) {
+                i++;
+            }
+            if (start == i) {
+                throw error("unexpected character");
+            }
+            return Double.valueOf(s.substring(start, i));
+        }
+
+        private void space() {
+            while (i < s.length() && Character.isWhitespace(s.charAt(i))) {
+                i++;
+            }
+        }
+
+        private boolean peek(char c) {
+            return i < s.length() && s.charAt(i) == c;
+        }
+
+        private void expect(char c) {
+            if (!peek(c)) {
+                throw error("expected '" + c + "'");
+            }
+            i++;
+        }
+
+        private IllegalArgumentException error(String what) {
+            return new IllegalArgumentException(what + " at character " + i);
+        }
+    }
+}
