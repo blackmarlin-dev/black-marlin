@@ -586,7 +586,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                         continue;
                     }
                     if (dep.equals(RepositoryGenerator.TENANTS)) {
-                        fail(node.origin(), simple(node.type()) + " stores a @TenantId entity, so it needs Tenants to know the"
+                        fail(node.origin(), simple(node.type()) + " reads a @TenantId entity, so it needs Tenants to know the"
                             + " current tenant, but " + module.getSimpleName() + " doesn't provide one. Add"
                             + " `@Provides static Tenants tenants() { return Tenants.fromClaim(\"tenant\"); }` to a module,"
                             + " naming the token claim that holds the tenant id.");

@@ -211,7 +211,7 @@ class RepositoriesTest {
 
         @Test
         void needsATenantsProvider() {
-            notes("", false).assertError("Notes stores a @TenantId entity, so it needs Tenants",
+            notes("", false).assertError("Notes reads a @TenantId entity, so it needs Tenants",
                 "Tenants.fromClaim(\"tenant\")");
         }
 

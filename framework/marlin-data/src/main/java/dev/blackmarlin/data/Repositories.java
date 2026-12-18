@@ -2,9 +2,12 @@ package dev.blackmarlin.data;
 
 import dev.blackmarlin.core.http.HttpStatusException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
+import java.util.function.Function;
 
 /**
  * What generated repositories share, so their code stays short. Not meant for application code.
@@ -105,5 +108,49 @@ public final class Repositories {
         }
         String escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         return (anyBefore ? "%" : "") + escaped + (anyAfter ? "%" : "");
+    }
+
+    // ------------------------------------------------------------------ result shapes
+
+    /** The distinct, non-null values of {@code key} in {@code rows}, in order: the ids a relation query asks for. */
+    public static <T, K> List<K> keys(List<T> rows, Function<T, K> key) {
+        LinkedHashSet<K> out = new LinkedHashSet<>();
+        for (T row : rows) {
+            K k = key.apply(row);
+            if (k != null) {
+                out.add(k);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * The rows by {@code key}, for a relation that holds one row.
+     *
+     * @param duplicate the error when two rows share a key, or null when the key is unique
+     */
+    public static <T, K> Map<K, T> byKey(List<T> rows, Function<T, K> key, Function<K, String> duplicate) {
+        Map<K, T> out = new HashMap<>();
+        for (T row : rows) {
+            K k = key.apply(row);
+            if (out.putIfAbsent(k, row) != null && duplicate != null) {
+                throw new DataException(duplicate.apply(k), null);
+            }
+        }
+        return out;
+    }
+
+    /** The rows grouped by {@code key}, in their order, for a relation that holds a list. */
+    public static <T, K> Map<K, List<T>> grouped(List<T> rows, Function<T, K> key) {
+        Map<K, List<T>> out = new HashMap<>();
+        for (T row : rows) {
+            out.computeIfAbsent(key.apply(row), k -> new ArrayList<>()).add(row);
+        }
+        return out;
+    }
+
+    /** {@code value}, then {@code tenant} when there is one: the parameters of a relation query. */
+    public static Object[] withTenant(Object value, Object tenant) {
+        return tenant == null ? new Object[] {value} : new Object[] {value, tenant};
     }
 }
