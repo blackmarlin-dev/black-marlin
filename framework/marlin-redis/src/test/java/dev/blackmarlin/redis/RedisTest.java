@@ -149,4 +149,48 @@ class RedisTest {
         }
         throw new AssertionError("no pattern subscription after 5 s");
     }
+
+    @Test
+    void aRotatedPasswordIsTriedThenUsedForNewConnections(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        try (Jedis admin = new Jedis(java.net.URI.create(TestRedis.url()))) {
+            admin.aclSetUser("rotator", "reset", "on", ">pw-one", "~*", "&*", "+@all");
+            java.nio.file.Files.createDirectories(dir.resolve("config"));
+            java.nio.file.Path yml = dir.resolve("config/application.yml");
+            String base = "marlin:\n  redis:\n    url: " + TestRedis.url() + "\n    username: rotator\n";
+            java.nio.file.Files.writeString(yml, base + "    password: pw-one\n");
+            var config = dev.blackmarlin.core.config.Config.load(dir, new String[0], java.util.Map.of(),
+                RedisTest.class.getClassLoader());
+            var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+            try (Redis redis = Redis.builder().fromConfig(config).prefix("rotation-" + java.util.UUID.randomUUID() + ":").build()) {
+                redis.set("k", "v", Duration.ofMinutes(1));
+
+                admin.aclSetUser("rotator", ">pw-two");
+                java.nio.file.Files.writeString(yml, base + "    password: pw-wrong\n");
+                var refused = reloader.reload();
+                assertTrue(refused.error().startsWith("The new marlin.redis.password didn't work: Redis at "), refused.error());
+                assertTrue(refused.error().endsWith("Give the Redis user the new password first (ACL SETUSER), then change"
+                    + " marlin.redis.password"), refused.error());
+
+                java.nio.file.Files.writeString(yml, base + "    password: pw-two\n");
+                var rotated = reloader.reload();
+                assertTrue(rotated.applied(), rotated.error());
+                assertEquals(java.util.List.of(), rotated.restartRequired());
+
+                // The old password stops working and its connections are cut: the pool reconnects with the new one.
+                admin.aclSetUser("rotator", "<pw-one");
+                admin.clientKill(new ClientKillParams().user("rotator"));
+                String value = null;
+                for (int attempt = 0; attempt < 3 && value == null; attempt++) {
+                    try {
+                        value = redis.get("k").orElse(null);
+                    } catch (Redis.RedisException brokenConnection) {
+                        // A pooled connection the kill closed; the next one is new.
+                    }
+                }
+                assertEquals("v", value);
+            } finally {
+                admin.aclDelUser("rotator");
+            }
+        }
+    }
 }

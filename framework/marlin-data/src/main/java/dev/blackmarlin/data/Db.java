@@ -2,6 +2,7 @@ package dev.blackmarlin.data;
 
 import dev.blackmarlin.core.Lifecycle;
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.config.ConfigChange;
 import dev.blackmarlin.core.health.Health;
 import dev.blackmarlin.core.health.HealthCheck;
 import dev.blackmarlin.core.tx.Transactions;
@@ -12,9 +13,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -43,8 +46,9 @@ import java.util.function.Function;
 public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthCheck {
 
     private final String url;
-    private final String user;
-    private final String password;
+    // Swapped when the credentials rotate; connections opened before keep working until returned.
+    private volatile Login login;
+    private final Map<Connection, Integer> generations = new ConcurrentHashMap<>();
     private final Semaphore permits;
     private final int poolSize;
     private final BlockingQueue<Pooled> idle;
@@ -54,8 +58,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
     private Db(Builder b) {
         this.url = b.url;
-        this.user = b.user;
-        this.password = b.password;
+        this.login = new Login(b.user, b.password, 0);
         this.poolSize = b.poolSize;
         this.permits = new Semaphore(b.poolSize, true);
         this.idle = new ArrayBlockingQueue<>(b.poolSize);
@@ -208,13 +211,17 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         Pooled pooled = idle.poll();
         try {
             // Checking costs a round trip, so like HikariCP, trust a connection used moments ago.
-            if (pooled != null && (System.nanoTime() - pooled.releasedAt() < TRUST_RECENT_NANOS || pooled.connection().isValid(1))) {
+            Login now = login;
+            if (pooled != null && current(pooled.connection(), now)
+                && (System.nanoTime() - pooled.releasedAt() < TRUST_RECENT_NANOS || pooled.connection().isValid(1))) {
                 return pooled.connection();
             }
             if (pooled != null) {
                 closeQuietly(pooled.connection());
             }
-            return DriverManager.getConnection(url, user, password);
+            Connection connection = DriverManager.getConnection(url, now.user(), now.password());
+            generations.put(connection, now.generation());
+            return connection;
         } catch (SQLException e) {
             permits.release();
             throw new DataException("Cannot connect to " + url + ": " + e.getMessage(), e);
@@ -223,9 +230,10 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
     private void release(Connection connection, boolean healthy) {
         try {
-            if (healthy && !connection.isClosed() && idle.offer(new Pooled(connection, System.nanoTime()))) {
+            if (healthy && current(connection, login) && !connection.isClosed() && idle.offer(new Pooled(connection, System.nanoTime()))) {
                 return;
             }
+            generations.remove(connection);
             connection.close();
         } catch (SQLException ignored) {
             // Closing a broken connection; nothing to do.
@@ -249,6 +257,64 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     private record Pooled(Connection connection, long releasedAt) {
     }
 
+    /** Opened with the credentials in use now, not ones that were rotated out. */
+    private boolean current(Connection connection, Login now) {
+        return generations.getOrDefault(connection, -1) == now.generation();
+    }
+
+    /** The credentials new connections use, numbered so older connections can be retired. */
+    private record Login(String user, String password, int generation) {
+    }
+
+    /**
+     * Takes rotated credentials: a reload first signs in with them once, and fails without
+     * changing anything if the database refuses them. Then new connections use them, idle ones
+     * opened with the old credentials close, and ones in use close when they're returned.
+     */
+    private ConfigChange rotation(String prefix) {
+        return new ConfigChange() {
+            @Override
+            public void check(Config fresh) throws SQLException {
+                Login next = next(fresh);
+                try (Connection probe = DriverManager.getConnection(url, next.user(), next.password())) {
+                    probe.isValid(2);
+                } catch (SQLException e) {
+                    throw new SQLException("the database at " + url + " refused them (" + e.getMessage() + "). Create the new"
+                        + " user or password in the database first, then change " + prefix + ".user and " + prefix + ".password", e);
+                }
+            }
+
+            @Override
+            public void apply(Config fresh) {
+                rotate(next(fresh));
+            }
+
+            private Login next(Config fresh) {
+                return new Login(fresh.get(prefix + ".user").orElse(null), fresh.get(prefix + ".password").orElse(null),
+                    login.generation() + 1);
+            }
+        };
+    }
+
+    private void rotate(Login next) {
+        login = next;
+        int retired = 0;
+        Pooled p;
+        List<Pooled> keep = new ArrayList<>();
+        while ((p = idle.poll()) != null) {
+            if (current(p.connection(), next)) {
+                keep.add(p);
+            } else {
+                generations.remove(p.connection());
+                closeQuietly(p.connection());
+                retired++;
+            }
+        }
+        keep.forEach(idle::offer);
+        System.getLogger("dev.blackmarlin.data").log(System.Logger.Level.INFO, "Database credentials rotated: new connections"
+            + " use them; closed " + retired + " idle connection" + (retired == 1 ? "" : "s") + ", and ones in use close when returned.");
+    }
+
     private static void closeQuietly(Connection connection) {
         try {
             connection.close();
@@ -270,6 +336,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     public void close() {
         Pooled p;
         while ((p = idle.poll()) != null) {
+            generations.remove(p.connection());
             try {
                 p.connection().close();
             } catch (SQLException ignored) {
@@ -352,6 +419,8 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         private String password;
         private int poolSize = 10;
         private long acquireTimeoutMs = 5_000;
+        private Config config;
+        private String prefix;
 
         public Builder url(String url) {
             this.url = url;
@@ -386,8 +455,14 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             return this;
         }
 
-        /** Reads {@code <prefix>.url}, {@code .user}, {@code .password} and {@code .pool-size} from config. */
+        /**
+         * Reads {@code <prefix>.url}, {@code .user}, {@code .password} and {@code .pool-size} from
+         * config. A reload that changes {@code .user} or {@code .password} rotates them without a
+         * restart.
+         */
         public Builder fromConfig(Config config, String prefix) {
+            this.config = config;
+            this.prefix = prefix;
             config.get(prefix + ".url").ifPresent(v -> url = v);
             config.get(prefix + ".user").ifPresent(v -> user = v);
             config.get(prefix + ".password").ifPresent(v -> password = v);
@@ -403,7 +478,11 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             if (poolSize < 1) {
                 throw new IllegalStateException("Db poolSize must be at least 1, but is " + poolSize);
             }
-            return new Db(this);
+            Db db = new Db(this);
+            if (config != null) {
+                config.watch(List.of(prefix + ".user", prefix + ".password"), db.rotation(prefix));
+            }
+            return db;
         }
     }
 }

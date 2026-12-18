@@ -256,6 +256,39 @@ Startup fails with the fix when the key is missing or wrong, or when the file is
 Keys are age's X25519 keys. age 0.13 recommends its new post-quantum keys, but marlin-secrets
 can't read those yet, so `marlin secrets` makes X25519 keys.
 
+## Rotating credentials
+
+Change a password or key in the config files, a secret file or `secrets-<profile>.yml`, and the
+next reload hands it to whatever uses it, without a restart:
+
+| Keys | What happens |
+| --- | --- |
+| `db.user`, `db.password` (`Db.builder().fromConfig(config, "db")`) | New connections use them. Idle connections opened with the old ones close, and ones in use close when they're returned. |
+| `auth.jwt-secret` or `auth.public-key` (`JwtAuthenticator`, marlin-accounts) | New access tokens are signed with the new secret. Tokens signed with the old one are accepted for `auth.rotation-overlap` (default `1h`, the longest access token marlin-accounts issues). |
+| `marlin.mail.smtp.username`, `.password` | The next email signs in with them. |
+| `marlin.storage.<name>.access-key`, `.secret-key`, `.session-token` | The next request and presigned URL are signed with them. Keys from `AWS_*` variables can't change in a running process. |
+| `marlin.redis.username`, `marlin.redis.password` | New connections sign in with them; open ones stay signed in. They take the place of the password in `marlin.redis.url`, which still needs a restart to change. |
+
+Each one is **tried before anything changes**: the reload signs in to the database, the SMTP
+server or Redis with the new credentials, asks S3 for the bucket, or checks the new secret's
+length. If that fails, the reload is rejected and the old credentials stay in use:
+
+```text
+Config reload (a change to config/application.yml) rejected; nothing changed and v4 stays in effect:
+The new db.password didn't work: the database at jdbc:postgresql://db:5432/shop refused them (FATAL: password
+authentication failed for user "shop"). Create the new user or password in the database first, then change db.user
+and db.password
+```
+
+So rotate in this order: make the new credential valid at the provider (a second database
+password or user, a second access key, `ACL SETUSER` with an added password), change the config,
+check that the reload applied, then revoke the old one.
+
+In your own code, a `Live<Secret>` component does the same: read it with `.get().reveal()` each
+time. A library you build from config can register its own `ConfigChange` with
+`config.watch(List.of("partner.api-key"), change)`; its `check` runs before the reload changes
+anything, and `apply` after.
+
 ## Reading keys directly
 
 Framework modules, and code that needs a key once, can read `Config` directly:

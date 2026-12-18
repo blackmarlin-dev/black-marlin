@@ -67,11 +67,14 @@ public final class Config {
     private final String[] args;
     private final ClassLoader loader;
     private final Secrets secrets;
+    // Shared by every version of the config, so a reload reaches watchers registered at startup.
+    private final List<Watch> watches;
 
     private Config(Map<String, String> values, Map<String, String> sources, List<String> profiles,
                    Map<String, String> env, Map<String, String> dotenv, Path workingDir, String[] args, ClassLoader loader,
-                   Secrets secrets) {
+                   Secrets secrets, List<Watch> watches) {
         this.secrets = secrets;
+        this.watches = watches;
         this.workingDir = workingDir;
         this.args = args.clone();
         this.loader = loader;
@@ -89,6 +92,10 @@ public final class Config {
 
     /** Loads config with explicit inputs; used by tests. */
     public static Config load(Path workingDir, String[] args, Map<String, String> env, ClassLoader loader) {
+        return load(workingDir, args, env, loader, new java.util.concurrent.CopyOnWriteArrayList<>());
+    }
+
+    private static Config load(Path workingDir, String[] args, Map<String, String> env, ClassLoader loader, List<Watch> watches) {
         List<String> profiles = Profiles.resolve(args, env);
         Map<String, String> values = new LinkedHashMap<>();
         Map<String, String> sources = new LinkedHashMap<>();
@@ -143,7 +150,7 @@ public final class Config {
                 e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0));
             }
         }
-        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader, secrets);
+        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader, secrets, watches);
     }
 
     /** A setting from the flags, environment, .env or the YAML read so far; a YAML list reads as comma-separated. */
@@ -580,7 +587,42 @@ public final class Config {
      * @throws ConfigException when a file can't be read or a placeholder isn't set
      */
     public Config reload() {
-        return load(workingDir, args, env, loader);
+        return load(workingDir, args, env, loader, watches);
+    }
+
+    /** A watcher and the keys it takes without a restart. */
+    record Watch(List<String> keys, ConfigChange change) {
+        boolean covers(String key) {
+            return keys.contains(key);
+        }
+    }
+
+    /**
+     * Registers how a component takes new values for keys it read from this config, so they change
+     * without a restart. Framework modules call it for credentials: {@code Db} for
+     * {@code db.password}, {@code JwtAuthenticator} for {@code auth.jwt-secret}. Every version of
+     * the config shares the watchers.
+     *
+     * @param keys   the exact keys, such as {@code db.user} and {@code db.password}
+     * @param change checks and applies new values
+     */
+    public void watch(List<String> keys, ConfigChange change) {
+        watches.add(new Watch(List.copyOf(keys), java.util.Objects.requireNonNull(change, "change")));
+    }
+
+    /** The watchers, for the reloader. */
+    List<Watch> watches() {
+        return watches;
+    }
+
+    /**
+     * Whether a watcher takes this key without a restart.
+     *
+     * @param key the config key
+     * @return true when a component registered it with {@link #watch}
+     */
+    public boolean watched(String key) {
+        return watches.stream().anyMatch(w -> w.covers(key));
     }
 
     /**

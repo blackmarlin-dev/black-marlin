@@ -1,6 +1,6 @@
 # 0024. Config: typed records, live values, and secrets that rotate
 
-**Status:** accepted; C1, C2 and C3 built · **Date:** 2026-12-18
+**Status:** accepted; C1–C4 built · **Date:** 2026-12-18
 
 ## Context
 Config is read by key name at runtime (`config.getString("payments.url", ...)`). Nothing knows
@@ -153,6 +153,28 @@ A `Secret` component can be `Live<Secret>` to get the same behaviour in app code
   encrypts every value again. There's no `remove-recipient`: revoking means changing the secrets.
 - Reload audits record `secret` instead of a hash for secret keys: a short hash of a short secret
   can be checked against guesses.
+
+## As built (C4)
+- Core's `Config.watch(keys, ConfigChange)` is how a component takes new values for keys it read
+  at startup. Every version of a config shares the watchers, so modules register on the `Config`
+  their builders already get. A reload runs every affected watcher's `check(fresh)` after the
+  records read cleanly and before anything changes; one failure rejects the reload, with the
+  watcher's message. Then `Live` values change, then each `apply(fresh)` runs. Watched keys
+  count as live, not restart-required.
+- `Db` signs in once with new `user`/`password` in `check`. After the swap, connections carry a
+  generation number: idle ones from before close at once, and ones in use close when returned.
+- `JwtAuthenticator` (built from config with a secret or public key) keeps the previous key for
+  `auth.rotation-overlap`, default an hour, which covers marlin-accounts' longest access token.
+  `Accounts` signs with the new secret at once. Keys from an issuer or JWKS already rotate
+  through the provider.
+- `SmtpTransport` signs in to the server in `check` and swaps its settings and session together.
+  `S3Storage` sends a signed `HEAD` for the bucket and treats 401 or 403 as a refusal. It only
+  watches keys set in config, because `AWS_*` variables can't change in a running process.
+- `Redis` gained `marlin.redis.username` and `.password`, which take the place of the URL's. New
+  connections get credentials from a supplier (Jedis `credentialsProvider`); `check` opens one
+  connection and sends `PING`. A changed URL still needs a restart, since it may name another
+  server. A Redis that starts without a password can't gain one without a restart.
+- `Live<Secret>` needed nothing new: C2's `Live` and C3's `Secret` compose.
 
 ## Not doing
 - **A config server.** Files, mounted secrets, Redis broadcast and the secret stores already

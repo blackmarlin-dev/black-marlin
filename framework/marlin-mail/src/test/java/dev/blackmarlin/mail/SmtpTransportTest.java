@@ -32,7 +32,7 @@ class SmtpTransportTest {
     @SuppressWarnings("resource")
     static void start() {
         mailpit = new GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.35.1"))
-            .withEnv("MP_SMTP_AUTH", "marlin:secret-password")
+            .withEnv("MP_SMTP_AUTH", "marlin:secret-password rotated:new-password")
             .withEnv("MP_SMTP_AUTH_ALLOW_INSECURE", "true")
             .withEnv("MP_ENABLE_CHAOS", "true")
             .withExposedPorts(1025, 8025)
@@ -193,5 +193,33 @@ class SmtpTransportTest {
         assertFalse(e.permanent());
         assertTrue(e.getMessage().contains("couldn't connect to the SMTP server at 127.0.0.1:1"), e.getMessage());
         assertTrue(e.getMessage().contains("marlin.mail.smtp.host"), e.getMessage());
+    }
+
+    @Test
+    void rotatedCredentialsAreTriedBeforeEmailsUseThem(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Files.createDirectories(dir.resolve("config"));
+        java.nio.file.Path yml = dir.resolve("config/application.yml");
+        String base = "marlin:\n  mail:\n    smtp:\n      host: " + mailpit.getHost() + "\n      port: " + mailpit.getMappedPort(1025)
+            + "\n      security: none\n";
+        java.nio.file.Files.writeString(yml, base + "      username: marlin\n      password: secret-password\n");
+        var config = dev.blackmarlin.core.config.Config.load(dir, new String[0], Map.of(), SmtpTransportTest.class.getClassLoader());
+        var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+        SmtpTransport transport = SmtpTransport.fromConfig(config);
+        Mailer mailer = Mailer.builder().from("billing@acme.example").transport(transport).build();
+        mailer.send(Email.to("ada@example.com").subject("Before").text("x"));
+
+        java.nio.file.Files.writeString(yml, base + "      username: rotated\n      password: wrong-password\n");
+        var refused = reloader.reload();
+        assertTrue(refused.error().startsWith("The new marlin.mail.smtp.username, marlin.mail.smtp.password didn't work: the SMTP"
+            + " server at " + mailpit.getHost() + ":" + mailpit.getMappedPort(1025) + " refused them."), refused.error());
+        assertEquals("marlin", transport.settings().username());
+
+        java.nio.file.Files.writeString(yml, base + "      username: rotated\n      password: new-password\n");
+        var rotated = reloader.reload();
+        assertTrue(rotated.applied(), rotated.error());
+        assertEquals(java.util.List.of(), rotated.restartRequired());
+        assertEquals("rotated", transport.settings().username());
+        mailer.send(Email.to("ada@example.com").subject("After").text("x"));
+        assertEquals(2, ((Number) api("GET", "/api/v1/messages", null).get("total")).intValue());
     }
 }

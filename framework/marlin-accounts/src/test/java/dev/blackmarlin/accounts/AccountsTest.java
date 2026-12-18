@@ -177,4 +177,30 @@ class AccountsTest {
         assertEquals(status, e.status(), e.getMessage());
         assertTrue(e.getMessage().contains(message), e.getMessage());
     }
+
+    /** Whether an HS256 token's signature was made with this secret. */
+    private static boolean signedWith(String token, String secret) throws Exception {
+        int dot = token.lastIndexOf('.');
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] expected = mac.doFinal(token.substring(0, dot).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(expected).equals(token.substring(dot + 1));
+    }
+
+    @Test
+    void aRotatedSecretSignsTheNextTokens(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        String two = "rotated-secret-not-for-production-0123456789";
+        java.nio.file.Files.createDirectories(dir.resolve("config"));
+        java.nio.file.Path yml = dir.resolve("config/application.yml");
+        java.nio.file.Files.writeString(yml, "auth:\n  jwt-secret: " + SECRET + "\n");
+        var config = dev.blackmarlin.core.config.Config.load(dir, new String[0], Map.of(), AccountsTest.class.getClassLoader());
+        var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+        Accounts rotating = Accounts.builder(store, store).fromConfig(config).clock(clock).build();
+        rotating.register("ada@example.com", "correct horse battery");
+        assertTrue(signedWith(rotating.signIn("ada@example.com", "correct horse battery").accessToken(), SECRET));
+
+        java.nio.file.Files.writeString(yml, "auth:\n  jwt-secret: " + two + "\n");
+        assertTrue(reloader.reload().applied());
+        assertTrue(signedWith(rotating.signIn("ada@example.com", "correct horse battery").accessToken(), two));
+    }
 }

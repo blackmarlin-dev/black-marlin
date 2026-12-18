@@ -91,11 +91,17 @@ public final class SmtpTransport implements MailTransport {
         }
     }
 
-    private final Settings settings;
-    private final Session session;
+    /** The settings and the mail session built from them, swapped together when credentials rotate. */
+    private record State(Settings settings, Session session) {
+    }
+
+    private volatile State state;
 
     public SmtpTransport(Settings settings) {
-        this.settings = settings;
+        this.state = new State(settings, session(settings));
+    }
+
+    private static Session session(Settings settings) {
         Properties p = new Properties();
         p.put("mail.smtp.host", settings.host());
         p.put("mail.smtp.port", String.valueOf(settings.port()));
@@ -117,7 +123,7 @@ public final class SmtpTransport implements MailTransport {
             case NONE -> {
             }
         }
-        this.session = Session.getInstance(p);
+        return Session.getInstance(p);
     }
 
     /**
@@ -147,18 +153,54 @@ public final class SmtpTransport implements MailTransport {
         } catch (NumberFormatException e) {
             throw new ConfigException("marlin.mail.smtp.port is '" + port + "'. Use a number, such as 587.");
         }
-        return new SmtpTransport(new Settings(config.getString(prefix + "host", ""), number,
+        SmtpTransport transport = new SmtpTransport(new Settings(config.getString(prefix + "host", ""), number,
             config.getString(prefix + "username", ""), config.getString(prefix + "password", ""), security,
             config.getDuration(prefix + "timeout", Duration.ofSeconds(10))));
+        config.watch(java.util.List.of(prefix + "username", prefix + "password"), transport.rotation(prefix));
+        return transport;
+    }
+
+    /**
+     * Takes a rotated username or password: a reload first signs in to the server with them, and
+     * fails without changing anything if it refuses. Emails sent after that use them.
+     */
+    private dev.blackmarlin.core.config.ConfigChange rotation(String prefix) {
+        return new dev.blackmarlin.core.config.ConfigChange() {
+            @Override
+            public void check(Config fresh) throws MessagingException {
+                Settings next = next(fresh);
+                Transport probe = session(next).getTransport("smtp");
+                try {
+                    probe.connect(next.host(), next.port(), next.username(), next.password());
+                } catch (AuthenticationFailedException e) {
+                    throw new MessagingException("the SMTP server at " + next.host() + ":" + next.port() + " refused them. Set"
+                        + " the username and password your provider shows now", e);
+                } finally {
+                    probe.close();
+                }
+            }
+
+            @Override
+            public void apply(Config fresh) {
+                Settings next = next(fresh);
+                state = new State(next, session(next));
+            }
+
+            private Settings next(Config fresh) {
+                Settings now = state.settings();
+                return new Settings(now.host(), now.port(), fresh.getString(prefix + "username", ""),
+                    fresh.getString(prefix + "password", ""), now.security(), now.timeout());
+            }
+        };
     }
 
     @Override
     public String describe() {
-        return "smtp://" + settings.host() + ":" + settings.port() + " (" + settings.security().name().toLowerCase(Locale.ROOT) + ")";
+        return "smtp://" + state.settings().host() + ":" + state.settings().port() + " (" + state.settings().security().name().toLowerCase(Locale.ROOT) + ")";
     }
 
     public Settings settings() {
-        return settings;
+        return state.settings();
     }
 
     @Override
@@ -171,8 +213,8 @@ public final class SmtpTransport implements MailTransport {
         }
         Transport transport = null;
         try {
-            transport = session.getTransport("smtp");
-            transport.connect(settings.host(), settings.port(), settings.username(), settings.password());
+            transport = state.session().getTransport("smtp");
+            transport.connect(state.settings().host(), state.settings().port(), state.settings().username(), state.settings().password());
             transport.sendMessage(mime, mime.getAllRecipients());
         } catch (MessagingException e) {
             throw failure(message, e);
@@ -191,7 +233,7 @@ public final class SmtpTransport implements MailTransport {
 
     private MimeMessage mime(MailMessage m) throws MessagingException, UnsupportedEncodingException {
         String id = "<" + m.id() + ">";
-        MimeMessage mime = new MimeMessage(session) {
+        MimeMessage mime = new MimeMessage(state.session()) {
             @Override
             protected void updateMessageID() throws MessagingException {
                 setHeader("Message-ID", id);
@@ -300,7 +342,7 @@ public final class SmtpTransport implements MailTransport {
 
     private MailException failure(MailMessage m, MessagingException e) {
         String what = "Email \"" + m.subject() + "\" wasn't sent: ";
-        String where = settings.host() + ":" + settings.port();
+        String where = state.settings().host() + ":" + state.settings().port();
         if (e instanceof MailConnectException) {
             return new MailException(what + "couldn't connect to the SMTP server at " + where + " (" + cause(e) + "). Check"
                 + " marlin.mail.smtp.host and port, and that the server is up.", false, e);

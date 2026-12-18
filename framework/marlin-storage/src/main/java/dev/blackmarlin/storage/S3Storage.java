@@ -58,7 +58,8 @@ public final class S3Storage implements Storage, HealthCheck {
     private final String name;
     private final String bucket;
     private final URI bucketUri;
-    private final SigV4 signer;
+    // Swapped when the keys in config rotate.
+    private volatile SigV4 signer;
     private final HttpClient http;
     private final Clock clock;
 
@@ -98,7 +99,55 @@ public final class S3Storage implements Storage, HealthCheck {
         URI bucketUri = pathStyle
             ? URI.create(base + "/" + SigV4.encode(bucket, true))
             : URI.create(base.getScheme() + "://" + bucket + "." + base.getRawAuthority() + (base.getRawPath() == null ? "" : base.getRawPath()));
-        return new S3Storage(name, bucket, bucketUri, new SigV4(accessKey, secretKey, token, region, "s3"), Clock.systemUTC());
+        S3Storage storage = new S3Storage(name, bucket, bucketUri, new SigV4(accessKey, secretKey, token, region, "s3"), Clock.systemUTC());
+        if (configured.isPresent()) {
+            // Keys from the environment can't change in a running process; keys in config can.
+            config.watch(java.util.List.of(prefix + "access-key", prefix + "secret-key", prefix + "session-token"),
+                storage.rotation(prefix, region));
+        }
+        return storage;
+    }
+
+    /**
+     * Takes rotated keys: a reload first asks S3 for the bucket with them, and fails without
+     * changing anything if S3 refuses. Requests and presigned URLs after that use them.
+     */
+    private dev.blackmarlin.core.config.ConfigChange rotation(String prefix, String region) {
+        return new dev.blackmarlin.core.config.ConfigChange() {
+            @Override
+            public void check(Config fresh) {
+                SigV4 next = next(fresh);
+                Map<String, String> headers = new java.util.LinkedHashMap<>();
+                HttpRequest.Builder request = HttpRequest.newBuilder(bucketUri).method("HEAD", BodyPublishers.noBody());
+                next.sign("HEAD", bucketUri, headers, SigV4.EMPTY_SHA256).forEach(request::header);
+                int status;
+                try {
+                    status = http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+                } catch (IOException e) {
+                    throw new StorageException("S3 couldn't be reached to try them (" + e.getMessage() + ")", e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new StorageException("interrupted while trying them", e);
+                }
+                if (status == 401 || status == 403) {
+                    throw new StorageException("S3 refused them for bucket '" + bucket + "' (" + status + "). Create the new key"
+                        + " and give it access to the bucket first, then change " + prefix + "access-key and secret-key", null);
+                }
+            }
+
+            @Override
+            public void apply(Config fresh) {
+                signer = next(fresh);
+            }
+
+            private SigV4 next(Config fresh) {
+                String access = fresh.get(prefix + "access-key").filter(k -> !k.isBlank()).orElseThrow(() -> new StorageException(
+                    prefix + "access-key is now empty. Set the new key, or restart to read keys from the environment", null));
+                String secret = fresh.get(prefix + "secret-key").filter(k -> !k.isBlank()).orElseThrow(() -> new StorageException(
+                    prefix + "secret-key is now empty. Set it with the new access key", null));
+                return new SigV4(access, secret, fresh.get(prefix + "session-token").filter(k -> !k.isBlank()).orElse(null), region, "s3");
+            }
+        };
     }
 
     private static String env(String name, String fallback) {

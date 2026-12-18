@@ -276,6 +276,9 @@ public final class Redis implements Lifecycle, HealthCheck, Broadcast, AutoClose
         private String prefix = "";
         private int poolSize = 16;
         private Duration timeout = Duration.ofSeconds(2);
+        private String username;
+        private String password;
+        private Config config;
 
         /**
          * {@code redis://[user:password@]host:port[/database]}, or {@code rediss://} for TLS.
@@ -304,9 +307,17 @@ public final class Redis implements Lifecycle, HealthCheck, Broadcast, AutoClose
             return this;
         }
 
-        /** Reads {@code marlin.redis.url}, {@code .prefix}, {@code .pool-size} and {@code .timeout}. */
+        /**
+         * Reads {@code marlin.redis.url}, {@code .prefix}, {@code .pool-size}, {@code .timeout},
+         * and {@code .username} and {@code .password}, which take the place of the URL's. A
+         * reload that changes {@code .username} or {@code .password} rotates them without a
+         * restart.
+         */
         public Builder fromConfig(Config config) {
+            this.config = config;
             config.get("marlin.redis.url").ifPresent(this::url);
+            config.get("marlin.redis.username").filter(v -> !v.isBlank()).ifPresent(v -> username = v);
+            config.get("marlin.redis.password").filter(v -> !v.isBlank()).ifPresent(v -> password = v);
             prefix = config.getString("marlin.redis.prefix", prefix);
             poolSize = config.getInt("marlin.redis.pool-size", poolSize);
             timeout = config.getDuration("marlin.redis.timeout", timeout);
@@ -331,25 +342,74 @@ public final class Redis implements Lifecycle, HealthCheck, Broadcast, AutoClose
             pool.setMaxTotal(poolSize);
             pool.setMaxIdle(poolSize);
             pool.setMaxWait(timeout);
+            String user = username != null ? username : JedisURIHelper.getUser(uri);
+            String pass = password != null ? password : JedisURIHelper.getPassword(uri);
+            // New connections ask for the credentials, so a rotation reaches every connection opened after it.
+            var credentials = new java.util.concurrent.atomic.AtomicReference<redis.clients.jedis.RedisCredentials>(
+                new redis.clients.jedis.DefaultRedisCredentials(user, pass));
+            RedisClient client = RedisClient.builder()
+                .hostAndPort(JedisURIHelper.getHostAndPort(uri))
+                .clientConfig(clientConfig(uri, pass == null ? null : credentials::get))
+                .poolConfig(pool)
+                .build();
+            Redis redis = new Redis(client, prefix, redact(uri));
+            if (config != null && password != null) {
+                config.watch(List.of("marlin.redis.username", "marlin.redis.password"), rotation(uri, credentials));
+            }
+            return redis;
+        }
+
+        private redis.clients.jedis.JedisClientConfig clientConfig(URI uri,
+                                                                   java.util.function.Supplier<redis.clients.jedis.RedisCredentials> credentials) {
             int millis = (int) timeout.toMillis();
             var config = redis.clients.jedis.DefaultJedisClientConfig.builder()
                 .connectionTimeoutMillis(millis)
                 .socketTimeoutMillis(millis)
-                .user(JedisURIHelper.getUser(uri))
-                .password(JedisURIHelper.getPassword(uri))
                 .clientName("marlin");
+            if (credentials != null) {
+                config.credentialsProvider(credentials);
+            }
             if (JedisURIHelper.isRedisSSLScheme(uri)) {
                 config.sslOptions(redis.clients.jedis.SslOptions.defaults());     // the JVM's trust store, hostname checked
             }
             if (JedisURIHelper.hasDbIndex(uri)) {
                 config.database(JedisURIHelper.getDBIndex(uri));
             }
-            RedisClient client = RedisClient.builder()
-                .hostAndPort(JedisURIHelper.getHostAndPort(uri))
-                .clientConfig(config.build())
-                .poolConfig(pool)
-                .build();
-            return new Redis(client, prefix, redact(uri));
+            return config.build();
+        }
+
+        /**
+         * Takes a rotated username or password: a reload first signs in with them, and fails
+         * without changing anything if Redis refuses. Connections opened after that use them;
+         * open ones stay signed in.
+         */
+        private dev.blackmarlin.core.config.ConfigChange rotation(URI uri,
+                java.util.concurrent.atomic.AtomicReference<redis.clients.jedis.RedisCredentials> credentials) {
+            return new dev.blackmarlin.core.config.ConfigChange() {
+                @Override
+                public void check(Config fresh) {
+                    var next = next(fresh);
+                    try (var probe = new redis.clients.jedis.Jedis(JedisURIHelper.getHostAndPort(uri), clientConfig(uri, () -> next))) {
+                        probe.ping();
+                    } catch (JedisException e) {
+                        throw new RedisException("Redis at " + redact(uri) + " refused them (" + e.getMessage() + "). Give the"
+                            + " Redis user the new password first (ACL SETUSER), then change marlin.redis.password", e);
+                    }
+                }
+
+                @Override
+                public void apply(Config fresh) {
+                    credentials.set(next(fresh));
+                    LOG.log(System.Logger.Level.INFO, "Redis credentials rotated: new connections use them.");
+                }
+
+                private redis.clients.jedis.RedisCredentials next(Config fresh) {
+                    String pass = fresh.get("marlin.redis.password").filter(v -> !v.isBlank()).orElseThrow(() -> new RedisException(
+                        "marlin.redis.password is now empty. Set the new password, or restart to connect without one", null));
+                    String user = fresh.get("marlin.redis.username").filter(v -> !v.isBlank()).orElse(JedisURIHelper.getUser(uri));
+                    return new redis.clients.jedis.DefaultRedisCredentials(user, pass);
+                }
+            };
         }
 
         /** The URL without its password, for messages. */

@@ -62,9 +62,29 @@ public final class JwtAuthenticator implements Authenticator {
         List<Key> keysFor(JwtAlgorithm algorithm, String kid);
     }
 
-    private record FixedKey(Key key) implements Keys {
+    /**
+     * The app's own key. When config rotates it, the previous key is still accepted until the
+     * overlap ends, so tokens issued just before the rotation stay valid until they expire.
+     */
+    private static final class FixedKey implements Keys {
+        private record State(Key key, Key previous, java.time.Instant previousUntil) {
+        }
+
+        private final Clock clock;
+        private volatile State state;
+
+        FixedKey(Key key, Clock clock) {
+            this.clock = clock;
+            this.state = new State(key, null, null);
+        }
+
         public List<Key> keysFor(JwtAlgorithm algorithm, String kid) {
-            return List.of(key);
+            State s = state;
+            return s.previous() != null && clock.instant().isBefore(s.previousUntil()) ? List.of(s.key(), s.previous()) : List.of(s.key());
+        }
+
+        void rotate(Key next, Duration overlap) {
+            state = new State(next, state.key(), clock.instant().plus(overlap));
         }
     }
 
@@ -203,6 +223,8 @@ public final class JwtAuthenticator implements Authenticator {
         private long leewaySeconds = 30;
         private boolean requireExpiry = true;
         private Clock clock = Clock.systemUTC();
+        private Config config;
+        private String prefix;
 
         private Builder() {
         }
@@ -274,6 +296,8 @@ public final class JwtAuthenticator implements Authenticator {
          * {@code .public-key}, {@code .issuer} and {@code .audience}; blank values count as unset.
          */
         public Builder fromConfig(Config config, String prefix) {
+            this.config = config;
+            this.prefix = prefix;
             config.get(prefix + ".jwt-secret").filter(v -> !v.isBlank()).ifPresent(this::secret);
             config.get(prefix + ".issuer-uri").filter(v -> !v.isBlank()).ifPresent(this::issuerUri);
             config.get(prefix + ".jwks-uri").filter(v -> !v.isBlank()).ifPresent(this::jwksUri);
@@ -375,11 +399,54 @@ public final class JwtAuthenticator implements Authenticator {
             }
             HttpClient client = http != null ? http : HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NORMAL).build();
-            Keys keys = secret != null ? new FixedKey(Jwt.secretKey(secret))
-                : publicKey != null ? new FixedKey(publicKey)
+            Keys keys = secret != null ? new FixedKey(Jwt.secretKey(secret), clock)
+                : publicKey != null ? new FixedKey(publicKey, clock)
                 : issuerUri != null ? new KeySet(Jwks.discovered(issuerUri, client, keysRefresh, clock))
                 : new KeySet(Jwks.at(jwksUri, client, keysRefresh, clock));
+            if (keys instanceof FixedKey fixed && config != null) {
+                watch(fixed, accepted);
+            }
             return new JwtAuthenticator(this, keys, java.util.Collections.unmodifiableSet(EnumSet.copyOf(accepted)));
+        }
+
+        /**
+         * Takes a rotated {@code <prefix>.jwt-secret} or {@code .public-key} from a reload. The
+         * previous key is accepted for {@code <prefix>.rotation-overlap} (default an hour, the
+         * longest access token marlin-accounts issues).
+         */
+        private void watch(FixedKey fixed, Set<JwtAlgorithm> accepted) {
+            boolean symmetric = secret != null;
+            String key = prefix + (symmetric ? ".jwt-secret" : ".public-key");
+            config.watch(List.of(key), new dev.blackmarlin.core.config.ConfigChange() {
+                @Override
+                public void check(Config fresh) {
+                    next(fresh);
+                }
+
+                @Override
+                public void apply(Config fresh) {
+                    fixed.rotate(next(fresh), fresh.getDuration(prefix + ".rotation-overlap", Duration.ofHours(1)));
+                }
+
+                private Key next(Config fresh) {
+                    String text = fresh.get(key).filter(v -> !v.isBlank()).orElseThrow(() -> new IllegalStateException(
+                        key + " is now empty, and tokens can't be checked without a key. Set the new key, or restart to change"
+                            + " how tokens are checked"));
+                    if (symmetric) {
+                        if (text.length() < 32) {
+                            throw new IllegalStateException("JwtAuthenticator needs a secret of at least 32 characters, and the new "
+                                + key + " has " + text.length() + ". Set a long random value");
+                        }
+                        return Jwt.secretKey(text);
+                    }
+                    PublicKey next = pem(text);
+                    if (accepted.stream().noneMatch(a -> a.accepts(next))) {
+                        throw new IllegalStateException("the new " + key + " doesn't fit " + names(accepted) + ". Use the same key"
+                            + " type as before, or restart to change the algorithms");
+                    }
+                    return next;
+                }
+            });
         }
 
         private static PublicKey pem(String pem) {
