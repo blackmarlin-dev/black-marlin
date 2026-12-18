@@ -4,6 +4,7 @@ import dev.blackmarlin.annotations.Authenticated;
 import dev.blackmarlin.annotations.Body;
 import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Delete;
+import dev.blackmarlin.annotations.Form;
 import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
@@ -50,5 +51,21 @@ public class SessionsController {
     @Status(201)
     public String note(@CurrentUser Principal caller) {
         return "saved by " + caller.subject();
+    }
+
+    public record NoteForm(String text) {
+    }
+
+    @Post("/notes/form")
+    @Roles("EDITOR")
+    @Status(201)
+    public String noteFromForm(@Form NoteForm form, @CurrentUser Principal caller) {
+        return form.text() + " by " + caller.subject();
+    }
+
+    @Get("/view-globals")
+    @Public
+    public Object viewGlobals(Context ctx) {
+        return sessions.globals(ctx);
     }
 }

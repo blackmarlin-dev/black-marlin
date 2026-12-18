@@ -61,6 +61,11 @@ templates! {
     QUEUE_DATABASE_MODULE => "queue/DatabaseQueueModule.java",
     QUEUE_MEMORY_MODULE => "queue/MemoryQueueModule.java",
     STORAGE_MODULE => "storage/StorageModule.java",
+    TEMPLATE_MODULE => "template/TemplateModule.java",
+    JTE_LAYOUT => "template/layout.jte",
+    JTE_WELCOME => "template/welcome.jte",
+    HBS_LAYOUT => "template/layout.hbs",
+    HBS_WELCOME => "template/welcome.hbs",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",

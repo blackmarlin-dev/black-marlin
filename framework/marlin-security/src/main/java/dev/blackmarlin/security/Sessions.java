@@ -23,8 +23,10 @@ import java.util.Set;
  * Cookie sessions for browsers, with CSRF protection. {@link #start(Context, Principal)} after
  * checking a password sets an {@code HttpOnly} session cookie and returns a CSRF token. As an
  * {@link Authenticator}, it then signs in requests that carry the cookie; requests that change
- * things (anything but GET, HEAD and OPTIONS) must also send the token in {@code X-CSRF-Token},
- * which other sites can't read, so they can't make the browser act for the user.
+ * things (anything but GET, HEAD and OPTIONS) must also send the token, which other sites can't
+ * read, so they can't make the browser act for the user. JavaScript sends it in
+ * {@code X-CSRF-Token}; an HTML form sends it in a hidden {@code _csrf} field. Rendered views get
+ * it as {@code csrfToken}.
  *
  * <p>The cookie is {@code __Host-session}: Secure, HttpOnly, SameSite=Lax, Path=/, no Domain,
  * ending with the browser session. The store keeps only a hash of its value. Sessions end after
@@ -34,10 +36,13 @@ import java.util.Set;
  * <p>Requests with an {@code Authorization} header are left to the other authenticators, so a
  * browser with a stale cookie can still call with a token.
  */
-public final class Sessions implements Authenticator {
+public final class Sessions implements Authenticator, dev.blackmarlin.core.spi.ViewGlobals {
 
     /** The request header that carries the CSRF token. */
     public static final String CSRF_HEADER = "X-CSRF-Token";
+
+    /** The form field that carries the CSRF token in url-encoded HTML forms. */
+    public static final String CSRF_FIELD = "_csrf";
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
@@ -127,13 +132,15 @@ public final class Sessions implements Authenticator {
         }
         Session session = found.get();
         if (changesThings(ctx.method())) {
-            String sent = ctx.header(CSRF_HEADER).orElse("");
+            String sent = ctx.header(CSRF_HEADER).orElseGet(() -> formToken(ctx));
             if (!MessageDigest.isEqual(sent.getBytes(StandardCharsets.UTF_8), session.csrfToken().getBytes(StandardCharsets.UTF_8))) {
                 // The page that sent it may be another site's, riding on the user's cookie.
                 dev.blackmarlin.core.audit.Audit.denied("session.csrf-rejected", session.subject(),
                     Map.of("reason", sent.isEmpty() ? "missing-token" : "wrong-token"));
-                throw new HttpStatusException(403, (sent.isEmpty() ? "Missing " : "Wrong ") + CSRF_HEADER + " header. Requests"
-                    + " signed in with the session cookie that change things must send the csrfToken returned at sign-in.");
+                throw new HttpStatusException(403, (sent.isEmpty() ? "Missing " : "Wrong ") + CSRF_HEADER + " header (or "
+                    + CSRF_FIELD + " form field). Requests signed in with the session cookie that change things must send the"
+                    + " csrfToken returned at sign-in: in the header from JavaScript, or in a hidden " + CSRF_FIELD + " field of a"
+                    + " form.");
             }
         }
         Instant now = clock.instant();
@@ -142,6 +149,18 @@ public final class Sessions implements Authenticator {
             store.touch(session.idHash(), now, expiresAt);
         }
         return Optional.of(new Principal(session.subject(), session.roles(), session.permissions(), Map.of()));
+    }
+
+    /** The token from a url-encoded form's {@value #CSRF_FIELD} field; the form stays readable by the route. */
+    private static String formToken(Context ctx) {
+        String type = ctx.header("Content-Type").map(dev.blackmarlin.core.http.MediaTypes::essence).orElse("");
+        return type.equals("application/x-www-form-urlencoded") ? ctx.form().text(CSRF_FIELD).orElse("") : "";
+    }
+
+    /** Gives rendered views the session's CSRF token as {@code csrfToken}, for a form's hidden {@code _csrf} field. */
+    @Override
+    public Map<String, ?> globals(Context ctx) {
+        return current(ctx).map(s -> Map.of("csrfToken", s.csrfToken())).orElse(Map.of());
     }
 
     @Override

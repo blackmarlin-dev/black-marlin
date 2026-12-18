@@ -8,6 +8,7 @@ import dev.blackmarlin.annotations.Public;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.http.Download;
 import dev.blackmarlin.core.http.Upload;
+import dev.blackmarlin.core.http.View;
 
 @Controller("/reports")
 @Public
@@ -33,5 +34,10 @@ public class Reports {
     @Get("/latest")
     public Summary summary() {
         return new Summary("Q4");
+    }
+
+    @Get("/dashboard")
+    public View dashboard() {
+        return View.of("reports/dashboard");
     }
 }

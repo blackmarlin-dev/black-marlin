@@ -95,6 +95,11 @@ Guidance for AI coding agents working in this Black Marlin project.
   in storage (`marlin add storage`): `storage.put(Keys.unique("avatars", upload.extension()), upload)`,
   then return `storage.download(key)`. Storage is local disk, S3 or memory by config; don't write
   files to disk or call S3 by hand. `storage.url(key, ttl)` and `uploadUrl(...)` sign links.
+- Server-rendered pages (`marlin add template`, jte; or `marlin add handlebars`): return
+  `View.of("orders/list").with("orders", list)` from a route; templates live in `src/main/jte`
+  (`@param` lines declare typed inputs, and mistakes fail the build) or
+  `src/main/resources/templates/*.hbs`. Output is HTML-escaped; never use `$unsafe`/`{{{ }}}` on
+  user input. With cookie sessions, forms carry `<input type="hidden" name="_csrf" value="${csrfToken}">`.
 - Scheduled work (`marlin add scheduler`): `@Cron("0 0 3 * * *")` or `@Every("5m")` on a public
   method of a provider, taking nothing or a `JobContext`. Stack annotations for several schedules
   on one job; `@Every(value = "7d", at = "09:00")` for a time of day. Don't start threads or

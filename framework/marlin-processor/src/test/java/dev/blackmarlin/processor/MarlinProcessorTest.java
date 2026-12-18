@@ -443,4 +443,24 @@ class MarlinProcessorTest {
         assertTrue(wiring.contains(".download(result);"), wiring);
         assertFalse(wiring.contains(".json(result)"), wiring);
     }
+
+    @Test
+    void aRouteReturningAViewRendersItInsteadOfWritingJson() {
+        Compilation compilation = compile(
+            "AppModule", "@Module(controllers = Pages.class) public final class AppModule {}",
+            "Pages", """
+                @dev.blackmarlin.annotations.Public
+                @Controller("/pages")
+                public class Pages {
+                    public Pages() {}
+                    @Get("/{name}") @dev.blackmarlin.annotations.Status(202) public dev.blackmarlin.core.http.View page(@Param String name) {
+                        return dev.blackmarlin.core.http.View.of("pages/show").with("name", name);
+                    }
+                }
+                """);
+        compilation.assertSucceeded();
+        String wiring = compilation.generatedSource("app.AppModule_Wiring");
+        assertTrue(wiring.contains(".status(202).render(result);"), wiring);
+        assertFalse(wiring.contains(".json(result)"), wiring);
+    }
 }

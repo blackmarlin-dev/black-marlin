@@ -187,6 +187,14 @@ public interface Context {
      */
     void download(Download download);
 
+    /**
+     * Answers with a page rendered from a template by the app's
+     * {@link dev.blackmarlin.core.spi.ViewRenderer}. A route that returns a {@link View} does this.
+     *
+     * @param view the template and its model
+     */
+    void render(View view);
+
     /** Sends 204 No Content. */
     void noContent();
 

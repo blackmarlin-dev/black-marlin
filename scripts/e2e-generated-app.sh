@@ -449,6 +449,90 @@ JAVA
     || { echo "error: AvatarsControllerTest didn't run" >&2; exit 1; }
 )
 
+step "marlin add template: a jte page rendered from compiled templates, and a broken template failing the build"
+(
+  cd agent-api
+  "$marlin" add template
+  grep -q "TemplateModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: TemplateModule isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/jte/layout.jte ] && [ -f src/main/jte/welcome.jte ] \
+    || { echo "error: marlin add template didn't write the sample templates" >&2; exit 1; }
+  second=$("$marlin" add handlebars 2>&1 || true)
+  echo "$second" | grep -q "already renders templates with jte" \
+    || { echo "error: marlin add handlebars didn't refuse a second engine: $second" >&2; exit 1; }
+  "$marlin" g module pages --force >/dev/null
+  module=$(find src/main/java -name PagesModule.java)
+  dir=$(dirname "$module")
+  package=$(echo "${dir#src/main/java/}" | tr / .)
+  test_dir="src/test/java/${dir#src/main/java/}"
+  mkdir -p "$test_dir"
+  cat > "$module" <<JAVA
+package $package;
+
+import dev.blackmarlin.annotations.Module;
+
+@Module(controllers = PagesController.class)
+public final class PagesModule {
+}
+JAVA
+  cat > "$dir/PagesController.java" <<JAVA
+package $package;
+
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.Query;
+import dev.blackmarlin.core.http.View;
+
+@Public
+@Controller("/pages")
+public class PagesController {
+
+    @Get("/welcome")
+    public View welcome(@Query("name") String name) {
+        return View.of("welcome").with("name", name == null ? "world" : name);
+    }
+}
+JAVA
+  cat > "$test_dir/PagesControllerTest.java" <<JAVA
+package $package;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestResponse;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class PagesControllerTest {
+
+    @Test
+    void rendersTheWelcomePageEscaped(TestClient client) {
+        TestResponse page = client.get("/pages/welcome?name=%3Cb%3EAda%3C/b%3E");
+        assertEquals(200, page.status(), page.body());
+        assertEquals("text/html; charset=utf-8", page.header("Content-Type").orElseThrow());
+        assertTrue(page.body().contains("<title>Welcome</title>"), page.body());
+        assertTrue(page.body().contains("<h1>Hello, &lt;b&gt;Ada&lt;/b&gt;!</h1>"), page.body());
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="rendersTheWelcomePageEscaped' build/test-results/test/*PagesControllerTest*.xml \
+    || { echo "error: PagesControllerTest didn't run" >&2; exit 1; }
+  cp src/main/jte/welcome.jte welcome.jte.orig
+  sed -i.bak 's/\${name}!/${name.noSuchMethod()}!/' src/main/jte/welcome.jte && rm src/main/jte/welcome.jte.bak
+  if ./gradlew --quiet compileJava > broken.log 2>&1; then
+    echo "error: a template calling a missing method compiled" >&2; exit 1
+  fi
+  grep -q "noSuchMethod" broken.log || { echo "error: the build error doesn't point at the template:" >&2; cat broken.log >&2; exit 1; }
+  mv welcome.jte.orig src/main/jte/welcome.jte
+  rm broken.log
+  ./gradlew --quiet compileJava
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

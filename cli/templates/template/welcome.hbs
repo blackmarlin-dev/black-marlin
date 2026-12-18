@@ -1,0 +1,6 @@
+{{#partial "title"}}Welcome{{/partial}}
+{{#partial "content"}}
+  <h1>Hello, {{name}}!</h1>
+  <p>Rendered from src/main/resources/templates/welcome.hbs. Return View.of("welcome").with("name", name) from a route.</p>
+{{/partial}}
+{{> layout}}

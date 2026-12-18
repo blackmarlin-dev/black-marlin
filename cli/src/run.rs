@@ -277,9 +277,11 @@ pub fn root_project_name(project: &Project) -> String {
         .unwrap_or_else(|| project.name.clone())
 }
 
-/// The newest modification time under src/ and of the build files.
+/// The newest modification time under src/ and of the build files. Template folders are left
+/// out: the app reads them on each render in the dev profile, so an edit needs no restart.
 fn newest_source_change(project: &Project) -> SystemTime {
     let mut newest = SystemTime::UNIX_EPOCH;
+    let skipped = [project.root.join("src/main/jte"), project.resources().join("templates")];
     let mut stack = vec![project.root.join("src")];
     for f in ["build.gradle.kts", "settings.gradle.kts"] {
         if let Ok(m) = std::fs::metadata(project.root.join(f)).and_then(|m| m.modified()) {
@@ -291,7 +293,9 @@ fn newest_source_change(project: &Project) -> SystemTime {
         for e in entries.flatten() {
             let p = e.path();
             if p.is_dir() {
-                stack.push(p);
+                if !skipped.contains(&p) {
+                    stack.push(p);
+                }
             } else if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                 newest = newest.max(m);
             }

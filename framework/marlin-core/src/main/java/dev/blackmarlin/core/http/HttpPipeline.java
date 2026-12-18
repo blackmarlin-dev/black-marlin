@@ -30,6 +30,7 @@ public final class HttpPipeline implements RequestDispatcher {
     private final boolean exposeErrors;
     private final TrustedProxies proxies;
     private volatile dev.blackmarlin.core.audit.Audit audit = dev.blackmarlin.core.audit.Audit.logOnly();
+    private volatile Views views = Views.NONE;
     private final AtomicInteger inFlight = new AtomicInteger();
     private volatile List<java.util.function.Consumer<CompletedRequest>> observers = List.of();
 
@@ -47,6 +48,19 @@ public final class HttpPipeline implements RequestDispatcher {
         this.config = config;
         this.exposeErrors = exposeErrors;
         this.proxies = TrustedProxies.fromConfig(config);
+    }
+
+    /**
+     * Sets the template engine and view globals that {@link Context#render(View)} uses; MarlinApp
+     * sets the app's.
+     *
+     * @param renderer the template engine, or {@code null} for none
+     * @param globals  values every view gets
+     * @return this pipeline
+     */
+    public HttpPipeline views(dev.blackmarlin.core.spi.ViewRenderer renderer, List<dev.blackmarlin.core.spi.ViewGlobals> globals) {
+        this.views = new Views(renderer, List.copyOf(globals));
+        return this;
     }
 
     /**
@@ -90,6 +104,7 @@ public final class HttpPipeline implements RequestDispatcher {
         try {
             long started = System.nanoTime();
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
+            ctx.views = views;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             dev.blackmarlin.core.query.QueryLog queries = dev.blackmarlin.core.query.QueryLog.create();
             ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> dev.blackmarlin.core.query.QueryLog.run(queries, () -> {

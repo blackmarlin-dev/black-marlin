@@ -56,6 +56,29 @@ class SessionsTest {
     }
 
     @Test
+    void htmlFormsSendTheTokenInAHiddenField(TestClient client) {
+        Browser ada = signIn(client, "ada");
+        TestClient form = client.withHeader("Cookie", ada.cookie()).withHeader("Content-Type", "application/x-www-form-urlencoded");
+
+        TestResponse saved = form.post("/notes/form", "text=hello+world&_csrf=" + ada.csrf());
+        TestResponse forged = form.post("/notes/form", "text=hello");
+        TestResponse wrong = form.post("/notes/form", "text=hello&_csrf=guess");
+
+        assertEquals(201, saved.status(), saved.body());
+        assertEquals("hello world by ada", saved.json(), "the route still reads the form");
+        assertEquals(403, forged.status());
+        assertTrue(forged.body().contains("Missing X-CSRF-Token header (or _csrf form field)"), forged.body());
+        assertEquals(403, wrong.status());
+    }
+
+    @Test
+    void viewsGetTheSessionsCsrfToken(TestClient client) {
+        Browser ada = signIn(client, "ada");
+        assertEquals(Map.of("csrfToken", ada.csrf()), client.withHeader("Cookie", ada.cookie()).get("/view-globals").json());
+        assertEquals(Map.of(), client.get("/view-globals").json(), "no session, no token");
+    }
+
+    @Test
     void signingInAgainReplacesTheSession(TestClient client) {
         Browser first = signIn(client, "ada");
         TestResponse again = client.withHeader("Cookie", first.cookie()).post("/session", Map.of("user", "ada"));

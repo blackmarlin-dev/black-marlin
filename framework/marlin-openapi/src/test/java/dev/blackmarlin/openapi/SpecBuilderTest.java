@@ -33,6 +33,9 @@ class SpecBuilderTest {
         Map<String, Object> content = (Map<String, Object>) ((Map<String, Object>) json.get("200")).get("content");
         assertEquals(true, content.containsKey("application/json"));
         assertFalse(json.containsKey("206"));
+
+        Map<String, Object> page = (Map<String, Object>) responses(spec, "/reports/dashboard").get("200");
+        assertEquals(Map.of("text/html", Map.of("schema", Map.of("type", "string"))), page.get("content"));
     }
 
     @Test

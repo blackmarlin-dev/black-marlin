@@ -57,6 +57,8 @@ final class DefaultContext implements Context {
     private Object jsonValue;
     /** The detail of the problem response sent for this request, for the request log. */
     String problemDetail;
+    /** The app's template engine and view globals; set by the pipeline. */
+    Views views = Views.NONE;
 
     DefaultContext(Exchange exchange, Config config) {
         this(exchange, config, TrustedProxies.NONE);
@@ -463,6 +465,27 @@ final class DefaultContext implements Context {
         streamWriter = null;
         responded = true;
         jsonValue = null;
+    }
+
+    @Override
+    public void render(View view) {
+        java.util.Objects.requireNonNull(view, "view");
+        if (views.renderer() == null) {
+            throw new IllegalStateException("A route answered with " + view + ", but the app has no template engine. Run"
+                + " `marlin add template`, or provide one: @Provides static Templates templates(Config config) {"
+                + " return Templates.fromConfig(config); } with marlin-template.");
+        }
+        Map<String, Object> model = new LinkedHashMap<>();
+        for (dev.blackmarlin.core.spi.ViewGlobals globals : views.globals()) {
+            model.putAll(globals.globals(this));
+        }
+        model.putAll(view.model());
+        String html = views.renderer().render(view.template(), model);
+        if (view.statusCode() > 0) {
+            status(view.statusCode());
+        }
+        responseHeaders.keySet().removeIf("Content-Type"::equalsIgnoreCase);
+        html(html);
     }
 
     @Override
