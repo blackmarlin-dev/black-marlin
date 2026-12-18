@@ -231,13 +231,14 @@ const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         name: "format",
-        plugins: &["id(\"com.diffplug.spotless\") version \"7.0.4\""],
+        plugins: &["id(\"com.diffplug.spotless\") version \"8.12.0\""],
         dependencies: &[],
-        build_block: "spotless {\n    java {\n        palantirJavaFormat()\n        removeUnusedImports()\n    }\n}\n",
+        // Pinned: the formatter calls javac internals, and older versions break on new JDKs.
+        build_block: "spotless {\n    java {\n        palantirJavaFormat(\"2.103.0\")\n        removeUnusedImports()\n    }\n}\n",
         config: "",
         test_config: "",
         env: "",
-        note: "Run `marlin format`; `marlin lint` checks formatting.",
+        note: "Run `marlin format` now to format the existing files, then review the diff: from here on `marlin build` and `marlin lint` fail on unformatted code.",
     },
 ];
 
