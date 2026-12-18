@@ -271,8 +271,8 @@ final class DefaultContext implements Context {
         return bodyStream(config.getSize(MAX_BODY_SIZE, DEFAULT_MAX_BODY_SIZE), MAX_BODY_SIZE);
     }
 
-    /** The body, failing with 413 past {@code limit}; {@code key} is the setting that raises it. */
-    InputStream bodyStream(long limit, String key) {
+    @Override
+    public InputStream bodyStream(long limit, String key) {
         if (requestBody != null) {
             return new ByteArrayInputStream(requestBody);
         }

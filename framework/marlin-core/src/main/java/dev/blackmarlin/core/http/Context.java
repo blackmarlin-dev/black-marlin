@@ -108,6 +108,17 @@ public interface Context {
      */
     java.io.InputStream bodyStream();
 
+    /**
+     * The request body as a stream with its own size limit, for routes that accept more than
+     * {@code marlin.server.max-body-size}. Past {@code limit} bytes the request is refused with
+     * 413, naming {@code setting} as the way to raise it.
+     *
+     * @param limit   the most bytes accepted
+     * @param setting the config key that sets {@code limit}, named in the 413
+     * @return the body; read it once
+     */
+    java.io.InputStream bodyStream(long limit, String setting);
+
     String bodyText();
 
     /**

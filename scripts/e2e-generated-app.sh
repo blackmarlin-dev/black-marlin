@@ -327,6 +327,128 @@ JAVA
     || { echo "error: the worker isn't in the generated wiring" >&2; exit 1; }
 )
 
+step "marlin add storage: an @Form upload stored, served back and shared with a signed link"
+(
+  cd agent-api
+  "$marlin" add storage
+  grep -q "StorageModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: StorageModule isn't in AppModule's imports" >&2; exit 1; }
+  grep -qx "/storage/" .gitignore || { echo "error: marlin add storage didn't ignore the local storage folder" >&2; exit 1; }
+  grep -q "type: memory" src/main/resources/application-test.yml \
+    || { echo "error: marlin add storage didn't keep test files in memory" >&2; exit 1; }
+  "$marlin" g module avatars --force >/dev/null
+  module=$(find src/main/java -name AvatarsModule.java)
+  [ -n "$module" ] || { echo "error: marlin g module avatars wrote no AvatarsModule" >&2; exit 1; }
+  dir=$(dirname "$module")
+  package=$(echo "${dir#src/main/java/}" | tr / .)
+  test_dir="src/test/java/${dir#src/main/java/}"
+  mkdir -p "$test_dir"
+  cat > "$module" <<JAVA
+package $package;
+
+import com.example.agentapi.storage.StorageModule;
+import dev.blackmarlin.annotations.Module;
+
+@Module(imports = StorageModule.class, controllers = AvatarsController.class)
+public final class AvatarsModule {
+}
+JAVA
+  cat > "$dir/AvatarsController.java" <<JAVA
+package $package;
+
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Form;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Param;
+import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.core.http.Download;
+import dev.blackmarlin.core.http.Upload;
+import dev.blackmarlin.storage.Storage;
+import dev.blackmarlin.validation.ContentType;
+import dev.blackmarlin.validation.MaxSize;
+import java.time.Duration;
+import java.util.UUID;
+
+@Public
+@Controller("/avatars")
+public class AvatarsController {
+
+    public record AvatarForm(String caption, @MaxSize("1MB") @ContentType("image/*") Upload image) {
+    }
+
+    public record Stored(String id, String link) {
+    }
+
+    private final Storage storage;
+
+    public AvatarsController(Storage storage) {
+        this.storage = storage;
+    }
+
+    @Post
+    public Stored upload(@Form AvatarForm form) {
+        String id = UUID.randomUUID() + "." + form.image().extension();
+        storage.put("avatars/" + id, form.image());
+        return new Stored(id, storage.url("avatars/" + id, Duration.ofMinutes(5)).toString());
+    }
+
+    @Get("/{id}")
+    public Download avatar(@Param("id") String id) {
+        return storage.download("avatars/" + id);
+    }
+}
+JAVA
+  cat > "$test_dir/AvatarsControllerTest.java" <<JAVA
+package $package;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.storage.Storage;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestResponse;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class AvatarsControllerTest {
+
+    static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+
+    @Test
+    void storesAnUploadAndServesItBack(TestClient client, Storage storage) {
+        TestResponse created = client.postForm("/avatars",
+            Map.of("caption", "Me", "image", TestClient.file("me.png", "image/png", PNG)));
+        assertEquals(200, created.status(), created.body());
+        Map<?, ?> stored = (Map<?, ?>) created.json();
+        String id = (String) stored.get("id");
+
+        assertTrue(id.endsWith(".png"), id);
+        assertEquals("image/png", storage.stat("avatars/" + id).orElseThrow().contentType());
+        TestResponse served = client.get("/avatars/" + id);
+        assertEquals(200, served.status());
+        assertEquals("image/png", served.header("Content-Type").orElseThrow());
+        assertEquals("16", served.header("Content-Length").orElseThrow());
+        assertEquals(200, client.get((String) stored.get("link")).status(), "the signed link works");
+        assertEquals(404, client.get("/avatars/missing.png").status());
+    }
+
+    @Test
+    void refusesFilesThatArentImages(TestClient client) {
+        TestResponse refused = client.postForm("/avatars",
+            Map.of("caption", "Me", "image", TestClient.file("me.png", "image/png", "<html>".getBytes())));
+        assertEquals(400, refused.status(), refused.body());
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="storesAnUploadAndServesItBack' build/test-results/test/*AvatarsControllerTest*.xml \
+    || { echo "error: AvatarsControllerTest didn't run" >&2; exit 1; }
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

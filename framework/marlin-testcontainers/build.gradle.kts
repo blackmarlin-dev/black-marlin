@@ -1,8 +1,10 @@
-description = "Test resources in containers: a Postgres per test run, wired into TestApp's config."
+description = "Test resources in containers: Postgres, Redis and an S3 server per test run, wired into TestApp's config."
 
 dependencies {
     api(project(":framework:marlin-testing"))
     api(libs.testcontainers.postgresql)
+    // S3TestResource creates buckets with SigV4; it only runs in apps that have marlin-storage.
+    compileOnly(project(":framework:marlin-storage"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
