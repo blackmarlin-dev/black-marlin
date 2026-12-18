@@ -231,6 +231,102 @@ JAVA
     || { echo "error: the stacked schedules aren't in the generated wiring" >&2; exit 1; }
 )
 
+step "marlin add queue: jobs in Postgres, added with the transaction and retried after a failure"
+(
+  cd agent-api
+  "$marlin" add queue
+  ls src/main/resources/db/migration/*__marlin_queue.sql >/dev/null \
+    || { echo "error: marlin add queue didn't write the migration" >&2; exit 1; }
+  grep -q "new DatabaseQueueStore(db)" src/main/java/com/example/agentapi/queue/QueueModule.java \
+    || { echo "error: marlin add queue didn't keep jobs in Postgres on a Postgres app" >&2; exit 1; }
+  grep -q "QueueModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: QueueModule isn't in AppModule's imports" >&2; exit 1; }
+  mkdir -p src/main/java/com/example/agentapi/receipts src/test/java/com/example/agentapi/receipts
+  cat > src/main/java/com/example/agentapi/receipts/Receipts.java <<'JAVA'
+package com.example.agentapi.receipts;
+
+import dev.blackmarlin.queue.Queue;
+import dev.blackmarlin.queue.QueueJob;
+import dev.blackmarlin.queue.Queues;
+import dev.blackmarlin.queue.Worker;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class Receipts {
+
+    public record Receipt(String order, String email) {
+    }
+
+    public final List<String> sent = new CopyOnWriteArrayList<>();
+    private final Queue<Receipt> receipts;
+
+    public Receipts(Queues queues) {
+        this.receipts = queues.of("receipts", Receipt.class);
+    }
+
+    public String send(String order, String email) {
+        return receipts.job(new Receipt(order, email)).id("receipt:" + order).backoff("fixed 50ms").add();
+    }
+
+    @Worker(value = "receipts", concurrency = 2)
+    public void deliver(Receipt receipt, QueueJob job) {
+        if (receipt.email().startsWith("flaky") && job.attempt() == 1) {
+            throw new IllegalStateException("The mail server timed out");
+        }
+        sent.add(receipt.order() + "#" + job.attempt());
+    }
+}
+JAVA
+  cat > src/test/java/com/example/agentapi/receipts/ReceiptsTest.java <<'JAVA'
+package com.example.agentapi.receipts;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.data.Db;
+import dev.blackmarlin.queue.Queues;
+import dev.blackmarlin.testing.MarlinTest;
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class ReceiptsTest {
+
+    @Test
+    void receiptsAreSentOnceTheOrderCommits(Receipts receipts, Queues queues, Db db) throws Exception {
+        assertThrows(IllegalStateException.class, () -> db.inTransaction(() -> {
+            receipts.send("rolled-back", "ada@example.com");
+            throw new IllegalStateException("payment declined");
+        }));
+        db.inTransaction(() -> receipts.send("A-1", "ada@example.com"));
+        receipts.send("A-2", "flaky@example.com");
+        receipts.send("A-2", "flaky@example.com");
+
+        long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (receipts.sent.size() < 2 && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertTrue(queues.awaitIdle(Duration.ofSeconds(10)));
+        assertEquals(List.of("A-1#1", "A-2#2"), receipts.sent.stream().sorted().toList());
+        assertEquals(0L, (long) db.queryOne("select count(*) from marlin_queue_jobs where id = 'receipt:rolled-back'",
+            r -> r.getLong(1)).orElseThrow());
+    }
+}
+JAVA
+  sed -i.bak 's/@Module(imports = DatabaseModule.class, exports = Queues.class)/@Module(imports = DatabaseModule.class, exports = Queues.class, providers = com.example.agentapi.receipts.Receipts.class)/' \
+    src/main/java/com/example/agentapi/queue/QueueModule.java && rm src/main/java/com/example/agentapi/queue/QueueModule.java.bak
+  grep -q "providers = com.example.agentapi.receipts.Receipts.class" src/main/java/com/example/agentapi/queue/QueueModule.java \
+    || { echo "error: couldn't list Receipts in QueueModule" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="receiptsAreSentOnceTheOrderCommits' build/test-results/test/*ReceiptsTest*.xml \
+    || { echo "error: ReceiptsTest didn't run" >&2; exit 1; }
+  grep -rq 'Workers.of(c).worker("receipts", com.example.agentapi.receipts.Receipts.Receipt.class' build/generated \
+    || { echo "error: the worker isn't in the generated wiring" >&2; exit 1; }
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

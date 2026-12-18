@@ -86,6 +86,29 @@ final class DevUiPage {
             .jobs .action, .jobs .next { text-align: right; white-space: nowrap; }
             .jobs .next { text-align: left; }
             .running { color: var(--blue); font-weight: 600; }
+            #queues-status:empty, #queues-note:empty, #queue-jobs-status:empty { display: none; }
+            #queues-status.error, #queue-jobs-status.error { color: var(--red); }
+            #queues-note { margin: 4px 0 0; }
+            .queues { margin-top: 12px; }
+            .queues td, .queues th { white-space: nowrap; }
+            .queues td:first-child { white-space: normal; }
+            .queues tr.selected td { background: var(--ground); }
+            button.link { border: 0; background: none; padding: 0; min-height: 0; color: var(--blue); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+            button.link:hover { color: var(--ink); }
+            button.count { min-height: 32px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+            .queues .plain { display: inline-block; line-height: 32px; padding: 0 11px; font-variant-numeric: tabular-nums; }
+            .count-failed { color: var(--red); font-weight: 700; }
+            .states { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+            .states button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); font-weight: 600; }
+            #queue-jobs { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 4px; }
+            .qjobs { list-style: none; margin: 0; padding: 0; }
+            .qjob { border-top: 1px solid var(--line); padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; }
+            .qjob:first-child { border-top: 0; }
+            .qjob .id { overflow-wrap: anywhere; font-weight: 600; }
+            .qjob .facts { color: var(--muted); font-size: 13px; }
+            .qjob .payload { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+            .qjob .error-text { grid-column: 1 / -1; margin: 0; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; font-family: ui-monospace, monospace; }
+            .qjob .actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: flex-start; }
             @media (max-width: 720px) {
               main { padding: 16px; }
               header { padding: 16px; }
@@ -104,6 +127,14 @@ final class DevUiPage {
               .jobs td.wide { grid-column: 1 / -1; }
               .jobs td.wide::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 2px; }
               .jobs .action { grid-column: 2; grid-row: 1; }
+              .queues thead { display: none; }
+              .queues tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; padding: 12px 8px; border-bottom: 1px solid var(--line); }
+              .queues td { padding: 0; border-bottom: 0; text-align: left; }
+              .queues td:first-child { grid-column: 1 / -1; }
+              .queues td.num::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; font-weight: 600; }
+              .queues .plain { padding-left: 0; }
+              .qjob { grid-template-columns: minmax(0, 1fr); }
+              .qjob .actions { grid-column: 1; grid-row: auto; order: 5; }
               .jobs td.num { text-align: left; }
             }
           </style>
@@ -127,6 +158,21 @@ final class DevUiPage {
               </div>
               <p id="jobs-status" class="hint" role="status">Loading jobs…</p>
               <div class="scroll"><table class="jobs" hidden><thead><tr><th>Job</th><th>Schedule</th><th class="next">Next run</th><th>Last run</th><th class="num">Runs</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="jobs"></tbody></table></div>
+            </section>
+            <section id="queues-section" aria-labelledby="queues-title" hidden>
+              <div class="head">
+                <div><h2 id="queues-title">Queues</h2><p class="hint">Background jobs by queue. Pick a count to see those jobs; failed jobs can be retried or removed.</p>
+                  <p id="queues-note" class="hint"></p></div>
+                <button type="button" id="queues-refresh">Refresh</button>
+              </div>
+              <p id="queues-status" class="hint" role="status">Loading queues…</p>
+              <div class="scroll"><table class="queues" hidden><thead><tr><th>Queue</th><th class="num">Waiting</th><th class="num">Delayed</th><th class="num">Active</th><th class="num">Completed</th><th class="num">Failed</th><th class="num">At once</th></tr></thead><tbody id="queues"></tbody></table></div>
+              <div id="queue-jobs" hidden>
+                <h3 class="sub" id="queue-jobs-title"></h3>
+                <div class="states" role="group" aria-labelledby="queue-jobs-title"></div>
+                <p id="queue-jobs-status" class="hint" role="status" tabindex="-1"></p>
+                <ul class="qjobs" id="queue-job-list"></ul>
+              </div>
             </section>
             <section><h2>Routes</h2><table><thead><tr><th>Method</th><th>Path</th><th>Handler</th></tr></thead><tbody id="routes"></tbody></table></section>
             <section><h2>Configuration</h2><table><thead><tr><th>Key</th><th>Value</th><th>Source</th></tr></thead><tbody id="config"></tbody></table></section>
@@ -310,6 +356,129 @@ final class DevUiPage {
             jobsRefresh.addEventListener("click", () => { jobsMessage = null; loadJobs(); });
             document.addEventListener("visibilitychange", () => { if (!document.hidden) loadJobs(); });
             loadJobs();
+            const queuesSection = document.getElementById("queues-section");
+            const queuesRefresh = document.getElementById("queues-refresh");
+            const queuesStatus = document.getElementById("queues-status");
+            const queuesTable = queuesSection.querySelector("table");
+            const queueJobs = document.getElementById("queue-jobs");
+            const queueJobsStatus = document.getElementById("queue-jobs-status");
+            const STATES = ["failed", "waiting", "delayed", "active", "completed"];
+            let selected = null;
+            let queuesPoll = null;
+            let queueMessage = null;
+            const say = (node, text, error) => { node.className = error ? "hint error" : "hint"; node.textContent = text; };
+            function devPost(url) {
+              return fetch(url, { method: "POST", headers: { "X-Marlin-Dev": "1" } })
+                .then(r => r.ok ? null : r.json().then(p => { throw new Error(p.detail || "HTTP " + r.status); }, () => { throw new Error("HTTP " + r.status); }));
+            }
+            function pick(queue, state) {
+              selected = { queue, state };
+              queueMessage = null;
+              loadQueues();
+            }
+            function queueRow(q) {
+              const name = el("button", { type: "button", className: "link", textContent: q.name });
+              name.addEventListener("click", () => pick(q.name, selected && selected.queue === q.name ? selected.state : "failed"));
+              const tr = el("tr", { className: selected && selected.queue === q.name ? "selected" : "" },
+                el("td", {}, el("div", { className: "job-name" }, name),
+                  el("code", { className: "source" }, q.worker || "No worker in this app")));
+              const cell = (label, content) => { const td = el("td", { className: "num" }, content); td.dataset.label = label; return td; };
+              STATES.slice(1).concat(["failed"]).forEach(state => {
+                const n = q.counts[state] || 0;
+                let content = el("span", { className: "plain" }, String(n));
+                if (n > 0) {
+                  content = el("button", { type: "button", className: "count" + (state === "failed" ? " count-failed" : ""), textContent: String(n) });
+                  content.setAttribute("aria-label", n + " " + state + " in " + q.name + ": show them");
+                  content.addEventListener("click", () => pick(q.name, state));
+                }
+                tr.append(cell(state[0].toUpperCase() + state.slice(1), content));
+              });
+              tr.append(cell("At once", el("span", { className: "plain" }, q.worker ? String(q.concurrency) : "–")));
+              return tr;
+            }
+            function queueJob(j, queue, state) {
+              const actions = el("div", { className: "actions" });
+              if (state === "failed") {
+                const retry = el("button", { type: "button", textContent: "Retry" });
+                retry.setAttribute("aria-label", "Retry job " + j.id);
+                retry.addEventListener("click", () => act(retry, "/_marlin/api/queues/retry", queue, j.id, "Retrying", "Job " + j.id + " is waiting again."));
+                actions.append(retry);
+              }
+              if (state !== "active") {
+                const remove = el("button", { type: "button", textContent: "Remove" });
+                remove.setAttribute("aria-label", "Remove job " + j.id);
+                remove.addEventListener("click", () => {
+                  if (confirm("Remove job " + j.id + " from " + queue + "? It won't run.")) act(remove, "/_marlin/api/queues/remove", queue, j.id, "Removing", "Removed job " + j.id + ".");
+                });
+                actions.append(remove);
+              }
+              const when = state === "completed" || state === "failed" ? ["finished ", j.finishedAt] : state === "delayed" ? ["runs ", j.runAt] : ["added ", j.addedAt];
+              const facts = ["attempt " + j.attempts + " of " + j.maxAttempts];
+              if (j.priority) facts.push("priority " + j.priority);
+              return el("li", { className: "qjob" },
+                el("div", {}, el("code", { className: "id" }, j.id)),
+                actions,
+                el("div", { className: "facts" }, facts.join(" · ") + " · " + when[0], when[1] ? stamp(when[1]) : "–"),
+                el("code", { className: "payload" }, j.payload),
+                j.error && state !== "completed" ? el("pre", { className: "error-text" }, j.error) : null);
+            }
+            function act(button, url, queue, id, doing, done) {
+              button.disabled = true;
+              button.textContent = doing + "…";
+              devPost(url + "?queue=" + encodeURIComponent(queue) + "&id=" + encodeURIComponent(id))
+                .then(() => { queueMessage = { text: done, error: false }; })
+                .catch(e => { queueMessage = { text: "Couldn't change job " + id + ": " + e.message, error: true }; })
+                .finally(() => { refocus = true; loadQueues(); });
+            }
+            let refocus = false;
+            function loadQueueJobs(queues) {
+              if (!selected || !queues.some(q => q.name === selected.queue)) { queueJobs.hidden = true; return; }
+              queueJobs.hidden = false;
+              const { queue, state } = selected;
+              document.getElementById("queue-jobs-title").textContent = "Jobs in " + queue;
+              const group = queueJobs.querySelector(".states");
+              group.replaceChildren(...STATES.map(s => {
+                const b = el("button", { type: "button", textContent: s[0].toUpperCase() + s.slice(1) });
+                b.setAttribute("aria-pressed", String(s === state));
+                b.addEventListener("click", () => pick(queue, s));
+                return b;
+              }));
+              fetch("/_marlin/api/queues/jobs?queue=" + encodeURIComponent(queue) + "&state=" + state + "&limit=50")
+                .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+                .then(data => {
+                  const m = queueMessage || { text: data.jobs.length ? (data.jobs.length === 50 ? "Showing the first 50." : "") : "No " + state + " jobs in " + queue + ".", error: false };
+                  say(queueJobsStatus, m.text, m.error);
+                  if (refocus) { refocus = false; queueJobsStatus.focus(); }
+                  document.getElementById("queue-job-list").replaceChildren(...data.jobs.map(j => queueJob(j, queue, state)));
+                })
+                .catch(e => say(queueJobsStatus, "Couldn't load the jobs (" + e.message + ").", true));
+            }
+            function loadQueues() {
+              clearTimeout(queuesPoll);
+              queuesRefresh.disabled = true;
+              fetch("/_marlin/api/queues").then(r => {
+                if (r.status === 404) return null;
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+              }).then(data => {
+                if (!data) { queuesSection.hidden = true; return; }
+                queuesSection.hidden = false;
+                document.getElementById("queues-note").textContent = data.store === "InMemoryQueueStore"
+                  ? "Jobs are kept in memory: they're gone when the app stops. Production apps keep them in Redis or Postgres."
+                  : "Store: " + data.store + ".";
+                say(queuesStatus, data.queues.length ? "" : "No queues yet. Add a @Worker method, or a job with queues.of(...).add(...).", false);
+                queuesTable.hidden = !data.queues.length;
+                document.getElementById("queues").replaceChildren(...data.queues.map(queueRow));
+                loadQueueJobs(data.queues);
+                if (data.queues.some(q => q.counts.active || q.counts.waiting)) queuesPoll = setTimeout(loadQueues, 1500);
+              }).catch(e => {
+                queuesSection.hidden = false;
+                say(queuesStatus, "Couldn't load the queues (" + e.message + "). Is the app still running?", true);
+              }).finally(() => { queuesRefresh.disabled = false; });
+            }
+            queuesRefresh.addEventListener("click", () => { queueMessage = null; loadQueues(); });
+            document.addEventListener("visibilitychange", () => { if (!document.hidden) loadQueues(); });
+            loadQueues();
             fetch("/_marlin/api/info").then(r => r.json()).then(i => {
               document.getElementById("info").textContent = `v${i.version} · profiles: ${i.profiles.join(", ") || "none"} · Java ${i.java} · up ${i.uptimeSeconds}s`;
             });

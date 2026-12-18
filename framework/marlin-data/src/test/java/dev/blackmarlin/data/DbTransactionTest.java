@@ -53,6 +53,32 @@ class DbTransactionTest {
     }
 
     @Test
+    void afterCommitActionsRunOnlyOnceTheTransactionCommits() {
+        List<String> ran = new java.util.ArrayList<>();
+        db.afterCommit(() -> ran.add("no transaction: now"));
+        db.inTransaction(() -> {
+            db.afterCommit(() -> ran.add("first, sees the commit: " + balance("bob")));
+            db.inTransaction(() -> {
+                move(30);
+                db.afterCommit(() -> {
+                    throw new IllegalStateException("one action fails");
+                });
+                db.afterCommit(() -> ran.add("nested, after the outer commit"));
+                return null;
+            });
+            assertEquals(List.of("no transaction: now"), ran, "nothing runs before the commit");
+            return null;
+        });
+        assertEquals(List.of("no transaction: now", "first, sees the commit: 30", "nested, after the outer commit"), ran);
+
+        assertThrows(IllegalStateException.class, () -> db.inTransaction(() -> {
+            db.afterCommit(() -> ran.add("rolled back"));
+            throw new IllegalStateException("card declined");
+        }));
+        assertEquals(3, ran.size(), "a rollback drops its actions");
+    }
+
+    @Test
     void anExceptionRollsBackEveryCallInTheTransaction() {
         assertThrows(IllegalStateException.class, () -> db.inTransaction(() -> {
             move(30);

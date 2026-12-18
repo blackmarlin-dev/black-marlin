@@ -51,7 +51,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
-    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List"})
+    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -245,6 +245,31 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenJobOwners = new LinkedHashMap<>();
     private final Set<String> wiredJobOwners = new HashSet<>();
     private final Map<String, String> jobNames = new HashMap<>();
+    private QueueWorkers queueWorkers;
+    private final Map<Element, QueueWorkers.Method> workerMethods = new HashMap<>();
+    private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
+    private final Set<String> wiredWorkerOwners = new HashSet<>();
+    private final Map<String, String> workerQueues = new HashMap<>();
+
+    /** The checked @Worker methods of {@code type}, reporting each method's errors once. */
+    private List<QueueWorkers.Method> workersOf(TypeElement type) {
+        if (queueWorkers == null) {
+            queueWorkers = new QueueWorkers(processingEnv);
+        }
+        List<QueueWorkers.Method> out = new ArrayList<>();
+        for (Element member : processingEnv.getElementUtils().getAllMembers(type)) {
+            if (member.getKind() == ElementKind.METHOD && QueueWorkers.annotated(member)) {
+                if (!workerMethods.containsKey(member)) {
+                    workerMethods.put(member, queueWorkers.check((ExecutableElement) member, type, this::error));
+                }
+                QueueWorkers.Method m = workerMethods.get(member);
+                if (m != null) {
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
 
     private ScheduledJobs scheduled() {
         if (scheduled == null) {
@@ -332,6 +357,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenClients.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     clients().ensure(type, this::error);
+                }
+            }
+        }
+        // Workers too.
+        TypeElement workerAnnotation = processingEnv.getElementUtils().getTypeElement(QueueWorkers.WORKER);
+        if (workerAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(workerAnnotation)) {
+                if (element.getEnclosingElement() instanceof TypeElement owner) {
+                    seenWorkerOwners.putIfAbsent(qualified(owner), element);
+                    workersOf(owner);
                 }
             }
         }
@@ -424,6 +459,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has scheduled jobs but no @Module lists it in providers,"
                             + " so they never run. Add it to a module's providers.", element);
+                }
+            });
+            seenWorkerOwners.forEach((name, element) -> {
+                if (sawModule && !wiredWorkerOwners.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getEnclosingElement().getSimpleName() + " has @Worker methods but no @Module lists it in providers,"
+                            + " so their jobs never run. Add it to a module's providers.", element);
                 }
             });
             seenClients.forEach((name, element) -> {
@@ -657,7 +699,7 @@ public final class MarlinProcessor extends AbstractProcessor {
 
             Map<String, Node> provided = new LinkedHashMap<>();
             usedVars.addAll(packageRoots);
-            usedVars.addAll(List.of(containerVar, appVar, ctxVar, resultVar, "jobContext"));
+            usedVars.addAll(List.of(containerVar, appVar, ctxVar, resultVar, "jobContext", "queuePayload", "queueJob"));
             for (TypeElement provider : providers) {
                 addNode(provided, classNode(provider, usedVars, "providers"));
             }
@@ -747,6 +789,22 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     wiredJobOwners.add(qualified(job.method().getEnclosingElement()));
                     jobCode.add(ScheduledJobs.line(containerVar, node.var(), type, job));
+                }
+                for (QueueWorkers.Method worker : workersOf(type)) {
+                    if (controller) {
+                        fail(worker.method(), "@Worker goes on a provider, not a controller. Move "
+                            + worker.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
+                        continue;
+                    }
+                    String source = type.getQualifiedName() + "#" + worker.method().getSimpleName();
+                    String other = workerQueues.putIfAbsent(worker.queue(), source);
+                    if (other != null && !other.equals(source)) {
+                        fail(worker.method(), "Queue " + worker.queue() + " has two workers: " + other + " and " + source
+                            + ". A queue has one worker method; give the other its own queue.");
+                        continue;
+                    }
+                    wiredWorkerOwners.add(qualified(worker.method().getEnclosingElement()));
+                    jobCode.add(QueueWorkers.line(containerVar, node.var(), type, worker));
                 }
             }
             if (!ok) {

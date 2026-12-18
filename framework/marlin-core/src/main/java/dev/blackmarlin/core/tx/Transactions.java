@@ -22,6 +22,20 @@ public interface Transactions {
     <T, X extends Throwable> T inTransaction(Work<T, X> work) throws X;
 
     /**
+     * Runs {@code action} once the current transaction commits, or now when no transaction is
+     * open on this thread. It never runs if the transaction rolls back. Use it for side effects
+     * that must not happen for rolled-back work, such as handing a job to a queue.
+     *
+     * <p>Actions run on the committing thread, in the order they were added. One that throws is
+     * logged; the others still run, and the commit stands.
+     *
+     * @param action what to run after the commit
+     */
+    default void afterCommit(Runnable action) {
+        action.run();
+    }
+
+    /**
      * Work to run in a transaction.
      *
      * @param <T> the result type

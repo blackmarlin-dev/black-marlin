@@ -69,6 +69,9 @@ status, or "no answer" when the service never answered.
 Apps with [scheduled jobs](scheduler.md) get a **Jobs** section: each job's schedules, its next
 run, its last run (time, statements and error) and a **Run now** button.
 
+Apps with [queues](queue.md) get a **Queues** section: counts per state for each queue, the jobs
+behind each count with their payload and error, and **Retry** and **Remove** for failed jobs.
+
 `marlin-dev` should be `runtimeOnly` and is meant for development; leave it out of production
 images.
 

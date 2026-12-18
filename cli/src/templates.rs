@@ -57,6 +57,9 @@ templates! {
     REDIS_MODULE => "redis/RedisModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",
     SCHEDULER_DATABASE_MODULE => "scheduler/DatabaseSchedulerModule.java",
+    QUEUE_REDIS_MODULE => "queue/RedisQueueModule.java",
+    QUEUE_DATABASE_MODULE => "queue/DatabaseQueueModule.java",
+    QUEUE_MEMORY_MODULE => "queue/MemoryQueueModule.java",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",
@@ -90,6 +93,9 @@ pub const SESSIONS_MIGRATION: &str = include_str!("../../framework/marlin-accoun
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
 pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");
+
+/// The marlin_queue_jobs table for DatabaseQueueStore; the framework's copy, so the two agree.
+pub const QUEUE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue.sql");
 
 pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
 
