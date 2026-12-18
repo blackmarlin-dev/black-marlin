@@ -114,6 +114,18 @@ const CAPABILITIES: &[Capability] = &[
                the test profile, and the Dev UI lists them with a Run now button.",
     },
     Capability {
+        name: "queue",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-queue\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Add jobs with queues.of(\"emails\", Email.class).add(new Email(...)), and run them with @Worker(\"emails\") on a public \
+               method of a provider that takes the Email. Failed jobs retry with backoff; set marlin.queues.<name>.attempts, \
+               backoff and concurrency per queue. The Dev UI lists queues and failed jobs.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -256,8 +268,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.extend(accounts_files(project)?);
     }
     let mut lock_note = None;
-    if name == "scheduler" {
-        let (files, note) = scheduler_files(project, &build)?;
+    if name == "scheduler" || name == "queue" {
+        let backing = if name == "queue" { &QUEUE_BACKING } else { &SCHEDULER_BACKING };
+        let (files, note) = backed_module(project, &build, backing)?;
         writes.extend(files);
         lock_note = note;
     }
@@ -449,12 +462,57 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
 /// Files to write: path and contents.
 type Writes = Vec<(std::path::PathBuf, String)>;
 
-/// `scheduler/SchedulerModule.java` with a lock, so each scheduled run happens on one instance:
-/// RedisJobLock when the app has Redis, else DatabaseJobLock and its migration when it has
-/// Postgres. With neither, no files and a note saying what a lock needs.
-fn scheduler_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
+/// A module whose provider is backed by Redis or Postgres, whichever the app has, such as the
+/// scheduler's lock or the queue's store.
+struct Backing {
+    /// Package under the base package, and the module class: `scheduler`, `SchedulerModule`.
+    package: &'static str,
+    class: &'static str,
+    redis_template: &'static str,
+    db_template: &'static str,
+    /// Written when the app has neither; without it, nothing is written.
+    memory_template: Option<&'static str>,
+    /// The migration's name suffix and SQL, for the Postgres variant.
+    migration: (&'static str, &'static str),
+    redis_note: &'static str,
+    db_note: &'static str,
+    none_note: &'static str,
+}
+
+const SCHEDULER_BACKING: Backing = Backing {
+    package: "scheduler",
+    class: "SchedulerModule",
+    redis_template: crate::templates::SCHEDULER_REDIS_MODULE,
+    db_template: crate::templates::SCHEDULER_DATABASE_MODULE,
+    memory_template: None,
+    migration: ("marlin_scheduler", crate::templates::SCHEDULER_MIGRATION),
+    redis_note: "scheduler/SchedulerModule provides a RedisJobLock, so each run happens on one instance.",
+    db_note: "scheduler/SchedulerModule provides a DatabaseJobLock (table marlin_job_runs), so each run happens on one instance.",
+    none_note: "No lock: with several instances, each one runs every job. Run `marlin add redis` or `marlin add postgres`, \
+        then `marlin add scheduler` again to add one.",
+};
+
+const QUEUE_BACKING: Backing = Backing {
+    package: "queue",
+    class: "QueueModule",
+    redis_template: crate::templates::QUEUE_REDIS_MODULE,
+    db_template: crate::templates::QUEUE_DATABASE_MODULE,
+    memory_template: Some(crate::templates::QUEUE_MEMORY_MODULE),
+    migration: ("marlin_queue", crate::templates::QUEUE_MIGRATION),
+    redis_note: "queue/QueueModule provides Queues with jobs in Redis. Import QueueModule in the modules that add jobs.",
+    db_note: "queue/QueueModule provides Queues with jobs in Postgres (table marlin_queue_jobs): a job added in a transaction \
+        is queued only if it commits. Import QueueModule in the modules that add jobs.",
+    none_note: "queue/QueueModule keeps jobs in memory: they're lost when the app stops. Run `marlin add redis` or \
+        `marlin add postgres`, delete queue/QueueModule.java, then `marlin add queue` again to keep them there. \
+        Import QueueModule in the modules that add jobs.",
+};
+
+/// The module for `backing` with Redis when the build has it, else Postgres and its migration,
+/// else the in-memory variant if there is one; registered in AppModule's imports. Nothing when
+/// the module exists, so reruns keep edits.
+fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(Writes, Option<String>)> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
-    let file = base.join("scheduler/SchedulerModule.java");
+    let file = base.join(format!("{}/{}.java", backing.package, backing.class));
     if file.exists() {
         return Ok((vec![], None));
     }
@@ -468,35 +526,38 @@ fn scheduler_files(project: &Project, build: &str) -> Result<(Writes, Option<Str
                 ("RedisModule".to_string(), format!("import {}.redis.RedisModule;\n", project.base_package))
             }
         };
-        writes.push((file, crate::templates::fill(crate::templates::SCHEDULER_REDIS_MODULE, &values)
+        writes.push((file, crate::templates::fill(backing.redis_template, &values)
             .replace("{{redisModuleImport}}\n", &import)
             .replace("{{redisModule}}", &module)));
-        "scheduler/SchedulerModule provides a RedisJobLock, so each run happens on one instance."
+        backing.redis_note
     } else if build.contains("// marlin:postgres") {
+        let (suffix, sql) = backing.migration;
         let migrations = project.resources().join("db/migration");
         let has_migration = std::fs::read_dir(&migrations)
-            .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_scheduler.sql")))
+            .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with(&format!("__{suffix}.sql"))))
             .unwrap_or(false);
         if !has_migration {
             let version = crate::generate::next_migration_version(&migrations);
-            writes.push((migrations.join(format!("V{version}__marlin_scheduler.sql")), crate::templates::SCHEDULER_MIGRATION.to_string()));
+            writes.push((migrations.join(format!("V{version}__{suffix}.sql")), sql.to_string()));
         }
         let (db_module, db_import) = database_module(project, &mut writes);
-        writes.push((file, crate::templates::fill(crate::templates::SCHEDULER_DATABASE_MODULE, &values)
+        writes.push((file, crate::templates::fill(backing.db_template, &values)
             .replace("{{dbModuleImport}}\n", &db_import)
             .replace("{{dbModule}}", &db_module)));
-        "scheduler/SchedulerModule provides a DatabaseJobLock (table marlin_job_runs), so each run happens on one instance."
+        backing.db_note
+    } else if let Some(template) = backing.memory_template {
+        writes.push((file, crate::templates::fill(template, &values)));
+        backing.none_note
     } else {
-        return Ok((writes, Some("No lock: with several instances, each one runs every job. Run `marlin add redis` or \
-            `marlin add postgres`, then `marlin add scheduler` again to add one.".to_string())));
+        return Ok((writes, Some(backing.none_note.to_string())));
     };
     // Register on top of AppModule as this run leaves it: writing RedisModule above may have changed it.
     let app_module = base.join("AppModule.java");
     let current = writes.iter().find(|(p, _)| *p == app_module).map(|(_, t)| t.clone())
         .or_else(|| std::fs::read_to_string(&app_module).ok());
     if let Some(text) = current {
-        let fqn = format!("{}.scheduler.SchedulerModule", project.base_package);
-        if let Some(updated) = crate::generate::register(&text, "imports", "SchedulerModule", &fqn, &project.base_package)? {
+        let fqn = format!("{}.{}.{}", project.base_package, backing.package, backing.class);
+        if let Some(updated) = crate::generate::register(&text, "imports", backing.class, &fqn, &project.base_package)? {
             writes.retain(|(p, _)| *p != app_module);
             writes.push((app_module, updated));
         }
@@ -614,6 +675,14 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
             project.relative(&accounts)
+        ));
+    }
+    let queue = project.java_main().join(project.base_package.replace('.', "/")).join("queue/QueueModule.java");
+    if name == "queue" && queue.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and QueueModule from AppModule's imports, and the @Worker methods, which no longer compile. \
+             Jobs still in the store stay there.\n",
+            project.relative(&queue)
         ));
     }
     let scheduler = project.java_main().join(project.base_package.replace('.', "/")).join("scheduler/SchedulerModule.java");

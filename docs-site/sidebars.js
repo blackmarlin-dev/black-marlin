@@ -26,6 +26,7 @@ module.exports = {
         'guides/redis',
         'guides/http-client',
         'guides/scheduler',
+        'guides/queue',
         'guides/agentic',
       ],
     },

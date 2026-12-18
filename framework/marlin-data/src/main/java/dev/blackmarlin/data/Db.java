@@ -126,8 +126,9 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             throw new DataException("Cannot start a transaction: " + e.getMessage(), e);
         }
         T result;
+        ConnectionTx tx = new ConnectionTx(connection);
         try {
-            result = ScopedValue.where(current, new ConnectionTx(connection)).call(work::run);
+            result = ScopedValue.where(current, tx).call(work::run);
         } catch (Throwable failure) {
             rollback(connection);
             release(connection, true);
@@ -141,7 +142,24 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             throw new DataException("Commit failed, so the transaction was rolled back: " + e.getMessage(), e);
         }
         release(connection, true);
+        for (Runnable action : tx.afterCommit()) {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                System.getLogger(Db.class.getName()).log(System.Logger.Level.ERROR,
+                    "An action to run after a commit failed; the commit stands.", e);
+            }
+        }
         return result;
+    }
+
+    @Override
+    public void afterCommit(Runnable action) {
+        if (current.isBound()) {
+            current.get().afterCommit().add(action);
+        } else {
+            action.run();
+        }
     }
 
     /**
@@ -260,7 +278,11 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         }
     }
 
-    private record ConnectionTx(Connection connection) implements Tx {
+    private record ConnectionTx(Connection connection, List<Runnable> afterCommit) implements Tx {
+
+        ConnectionTx(Connection connection) {
+            this(connection, new ArrayList<>());
+        }
 
         @Override
         public <T> List<T> query(String sql, RowMapper<T> mapper, Object... params) {

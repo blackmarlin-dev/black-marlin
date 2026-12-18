@@ -92,6 +92,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   method of a provider, taking nothing or a `JobContext`. Stack annotations for several schedules
   on one job; `@Every(value = "7d", at = "09:00")` for a time of day. Don't start threads or
   executors for this. Jobs are off in the test profile: test them by calling the method.
+- Background work (`marlin add queue`): add jobs with `queues.of("emails", Email.class).add(...)`
+  (options: `.job(p).id(...).delay(...).priority(...).attempts(...).add()`), and run them with
+  `@Worker("emails")` on a public provider method taking the payload (and optionally `QueueJob`).
+  Workers run at least once, so make them safe to repeat. In tests, `queues.awaitIdle(timeout)`.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
   `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
   module instead of AppModule to start only that slice. Replace a provider with

@@ -199,5 +199,5 @@ The Dev UI's **Jobs** section lists every job, with:
 
 ## Not yet
 
-A queue for background work, with retries, delays and priorities on Redis, Postgres or memory,
-comes next, as its own module. Jobs don't record runs that were missed while the app was down.
+Jobs don't record runs that were missed while the app was down. For work that needs retries,
+delays or priorities, add it to a [queue](queue.md) from the scheduled job.

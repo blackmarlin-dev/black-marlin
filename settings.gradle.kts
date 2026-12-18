@@ -31,6 +31,7 @@ include(
     "framework:marlin-redis",
     "framework:marlin-client",
     "framework:marlin-scheduler",
+    "framework:marlin-queue",
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",
