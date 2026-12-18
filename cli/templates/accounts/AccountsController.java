@@ -9,6 +9,8 @@ import dev.blackmarlin.annotations.Delete;
 import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.RateLimit;
+import dev.blackmarlin.annotations.RateLimit.By;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.access.CurrentUser;
 import dev.blackmarlin.core.access.Principal;
@@ -29,7 +31,9 @@ import java.util.Set;
  *   <li>A session cookie, for browsers: POST /auth/session sets an HttpOnly cookie and returns a
  *       csrfToken; send it as {@code X-CSRF-Token} with every request that changes things.
  * </ul>
- * Added by `marlin add accounts`.
+ * Sign-in and register are rate limited per client address, on top of the account lockout after
+ * repeated wrong passwords. Behind a proxy or load balancer, set marlin.server.trusted-proxies so
+ * the limit counts clients, not the proxy. Added by `marlin add accounts`.
  */
 @Controller("/auth")
 public class AccountsController {
@@ -69,6 +73,7 @@ public class AccountsController {
 
     @Post("/register")
     @Public
+    @RateLimit(requests = 10, per = "PT1H", by = By.IP)
     @Status(201)
     public AccountView register(@Body RegisterRequest request) {
         return AccountView.of(accounts.register(request.email(), request.password()));
@@ -76,12 +81,14 @@ public class AccountsController {
 
     @Post("/sign-in")
     @Public
+    @RateLimit(requests = 10, per = "PT1M", by = By.IP)
     public Accounts.Tokens signIn(@Body SignInRequest request) {
         return accounts.signIn(request.email(), request.password());
     }
 
     @Post("/refresh")
     @Public
+    @RateLimit(requests = 30, per = "PT1M", by = By.IP)
     public Accounts.Tokens refresh(@Body RefreshRequest request) {
         return accounts.refresh(request.refreshToken());
     }
@@ -96,6 +103,7 @@ public class AccountsController {
     /** For browsers: signs in with a session cookie. Keep the returned csrfToken for requests that change things. */
     @Post("/session")
     @Public
+    @RateLimit(requests = 10, per = "PT1M", by = By.IP)
     public SessionView startSession(@Body SignInRequest request, Context ctx) {
         Sessions.Started started = accounts.signIn(ctx, request.email(), request.password());
         return new SessionView(started.csrfToken(), started.expiresAt());
@@ -127,6 +135,7 @@ public class AccountsController {
     /** Changes the password and signs out every device. */
     @Post("/me/password")
     @Authenticated
+    @RateLimit(requests = 5, per = "PT15M")
     @Status(204)
     public void changePassword(@CurrentUser Principal caller, @Body ChangePasswordRequest request) {
         accounts.changePassword(caller.subject(), request.currentPassword(), request.newPassword());

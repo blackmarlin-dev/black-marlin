@@ -9,7 +9,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-/** @UseInterceptors, @Idempotent and @Transactional, including every build error they add. */
+/** @UseInterceptors, @Idempotent, @RateLimit and @Transactional, including every build error they add. */
 class InterceptorsAndTransactionsTest {
 
     private static final String IMPORTS = """
@@ -147,6 +147,101 @@ class InterceptorsAndTransactionsTest {
         api("public Api() {}", "Helper", "public class Helper {\n    @Idempotent public void run() {}\n}")
             .assertError("@Idempotent goes on a route method. Add @Post, @Put, @Patch or @Delete to run, or remove"
                 + " @Idempotent.");
+    }
+
+    // ------------------------------------------------------------------ @RateLimit
+
+    @Nested
+    class RateLimits {
+
+        private final Compilation compilation = compile(
+            "AppModule", "@Module(providers = Timing.class, controllers = {Api.class, Admin.class}) public final class AppModule {}",
+            "Timing", "public class Timing implements Interceptor {\n"
+                + "    public Object intercept(Invocation i) throws Exception { return i.proceed(); }\n}",
+            "Api", """
+                @Public @Controller("/api")
+                public class Api {
+                    @Post("/sign-in")
+                    @Idempotent
+                    @RateLimit(requests = 5, per = "PT1M", by = RateLimit.By.IP)
+                    @UseInterceptors(Timing.class)
+                    public String signIn() { return "ok"; }
+
+                    @Get("/open")
+                    public String open() { return "ok"; }
+                }
+                """,
+            "Admin", """
+                @Public @Controller("/admin")
+                @RateLimit(requests = 100, per = "PT1H")
+                public class Admin {
+                    @Get("/report")
+                    public String report() { return "ok"; }
+
+                    @Delete("/cache")
+                    @RateLimit(requests = 1, per = "PT10S", by = RateLimit.By.ROUTE)
+                    public void clear() {}
+                }
+                """);
+
+        @Test
+        void theRateLimitComesFirstOnTheRoute() {
+            compilation.assertSucceeded();
+            String wiring = compilation.generatedSource("shop.AppModule_Wiring");
+            assertTrue(wiring.contains("List.of(new dev.blackmarlin.core.http.RateLimitInterceptor(app::rateLimitStore, 5,"
+                + " java.time.Duration.ofMillis(60000L), dev.blackmarlin.core.http.RateLimitInterceptor.By.IP), new"
+                + " dev.blackmarlin.core.http.IdempotencyInterceptor("), wiring);
+        }
+
+        @Test
+        void aControllerLimitAppliesToRoutesWithoutTheirOwn() {
+            String wiring = compilation.generatedSource("shop.AppModule_Wiring");
+            assertTrue(wiring.contains("(app::rateLimitStore, 100, java.time.Duration.ofMillis(3600000L),"
+                + " dev.blackmarlin.core.http.RateLimitInterceptor.By.CALLER)"), wiring);
+            assertTrue(wiring.contains("(app::rateLimitStore, 1, java.time.Duration.ofMillis(10000L),"
+                + " dev.blackmarlin.core.http.RateLimitInterceptor.By.ROUTE)"), wiring);
+            assertTrue(wiring.contains("app.route(HttpMethod.GET, \"/api/open\", List.of(), ctx -> {"), wiring);
+        }
+
+        @Test
+        void metadataDescribesTheLimit() {
+            String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
+            assertTrue(metadata.contains("\"rateLimit\":{\"requests\":5,\"per\":\"PT1M\",\"by\":\"IP\"}"), metadata);
+            assertTrue(metadata.contains("\"rateLimit\":{\"requests\":100,\"per\":\"PT1H\",\"by\":\"CALLER\"}"), metadata);
+            assertTrue(metadata.contains("\"rateLimit\":null"), metadata);
+        }
+    }
+
+    @Test
+    void rateLimitNeedsAtLeastOneRequest() {
+        api("@RateLimit(requests = 0, per = \"PT1M\") @Get(\"/x\") public String x() { return \"\"; }")
+            .assertError("@RateLimit(requests = 0) allows nothing. Use 1 or more, or remove @RateLimit.");
+    }
+
+    @Test
+    void rateLimitNeedsAnIsoDurationOfASecondOrMore() {
+        api("@RateLimit(requests = 5, per = \"1 minute\") @Get(\"/x\") public String x() { return \"\"; }")
+            .assertError("@RateLimit(per = \"1 minute\") isn't an ISO-8601 duration. Use a value such as PT1M, PT15M or PT1H.");
+        api("@RateLimit(requests = 5, per = \"PT0.5S\") @Get(\"/x\") public String x() { return \"\"; }")
+            .assertError("@RateLimit(per = \"PT0.5S\") is shorter than a second. Use PT1S or longer, such as PT1M.");
+    }
+
+    @Test
+    void aBadControllerLimitNamesTheController() {
+        compile("AppModule", "@Module(controllers = Api.class) public final class AppModule {}",
+            "Api", "@Public @Controller(\"/api\") @RateLimit(requests = 0, per = \"PT1M\")\n"
+                + "public class Api {\n    @Get(\"/x\") public String x() { return \"\"; }\n}")
+            .assertError("@RateLimit(requests = 0) (from Api) allows nothing.");
+    }
+
+    @Test
+    void rateLimitGoesOnRoutesOrControllers() {
+        api("public Api() {}", "Helper", "public class Helper {\n    @RateLimit(requests = 1, per = \"PT1M\") public void run() {}\n}")
+            .assertError("@RateLimit goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to"
+                + " run, or remove @RateLimit.");
+        api("public Api() {}", "Helper", "@RateLimit(requests = 1, per = \"PT1M\") public class Helper {}")
+            .assertError("@RateLimit on a class goes on a @Controller, where it limits each route. Add @Controller to"
+                + " Helper, or put @RateLimit on its route methods.");
     }
 
     // ------------------------------------------------------------------ @Transactional

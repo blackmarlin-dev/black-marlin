@@ -101,6 +101,8 @@ public final class IdempotencyInterceptor implements Interceptor {
         } else {
             Map<String, String> headers = new LinkedHashMap<>(ctx.responseHeaders());
             headers.remove(DefaultContext.REQUEST_ID_HEADER);
+            // Rate limit counts belong to each request, not the stored response.
+            headers.keySet().removeIf(name -> name.regionMatches(true, 0, "RateLimit-", 0, 10));
             idempotency.complete(storeKey, new IdempotencyStore.StoredResponse(status, headers, ctx.responseBody()), ttl);
         }
         return result;

@@ -5,12 +5,14 @@ import dev.blackmarlin.annotations.Provides;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.redis.Redis;
 import dev.blackmarlin.redis.RedisIdempotencyStore;
+import dev.blackmarlin.redis.RedisRateLimitStore;
 
 /**
  * Redis, shared by every instance of the app. Providing these is enough:
  * <ul>
  *   <li>@Idempotent routes keep responses in Redis, so a retry that reaches another instance still
  *       gets the first response;
+ *   <li>@RateLimit routes count in Redis, so the limit holds across instances;
  *   <li>Redis is the app's Broadcast, so caches such as marlin-access's are cleared on every instance;
  *   <li>/health/ready checks Redis.
  * </ul>
@@ -27,5 +29,10 @@ public final class RedisModule {
     @Provides
     static RedisIdempotencyStore idempotencyStore(Redis redis) {
         return new RedisIdempotencyStore(redis);
+    }
+
+    @Provides
+    static RedisRateLimitStore rateLimitStore(Redis redis) {
+        return new RedisRateLimitStore(redis);
     }
 }

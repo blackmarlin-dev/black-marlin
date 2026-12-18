@@ -178,6 +178,26 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
   error responses keep the CORS headers, also when an `ErrorHandler` resets the response;
   disallowed preflights get 403 naming `marlin.cors.origins`. `marlin add cors` adds the keys.
 
+## As built (S6a)
+- `@RateLimit(requests, per, by)` on routes or controllers generates a core
+  `RateLimitInterceptor`, placed first in the chain (before idempotency and global
+  interceptors). Sliding-window counter over fixed windows in a `RateLimitStore`: in memory by
+  default, `RedisRateLimitStore` (one Lua call, hashed keys with a cluster hash tag) when
+  provided. Refused requests count. 429 carries `Retry-After`; every response carries
+  `RateLimit-Limit`, `-Remaining` and `-Reset`. The processor rejects `requests < 1`, a `per`
+  that isn't an ISO duration of at least a second, and use off routes. Metadata gains
+  `rateLimit`; OpenAPI adds the 429 and `marlin routes` shows the limit.
+- `marlin.server.trusted-proxies` (addresses and CIDR ranges, no DNS) and
+  `Context.clientAddress()`: the right-most `X-Forwarded-For` hop that isn't trusted. Without
+  the setting the header is ignored.
+- `SecurityHeaders` middleware, on by default after CORS, sets nosniff, `X-Frame-Options: DENY`,
+  `frame-ancestors 'none'`, `no-referrer`, `no-store` and HSTS before routing, so handlers can
+  override them. Each is configurable or `off`.
+- `reset()` for an `ErrorHandler` now restores the headers set before routing (a snapshot taken
+  when routing starts), replacing the special case for CORS headers.
+- The accounts template rate-limits register, sign-in, refresh, session sign-in (per IP) and
+  password change (per account).
+
 ## Consequences
 - Existing apps and templates need an access annotation on every controller.
 - Groups need a constants class with `@RoleGroup.Members`/`.Stored` fields; small apps that use only

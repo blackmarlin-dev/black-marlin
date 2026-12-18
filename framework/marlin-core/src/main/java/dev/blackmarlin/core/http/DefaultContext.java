@@ -23,6 +23,10 @@ final class DefaultContext implements Context {
 
     private final Exchange exchange;
     private final Config config;
+    private final TrustedProxies proxies;
+    private String clientAddress;
+    /** The response headers when routing began, which {@link #reset()} restores. */
+    private Map<String, String> baseline;
     private final HttpMethod method;
     private final String path;
     private Map<String, String> pathParams = Map.of();
@@ -42,8 +46,13 @@ final class DefaultContext implements Context {
     String problemDetail;
 
     DefaultContext(Exchange exchange, Config config) {
+        this(exchange, config, TrustedProxies.NONE);
+    }
+
+    DefaultContext(Exchange exchange, Config config, TrustedProxies proxies) {
         this.exchange = exchange;
         this.config = config;
+        this.proxies = proxies;
         this.method = HttpMethod.parse(exchange.method());
         this.path = URLDecoder.decode(Route.normalize(exchange.rawPath()).replace("+", "%2B"), StandardCharsets.UTF_8);
     }
@@ -92,12 +101,23 @@ final class DefaultContext implements Context {
         return responseBody;
     }
 
-    /** Clears the response for an error handler, keeping the CORS headers so browsers can read the error. */
+    /** Remembers the headers global middleware set before routing, such as CORS and security headers. */
+    void markBaseline() {
+        baseline = new LinkedHashMap<>(responseHeaders);
+    }
+
+    /**
+     * Clears the response for an error handler. Headers set before routing stay, so the error
+     * keeps its CORS and security headers.
+     */
     void reset() {
         jsonValue = null;
         problemDetail = null;
-        responseHeaders.keySet().removeIf(name -> !name.regionMatches(true, 0, "Access-Control-", 0, 15)
-            && !name.equalsIgnoreCase("Vary"));
+        if (baseline != null) {
+            responseHeaders.clear();
+            responseHeaders.putAll(baseline);
+        }
+        responseHeaders.remove("Content-Type");
         cookies.clear();
         responseBody = new byte[0];
         responded = false;
@@ -181,6 +201,14 @@ final class DefaultContext implements Context {
     @Override
     public String remoteAddress() {
         return exchange.remoteAddress();
+    }
+
+    @Override
+    public String clientAddress() {
+        if (clientAddress == null) {
+            clientAddress = proxies.clientAddress(remoteAddress(), exchange.header("X-Forwarded-For"));
+        }
+        return clientAddress;
     }
 
     @Override

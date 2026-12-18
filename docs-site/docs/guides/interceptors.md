@@ -87,6 +87,63 @@ By default responses are kept in the app's memory, which suits one instance. Wit
 instances, `marlin add redis` provides `RedisIdempotencyStore`, and every instance uses it; a
 provided `IdempotencyStore` of your own works the same way. See [Redis](redis.md).
 
+## Rate limits
+
+`@RateLimit` caps how often a route may be called. Past the limit the caller gets 429 with
+`Retry-After`, and the handler doesn't run.
+
+```java
+@Post("/sign-in")
+@Public
+@RateLimit(requests = 10, per = "PT1M", by = RateLimit.By.IP)
+public Tokens signIn(@Body SignInRequest request) { ... }
+```
+
+`per` is an ISO-8601 duration of at least a second, such as `PT1M`, `PT15M` or `PT1H`. `by` says
+whose requests are counted together:
+
+| `by` | Counted per |
+| --- | --- |
+| `CALLER` (default) | Signed-in subject; anonymous requests by client address |
+| `IP` | Client address. Use it on sign-in and register, before anyone is signed in |
+| `ROUTE` | Everyone together, to protect something expensive |
+
+On a controller, `@RateLimit` applies to each route without its own, and each route keeps its
+own count. The build fails on `requests` below 1, a `per` that isn't a duration or is under a
+second, and `@RateLimit` on a method that isn't a route.
+
+Counts use a sliding window: the previous window's count is weighed by how much of it still
+overlaps, so a burst across a window's edge can't double the limit. Refused requests count too,
+so a client that retries at once stays refused; it should wait for `Retry-After`. Every response
+from the route carries:
+
+| Header | Meaning |
+| --- | --- |
+| `RateLimit-Limit` | Requests allowed per window |
+| `RateLimit-Remaining` | Requests left now |
+| `RateLimit-Reset` | Seconds until the current window ends |
+
+The rate limit runs before idempotency and every other interceptor, so refused requests do no
+work. OpenAPI documents the 429 response and its headers, and `marlin routes` shows the limit.
+
+Behind a load balancer or reverse proxy, every request comes from the proxy's address. List the
+proxies so the app believes their `X-Forwarded-For` header:
+
+```yaml
+marlin:
+  server:
+    trusted-proxies: [10.0.0.0/8, 192.168.1.5]
+```
+
+`ctx.clientAddress()` is then the right-most `X-Forwarded-For` address that isn't a trusted
+proxy, which is what `by = IP` counts. Without trusted proxies the header is ignored, since any
+caller can send it. `ctx.remoteAddress()` is always the connection's own peer.
+
+Counts live in the app's memory by default, so each instance counts separately. With several
+instances, `marlin add redis` provides `RedisRateLimitStore` and every instance shares the count;
+a provided `RateLimitStore` of your own works the same way, or set one with
+`app.rateLimitStore(...)`.
+
 ## Transactions
 
 `@Transactional` runs a method in one database transaction. It commits when the method returns

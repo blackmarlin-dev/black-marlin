@@ -18,6 +18,7 @@ class AccountsControllerTest {
 
         var signedIn = client.post("/auth/sign-in", Map.of("email", "ada@example.com", "password", "correct horse battery"));
         assertEquals(200, signedIn.status(), signedIn.body());
+        assertEquals("10", signedIn.header("RateLimit-Limit").orElseThrow(), "sign-in is rate limited per address");
         var tokens = signedIn.json(Map.class);
         var me = client.withHeader("Authorization", "Bearer " + tokens.get("accessToken")).get("/auth/me");
         assertEquals("ada@example.com", me.json(Map.class).get("email"));

@@ -43,7 +43,7 @@ import javax.tools.StandardLocation;
  * registers each wiring with {@link java.util.ServiceLoader}.
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
-    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.Transactional",
+    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored"})
@@ -186,6 +186,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         List.of(), false);
     private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
     private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
+    private static final String RATE_LIMIT = "dev.blackmarlin.core.http.RateLimitInterceptor";
     private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
     private static final String PROMISE = "dev.blackmarlin.core.async.Promise";
     private static final String CHECK = "dev.blackmarlin.core.validation.Check";
@@ -275,6 +276,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (!route) {
                     error(element, "@Idempotent goes on a route method. Add @Post, @Put, @Patch or @Delete to "
                         + element.getSimpleName() + ", or remove @Idempotent.");
+                }
+            }
+        }
+        TypeElement rateLimitAnnotation = processingEnv.getElementUtils().getTypeElement(A + "RateLimit");
+        if (rateLimitAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(rateLimitAnnotation)) {
+                if (element instanceof TypeElement) {
+                    if (annotation(element, A + "Controller") == null) {
+                        error(element, "@RateLimit on a class goes on a @Controller, where it limits each route. Add"
+                            + " @Controller to " + element.getSimpleName() + ", or put @RateLimit on its route methods.");
+                    }
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
+                    error(element, "@RateLimit goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or"
+                        + " @Delete to " + element.getSimpleName() + ", or remove @RateLimit.");
                 }
             }
         }
@@ -965,6 +980,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                 guardExprs.addAll(classGuards);
                 guardExprs.addAll(guards(method, provided, external));
                 List<String> interceptorExprs = new ArrayList<>();
+                AnnotationMirror rateLimit = annotation(method, A + "RateLimit");
+                if (rateLimit == null) {
+                    rateLimit = annotation(controller, A + "RateLimit");
+                }
+                String rateLimitExpr = rateLimit == null ? null : rateLimit(method, rateLimit);
+                if (rateLimitExpr != null) {
+                    interceptorExprs.add(rateLimitExpr);
+                }
                 AnnotationMirror idempotent = annotation(method, A + "Idempotent");
                 String idempotencyExpr = idempotent == null ? null : idempotency(method, httpMethod, idempotent);
                 if (idempotencyExpr != null) {
@@ -1028,6 +1051,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"interceptors\":" + qList(usedTypes("UseInterceptors", controller, method))
                     + ",\"idempotent\":" + (idempotent == null ? "null" : "{\"required\":" + value(idempotent, "required").getValue()
                         + ",\"ttl\":" + q(string(idempotent, "ttl")) + "}")
+                    + ",\"rateLimit\":" + (rateLimitExpr == null ? "null" : "{\"requests\":" + value(rateLimit, "requests").getValue()
+                        + ",\"per\":" + q(string(rateLimit, "per")) + ",\"by\":" + q(rateLimitBy(rateLimit)) + "}")
                     + ",\"params\":[" + String.join(",", paramJson) + "]"
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
@@ -1236,6 +1261,38 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
             return types;
+        }
+
+        /** The interceptor {@code @RateLimit} adds, or null after reporting a misuse. */
+        private String rateLimit(ExecutableElement method, AnnotationMirror rateLimit) {
+            int requests = (Integer) value(rateLimit, "requests").getValue();
+            String per = string(rateLimit, "per");
+            String where = annotation(method, A + "RateLimit") != null ? "" : " (from " + method.getEnclosingElement().getSimpleName() + ")";
+            if (requests < 1) {
+                fail(method, "@RateLimit(requests = " + requests + ")" + where + " allows nothing. Use 1 or more, or remove"
+                    + " @RateLimit.");
+                return null;
+            }
+            java.time.Duration window;
+            try {
+                window = java.time.Duration.parse(per);
+            } catch (java.time.format.DateTimeParseException e) {
+                fail(method, "@RateLimit(per = " + q(per) + ")" + where + " isn't an ISO-8601 duration. Use a value such as"
+                    + " PT1M, PT15M or PT1H.");
+                return null;
+            }
+            if (window.compareTo(java.time.Duration.ofSeconds(1)) < 0) {
+                fail(method, "@RateLimit(per = " + q(per) + ")" + where + " is shorter than a second. Use PT1S or longer,"
+                    + " such as PT1M.");
+                return null;
+            }
+            return "new " + RATE_LIMIT + "(" + appVar + "::rateLimitStore, " + requests + ", java.time.Duration.ofMillis("
+                + window.toMillis() + "L), " + RATE_LIMIT + ".By." + rateLimitBy(rateLimit) + ")";
+        }
+
+        private String rateLimitBy(AnnotationMirror rateLimit) {
+            Object by = value(rateLimit, "by").getValue();
+            return by instanceof javax.lang.model.element.VariableElement v ? v.getSimpleName().toString() : by.toString();
         }
 
         /** The interceptor {@code @Idempotent} adds, or null after reporting a misuse. */

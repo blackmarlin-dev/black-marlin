@@ -71,7 +71,8 @@ const CAPABILITIES: &[Capability] = &[
         note: "accounts/AccountsController serves POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out), \
                cookie sessions for browsers (POST, GET and DELETE /auth/session) and GET /auth/me; delete the routes you don't use. \
                Access tokens are signed with JWT_SECRET, so set it in .env. Give accounts roles with Accounts.setRoles, \
-               and issue API keys for services with IssuedApiKeys.issue.",
+               and issue API keys for services with IssuedApiKeys.issue. Sign-in and register are rate limited per client \
+               address; behind a proxy, set marlin.server.trusted-proxies.",
     },
     Capability {
         name: "redis",
@@ -84,7 +85,7 @@ const CAPABILITIES: &[Capability] = &[
         config: "marlin:\n  redis:\n    url: ${REDIS_URL:redis://localhost:6379}\n    # Starts every key and channel, so apps can share a Redis.\n    prefix: \"{{name}}:\"\n",
         test_config: "",
         env: "# redis://[user:password@]host:6379[/db], or rediss:// for TLS.\nREDIS_URL=redis://localhost:6379\n",
-        note: "redis/RedisModule provides Redis: @Idempotent responses and cache invalidations are now shared by every instance, \
+        note: "redis/RedisModule provides Redis: @Idempotent responses, @RateLimit counts and cache invalidations are now shared by every instance, \
                and /health/ready checks Redis. Inject Redis for your own keys. To keep browser sessions in Redis, \
                build Sessions with new RedisSessionStore(redis) in AccountsModule. Tests start Redis in Docker.",
     },

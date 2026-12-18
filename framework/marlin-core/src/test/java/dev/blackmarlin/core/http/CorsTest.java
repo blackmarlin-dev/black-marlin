@@ -55,7 +55,7 @@ class CorsTest {
         FakeExchange denied = send(pipeline, "GET", Map.of("Origin", "https://app.example.com"));
         assertEquals(401, denied.status);
         assertEquals("https://app.example.com", denied.headers.get("Access-Control-Allow-Origin"));
-        assertEquals("X-Request-Id, Location, Retry-After", denied.headers.get("Access-Control-Expose-Headers"));
+        assertEquals("X-Request-Id, Location, Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Idempotent-Replayed", denied.headers.get("Access-Control-Expose-Headers"));
         assertNull(denied.headers.get("Access-Control-Allow-Credentials"));
     }
 

@@ -6,10 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.http.IdempotencyStore;
+import dev.blackmarlin.core.http.RateLimitStore;
 import dev.blackmarlin.security.ApiKeys;
 import dev.blackmarlin.security.Session;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -39,6 +42,28 @@ class RedisStoresTest {
             assertArrayEquals("{\"id\":7}".getBytes(), done.response().body());
             assertTrue(a.jedis().keys(prefix + "idempotency:*").stream().allMatch(k -> k.length() == prefix.length() + 76),
                 "keys are hashed, not the caller and key in the clear");
+        }
+    }
+
+    @Test
+    void rateLimitCountsAreSharedAndSlideIntoTheNextWindow() {
+        String prefix = "rate-" + System.nanoTime() + ":";
+        Instant start = Instant.ofEpochMilli(1_800_000_000_000L - 1_800_000_000_000L % 60_000);
+        try (Redis a = TestRedis.client(prefix); Redis b = TestRedis.client(prefix)) {
+            RateLimitStore first = new RedisRateLimitStore(a, Clock.fixed(start.plusSeconds(10), ZoneOffset.UTC));
+            RateLimitStore second = new RedisRateLimitStore(b, Clock.fixed(start.plusSeconds(20), ZoneOffset.UTC));
+            Duration minute = Duration.ofMinutes(1);
+            first.hit("POST /sign-in\nip:203.0.113.7", minute);
+            RateLimitStore.Counts counts = second.hit("POST /sign-in\nip:203.0.113.7", minute);
+            assertEquals(new RateLimitStore.Counts(2, 0, Duration.ofSeconds(20)), counts);
+            assertEquals(1, second.hit("POST /sign-in\nip:198.51.100.1", minute).current(), "callers are counted apart");
+
+            RateLimitStore later = new RedisRateLimitStore(a, Clock.fixed(start.plusSeconds(75), ZoneOffset.UTC));
+            assertEquals(new RateLimitStore.Counts(1, 2, Duration.ofSeconds(15)), later.hit("POST /sign-in\nip:203.0.113.7", minute));
+            long ttl = a.jedis().pttl(a.jedis().keys(prefix + "ratelimit:*").iterator().next());
+            assertTrue(ttl > 0 && ttl <= 120_000, "counts expire after two windows: " + ttl);
+            assertTrue(a.jedis().keys(prefix + "ratelimit:*").stream().noneMatch(k -> k.contains("203.0.113.7")),
+                "keys are hashed, not the caller's address in the clear");
         }
     }
 
