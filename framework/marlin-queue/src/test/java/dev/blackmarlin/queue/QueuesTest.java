@@ -124,6 +124,51 @@ class QueuesTest {
     }
 
     @Test
+    void aPermanentFailureFailsTheJobWithoutRetries() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        Queues queues = start(config("--marlin.queues.emails.backoff=none"), worker("emails", Email.class, (email, job) -> {
+            runs.incrementAndGet();
+            throw new PermanentFailure("550 No such mailbox: " + email.to());
+        }));
+        queues.of("emails", Email.class).job(new Email("nobody@example.com")).attempts(5).add();
+
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (queues.counts("emails").get(State.FAILED) == 0 && System.nanoTime() < until) {
+            Thread.sleep(10);
+        }
+        assertEquals(1L, queues.counts("emails").get(State.FAILED));
+        assertEquals(1, runs.get());
+        QueueStore.View failed = queues.jobs("emails", State.FAILED, 1).getFirst();
+        assertTrue(failed.error().contains("550 No such mailbox"), failed.error());
+    }
+
+    @Test
+    void aModuleCanBringItsOwnWorkerBeforeOrAfterTheStart() throws Exception {
+        List<String> sent = new CopyOnWriteArrayList<>();
+        Queues queues = Queues.builder().fromConfig(config()).build();
+        started.add(queues);
+        queues.worker("mail", Email.class, (email, job) -> sent.add("mail:" + email.to()), "marlin-mail", 2);
+        queues.attach(List.of(worker("emails", Email.class, (email, job) -> sent.add("emails:" + email.to()))), null);
+        queues.onStart();
+        assertEquals(2, queues.concurrency("mail"));
+
+        queues.worker("late", Email.class, (email, job) -> sent.add("late:" + email.to()), "Late", 1);
+        queues.of("mail", Email.class).add(new Email("ada@example.com"));
+        queues.of("late", Email.class).add(new Email("grace@example.com"));
+
+        assertTrue(queues.awaitIdle(Duration.ofSeconds(5)));
+        assertEquals(2, sent.size());
+        assertTrue(sent.containsAll(List.of("mail:ada@example.com", "late:grace@example.com")), sent.toString());
+
+        var twice = assertThrows(IllegalStateException.class,
+            () -> queues.worker("mail", Email.class, (email, job) -> { }, "Other#send", 1));
+        assertTrue(twice.getMessage().contains("Queue mail has two workers: marlin-mail and Other#send"), twice.getMessage());
+        var clash = assertThrows(IllegalStateException.class,
+            () -> queues.attach(List.of(worker("mail", Email.class, (email, job) -> { })), null));
+        assertTrue(clash.getMessage().contains("Test#mail"), clash.getMessage());
+    }
+
+    @Test
     void aQueueCarriesOneType() {
         Queues queues = start(config(), worker("emails", Email.class, (email, job) -> { }));
         var e = assertThrows(IllegalArgumentException.class, () -> queues.of("emails", Invoice.class));

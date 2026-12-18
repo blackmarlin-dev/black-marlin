@@ -100,6 +100,11 @@ Guidance for AI coding agents working in this Black Marlin project.
   (`@param` lines declare typed inputs, and mistakes fail the build) or
   `src/main/resources/templates/*.hbs`. Output is HTML-escaped; never use `$unsafe`/`{{{ }}}` on
   user input. With cookie sessions, forms carry `<input type="hidden" name="_csrf" value="${csrfToken}">`.
+- Email (`marlin add mail`): inject `Mailer` and call `mailer.queue(Email.to(user.email()).subject("...")
+  .template("emails/welcome", Map.of(...)))`, which sends after the transaction commits and retries;
+  `mailer.send(...)` sends now and throws `MailException`. Don't open SMTP connections or build MIME by
+  hand. Style email templates with inline `style` attributes. Tests read emails with
+  `mailer.memory().await("ada@example.com", Duration.ofSeconds(10))`.
 - Scheduled work (`marlin add scheduler`): `@Cron("0 0 3 * * *")` or `@Every("5m")` on a public
   method of a provider, taking nothing or a `JobContext`. Stack annotations for several schedules
   on one job; `@Every(value = "7d", at = "09:00")` for a time of day. Don't start threads or

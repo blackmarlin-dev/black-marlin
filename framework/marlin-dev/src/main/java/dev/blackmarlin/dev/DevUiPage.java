@@ -109,6 +109,33 @@ final class DevUiPage {
             .qjob .payload { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
             .qjob .error-text { grid-column: 1 / -1; margin: 0; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; font-family: ui-monospace, monospace; }
             .qjob .actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: flex-start; }
+            #mail-status:empty, #mail-note:empty { display: none; }
+            #mail-status.error { color: var(--red); }
+            #mail-note { margin: 4px 0 0; }
+            .mail-actions { display: flex; gap: 8px; }
+            .mail { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 20px; margin-top: 12px; }
+            .mail[hidden] { display: none; }
+            .mails { list-style: none; margin: 0; padding: 0; border-right: 1px solid var(--line); padding-right: 12px; max-height: 720px; overflow-y: auto; }
+            .mails li + li { border-top: 1px solid var(--line); }
+            .mails button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 10px 10px; min-height: 56px; background: none; }
+            .mails button:hover { background: var(--ground); color: var(--ink); }
+            .mails button[aria-current="true"] { background: var(--ground); box-shadow: inset 3px 0 0 var(--blue); }
+            .mails .subject { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .mails .to, .mails .files { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .mails time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+            .mail-detail h3.title { margin: 0 0 10px; font-size: 16px; overflow-wrap: anywhere; }
+            .facts-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0 0 14px; font-size: 14px; }
+            .facts-list dt { color: var(--muted); font-weight: 600; }
+            .facts-list dd { margin: 0; overflow-wrap: anywhere; }
+            .views { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+            .views div { display: flex; gap: 8px; }
+            .views button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); font-weight: 600; }
+            .preview { display: block; width: 100%; height: 560px; border: 1px solid var(--line); border-radius: 6px; background: #fff; resize: vertical; margin: 0 auto; }
+            .preview.phone { width: 375px; max-width: 100%; }
+            .mail-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 13px; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 12px; max-height: 560px; overflow-y: auto; }
+            .mail-files, .mail-links { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+            .mail-files li, .mail-links li { margin: 4px 0; overflow-wrap: anywhere; }
+            .mail-files .facts { color: var(--muted); }
             @media (max-width: 720px) {
               main { padding: 16px; }
               header { padding: 16px; }
@@ -136,6 +163,10 @@ final class DevUiPage {
               .qjob { grid-template-columns: minmax(0, 1fr); }
               .qjob .actions { grid-column: 1; grid-row: auto; order: 5; }
               .jobs td.num { text-align: left; }
+              .mail { grid-template-columns: minmax(0, 1fr); }
+              #mail .head { flex-wrap: wrap; }
+              .views .widths { display: none; }
+              .mails { border-right: 0; padding-right: 0; max-height: 320px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
             }
           </style>
         </head>
@@ -172,6 +203,18 @@ final class DevUiPage {
                 <div class="states" role="group" aria-labelledby="queue-jobs-title"></div>
                 <p id="queue-jobs-status" class="hint" role="status" tabindex="-1"></p>
                 <ul class="qjobs" id="queue-job-list"></ul>
+              </div>
+            </section>
+            <section id="mail" aria-labelledby="mail-title" hidden>
+              <div class="head">
+                <div><h2 id="mail-title">Mail</h2><p class="hint">Emails the app sent, newest first.</p>
+                  <p id="mail-note" class="hint"></p></div>
+                <div class="mail-actions"><button type="button" id="mail-clear" hidden>Clear</button><button type="button" id="mail-refresh">Refresh</button></div>
+              </div>
+              <p id="mail-status" class="hint" role="status" tabindex="-1">Loading emails…</p>
+              <div class="mail" hidden>
+                <ul class="mails" id="mail-list" aria-label="Emails"></ul>
+                <div class="mail-detail" id="mail-detail" aria-live="polite"></div>
               </div>
             </section>
             <section><h2>Routes</h2><table><thead><tr><th>Method</th><th>Path</th><th>Handler</th></tr></thead><tbody id="routes"></tbody></table></section>
@@ -479,6 +522,176 @@ final class DevUiPage {
             queuesRefresh.addEventListener("click", () => { queueMessage = null; loadQueues(); });
             document.addEventListener("visibilitychange", () => { if (!document.hidden) loadQueues(); });
             loadQueues();
+            const mailSection = document.getElementById("mail");
+            const mailStatus = document.getElementById("mail-status");
+            const mailRefresh = document.getElementById("mail-refresh");
+            const mailClear = document.getElementById("mail-clear");
+            const mailLayout = mailSection.querySelector(".mail");
+            const mailView = { id: null, view: "html", width: "desktop", ids: "", message: null, shown: null };
+            let mailMessage = null;
+            let mailPoll = null;
+            const size = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+            const mailFile = (id, f) => "/_marlin/api/mail/file?id=" + encodeURIComponent(id) + "&index=" + f.index;
+            function mailItem(m) {
+              const files = m.attachments.length;
+              const button = el("button", { type: "button" },
+                el("span", { className: "subject", title: m.subject }, m.subject),
+                stamp(m.createdAt),
+                el("span", { className: "to" }, "To " + m.to.concat(m.cc, m.bcc).map(a => a.includes(" <") ? a.slice(0, a.indexOf(" <")) : a).join(", ")),
+                files ? el("span", { className: "files" }, files === 1 ? "1 file" : files + " files") : null);
+              button.setAttribute("aria-current", String(m.id === mailView.id));
+              button.addEventListener("click", () => {
+                if (mailView.id === m.id) return;
+                mailView.id = m.id;
+                mailView.view = m.hasHtml ? "html" : "text";
+                showMailList(lastMail);
+                document.querySelector("#mail-list button[aria-current='true']").focus();
+                loadMail();
+              });
+              return el("li", {}, button);
+            }
+            function pressed(label, on, action) {
+              const b = el("button", { type: "button", textContent: label });
+              b.setAttribute("aria-pressed", String(on));
+              b.addEventListener("click", action);
+              return b;
+            }
+            function fact(list, label, value) {
+              if (!value || (Array.isArray(value) && !value.length)) return;
+              list.append(el("dt", {}, label), el("dd", {}, Array.isArray(value) ? value.join(", ") : value));
+            }
+            function mailDetail(m) {
+              const facts = el("dl", { className: "facts-list" });
+              fact(facts, "From", m.from); fact(facts, "To", m.to); fact(facts, "Cc", m.cc); fact(facts, "Bcc", m.bcc);
+              fact(facts, "Reply-To", m.replyTo);
+              facts.append(el("dt", {}, "Sent"), el("dd", {}, stamp(m.createdAt), " · " + size(m.size)));
+              facts.append(el("dt", {}, "Message-ID"), el("dd", {}, el("code", {}, m.id)));
+              const show = view => () => { mailView.view = view; render(); };
+              const views = el("div");
+              views.setAttribute("role", "group");
+              views.setAttribute("aria-label", "Show the email as");
+              if (m.hasHtml) views.append(pressed("HTML", mailView.view === "html", show("html")));
+              views.append(pressed("Text", mailView.view === "text", show("text")), pressed("Headers", mailView.view === "headers", show("headers")));
+              const bar = el("div", { className: "views" }, views);
+              if (m.hasHtml && mailView.view === "html") {
+                const widths = el("div", { className: "widths" });
+                widths.setAttribute("role", "group");
+                widths.setAttribute("aria-label", "Preview width");
+                widths.append(pressed("Desktop", mailView.width === "desktop", () => { mailView.width = "desktop"; render(); }),
+                  pressed("Phone", mailView.width === "phone", () => { mailView.width = "phone"; render(); }));
+                bar.append(widths);
+              }
+              let body;
+              if (mailView.view === "html" && m.hasHtml) {
+                body = el("iframe", { className: "preview" + (mailView.width === "phone" ? " phone" : ""), title: "Preview of the email " + m.subject,
+                  src: "/_marlin/api/mail/html?id=" + encodeURIComponent(m.id) });
+                body.setAttribute("sandbox", "");
+                body.setAttribute("referrerpolicy", "no-referrer");
+              } else if (mailView.view === "headers") {
+                const rows = Object.entries(m.headers);
+                body = rows.length
+                  ? el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Header"), el("th", {}, "Value"))), el("tbody", {}, ...rows.map(([k, v]) => { const tr = el("tr"); tr.append(cell(k), cell(v)); return tr; })))
+                  : el("p", { className: "hint" }, "No headers besides From, To, Subject and the rest above. Add one with .header(name, value).");
+              } else {
+                body = el("pre", { className: "mail-text" }, m.text || "This email has no text.");
+              }
+              const parts = [el("h3", { className: "title" }, m.subject), facts, bar, body];
+              if (m.attachments.length) {
+                parts.push(el("h3", { className: "sub" }, "Files"),
+                  el("ul", { className: "mail-files" }, ...m.attachments.map(f => el("li", {},
+                    el("a", { href: mailFile(m.id, f), download: f.filename }, f.filename),
+                    el("span", { className: "facts" }, " · " + f.contentType + " · " + size(f.size) + (f.inline ? " · shown in the HTML" : ""))))));
+              }
+              if (m.links.length) {
+                parts.push(el("h3", { className: "sub" }, "Links"),
+                  el("ul", { className: "mail-links" }, ...m.links.map(href => el("li", {}, el("a", { href, target: "_blank", rel: "noopener noreferrer" }, href)))));
+              }
+              return parts;
+              function render() {
+                const label = document.activeElement && document.activeElement.closest(".views") ? document.activeElement.textContent : null;
+                document.getElementById("mail-detail").replaceChildren(...mailDetail(m));
+                const again = label && [...document.querySelectorAll("#mail-detail .views button")].find(b => b.textContent === label);
+                if (again) again.focus();
+              }
+            }
+            function loadMail() {
+              const id = mailView.id;
+              if (id === mailView.shown) return;
+              mailView.shown = id;
+              if (!id) { document.getElementById("mail-detail").replaceChildren(); return; }
+              if (mailView.message && mailView.message.id === id) { document.getElementById("mail-detail").replaceChildren(...mailDetail(mailView.message)); return; }
+              fetch("/_marlin/api/mail/message?id=" + encodeURIComponent(id))
+                .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+                .then(m => { if (mailView.id !== m.id) return; mailView.message = m; if (!m.hasHtml && mailView.view === "html") mailView.view = "text"; document.getElementById("mail-detail").replaceChildren(...mailDetail(m)); })
+                .catch(e => say(mailStatus, "Couldn't load that email (" + e.message + ").", true));
+            }
+            let lastMail = [];
+            function showMailList(messages) {
+              lastMail = messages;
+              document.getElementById("mail-list").replaceChildren(...messages.map(mailItem));
+            }
+            function loadMailList() {
+              clearTimeout(mailPoll);
+              mailRefresh.disabled = true;
+              fetch("/_marlin/api/mail").then(r => {
+                if (r.status === 404) return null;
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+              }).then(data => {
+                if (!data) { mailSection.hidden = true; return; }
+                const first = mailSection.hidden;
+                mailSection.hidden = false;
+                const notes = [];
+                if (data.kept) notes.push("They're kept here instead of being sent (marlin.mail.transport is memory).");
+                if (data.queue) notes.push("mailer.queue(...) sends from queue " + data.queue + ".");
+                if (data.redirectTo.length) notes.push("Every email goes to " + data.redirectTo.join(", ") + " (marlin.mail.redirect-to).");
+                document.getElementById("mail-note").textContent = notes.join(" ");
+                mailClear.hidden = !data.kept || !data.messages.length;
+                if (!data.kept) {
+                  say(mailStatus, "Emails go to " + data.transport + ", so they aren't kept here. To see them here instead, set marlin.mail.transport: memory in application-dev.yml.", false);
+                  mailLayout.hidden = true;
+                } else if (!data.messages.length) {
+                  const m = mailMessage || { text: "No emails yet. Send one with mailer.send(Email.to(...)...) or mailer.queue(...) and it shows up here.", error: false };
+                  say(mailStatus, m.text, m.error);
+                  mailMessage = null;
+                  mailLayout.hidden = true;
+                  mailView.id = null;
+                  mailView.ids = "";
+                  loadMail();
+                } else {
+                  say(mailStatus, mailMessage ? mailMessage.text : "", mailMessage ? mailMessage.error : false);
+                  mailMessage = null;
+                  mailLayout.hidden = false;
+                  if (!data.messages.some(m => m.id === mailView.id)) { mailView.id = data.messages[0].id; mailView.view = data.messages[0].hasHtml ? "html" : "text"; }
+                  const ids = data.messages.map(m => m.id).join(" ");
+                  if (ids !== mailView.ids) { mailView.ids = ids; showMailList(data.messages); loadMail(); }
+                }
+                if (first && location.hash === "#mail") mailSection.scrollIntoView();
+                if (data.kept && !document.hidden) mailPoll = setTimeout(loadMailList, 4000);
+              }).catch(e => {
+                mailSection.hidden = false;
+                say(mailStatus, "Couldn't load the emails (" + e.message + "). Is the app still running?", true);
+              }).finally(() => { mailRefresh.disabled = false; });
+            }
+            mailRefresh.addEventListener("click", () => { mailView.ids = ""; loadMailList(); });
+            mailClear.addEventListener("click", () => {
+              const n = lastMail.length;
+              if (!confirm("Clear " + (n === 1 ? "the kept email" : "all " + n + " kept emails") + "? They weren't sent, so they'll be gone.")) return;
+              mailClear.disabled = true;
+              mailClear.textContent = "Clearing…";
+              devPost("/_marlin/api/mail/clear")
+                .then(() => { mailView.id = null; mailView.message = null; mailView.ids = ""; mailMessage = { text: n === 1 ? "Cleared 1 email." : "Cleared " + n + " emails.", error: false }; })
+                .catch(e => { mailMessage = { text: "Couldn't clear the emails (" + e.message + ").", error: true }; })
+                .finally(() => {
+                  mailClear.disabled = false;
+                  mailClear.textContent = "Clear";
+                  say(mailStatus, mailMessage.text, mailMessage.error);
+                  mailStatus.focus();
+                  loadMailList();
+                });
+            });
+            document.addEventListener("visibilitychange", () => { if (!document.hidden) loadMailList(); });
+            loadMailList();
             fetch("/_marlin/api/info").then(r => r.json()).then(i => {
               document.getElementById("info").textContent = `v${i.version} · profiles: ${i.profiles.join(", ") || "none"} · Java ${i.java} · up ${i.uptimeSeconds}s`;
             });

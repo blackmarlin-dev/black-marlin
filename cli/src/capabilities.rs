@@ -165,6 +165,20 @@ const CAPABILITIES: &[Capability] = &[
                <input type=\"hidden\" name=\"_csrf\" value=\"{{csrfToken}}\">.",
     },
     Capability {
+        name: "mail",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-mail\")"],
+        build_block: "",
+        config: "marlin:\n  mail:\n    # The sender of emails that don't set one, such as \"Acme <hello@acme.com>\".\n    from: ${MAIL_FROM:hello@example.com}\n    smtp:\n      # Your provider's SMTP server. Left empty, the dev and test profiles keep emails in memory\n      # (see them in the Dev UI) and other profiles fail to start.\n      host: ${SMTP_HOST:}\n      port: ${SMTP_PORT:587}\n      username: ${SMTP_USERNAME:}\n      password: ${SMTP_PASSWORD:}\n      # starttls (port 587), tls (port 465) or none (a server on your machine, such as Mailpit).\n      security: ${SMTP_SECURITY:starttls}\n",
+        test_config: "marlin:\n  mail:\n    # Tests keep emails in memory and read them with mailer.memory().\n    transport: memory\n    from: test@example.com\n",
+        env: "# The default sender, such as Acme <hello@acme.com>.\nMAIL_FROM=hello@example.com\n# Your provider's SMTP server; empty keeps emails in memory in dev (see the Dev UI).\nSMTP_HOST=\nSMTP_PORT=587\nSMTP_USERNAME=\nSMTP_PASSWORD=\n# starttls (587), tls (465) or none (local servers only)\nSMTP_SECURITY=starttls\n",
+        note: "mail/MailModule provides Mailer. Send with mailer.send(Email.to(user.email()).subject(\"...\").text(\"...\")), \
+               or mailer.queue(...) to send after the transaction commits, with retries. In dev, without SMTP_HOST, emails \
+               are kept and shown in the Dev UI (/_marlin#mail); tests read them with mailer.memory(). Set MAIL_FROM and \
+               SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD from your provider (SES, SendGrid, Postmark, Resend, Mailgun...) \
+               in production.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -335,6 +349,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             }
         }
     }
+    let mut mail_note = None;
+    if name == "mail" {
+        let (files, note) = mail_files(project, &build)?;
+        writes.extend(files);
+        mail_note = note;
+    }
     if name == "storage" {
         writes.extend(module_file(project, "storage/StorageModule.java", crate::templates::STORAGE_MODULE, "StorageModule", "storage")?);
         // Anchored, so the app's own storage package isn't ignored too.
@@ -363,6 +383,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     text.push_str(&format!("Next: {}\n", cap.note));
     if let Some(note) = &lock_note {
+        text.push_str(&format!("{note}\n"));
+    }
+    if let Some(note) = &mail_note {
         text.push_str(&format!("{note}\n"));
     }
     if let Some(hint) = crate::deploy::hint_after_capability(project, name) {
@@ -632,6 +655,68 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
     Ok((writes, Some(note.to_string())))
 }
 
+/// `mail/MailModule`, built with the app's Templates and Queues when it has them, and a welcome
+/// email template for its engine. Nothing when the module exists, so reruns keep edits.
+fn mail_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    if base.join("mail/MailModule.java").exists() {
+        return Ok((vec![], None));
+    }
+    let mut imports = String::new();
+    let mut modules = Vec::new();
+    let mut params = vec!["Config config".to_string()];
+    let mut calls = String::new();
+    let mut missing = Vec::new();
+    let mut writes = Vec::new();
+    let jte = build.contains("// marlin:template");
+    let hbs = build.contains("// marlin:handlebars");
+    match module_providing(project, "Templates.fromConfig(") {
+        Some((pkg, class)) if jte || hbs => {
+            imports.push_str(&format!("import {pkg}.{class};\nimport dev.blackmarlin.template.Templates;\n"));
+            modules.push(format!("{class}.class"));
+            params.push("Templates templates".into());
+            calls.push_str(".templates(templates)");
+            let (path, text) = if jte {
+                (project.root.join("src/main/jte/emails/welcome.jte"), crate::templates::MAIL_WELCOME_JTE)
+            } else {
+                (project.resources().join("templates/emails/welcome.hbs"), crate::templates::MAIL_WELCOME_HBS)
+            };
+            if !path.exists() {
+                writes.push((path, text.to_string()));
+            }
+        }
+        _ => missing.push("`marlin add template` for HTML emails from templates"),
+    }
+    match module_providing(project, "Queues.builder(") {
+        Some((pkg, class)) if build.contains("// marlin:queue") => {
+            imports.push_str(&format!("import {pkg}.{class};\nimport dev.blackmarlin.queue.Queues;\n"));
+            modules.push(format!("{class}.class"));
+            params.push("Queues queues".into());
+            calls.push_str(".queues(queues)");
+        }
+        _ => missing.push("`marlin add queue` for mailer.queue(...), which sends after the transaction commits and retries"),
+    }
+    let module_imports = match modules.len() {
+        0 => String::new(),
+        1 => format!("imports = {}, ", modules[0]),
+        _ => format!("imports = {{{}}}, ", modules.join(", ")),
+    };
+    let template = crate::templates::MAIL_MODULE
+        .replace("{{imports}}\n", &imports)
+        .replace("{{moduleImports}}", &module_imports)
+        .replace("{{params}}", &params.join(", "))
+        .replace("{{calls}}", &calls);
+    writes.extend(module_file(project, "mail/MailModule.java", &template, "MailModule", "mail")?);
+    let note = if missing.is_empty() {
+        format!("Emails can use templates ({}) and the queue. Try: mailer.queue(Email.to(user.email()).subject(\"Welcome\")\
+                 .template(\"emails/welcome\", Map.of(\"name\", user.name(), \"verifyUrl\", link))).",
+            if jte { "src/main/jte/emails/welcome.jte" } else { "src/main/resources/templates/emails/welcome.hbs" })
+    } else {
+        format!("Also run {}; then delete mail/MailModule.java and run `marlin add mail` again to wire them in.", missing.join(", and "))
+    };
+    Ok((writes, Some(note)))
+}
+
 /// A module from a template at `path` under the base package, registered in AppModule's imports.
 /// Nothing when the file exists, so reruns keep the developer's edits.
 fn module_file(project: &Project, path: &str, template: &str, class: &str, package: &str) -> Result<Vec<(std::path::PathBuf, String)>> {
@@ -752,6 +837,14 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             project.relative(&templates)
         ));
     }
+    let mail = project.java_main().join(project.base_package.replace('.', "/")).join("mail/MailModule.java");
+    if name == "mail" && mail.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and MailModule from AppModule's imports, and the code that uses Mailer, which no longer compiles. \
+             Queued emails still in the mail queue stay there.\n",
+            project.relative(&mail)
+        ));
+    }
     let storage = project.java_main().join(project.base_package.replace('.', "/")).join("storage/StorageModule.java");
     if name == "storage" && storage.exists() {
         text.push_str(&format!(
@@ -869,6 +962,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn mail_module_uses_the_apps_templates_and_queue_when_it_has_them() {
+        let root = std::env::temp_dir().join(format!("marlin-mail-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = crate::project::Project {
+            root: root.clone(),
+            name: "shop".into(),
+            base_package: "com.acme.shop".into(),
+            architecture: crate::arch::Arch::Feature,
+            architecture_set: true,
+        };
+        let base = project.java_main().join("com/acme/shop");
+        std::fs::create_dir_all(base.join("template")).unwrap();
+        std::fs::create_dir_all(base.join("queue")).unwrap();
+        std::fs::write(base.join("template/TemplateModule.java"),
+            "package com.acme.shop.template;\n@Module\nclass TemplateModule { Templates t() { return Templates.fromConfig(c); } }\n").unwrap();
+        std::fs::write(base.join("queue/QueueModule.java"),
+            "package com.acme.shop.queue;\n@Module\nclass QueueModule { Queues q() { return Queues.builder().build(); } }\n").unwrap();
+
+        let (writes, note) = super::mail_files(&project, "x // marlin:template\ny // marlin:queue\n").unwrap();
+        let module = &writes.iter().find(|(p, _)| p.ends_with("mail/MailModule.java")).unwrap().1;
+        assert!(module.contains("@Module(imports = {TemplateModule.class, QueueModule.class}, exports = Mailer.class)"), "{module}");
+        assert!(module.contains("static Mailer mailer(Config config, Templates templates, Queues queues)"), "{module}");
+        assert!(module.contains("Mailer.builder().fromConfig(config).templates(templates).queues(queues).build()"), "{module}");
+        assert!(module.contains("import com.acme.shop.template.TemplateModule;\nimport dev.blackmarlin.template.Templates;\n"), "{module}");
+        assert!(writes.iter().any(|(p, _)| p.ends_with("src/main/jte/emails/welcome.jte")));
+        assert!(note.unwrap().contains("emails/welcome"));
+
+        let (bare, note) = super::mail_files(&project, "").unwrap();
+        let module = &bare.iter().find(|(p, _)| p.ends_with("mail/MailModule.java")).unwrap().1;
+        assert!(module.contains("@Module(exports = Mailer.class)"), "{module}");
+        assert!(module.contains("Mailer.builder().fromConfig(config).build()"), "{module}");
+        assert!(!module.contains("{{"), "{module}");
+        assert!(note.unwrap().contains("marlin add queue"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

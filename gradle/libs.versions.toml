@@ -15,6 +15,8 @@ jedis = "8.1.0"
 # Templates for marlin-template: jte (default, compiled to Java) or Handlebars.
 jte = "3.2.5"
 handlebars = "4.6.1"
+# SMTP for marlin-mail: Angus Mail, the Jakarta Mail implementation.
+angus-mail = "2.0.5"
 # Benchmarks only (benchmarks/data): never a dependency of the framework.
 jmh = "1.37"
 spring = "7.1.1"
@@ -43,6 +45,7 @@ snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "s
 jedis = { module = "redis.clients:jedis", version.ref = "jedis" }
 jte = { module = "gg.jte:jte", version.ref = "jte" }
 handlebars = { module = "com.github.jknack:handlebars", version.ref = "handlebars" }
+angus-mail = { module = "org.eclipse.angus:angus-mail", version.ref = "angus-mail" }
 testcontainers-core = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 helidon-webserver = { module = "io.helidon.webserver:helidon-webserver", version.ref = "helidon" }

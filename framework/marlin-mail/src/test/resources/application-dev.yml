@@ -1,0 +1,4 @@
+# For MailerTest: the dev profile keeps emails in memory.
+marlin:
+  dev:
+    enabled: true
