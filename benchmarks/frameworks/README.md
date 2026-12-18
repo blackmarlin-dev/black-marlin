@@ -1,0 +1,81 @@
+# Framework benchmark
+
+The same five routes in Black Marlin, Spring Boot, Quarkus, NestJS (on Express and on Fastify)
+and FastAPI. Each app reads the same Postgres and is written the way its framework's own guides
+show.
+
+```sh
+benchmarks/frameworks/run.sh            # every app: about 15 minutes
+benchmarks/frameworks/run.sh --smoke    # build, start and check every app without load
+benchmarks/frameworks/run.sh --help     # choose apps, duration, connections, worker processes
+```
+
+Reports go to `results/`. Each one records the machine, runtime versions and settings.
+
+## Routes
+
+| Route | Work |
+| --- | --- |
+| `GET /plaintext` | `Hello, World!` as `text/plain` |
+| `GET /json` | `{"message":"Hello, World!"}` |
+| `POST /orders` | Parse and validate a JSON order (a customer and one to 50 lines), then answer 201 with a new UUID |
+| `GET /db` | Read one random row of 10,000 through the framework's ORM or repository |
+| `GET /queries?count=20` | Twenty such reads, one after another, in one request |
+
+Before measuring an app, `run.sh` checks that it does the same work as the others:
+
+- the bodies match;
+- an invalid order is rejected with 400 (422 in FastAPI);
+- the rows have the same shape.
+
+An app that fails a check stops the run.
+
+## What is measured
+
+- **First response:** time from launching the process to the first 200 from `/json`, and to the
+  first 200 from `/db`. Each is the median of three starts.
+- **Memory:** resident memory (RSS) when idle, at its peak under load, and after load. It is
+  summed over every process of the app.
+- **Requests per second and latency** (p50, p99, p99.9), from [oha](https://github.com/hatoo/oha).
+  Each scenario runs a warm-up, then a measured run.
+- **Requests per CPU-second:** requests answered, divided by the CPU time the app used during the
+  measured run. It shows how much machine each framework needs for the same work, apart from how
+  many cores it can use.
+- **App size:** what ships besides the runtime (the JDK, Node or Python).
+
+## Settings that keep it fair
+
+- **One app at a time.** Each runs on the same machine as oha.
+- **The same database.** Postgres runs in Docker. Every process gets a pool of 16 connections
+  (`--pool`).
+- **The same Java setup for the three JVM apps:** the same JDK and flags
+  (`-Xmx512m -XX:+UseCompactObjectHeaders`). Without a heap limit the JVM sizes its heap from the
+  machine's memory, which says more about the machine than the framework.
+- **Node and Python run one process per physical core** (`--workers`), through `node:cluster` and
+  uvicorn's workers. A single Node or Python process uses one core, while the JVM apps use all of
+  them.
+- **No request logging** anywhere.
+- **Each stack's recommended production settings:**
+  - Spring Boot runs on virtual threads, with open-in-view off.
+  - FastAPI runs on uvloop and httptools, as uvicorn's `standard` extra installs them.
+
+## Reading the numbers
+
+These are laptop numbers. They compare frameworks on one machine and do not predict production.
+
+- **The load generator shares the CPU with the app.**
+- **On macOS, Postgres runs in a small Docker VM** (2 CPUs here). The database routes are partly
+  bounded by it, so they show how each stack behaves under the same database limit, not how fast
+  the database is.
+- **Before publishing a number,** use documented hardware with nothing else running, as
+  `benchmarks/README.md` asks.
+
+## Building without the run script
+
+| App | Build | Needs |
+| --- | --- | --- |
+| `marlin/` | `./gradlew :benchmarks:frameworks-marlin:installDist` | JDK 25 |
+| `spring-boot/` | `./gradlew -p benchmarks/frameworks/spring-boot bootJar` (a standalone build) | JDK 25 |
+| `quarkus/` | `./mvnw package` in `quarkus/` | JDK 25 (Quarkus's Gradle plugin needs Gradle 9.6; the repository uses 9.1) |
+| `nestjs/` | `npm ci && npm run build` in `nestjs/` | Node 20+ |
+| `fastapi/` | `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` in `fastapi/` | Python 3.10+ |

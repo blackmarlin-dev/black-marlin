@@ -470,7 +470,7 @@ Marlin competes on predictable, measured efficiency, not on claims. Marlin publi
 
 Structured concurrency is still a preview in Java 25, so it stays behind an internal Marlin API until it's final.
 
-**Benchmark suite:** one reference app (REST, PostgreSQL, JWT auth) built in Marlin, Spring Boot, Quarkus and Micronaut, in JVM and native modes. It measures startup to first response, idle and loaded RSS, p50/p95/p99 latency, throughput and build time. Load comes from an existing Rust load generator such as oha. The code, hardware and results are published together.
+**Benchmark suite:** one reference app (REST, PostgreSQL, JWT auth) built in Marlin, Spring Boot, Quarkus and Micronaut, in JVM and native modes. It measures startup to first response, idle and loaded RSS, p50/p95/p99 latency, throughput and build time. Load comes from an existing Rust load generator such as oha. The code, hardware and results are published together. `benchmarks/frameworks` is the first part. It runs five routes, from plain text to Postgres reads, in Marlin, Spring Boot, Quarkus, NestJS and FastAPI, in JVM mode, without JWT.
 
 ## v1 scope
 

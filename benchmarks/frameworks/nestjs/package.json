@@ -1,0 +1,26 @@
+{
+  "name": "bench-nestjs",
+  "private": true,
+  "description": "Cross-framework benchmark: the NestJS app. Run it with benchmarks/frameworks/run.sh.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.7.3",
+    "@nestjs/core": "12.7.3",
+    "@nestjs/platform-express": "12.7.3",
+    "@nestjs/platform-fastify": "12.7.3",
+    "@nestjs/typeorm": "12.0.3",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.15.1",
+    "pg": "8.23.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "typeorm": "1.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "6.0.3"
+  }
+}

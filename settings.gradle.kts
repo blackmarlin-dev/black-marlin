@@ -49,4 +49,8 @@ include(
     // Benchmark apps (benchmarks/README.md)
     "benchmarks:engines",
     "benchmarks:data",
+    "benchmarks:frameworks-marlin",
 )
+
+// The Marlin app of the cross-framework benchmark sits beside the other frameworks' apps.
+project(":benchmarks:frameworks-marlin").projectDir = file("benchmarks/frameworks/marlin")

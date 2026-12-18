@@ -87,7 +87,7 @@ marlin mcp                         # the same tools for Claude Code, Cursor and 
 | [`cli/`](cli) | The `marlin` CLI in Rust |
 | [`docs-site/`](docs-site) | Documentation site (Docusaurus) |
 | [`docs/`](docs) | Vision, architecture decisions, brand |
-| [`benchmarks/`](benchmarks) | Planned benchmark suite |
+| [`benchmarks/`](benchmarks) | Engine, data-layer and cross-framework benchmarks |
 
 ## Build
 

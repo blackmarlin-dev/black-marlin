@@ -1,0 +1,11 @@
+marlin:
+  server:
+    port: ${PORT:18490}
+    host: 127.0.0.1
+  log:
+    level: warn
+db:
+  url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5432}/bench
+  user: bench
+  password: bench
+  pool-size: ${DB_POOL:16}
