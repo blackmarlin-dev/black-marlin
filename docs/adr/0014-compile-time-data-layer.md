@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A built (A1–A3), phase B1 built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** accepted; phase A built (A1–A3), phase B built (B1–B2) · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries
@@ -149,5 +149,27 @@ It starts after the Helidon engine and the security work.
   SQL uses.
 - Components and modules that depend on a repository that failed these checks are no longer
   reported as missing a provider; the repository's own error is the one shown.
-- Not built: `@Query` SQL checks (B2), and unique indexes and foreign keys are recorded but not
-  yet used.
+- Unique indexes and foreign keys are recorded but not yet used.
+
+## As built (B2)
+- The processor records each `@Query` as the generated code runs it: the SQL with `$n`
+  placeholders (the short form as the select it becomes, tenant filter included), and for each
+  parameter the type Postgres sees from `Db.bind`. A probe against pgjdbc 42.7 confirmed the
+  mapping: `String` and enums as `character varying`, `Instant` as `timestamp with time zone`,
+  lists as arrays, and null as no type at all.
+- `marlin db sync` compiles the app once with `-Pmarlin.sync=<file>` (the build block turns it
+  into `-Amarlin.sync`, which makes the processor write the queries and check nothing), then
+  runs `PREPARE` with those types and `EXECUTE ... \gdesc` for the result columns, which
+  describes without running. Queries with nullable parameters are prepared a second time with
+  those parameters `unknown`, as a null arrives. Errors and hints are stored, not fatal: the
+  build reports them at the method. Sync skips compiling when no source mentions `@Query`.
+- The build fails for a query missing from the snapshot or changed since (SQL or parameter
+  types), SQL Postgres rejects, SQL that fails with a null parameter (with the cast to add), and
+  result columns that don't cover the entity, the record's components or the scalar, or don't fit
+  their types.
+- The build block now applies to `compileJava` only, so test sources aren't held to the
+  snapshot, and ends with `// marlin:db-schema:end`; sync replaces the B1 block.
+- Writing an optional filter as `(:x is null or col = :x)` has always failed at runtime when
+  `x` is null: a null is bound without a type. The check found it; the fix is a cast in the SQL.
+- Not checked: result nullability (Postgres doesn't report it for queries), and whether a
+  modifying statement touches the rows it should.

@@ -36,11 +36,25 @@ final class SchemaCheck {
 
     static final String SCHEMA_OPTION = "marlin.schema";
     static final String MIGRATIONS_OPTION = "marlin.migrations";
+    /** Set by {@code marlin db sync}: write the queries to this file and check nothing. */
+    static final String SYNC_OPTION = "marlin.sync";
     private static final String SYNC = "Run `marlin db sync`, then commit db/schema.json.";
 
     /** One record component as the repository maps it. */
     record Mapped(String component, String column, TypeMirror type, boolean json, boolean id, boolean version,
                   Element element) {
+    }
+
+    /** A bound parameter: its name in the SQL and the type Postgres sees for it. */
+    record Param(String name, String type, boolean nullable) {
+    }
+
+    /** A column the result mapping reads: by label, or the first column when {@code label} is null. */
+    record Expected(String where, String label, TypeMirror type, boolean json) {
+    }
+
+    /** One @Query as the generated code runs it. {@code key} is the repository, method and parameter types. */
+    record Query(String key, String method, String sql, List<Param> params, List<Expected> expected) {
     }
 
     private record Column(String name, String type, boolean isEnum, boolean nullable, boolean hasDefault,
@@ -57,6 +71,8 @@ final class SchemaCheck {
     private final ProcessingEnvironment env;
     /** Tables by {@code schema.name}; null when there is nothing to check against. */
     private Map<String, Table> tables;
+    /** The snapshot's query descriptions by key. */
+    private Map<String, Map<?, ?>> described = Map.of();
 
     private SchemaCheck(ProcessingEnvironment env) {
         this.env = env;
@@ -65,6 +81,9 @@ final class SchemaCheck {
     /** Reads the snapshot named by the build options and reports a stale or broken one. */
     static SchemaCheck load(ProcessingEnvironment env) {
         SchemaCheck check = new SchemaCheck(env);
+        if (env.getOptions().get(SYNC_OPTION) != null) {
+            return check;
+        }
         String schema = env.getOptions().get(SCHEMA_OPTION);
         if (schema == null || schema.isBlank()) {
             return check;
@@ -95,6 +114,15 @@ final class SchemaCheck {
             }
         }
         check.tables = tables(root.get("tables"));
+        Map<String, Map<?, ?>> queries = new LinkedHashMap<>();
+        if (root.get("queries") instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> q && q.get("key") instanceof String key) {
+                    queries.put(key, q);
+                }
+            }
+        }
+        check.described = queries;
         return check;
     }
 
@@ -272,6 +300,169 @@ final class SchemaCheck {
             }
         }
         return ok;
+    }
+
+    // ------------------------------------------------------------------ @Query
+
+    /**
+     * Checks one @Query against the description Postgres gave during {@code marlin db sync}.
+     *
+     * @return false after reporting errors through {@code fail}
+     */
+    boolean checkQuery(Element method, Query query, BiConsumer<Element, String> fail) {
+        if (tables == null) {
+            return true;
+        }
+        String on = "The @Query on " + query.method();
+        Map<?, ?> d = described.get(query.key());
+        if (d == null) {
+            // Same method, other parameter types: it changed rather than appeared.
+            String prefix = query.key().substring(0, query.key().indexOf('(') + 1);
+            boolean renamed = described.keySet().stream().anyMatch(k -> k.startsWith(prefix));
+            fail.accept(method, on + (renamed ? " changed since the last `marlin db sync`" : " isn't in db/schema.json yet")
+                + ", so its SQL hasn't been checked. " + SYNC);
+            return false;
+        }
+        List<String> types = new ArrayList<>();
+        if (d.get("params") instanceof List<?> ps) {
+            ps.forEach(p -> types.add(p instanceof Map<?, ?> m ? String.valueOf(m.get("type")) : ""));
+        }
+        if (!query.sql().equals(d.get("sql")) || !types.equals(query.params().stream().map(Param::type).toList())) {
+            fail.accept(method, on + " changed since the last `marlin db sync`, so its SQL hasn't been checked. " + SYNC);
+            return false;
+        }
+        if (d.get("error") instanceof Map<?, ?> error) {
+            String sent = query.params().isEmpty() ? "" : " Parameters are sent as " + String.join(", ", query.params().stream()
+                .map(p -> ":" + p.name() + " " + p.type()).toList()) + ".";
+            fail.accept(method, on + " fails in Postgres: " + message(error) + sent + (query.params().isEmpty()
+                ? " Fix the SQL" : " Fix the SQL, or give a parameter the Java type of what it's compared with")
+                + ", then run `marlin db sync`.");
+            return false;
+        }
+        if (d.get("nullError") instanceof Map<?, ?> error) {
+            Param param = numbered(error, query.params());
+            String which = param == null ? "a parameter is null" : ":" + param.name() + " is null";
+            String cast = param == null ? "" : " such as :" + param.name() + "::" + shortType(param.type()) + ",";
+            fail.accept(method, on + " works while every parameter has a value, but fails when " + which + ": "
+                + message(error) + " A null is sent without a type, so Postgres needs one from the SQL. Cast the parameter,"
+                + cast + " then run `marlin db sync`.");
+            return false;
+        }
+        if (query.expected().isEmpty()) {
+            return true;
+        }
+        Map<String, String> columns = new LinkedHashMap<>();
+        if (d.get("columns") instanceof List<?> cs) {
+            for (Object c : cs) {
+                if (c instanceof Map<?, ?> m) {
+                    columns.putIfAbsent(String.valueOf(m.get("name")), base(String.valueOf(m.get("type"))));
+                }
+            }
+        }
+        if (columns.isEmpty()) {
+            fail.accept(method, on + " returns no columns. Select the columns to read, or add RETURNING.");
+            return false;
+        }
+        boolean ok = true;
+        for (Expected e : query.expected()) {
+            String label = e.label() == null ? columns.keySet().iterator().next() : e.label().toLowerCase(Locale.ROOT);
+            String type = columns.get(label);
+            String javaType = (e.json() ? "@Json " : "") + MarlinProcessor.simple(e.type().toString());
+            if (type == null) {
+                fail.accept(method, e.where() + " reads column " + label + ", but the SQL of " + query.method() + " returns "
+                    + String.join(", ", columns.keySet()) + "." + closest(label, List.copyOf(columns.keySet()))
+                    + " Name a column `as " + label + "`, or put @Column(\"...\") on the component.");
+                ok = false;
+                continue;
+            }
+            List<String> accepted = accepted(e.type(), e.json());
+            if (!accepted.contains(type)) {
+                fail.accept(method, e.where() + " (" + javaType + ") reads column " + label + ", which the SQL of "
+                    + query.method() + " returns as " + type + ". " + suggestion(type) + ", or cast the column in the SQL ("
+                    + label + "::" + shortType(accepted.isEmpty() ? type : accepted.getFirst()) + ").");
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    private static String message(Map<?, ?> error) {
+        String text = String.valueOf(error.get("message"));
+        Object hint = error.get("hint");
+        text = text.endsWith(".") ? text : text + ".";
+        return hint == null ? text : text + " Postgres: " + hint;
+    }
+
+    /** The parameter a Postgres message names as {@code $n}. */
+    private static Param numbered(Map<?, ?> error, List<Param> params) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\$(\\d+)").matcher(String.valueOf(error.get("message")));
+        if (m.find()) {
+            int n = Integer.parseInt(m.group(1));
+            return n >= 1 && n <= params.size() ? params.get(n - 1) : null;
+        }
+        List<Param> nullable = params.stream().filter(Param::nullable).toList();
+        return nullable.size() == 1 ? nullable.getFirst() : null;
+    }
+
+    private static String shortType(String type) {
+        return switch (type) {
+            case "character varying" -> "text";
+            case "timestamp with time zone" -> "timestamptz";
+            case "timestamp without time zone" -> "timestamp";
+            case "time without time zone" -> "time";
+            case "double precision" -> "float8";
+            default -> type;
+        };
+    }
+
+    /** Writes the queries for {@code marlin db sync} when the build asked for them. */
+    static void writeQueries(ProcessingEnvironment env, List<Query> queries) {
+        String file = env.getOptions().get(SYNC_OPTION);
+        if (file == null || file.isBlank()) {
+            return;
+        }
+        StringBuilder s = new StringBuilder("{\"version\": 1, \"queries\": [");
+        for (int i = 0; i < queries.size(); i++) {
+            Query q = queries.get(i);
+            s.append(i == 0 ? "\n  " : ",\n  ").append("{\"key\": ").append(quote(q.key())).append(", \"method\": ")
+                .append(quote(q.method())).append(", \"sql\": ").append(quote(q.sql())).append(", \"params\": [");
+            for (int j = 0; j < q.params().size(); j++) {
+                Param p = q.params().get(j);
+                s.append(j == 0 ? "" : ", ").append("{\"name\": ").append(quote(p.name())).append(", \"type\": ")
+                    .append(quote(p.type())).append(", \"nullable\": ").append(p.nullable()).append('}');
+            }
+            s.append("]}");
+        }
+        s.append("\n]}\n");
+        try {
+            Path path = Path.of(file);
+            Files.createDirectories(path.toAbsolutePath().getParent());
+            Files.writeString(path, s.toString());
+        } catch (IOException e) {
+            env.getMessager().printMessage(Diagnostic.Kind.ERROR, "Couldn't write " + file + " for marlin db sync: "
+                + e.getMessage() + ". Check that the build folder is writable.");
+        }
+    }
+
+    static String quote(String text) {
+        StringBuilder s = new StringBuilder("\"");
+        for (char c : text.toCharArray()) {
+            switch (c) {
+                case '"' -> s.append("\\\"");
+                case '\\' -> s.append("\\\\");
+                case '\n' -> s.append("\\n");
+                case '\r' -> s.append("\\r");
+                case '\t' -> s.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        s.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        s.append(c);
+                    }
+                }
+            }
+        }
+        return s.append('"').toString();
     }
 
     /** The column type without length, precision or array bounds: {@code character varying(20)[]} is {@code character varying[]}. */

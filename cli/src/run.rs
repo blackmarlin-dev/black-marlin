@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::project::Project;
 
-fn gradle_command(project: &Project) -> Command {
+pub fn gradle_command(project: &Project) -> Command {
     let wrapper = project.root.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
     let mut cmd = if wrapper.is_file() { Command::new(wrapper) } else { Command::new("gradle") };
     cmd.current_dir(&project.root);

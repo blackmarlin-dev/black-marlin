@@ -171,7 +171,7 @@ step "marlin db sync: the build checks entities against db/schema.json"
   grep -q '"name": "orders"' db/schema.json \
     || { echo "error: marlin db sync didn't write the orders table to db/schema.json" >&2; exit 1; }
   "$marlin" db sync >/dev/null
-  [ "$(grep -c '^// marlin:db-schema' build.gradle.kts)" = 1 ] \
+  [ "$(grep -c '^// marlin:db-schema: ' build.gradle.kts)" = 1 ] && [ "$(grep -c '^// marlin:db-schema:end$' build.gradle.kts)" = 1 ] \
     || { echo "error: marlin db sync didn't wire the build exactly once" >&2; exit 1; }
   ./gradlew --quiet build
 
@@ -196,7 +196,28 @@ step "marlin db sync: the build checks entities against db/schema.json"
   grep -q '"name": "note"' db/schema.json \
     || { echo "error: marlin db sync didn't pick up the new migration" >&2; exit 1; }
   ./gradlew --quiet build
-  rm build.log
+
+  # @Query SQL is prepared by Postgres during sync with the types the app sends.
+  repository=$(find src/main/java -name OrdersRepository.java)
+  cp "$repository" "$repository.orig"
+  sed -i.bak 's/^public interface OrdersRepository extends CrudRepository<Order, UUID> {$/&\
+    @dev.blackmarlin.data.Query("select count(*) from orders where created_at > :since")\
+    long createdSince(String since);/' "$repository" && rm -f "$repository.bak"
+  grep -q "createdSince" "$repository" || { echo "error: couldn't add a @Query to $repository" >&2; exit 1; }
+  "$marlin" db sync | tee sync.txt
+  grep -q "These fail in Postgres, and the build will say why: OrdersRepository.createdSince" sync.txt \
+    || { echo "error: marlin db sync didn't report the failing @Query" >&2; exit 1; }
+  if ./gradlew --quiet compileJava >build.log 2>&1; then
+    echo "error: the build passed although Postgres rejects the @Query on createdSince" >&2; exit 1
+  fi
+  grep -q "The @Query on OrdersRepository.createdSince fails in Postgres: operator does not exist: timestamp with time zone > character varying" build.log \
+    || { echo "error: the build didn't report Postgres' error for the @Query:" >&2; cat build.log >&2; exit 1; }
+  sed -i.bak 's/long createdSince(String since);/long createdSince(java.time.Instant since);/' "$repository" && rm -f "$repository.bak"
+  "$marlin" db sync >/dev/null
+  ./gradlew --quiet build
+  mv "$repository.orig" "$repository"
+  "$marlin" db sync >/dev/null
+  rm build.log sync.txt
 )
 
 step "OK: generated apps build and pass their tests ($work)"
