@@ -49,7 +49,9 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
-    "dev.blackmarlin.data.Repository", "dev.blackmarlin.client.HttpClient"})
+    "dev.blackmarlin.data.Repository", "dev.blackmarlin.client.HttpClient",
+    "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
+    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -237,6 +239,37 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenRepositories = new LinkedHashMap<>();
     private boolean sawModule;
 
+    private ScheduledJobs scheduled;
+    /** Checked job methods; null for one with errors, so each is reported once. */
+    private final Map<Element, ScheduledJobs.Method> jobMethods = new HashMap<>();
+    private final Map<String, Element> seenJobOwners = new LinkedHashMap<>();
+    private final Set<String> wiredJobOwners = new HashSet<>();
+    private final Map<String, String> jobNames = new HashMap<>();
+
+    private ScheduledJobs scheduled() {
+        if (scheduled == null) {
+            scheduled = new ScheduledJobs(processingEnv);
+        }
+        return scheduled;
+    }
+
+    /** The checked job methods of {@code type}, reporting each method's errors once. */
+    private List<ScheduledJobs.Method> jobsOf(TypeElement type) {
+        List<ScheduledJobs.Method> out = new ArrayList<>();
+        for (Element member : processingEnv.getElementUtils().getAllMembers(type)) {
+            if (member.getKind() == ElementKind.METHOD && ScheduledJobs.annotated(member)) {
+                if (!jobMethods.containsKey(member)) {
+                    jobMethods.put(member, scheduled().check((ExecutableElement) member, type, this::error));
+                }
+                ScheduledJobs.Method m = jobMethods.get(member);
+                if (m != null) {
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
+
     private HttpClientGenerator clients;
     private final Set<String> listedClients = new HashSet<>();
     private final Map<String, Element> seenClients = new LinkedHashMap<>();
@@ -299,6 +332,19 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenClients.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     clients().ensure(type, this::error);
+                }
+            }
+        }
+        // Scheduled jobs are checked where they're declared; the wiring of their provider registers them.
+        for (String jobAnnotation : List.of(ScheduledJobs.CRON, ScheduledJobs.EVERY, ScheduledJobs.CRON_LIST, ScheduledJobs.EVERY_LIST)) {
+            TypeElement annotationType = processingEnv.getElementUtils().getTypeElement(jobAnnotation);
+            if (annotationType == null) {
+                continue;
+            }
+            for (Element element : round.getElementsAnnotatedWith(annotationType)) {
+                if (element.getEnclosingElement() instanceof TypeElement owner) {
+                    seenJobOwners.putIfAbsent(qualified(owner), element);
+                    jobsOf(owner);
                 }
             }
         }
@@ -371,6 +417,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is a @Repository but no @Module lists it in providers, so nothing can"
                             + " inject it. Add it to the providers of the module that owns its table.", element);
+                }
+            });
+            seenJobOwners.forEach((name, element) -> {
+                if (sawModule && !wiredJobOwners.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getEnclosingElement().getSimpleName() + " has scheduled jobs but no @Module lists it in providers,"
+                            + " so they never run. Add it to a module's providers.", element);
                 }
             });
             seenClients.forEach((name, element) -> {
@@ -604,7 +657,7 @@ public final class MarlinProcessor extends AbstractProcessor {
 
             Map<String, Node> provided = new LinkedHashMap<>();
             usedVars.addAll(packageRoots);
-            usedVars.addAll(List.of(containerVar, appVar, ctxVar, resultVar));
+            usedVars.addAll(List.of(containerVar, appVar, ctxVar, resultVar, "jobContext"));
             for (TypeElement provider : providers) {
                 addNode(provided, classNode(provider, usedVars, "providers"));
             }
@@ -672,11 +725,35 @@ public final class MarlinProcessor extends AbstractProcessor {
                     routes(controller, node, provided, external, routeCode);
                 }
             }
+            List<String> jobCode = new ArrayList<>();
+            for (Node node : ordered) {
+                TypeElement type = processingEnv.getElementUtils().getTypeElement(node.type());
+                if (type == null) {
+                    continue;
+                }
+                boolean controller = controllerNodes.containsKey(node.type()) && !provided.containsKey(node.type());
+                for (ScheduledJobs.Method job : jobsOf(type)) {
+                    if (controller) {
+                        fail(job.method(), "@Cron and @Every go on a provider, not a controller. Move "
+                            + job.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
+                        continue;
+                    }
+                    String source = type.getQualifiedName() + "#" + job.method().getSimpleName();
+                    String other = jobNames.putIfAbsent(job.name(), source);
+                    if (other != null && !other.equals(source)) {
+                        fail(job.method(), "Two jobs are named " + job.name() + ": " + other + " and " + source
+                            + ". Give one another name with name = \"...\".");
+                        continue;
+                    }
+                    wiredJobOwners.add(qualified(job.method().getEnclosingElement()));
+                    jobCode.add(ScheduledJobs.line(containerVar, node.var(), type, job));
+                }
+            }
             if (!ok) {
                 return;
             }
 
-            writeWiring(imports, ordered, provided, routeCode);
+            writeWiring(imports, ordered, provided, routeCode, jobCode);
             wirings.add(pkg.isEmpty() ? wiringName : pkg + "." + wiringName);
             moduleJson.add("{\"name\":" + q(module.getSimpleName().toString())
                 + ",\"type\":" + q(module.getQualifiedName().toString())
@@ -1465,7 +1542,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ", java.time.Duration.parse(" + q(ttl) + "))";
         }
 
-        private void writeWiring(List<TypeElement> imports, List<Node> ordered, Map<String, Node> provided, List<String> routeCode) {
+        private void writeWiring(List<TypeElement> imports, List<Node> ordered, Map<String, Node> provided, List<String> routeCode,
+                                 List<String> jobCode) {
             StringBuilder s = new StringBuilder();
             if (!pkg.isEmpty()) {
                 s.append("package ").append(pkg).append(";\n\n");
@@ -1503,6 +1581,10 @@ public final class MarlinProcessor extends AbstractProcessor {
             for (Node node : ordered) {
                 s.append("        var ").append(node.var()).append(" = ").append(containerVar).append(".provide(")
                     .append(node.type()).append(".class, () -> ").append(expand(node.factory(), provided)).append(");\n");
+            }
+            if (!jobCode.isEmpty()) {
+                s.append("\n");
+                jobCode.forEach(line -> s.append(line).append("\n"));
             }
             if (!routeCode.isEmpty()) {
                 s.append("\n");

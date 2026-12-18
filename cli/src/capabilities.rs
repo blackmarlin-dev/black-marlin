@@ -102,6 +102,18 @@ const CAPABILITIES: &[Capability] = &[
                and answer 502 when uncaught. Test with StubServer from marlin-testing.",
     },
     Capability {
+        name: "scheduler",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-scheduler\")"],
+        build_block: "",
+        config: "marlin:\n  scheduler:\n    # The time zone of @Cron and @Every(at = ...) jobs that don't name one.\n    zone: UTC\n",
+        test_config: "",
+        env: "",
+        note: "Put @Cron(\"0 0 3 * * *\") or @Every(\"5m\") on a public method of a provider; stack several on one method \
+               to run it at each of them, and use @Every(value = \"7d\", at = \"09:00\") for a time of day. Jobs are off in \
+               the test profile, and the Dev UI lists them with a Run now button.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -243,6 +255,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "accounts" {
         writes.extend(accounts_files(project)?);
     }
+    let mut lock_note = None;
+    if name == "scheduler" {
+        let (files, note) = scheduler_files(project, &build)?;
+        writes.extend(files);
+        lock_note = note;
+    }
     if name == "redis" {
         writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
     }
@@ -264,6 +282,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!("Kept {line} (already in build.gradle.kts)\n"));
     }
     text.push_str(&format!("Next: {}\n", cap.note));
+    if let Some(note) = &lock_note {
+        text.push_str(&format!("{note}\n"));
+    }
     if let Some(hint) = crate::deploy::hint_after_capability(project, name) {
         text.push_str(&format!("{hint}\n"));
     }
@@ -425,6 +446,64 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     Ok(writes)
 }
 
+/// Files to write: path and contents.
+type Writes = Vec<(std::path::PathBuf, String)>;
+
+/// `scheduler/SchedulerModule.java` with a lock, so each scheduled run happens on one instance:
+/// RedisJobLock when the app has Redis, else DatabaseJobLock and its migration when it has
+/// Postgres. With neither, no files and a note saying what a lock needs.
+fn scheduler_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let file = base.join("scheduler/SchedulerModule.java");
+    if file.exists() {
+        return Ok((vec![], None));
+    }
+    let mut writes = Vec::new();
+    let values = [("basePkg", project.base_package.as_str())];
+    let note = if build.contains("// marlin:redis") {
+        let (module, import) = match module_providing(project, "Redis.builder(") {
+            Some((pkg, class)) => (class.clone(), format!("import {pkg}.{class};\n")),
+            None => {
+                writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
+                ("RedisModule".to_string(), format!("import {}.redis.RedisModule;\n", project.base_package))
+            }
+        };
+        writes.push((file, crate::templates::fill(crate::templates::SCHEDULER_REDIS_MODULE, &values)
+            .replace("{{redisModuleImport}}\n", &import)
+            .replace("{{redisModule}}", &module)));
+        "scheduler/SchedulerModule provides a RedisJobLock, so each run happens on one instance."
+    } else if build.contains("// marlin:postgres") {
+        let migrations = project.resources().join("db/migration");
+        let has_migration = std::fs::read_dir(&migrations)
+            .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_scheduler.sql")))
+            .unwrap_or(false);
+        if !has_migration {
+            let version = crate::generate::next_migration_version(&migrations);
+            writes.push((migrations.join(format!("V{version}__marlin_scheduler.sql")), crate::templates::SCHEDULER_MIGRATION.to_string()));
+        }
+        let (db_module, db_import) = database_module(project, &mut writes);
+        writes.push((file, crate::templates::fill(crate::templates::SCHEDULER_DATABASE_MODULE, &values)
+            .replace("{{dbModuleImport}}\n", &db_import)
+            .replace("{{dbModule}}", &db_module)));
+        "scheduler/SchedulerModule provides a DatabaseJobLock (table marlin_job_runs), so each run happens on one instance."
+    } else {
+        return Ok((writes, Some("No lock: with several instances, each one runs every job. Run `marlin add redis` or \
+            `marlin add postgres`, then `marlin add scheduler` again to add one.".to_string())));
+    };
+    // Register on top of AppModule as this run leaves it: writing RedisModule above may have changed it.
+    let app_module = base.join("AppModule.java");
+    let current = writes.iter().find(|(p, _)| *p == app_module).map(|(_, t)| t.clone())
+        .or_else(|| std::fs::read_to_string(&app_module).ok());
+    if let Some(text) = current {
+        let fqn = format!("{}.scheduler.SchedulerModule", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "SchedulerModule", &fqn, &project.base_package)? {
+            writes.retain(|(p, _)| *p != app_module);
+            writes.push((app_module, updated));
+        }
+    }
+    Ok((writes, Some(note.to_string())))
+}
+
 /// A module from a template at `path` under the base package, registered in AppModule's imports.
 /// Nothing when the file exists, so reruns keep the developer's edits.
 fn module_file(project: &Project, path: &str, template: &str, class: &str, package: &str) -> Result<Vec<(std::path::PathBuf, String)>> {
@@ -460,6 +539,11 @@ pub(crate) fn database_module(project: &Project, writes: &mut Vec<(std::path::Pa
 
 /// The package and class of a @Module that already provides a Db with `Db.builder()`, if any.
 fn db_module(project: &Project) -> Option<(String, String)> {
+    module_providing(project, "Db.builder(")
+}
+
+/// The package and class of a @Module whose source contains `marker`, if any.
+fn module_providing(project: &Project, marker: &str) -> Option<(String, String)> {
     let mut stack = vec![project.java_main()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -469,7 +553,7 @@ fn db_module(project: &Project) -> Option<(String, String)> {
                 stack.push(path);
             } else if path.extension().is_some_and(|x| x == "java") {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
-                if text.contains("Db.builder(") && text.contains("@Module") {
+                if text.contains(marker) && text.contains("@Module") {
                     let class = path.file_stem()?.to_string_lossy().to_string();
                     let pkg = text.lines().find_map(|l| l.trim().strip_prefix("package ").map(|p| p.trim_end_matches(';').trim().to_string()))?;
                     return Some((pkg, class));
@@ -530,6 +614,13 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
             project.relative(&accounts)
+        ));
+    }
+    let scheduler = project.java_main().join(project.base_package.replace('.', "/")).join("scheduler/SchedulerModule.java");
+    if name == "scheduler" && scheduler.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and SchedulerModule from AppModule's imports, and the @Cron and @Every annotations, which no longer compile.\n",
+            project.relative(&scheduler)
         ));
     }
     let access = project.java_main().join(project.base_package.replace('.', "/")).join("access/AccessModule.java");

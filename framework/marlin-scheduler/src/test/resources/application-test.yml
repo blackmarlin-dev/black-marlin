@@ -1,0 +1,3 @@
+# Scheduled jobs are off in the test profile unless a test turns them on.
+app:
+  name: scheduler-tests

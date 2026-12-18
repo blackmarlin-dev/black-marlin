@@ -505,7 +505,7 @@ These stay out of Marlin, so the core stays small and the docs stay coherent:
 
 **Planned in ADRs:** WebSocket and SSE (ADR 0013), caching, Kafka and the outbox (ADR 0016).
 
-**Later, if users ask:** RabbitMQ messaging, a scheduler, multi-tenancy, a Maven plugin (if it isn't in v1), an IntelliJ plugin, a web project initializer, a preset registry, memory diagnostics, and the CLI commands marked Later. Each one enters the roadmap only after at least two production teams ask for it.
+**Later, if users ask:** RabbitMQ messaging, multi-tenancy, a Maven plugin (if it isn't in v1), an IntelliJ plugin, a web project initializer, a preset registry, memory diagnostics, and the CLI commands marked Later. Each one enters the roadmap only after at least two production teams ask for it.
 
 ## Positioning
 

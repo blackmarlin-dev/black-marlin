@@ -163,6 +163,74 @@ step "marlin add accounts: tokens and cookie sessions on Postgres, then marlin a
   ./gradlew --quiet build
 )
 
+step "marlin add scheduler: stacked schedules on one job, claimed once per run in Postgres"
+(
+  cd agent-api
+  "$marlin" add scheduler
+  ls src/main/resources/db/migration/*__marlin_scheduler.sql >/dev/null \
+    || { echo "error: marlin add scheduler didn't write the migration" >&2; exit 1; }
+  grep -q "new DatabaseJobLock(db)" src/main/java/com/example/agentapi/scheduler/SchedulerModule.java \
+    || { echo "error: marlin add scheduler didn't provide a DatabaseJobLock on a Postgres app" >&2; exit 1; }
+  grep -q "SchedulerModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: SchedulerModule isn't in AppModule's imports" >&2; exit 1; }
+  mkdir -p src/main/java/com/example/agentapi/jobs src/test/java/com/example/agentapi/jobs
+  cat > src/main/java/com/example/agentapi/jobs/Heartbeat.java <<'JAVA'
+package com.example.agentapi.jobs;
+
+import dev.blackmarlin.scheduler.Cron;
+import dev.blackmarlin.scheduler.Every;
+import dev.blackmarlin.scheduler.JobContext;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class Heartbeat {
+
+    public final AtomicInteger beats = new AtomicInteger();
+
+    @Every("200ms")
+    @Cron("0 0 9 * * TUE")
+    @Cron("0 0 23 L * *")
+    @Every(value = "7d", at = "6:30pm", zone = "Africa/Lagos")
+    public void beat(JobContext job) {
+        beats.incrementAndGet();
+    }
+}
+JAVA
+  cat > src/test/java/com/example/agentapi/jobs/HeartbeatTest.java <<'JAVA'
+package com.example.agentapi.jobs;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.data.Db;
+import dev.blackmarlin.testing.MarlinTest;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(value = AppModule.class, properties = "marlin.scheduler.enabled=true")
+class HeartbeatTest {
+
+    @Test
+    void beatsAndClaimsEachRunInTheDatabase(Heartbeat heartbeat, Db db) throws Exception {
+        long until = System.nanoTime() + 10_000_000_000L;
+        while (heartbeat.beats.get() < 3 && System.nanoTime() < until) {
+            Thread.sleep(50);
+        }
+        assertTrue(heartbeat.beats.get() >= 3, "beats: " + heartbeat.beats.get());
+        long claimed = db.queryOne("select count(*) from marlin_job_runs where job = ?", rs -> rs.getLong(1), "Heartbeat.beat").orElseThrow();
+        assertTrue(claimed >= 3, "claimed runs: " + claimed);
+    }
+}
+JAVA
+  sed -i.bak 's/@Module(imports = DatabaseModule.class)/@Module(imports = DatabaseModule.class, providers = com.example.agentapi.jobs.Heartbeat.class)/' \
+    src/main/java/com/example/agentapi/scheduler/SchedulerModule.java && rm src/main/java/com/example/agentapi/scheduler/SchedulerModule.java.bak
+  grep -q "providers = com.example.agentapi.jobs.Heartbeat.class" src/main/java/com/example/agentapi/scheduler/SchedulerModule.java \
+    || { echo "error: couldn't list Heartbeat in SchedulerModule" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="beatsAndClaimsEachRunInTheDatabase' build/test-results/test/*HeartbeatTest*.xml \
+    || { echo "error: HeartbeatTest didn't run" >&2; exit 1; }
+  grep -rq '.every("7d", "6:30pm", "Africa/Lagos")' build/generated \
+    || { echo "error: the stacked schedules aren't in the generated wiring" >&2; exit 1; }
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

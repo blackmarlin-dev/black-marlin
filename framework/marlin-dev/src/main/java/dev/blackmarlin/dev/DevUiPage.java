@@ -34,7 +34,7 @@ final class DevUiPage {
             .hint { margin: 0; color: var(--muted); font-size: 14px; }
             button { font: inherit; font-size: 14px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 0 14px; min-height: 40px; cursor: pointer; }
             button:hover { border-color: var(--blue); color: var(--blue); }
-            button:disabled { color: var(--muted); border-color: var(--line); cursor: default; }
+            button:disabled, button[aria-disabled="true"] { color: var(--muted); border-color: var(--line); cursor: default; }
             #queries-status:empty { display: none; }
             #queries-status { margin: 12px 0 0; }
             #queries-status.error { color: var(--red); }
@@ -71,6 +71,21 @@ final class DevUiPage {
             .again { color: var(--amber); font-weight: 600; margin-right: 6px; }
             .failed-text { color: var(--red); font-weight: 600; }
             .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+            #jobs-status:empty, #jobs-note:empty { display: none; }
+            #jobs-status.error { color: var(--red); }
+            #jobs-note { margin: 4px 0 0; }
+            .jobs { margin-top: 12px; }
+            .jobs td { padding: 12px 10px; }
+            .job-name { font-weight: 600; overflow-wrap: anywhere; }
+            .source { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+            .jobs .schedule div + div { margin-top: 4px; }
+            .jobs .schedule code { white-space: nowrap; }
+            .jobs .facts { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+            .jobs .facts.warn { color: var(--amber); }
+            .jobs .error-text { display: block; margin-top: 4px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+            .jobs .action, .jobs .next { text-align: right; white-space: nowrap; }
+            .jobs .next { text-align: left; }
+            .running { color: var(--blue); font-weight: 600; }
             @media (max-width: 720px) {
               main { padding: 16px; }
               header { padding: 16px; }
@@ -83,6 +98,13 @@ final class DevUiPage {
               .statements th:last-child { display: none; }
               .statements .sql { grid-column: 2 / -1; min-width: 0; padding-top: 0; }
               .track { width: auto; }
+              .jobs thead { display: none; }
+              .jobs tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+              .jobs td { padding: 0; border-bottom: 0; }
+              .jobs td.wide { grid-column: 1 / -1; }
+              .jobs td.wide::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+              .jobs .action { grid-column: 2; grid-row: 1; }
+              .jobs td.num { text-align: left; }
             }
           </style>
         </head>
@@ -96,6 +118,15 @@ final class DevUiPage {
               </div>
               <p id="queries-status" class="hint" role="status">Loading requests…</p>
               <div id="requests"></div>
+            </section>
+            <section id="jobs-section" aria-labelledby="jobs-title" hidden>
+              <div class="head">
+                <div><h2 id="jobs-title">Jobs</h2><p class="hint">The app's @Cron and @Every jobs. Run now starts a run on this instance straight away, without the lock.</p>
+                  <p id="jobs-note" class="hint"></p></div>
+                <button type="button" id="jobs-refresh">Refresh</button>
+              </div>
+              <p id="jobs-status" class="hint" role="status">Loading jobs…</p>
+              <div class="scroll"><table class="jobs" hidden><thead><tr><th>Job</th><th>Schedule</th><th class="next">Next run</th><th>Last run</th><th class="num">Runs</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="jobs"></tbody></table></div>
             </section>
             <section><h2>Routes</h2><table><thead><tr><th>Method</th><th>Path</th><th>Handler</th></tr></thead><tbody id="routes"></tbody></table></section>
             <section><h2>Configuration</h2><table><thead><tr><th>Key</th><th>Value</th><th>Source</th></tr></thead><tbody id="config"></tbody></table></section>
@@ -201,6 +232,84 @@ final class DevUiPage {
             refresh.addEventListener("click", loadQueries);
             document.addEventListener("visibilitychange", () => { if (!document.hidden) loadQueries(); });
             loadQueries();
+            const jobsSection = document.getElementById("jobs-section");
+            const jobsRefresh = document.getElementById("jobs-refresh");
+            const jobsStatus = document.getElementById("jobs-status");
+            const jobsTable = jobsSection.querySelector("table");
+            let jobsPoll = null;
+            let jobsMessage = null;
+            const span = seconds => { const a = Math.abs(seconds); return a < 60 ? Math.max(1, Math.round(a)) + " s" : a < 3600 ? Math.round(a / 60) + " min" : a < 86400 ? Math.round(a / 3600) + " h" : Math.round(a / 86400) + " d"; };
+            const relative = iso => { const d = (Date.parse(iso) - Date.now()) / 1000; return d >= 0 ? "in " + span(d) : span(d) + " ago"; };
+            const stamp = iso => el("time", { dateTime: iso, title: new Date(iso).toLocaleString() }, relative(iso));
+            function lastRun(j) {
+              const out = [];
+              if (j.running) out.push(el("div", { className: "running" }, "Running now"));
+              if (!j.last) {
+                if (!j.running) out.push(el("span", { className: "hint" }, "Not run yet"));
+              } else {
+                const l = j.last;
+                out.push(el("div", {}, el("span", { className: l.ok ? "status-ok" : "failed-text" }, l.ok ? "OK" : "Failed"), " · ", stamp(l.startedAt), l.manual ? " · by hand" : ""));
+                out.push(el("div", { className: "facts" }, ms(l.ms) + " · " + l.statements + (l.statements === 1 ? " statement" : " statements")));
+                if (l.error) out.push(el("code", { className: "error-text" }, l.error));
+              }
+              if (j.skipped) out.push(el("div", { className: "facts warn" }, j.skipped + " skipped: the run before was still going"));
+              if (j.elsewhere) out.push(el("div", { className: "facts" }, j.elsewhere + " ran on another instance"));
+              return out;
+            }
+            function job(j) {
+              const run = el("button", { type: "button", textContent: j.running ? "Running…" : "Run now" });
+              run.dataset.job = j.name;
+              run.setAttribute("aria-disabled", String(j.running));
+              run.setAttribute("aria-label", j.running ? j.name + " is running" : "Run " + j.name + " now");
+              run.addEventListener("click", () => { if (run.getAttribute("aria-disabled") !== "true") runJob(j.name, run); });
+              const td = (label, cls, ...children) => { const c = el("td", { className: cls }, ...children); c.dataset.label = label; return c; };
+              return el("tr", {},
+                td("Job", "", el("div", { className: "job-name" }, j.name), el("code", { className: "source" }, j.source)),
+                td("Schedule", "wide schedule", ...(j.schedules.length ? j.schedules.map(s => el("div", {}, el("code", {}, s))) : [el("span", { className: "hint" }, "Off: its schedule is set to -")])),
+                td("Next run", "wide next", j.next ? stamp(j.next) : el("span", { className: "hint" }, j.schedules.length ? "Not planned here" : "Never")),
+                td("Last run", "wide", ...lastRun(j)),
+                td("Runs", "wide num", String(j.runs), j.failures ? el("div", { className: "failed-text" }, j.failures + " failed") : null),
+                td("", "action", run));
+            }
+            function runJob(name, button) {
+              button.setAttribute("aria-disabled", "true");
+              button.textContent = "Starting…";
+              fetch("/_marlin/api/jobs/run?name=" + encodeURIComponent(name), { method: "POST", headers: { "X-Marlin-Dev": "1" } })
+                .then(r => r.ok ? null : r.json().then(p => { throw new Error(p.detail || "HTTP " + r.status); }, () => { throw new Error("HTTP " + r.status); }))
+                .then(() => { jobsMessage = { text: "Started " + name + ".", error: false }; })
+                .catch(e => { jobsMessage = { text: "Couldn't start " + name + ": " + e.message, error: true }; })
+                .finally(loadJobs);
+            }
+            function loadJobs() {
+              clearTimeout(jobsPoll);
+              jobsRefresh.disabled = true;
+              fetch("/_marlin/api/jobs").then(r => {
+                if (r.status === 404) return null;
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+              }).then(data => {
+                if (!data) { jobsSection.hidden = true; return; }
+                jobsSection.hidden = false;
+                const note = document.getElementById("jobs-note");
+                note.textContent = (data.enabled ? "" : "Jobs don't run on their schedule here: set marlin.scheduler.enabled: true to turn them on. ")
+                  + (data.lock ? "Lock: " + data.lock + ", so each scheduled run happens once across instances." : "No lock: if you run several instances, each one runs every job.");
+                const m = jobsMessage || { text: data.jobs.length ? "" : "No jobs yet. Add @Cron or @Every to a method of a provider.", error: false };
+                jobsStatus.className = m.error ? "hint error" : "hint";
+                jobsStatus.textContent = m.text;
+                jobsTable.hidden = !data.jobs.length;
+                const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.job : undefined;
+                document.getElementById("jobs").replaceChildren(...data.jobs.map(job));
+                if (focused !== undefined) [...document.querySelectorAll("#jobs button")].find(b => b.dataset.job === focused)?.focus();
+                if (data.jobs.some(j => j.running)) jobsPoll = setTimeout(loadJobs, 1000);
+              }).catch(e => {
+                jobsSection.hidden = false;
+                jobsStatus.className = "hint error";
+                jobsStatus.textContent = "Couldn't load the jobs (" + e.message + "). Is the app still running?";
+              }).finally(() => { jobsRefresh.disabled = false; });
+            }
+            jobsRefresh.addEventListener("click", () => { jobsMessage = null; loadJobs(); });
+            document.addEventListener("visibilitychange", () => { if (!document.hidden) loadJobs(); });
+            loadJobs();
             fetch("/_marlin/api/info").then(r => r.json()).then(i => {
               document.getElementById("info").textContent = `v${i.version} · profiles: ${i.profiles.join(", ") || "none"} · Java ${i.java} · up ${i.uptimeSeconds}s`;
             });
