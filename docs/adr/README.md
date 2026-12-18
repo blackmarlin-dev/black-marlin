@@ -21,3 +21,4 @@ Short records of decisions and why they were made. Add one per decision: copy th
 | [0014](0014-compile-time-data-layer.md) | Data layer generated at build time and checked against a schema snapshot; result shapes decide what loads; no sessions, proxies or lazy loading | Accepted |
 | [0015](0015-security-deny-by-default.md) | Security: deny by default, @Roles/@Permission lists (any by default, `match = ALL`), role and permission groups, access map and diff, access from token, database or custom source, Argon2id accounts | Accepted, S1–S4 built |
 | [0016](0016-redis-stores-then-kafka-with-outbox.md) | Redis as the shared store for idempotency, rate limits, access caches and sessions, before S6; caching via generated `@Cached`; Kafka with an outbox after the data layer | Accepted |
+| [0017](0017-deployment-files-from-capabilities.md) | Dockerfile, compose, Kustomize and CI pipelines generated from the app's services; reruns keep edited files | Accepted, built |

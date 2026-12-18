@@ -79,6 +79,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   project has `db/schema.json`, run `marlin db sync` after adding a migration or changing a
   `@Query` (it needs Docker) and commit the file: the build checks `@Table` records and `@Query`
   SQL against it and fails when it's stale.
+- Deployment files: `marlin add docker` (Dockerfile, plus compose.yaml for the app's services),
+  `marlin add kubernetes` (Kustomize under k8s/) and `marlin add github-actions` / `gitlab-ci`.
+  Rerun them after `marlin add postgres` or `redis`; files you've edited are kept unless `--force`.
+  Images package `marlin build` output; never put secrets in them or in committed k8s files.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
   `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
   module instead of AppModule to start only that slice. Replace a provider with
