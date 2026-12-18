@@ -27,18 +27,20 @@ public final class RequestScope {
     /**
      * Returns {@code task} wrapped so it runs with the current request bound, for work handed to
      * another thread. Scoped values aren't inherited by new threads, so {@code Async.async} uses
-     * this to keep {@link Context#current()} working inside tasks. Without a current request the
-     * task is returned unchanged.
+     * this to keep {@link Context#current()} working inside tasks, and their SQL counting in the
+     * request's {@link dev.blackmarlin.core.query.QueryLog}. Without a current request the task is
+     * returned unchanged.
      *
      * @param <T>  the task's result type
      * @param task the work to run elsewhere
      * @return a task that binds this request while it runs
      */
     public static <T> java.util.concurrent.Callable<T> carry(java.util.concurrent.Callable<T> task) {
+        java.util.concurrent.Callable<T> logged = dev.blackmarlin.core.query.QueryLog.carry(task);
         if (!CURRENT.isBound()) {
-            return task;
+            return logged;
         }
         Context ctx = CURRENT.get();
-        return () -> ScopedValue.where(CURRENT, ctx).call(task::call);
+        return () -> ScopedValue.where(CURRENT, ctx).call(logged::call);
     }
 }

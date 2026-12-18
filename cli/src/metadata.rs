@@ -172,6 +172,9 @@ fn access_summary(route: &Value) -> String {
 /// interceptors.
 fn route_interceptors(route: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(budget) = route["queryBudget"].as_i64() {
+        out.push(format!("QueryBudget({budget})"));
+    }
     let limit = &route["rateLimit"];
     if limit.is_object() {
         let requests = limit["requests"].as_i64().unwrap_or(0);
@@ -324,6 +327,8 @@ mod tests {
             "interceptors": []
         });
         assert_eq!(route_interceptors(&route), vec!["RateLimit(5/PT1M per IP)", "Idempotent"]);
+        let budgeted = json!({ "queryBudget": 3, "rateLimit": { "requests": 5, "per": "PT1M", "by": "IP" } });
+        assert_eq!(route_interceptors(&budgeted), vec!["QueryBudget(3)", "RateLimit(5/PT1M per IP)"], "the budget is outermost");
         let caller = json!({ "rateLimit": { "requests": 100, "per": "PT1H", "by": "CALLER" } });
         assert_eq!(route_interceptors(&caller), vec!["RateLimit(100/PT1H)"]);
         let shared = json!({ "rateLimit": { "requests": 1, "per": "PT10S", "by": "ROUTE" } });

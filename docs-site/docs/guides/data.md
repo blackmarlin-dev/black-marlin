@@ -283,6 +283,45 @@ number of related rows. A record that holds itself, such as `CategoryTree(Catego
 List<CategoryTree> children)`, doesn't build, because it would load without end. Give each level
 its own record instead. To read counts or sums, use a `@Query`.
 
+## Query budgets
+
+`@QueryBudget(n)` on a route, or on a controller for each of its routes, is the most SQL
+statements the route may run:
+
+```java
+@Get("/{id}")
+@QueryBudget(4)
+public OrderDetails findOne(@Param UUID id) {
+    return orders.findDetailsById(id).orElseThrow();
+}
+```
+
+Every statement `Db` sends is counted for the request it belongs to, including work handed to
+`async(...)`. Going over the budget depends on `marlin.query-budget.on-exceeded`:
+
+| Value | Default in | What happens |
+| --- | --- | --- |
+| `fail` | the `test` profile | the request answers 500 with the reason, so the test that made it fails |
+| `warn` | the `dev` profile | a warning in the log for every request over the budget |
+| `log` | everywhere else | a warning at most once a minute per route |
+
+```text
+GET /books/authors ran 12 SQL statements, over its @QueryBudget(4). This one ran 5 times: select
+id, name from authors where id = any(?) order by id. A query per row is usually a loop: load the
+rows together, with a result shape or `= any(?)`.
+```
+
+The budget counts the handler and the route's interceptors, not middleware or guards. To count
+queries in a test without a route, use `QueryLog.capture`:
+
+```java
+QueryLog log = QueryLog.capture(() -> orders.findDetailsById(id));
+assertEquals(3, log.count(), log.statements().toString());
+```
+
+`log.repeated()` lists the statements that ran more than once, which is where a query in a
+loop shows up.
+
 ## Multi-tenancy
 
 Mark the tenant column with `@TenantId` and provide `Tenants`, which says where the current tenant
@@ -422,6 +461,5 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-Drafting migrations from the difference between entities and the schema (`marlin g migration`),
-then query budgets per route and a query timeline in development. The plan is ADR 0014
+A query timeline in the Dev UI, soft delete, and audit columns. The plan is ADR 0014
 (`docs/adr/0014-compile-time-data-layer.md` in the repository).

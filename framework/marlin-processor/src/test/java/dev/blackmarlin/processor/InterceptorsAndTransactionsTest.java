@@ -212,6 +212,54 @@ class InterceptorsAndTransactionsTest {
         }
     }
 
+    // ------------------------------------------------------------------ @QueryBudget
+
+    @Test
+    void aQueryBudgetIsTheOutermostInterceptor() {
+        Compilation c = compile(
+            "AppModule", "@Module(controllers = {Api.class, Admin.class}) public final class AppModule {}",
+            "Api", """
+                @Public @Controller("/api")
+                public class Api {
+                    @Get("/orders")
+                    @QueryBudget(3)
+                    @RateLimit(requests = 5, per = "PT1M")
+                    public String orders() { return "ok"; }
+                }
+                """,
+            "Admin", """
+                @Public @Controller("/admin") @QueryBudget(10)
+                public class Admin {
+                    @Get("/report") public String report() { return "ok"; }
+                }
+                """);
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains("List.of(new dev.blackmarlin.core.http.QueryBudgetInterceptor(3, \"GET /api/orders\"), new"
+            + " dev.blackmarlin.core.http.RateLimitInterceptor("), wiring);
+        assertTrue(wiring.contains("new dev.blackmarlin.core.http.QueryBudgetInterceptor(10, \"GET /admin/report\")"), wiring);
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"queryBudget\":3"), metadata);
+        assertTrue(metadata.contains("\"queryBudget\":10"), metadata);
+    }
+
+    @Test
+    void aQueryBudgetAllowsAtLeastOneStatement() {
+        api("@QueryBudget(0) @Get(\"/x\") public String x() { return \"\"; }")
+            .assertError("@QueryBudget(0) allows no SQL at all. Use 1 or more, or remove @QueryBudget from a route that needs"
+                + " no database.");
+    }
+
+    @Test
+    void aQueryBudgetGoesOnRoutesOrControllers() {
+        api("public Api() {}", "Helper", "public class Helper {\n    @QueryBudget(2) public void run() {}\n}")
+            .assertError("@QueryBudget goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to"
+                + " run, or remove @QueryBudget.");
+        compile("AppModule", "@Module public final class AppModule {}",
+            "Helper", "@QueryBudget(2) public class Helper {}")
+            .assertError("@QueryBudget on a class goes on a @Controller, where it limits each route.");
+    }
+
     @Test
     void rateLimitNeedsAtLeastOneRequest() {
         api("@RateLimit(requests = 0, per = \"PT1M\") @Get(\"/x\") public String x() { return \"\"; }")

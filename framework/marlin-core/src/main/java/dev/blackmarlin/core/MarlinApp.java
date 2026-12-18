@@ -261,6 +261,21 @@ public final class MarlinApp {
     }
 
     /**
+     * Adds code that sees each request once its response is ready, with the SQL it ran, such as
+     * the Dev UI's query timeline. It runs on the request's thread: keep it quick.
+     *
+     * @param observer called once per request
+     * @return this app
+     */
+    public synchronized MarlinApp onRequestCompleted(java.util.function.Consumer<dev.blackmarlin.core.http.CompletedRequest> observer) {
+        requestObservers.add(observer);
+        return this;
+    }
+
+    private final List<java.util.function.Consumer<dev.blackmarlin.core.http.CompletedRequest>> requestObservers =
+        new java.util.ArrayList<>();
+
+    /**
      * Adds a link to the startup banner, for example {@code docs -> /docs}. Features call this
      * for the pages they serve. The path is relative to the server, without the global prefix.
      *
@@ -449,6 +464,7 @@ public final class MarlinApp {
         audit = new dev.blackmarlin.core.audit.Audit(distinct(dev.blackmarlin.core.audit.AuditSink.class),
             config.getBoolean("marlin.audit.log", true), java.time.Clock.systemUTC()).install();
         pipeline.audit(audit);
+        requestObservers.forEach(pipeline::observe);
         RunningServer server;
         try {
             server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);

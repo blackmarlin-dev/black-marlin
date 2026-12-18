@@ -216,3 +216,23 @@ It starts after the Helidon engine and the security work.
 - No difference, `--empty`, or no snapshot writes the empty template as before. The command never
   touches a database; `marlin db sync` then applies the draft to a throwaway one.
 - Only entities that repositories store or their shapes load are compared, as only they are checked.
+
+## As built (E1: query budgets)
+- Core has `QueryLog`: `HttpPipeline` binds one per request in a `ScopedValue` next to the request
+  scope, `RequestScope.carry` carries it into `async` work, and `Db` records every statement (SQL
+  with placeholders, time, rows or -1 when it failed). It keeps the first 200 statements and
+  counts all of them. `QueryLog.capture(work)` counts any block, also in the surrounding log.
+- `@QueryBudget(n)` (marlin-annotations) on a route or controller becomes the route's outermost
+  interceptor, so it counts what other interceptors run. Over the budget,
+  `marlin.query-budget.on-exceeded` decides: `fail` (500 with the reason; the default in `test`),
+  `warn` (a log warning each time; the default in `dev`), `log` (at most once a minute per route;
+  the default elsewhere). The message names a statement that ran three or more times, since two
+  relations to one table legitimately run the same SQL twice.
+- The decision said "a metric in production". Marlin has no metrics yet, so production logs;
+  the budget becomes a metric when metrics exist.
+- `marlin-metadata.json` routes gain `queryBudget`, shown by `marlin routes`. The OpenAPI document
+  is unchanged: a budget isn't part of the API's contract.
+- Shapes now have a runtime count in `tests/data`: one book with author, editor and chapters is 4
+  statements, and so are all three books.
+- `MarlinApp.onRequestCompleted` lets features see each finished request with its `QueryLog`; the
+  Dev UI's timeline uses it.
