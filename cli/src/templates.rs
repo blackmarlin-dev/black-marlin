@@ -1,6 +1,8 @@
 //! Source templates, compiled into the binary. Placeholders look like `{{Name}}`.
 
-pub const MARLIN_VERSION: &str = "0.1.0-SNAPSHOT";
+/// The framework version new apps use. The CLI and the framework are released together, so it's the
+/// CLI's own version; a test checks it against the framework's gradle.properties.
+pub const MARLIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 macro_rules! templates {
     ($($name:ident => $path:literal),* $(,)?) => {
@@ -124,4 +126,27 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
         out = out.replace(&format!("{{{{{key}}}}}"), value);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cli_and_the_framework_share_a_version() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../gradle.properties");
+        let Ok(properties) = std::fs::read_to_string(path) else {
+            return; // Built outside the repository (crates.io): nothing to compare.
+        };
+        let framework = properties.lines().find_map(|l| l.strip_prefix("version=")).map(str::trim);
+        assert_eq!(
+            framework,
+            Some(super::MARLIN_VERSION),
+            "cli/Cargo.toml's version and gradle.properties' version must match: new apps ask for the CLI's version"
+        );
+    }
+
+    #[test]
+    fn new_apps_use_maven_central_only_unless_asked() {
+        assert!(!super::P_BUILD.contains("mavenLocal()"));
+        assert!(super::P_BUILD.contains("{{mavenLocal}}    mavenCentral()"));
+    }
 }

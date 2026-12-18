@@ -8,13 +8,22 @@ title: Getting started
 ## Requirements
 
 - JDK 25
-- The `marlin` CLI (build it from `cli/` with `cargo build --release` until releases are published)
+- Docker, for a database in `marlin dev` and in tests (optional)
 
-Black Marlin 0.x isn't on Maven Central yet. In the black-marlin repository, run:
+## Install the CLI
 
 ```bash
-./gradlew publishToMavenLocal
+# macOS and Linux
+brew install black-marlin/tap/marlin
+# or, without Homebrew: downloads the release for your machine and checks its checksum
+curl -fsSL https://blackmarlin.dev/install.sh | sh
+# or, with Rust installed
+cargo install marlin-cli
 ```
+
+On Windows, download `marlin-x86_64-pc-windows-msvc.zip` from
+[the releases](https://github.com/black-marlin/black-marlin/releases) and put `marlin.exe` on
+your `PATH`. Check it with `marlin --version`. Apps get the framework from Maven Central.
 
 ## Create an app
 

@@ -21,6 +21,17 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 > the compile-time data layer, generated HTTP clients, scheduled jobs, background job queues (Postgres, Redis or memory), streamed downloads and `@Form` uploads, file storage (disk, S3 or memory, with signed links), server-rendered pages (jte or Handlebars templates), email (SMTP, queued with retries, previewed in the Dev UI), Docker/Kubernetes/CI files, `marlin-ai` and the CLI work. The Express
 > style, live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
 
+## Install
+
+```bash
+brew install black-marlin/tap/marlin                 # macOS and Linux
+curl -fsSL https://blackmarlin.dev/install.sh | sh  # or this, which checks the download's checksum
+marlin new payment-service && cd payment-service && marlin dev
+```
+
+You need JDK 25. Apps get the framework (`dev.blackmarlin:*`) from Maven Central. Windows
+binaries and every other way to install are in [getting started](https://blackmarlin.dev/docs/getting-started).
+
 ## A module
 
 ```java
@@ -95,7 +106,7 @@ Requirements: JDK 25, Rust (stable) for the CLI, Node 22 for the docs site.
 
 ```bash
 ./gradlew build                       # framework, examples, tests
-./gradlew publishToMavenLocal         # so apps made by `marlin new` can resolve dev.blackmarlin:*
+./gradlew publishToMavenLocal         # then MARLIN_MAVEN_LOCAL=1 marlin new ... uses this build
 ./gradlew :examples:hello-modules:run --args="--profile=dev"
 (cd cli && cargo build --release)     # cli/target/release/marlin
 (cd docs-site && npm install && npm start)

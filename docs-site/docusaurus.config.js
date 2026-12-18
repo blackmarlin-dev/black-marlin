@@ -6,7 +6,7 @@ const config = {
   title: 'Black Marlin',
   tagline: 'Express-simple to start, structured when you grow. Wiring you can read. A CLI that knows your app.',
   favicon: 'img/marlin-badge.svg',
-  url: 'https://black-marlin.github.io',
+  url: 'https://blackmarlin.dev',
   baseUrl: '/',
   organizationName: 'black-marlin',
   projectName: 'black-marlin',
@@ -66,7 +66,7 @@ const config = {
             ],
           },
         ],
-        copyright: `Black Marlin · Apache License 2.0`,
+        copyright: `© 2026 SAULTECH SOLUTION NIG LTD · Apache License 2.0`,
       },
       prism: {
         theme: prismThemes.github,
