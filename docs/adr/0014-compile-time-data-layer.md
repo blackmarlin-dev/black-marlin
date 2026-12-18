@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A1 built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** accepted; phase A1 and A2 built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries
@@ -78,6 +78,25 @@ It starts after the Helidon engine and the security work.
   resources keep their in-memory adapter for now: the domain record stays free of `@Table`.
 - Tests: processor checks in `RepositoriesTest`; runtime behaviour on Postgres 17 in
   `tests/data` (skipped without Docker).
-- Not yet: the typed builder and keyset pagination (A2), the benchmark harness against Spring
-  Data JPA and hand-written JDBC (A3), and every check against the schema (phase B): until then a
-  column typo in SQL fails when the query first runs, not at build time.
+- Not yet: the benchmark harness against Spring Data JPA and hand-written JDBC (A3), and every
+  check against the schema (phase B): until then a column typo in SQL fails when the query first
+  runs, not at build time.
+
+## As built (A2)
+- The processor writes `<Entity>_` beside each repository's entity: a `Property<E, T>` per
+  comparable component (a `TextProperty<E>` for strings), holding the column, its SQL type, a
+  getter method reference and a parser for cursors, plus `PROPERTIES`. Lists, `@Json` and
+  `byte[]` get none.
+- `CrudRepository.select()` returns a `Select<E>` on a generated `TableModel`: `where`
+  (conditions AND together; `Condition.always()` for step-by-step filters), `orderBy` (typed, or
+  `Sort` by name with 400 for unknown names), `limit`, `offset`, and `list`, `first`, `count`,
+  `exists`, `page`, `slice`, `delete` (refused without a condition). The id is always the last
+  order key. Tenant-scoped entities get the same filter as other generated queries, read when the
+  query runs.
+- Keyset pagination: `slice(size, cursor)` fetches `size + 1` rows after the cursor's row. One
+  direction for every key gives a row comparison (`(a, id) < (?, ?)`), served by a composite
+  index; mixed directions expand to an `or` of prefixes. The cursor is base64url of a fingerprint
+  of the table and order plus each key's value as text (NUL-separated, which Postgres text can't
+  contain); a foreign or damaged cursor is a 400. Null key values can't be continued from, and
+  say so. Only "next" is supported; going back is the client's history.
+- Not built: projections and joins in the builder (phase C), bulk `update` through it.

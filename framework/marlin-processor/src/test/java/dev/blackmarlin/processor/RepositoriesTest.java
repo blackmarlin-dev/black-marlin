@@ -116,6 +116,21 @@ class RepositoriesTest {
         }
 
         @Test
+        void generatesTypedProperties() {
+            String meta = compilation.generatedSource("shop.Order_");
+            assertTrue(meta.contains("public final class Order_ {"), meta);
+            assertTrue(meta.contains("public static final dev.blackmarlin.data.Property<shop.Order, shop.Order.Status> status =\n"
+                + "        new dev.blackmarlin.data.Property<>(\"status\", \"status\", \"text\", shop.Order::status,"
+                + " shop.Order.Status::valueOf);"), meta);
+            assertTrue(meta.contains("public static final dev.blackmarlin.data.TextProperty<shop.Order> customerEmail"), meta);
+            assertTrue(meta.contains("dev.blackmarlin.data.Property<shop.Order, java.lang.Long> version"), meta);
+            assertFalse(meta.contains(" tags ") || meta.contains(" shipTo "), "lists and JSON can't be compared: " + meta);
+            String impl = compilation.generatedSource("shop.Orders_Impl");
+            assertTrue(impl.contains("new dev.blackmarlin.data.TableModel<>(\"Order\", \"orders\""), impl);
+            assertTrue(impl.contains("return new dev.blackmarlin.data.Select<>(db, TABLE, null);"), impl);
+        }
+
+        @Test
         void wiresTheImplementation() {
             String wiring = compilation.generatedSource("shop.AppModule_Wiring");
             assertTrue(wiring.contains("new shop.Orders_Impl("), wiring);
@@ -414,6 +429,22 @@ class RepositoriesTest {
             "Order", "@Table(\"orders\") public record Order(@Id List<String> id) {}",
             "Orders", "@Repository public interface Orders extends CrudRepository<Order, List<String>> {}")
             .assertError("Order.id is the @Id, so it must be a UUID, a number or a String");
+    }
+
+    @Test
+    void nestedEntitiesGetFlatPropertyClassNames() {
+        Compilation compilation = compile(
+            "AppModule", "@Module(providers = Shop.Orders.class) public final class AppModule {\n"
+                + "    @Provides static Db db(Config config) { return Db.builder().fromConfig(config, \"db\").build(); }\n}",
+            "Shop", """
+                public final class Shop {
+                    @Table("orders") public record Order(@Id UUID id, String name) {}
+                    @Repository public interface Orders extends CrudRepository<Order, UUID> {}
+                }
+                """);
+        compilation.assertSucceeded();
+        assertTrue(compilation.generatedSource("shop.Shop_Order_").contains("shop.Shop.Order::name"));
+        assertTrue(compilation.generatedSource("shop.Shop_Orders_Impl").contains("shop.Shop_Order_.id"));
     }
 
     @Test
