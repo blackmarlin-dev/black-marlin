@@ -41,7 +41,7 @@ final class DevUiPage {
             .request { border-top: 1px solid var(--line); }
             .request:first-child { border-top: 0; }
             #requests { margin-top: 12px; }
-            .request summary { display: grid; grid-template-columns: 16px 4.5rem 4rem minmax(0, 1fr) 3rem 5.5rem 8.5rem; gap: 10px; align-items: baseline; padding: 10px 4px; cursor: pointer; list-style: none; font-size: 14px; border-radius: 6px; }
+            .request summary { display: grid; grid-template-columns: 16px 4.5rem 4rem minmax(0, 1fr) 3rem 5.5rem 11.5rem; gap: 10px; align-items: baseline; padding: 10px 4px; cursor: pointer; list-style: none; font-size: 14px; border-radius: 6px; }
             .request summary::-webkit-details-marker { display: none; }
             .request summary:hover { background: var(--ground); }
             .request summary::before { content: ""; width: 0; height: 0; border-style: solid; border-width: 5px 0 5px 7px; border-color: transparent transparent transparent var(--muted); align-self: center; }
@@ -65,6 +65,8 @@ final class DevUiPage {
             .track { position: relative; width: 160px; height: 10px; margin-top: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 2px; }
             .bar { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--blue); }
             .bar.repeated { background: var(--amber); }
+            .bar.call { background: #0F766E; }
+            h3.sub { margin: 18px 0 6px; font-size: 14px; font-weight: 600; }
             .bar.failed { background: var(--red); }
             .again { color: var(--amber); font-weight: 600; margin-right: 6px; }
             .failed-text { color: var(--red); font-weight: 600; }
@@ -89,7 +91,7 @@ final class DevUiPage {
           <main>
             <section aria-labelledby="queries-title">
               <div class="head">
-                <div><h2 id="queries-title">Queries</h2><p class="hint">The SQL each request ran, newest first. The last 50 requests are kept.</p></div>
+                <div><h2 id="queries-title">Queries</h2><p class="hint">The SQL each request ran and the calls it made to other services, newest first. The last 50 requests are kept.</p></div>
                 <button type="button" id="refresh">Refresh</button>
               </div>
               <p id="queries-status" class="hint" role="status">Loading requests…</p>
@@ -115,7 +117,7 @@ final class DevUiPage {
                 el("span", { className: "path" }, el("code", {}, r.path), loop ? el("span", { className: "loop" }, " · likely a loop") : null),
                 el("span", { className: "num " + statusClass(r.status) }, String(r.status)),
                 el("span", { className: "num" }, ms(r.ms)),
-                el("span", { className: "num" }, r.count === 1 ? "1 statement" : r.count + " statements"));
+                el("span", { className: "num" }, (r.count === 1 ? "1 statement" : r.count + " statements") + (r.callCount ? (r.callCount === 1 ? ", 1 call" : ", " + r.callCount + " calls") : "")));
               const detail = el("div", { className: "detail" });
               if (r.route && r.route !== r.path) detail.append(el("p", { className: "hint" }, "Route ", el("code", {}, r.route)));
               const advice = ["A query per row is usually a loop: load the rows together, with a result shape or ", el("code", {}, "= any(?)"), "."];
@@ -128,6 +130,13 @@ final class DevUiPage {
                 detail.append(el("p", { className: "hint" }, r.count + (r.count === 1 ? " statement" : " statements") + ", " + ms(r.sqlMs) + " in the database out of " + ms(r.ms) + "."));
                 if (r.count > r.statements.length) detail.append(el("p", { className: "hint" }, "Showing the first " + r.statements.length + " of " + r.count + "."));
                 detail.append(statements(r));
+              }
+              if (r.callCount) {
+                const callMs = r.calls.reduce((sum, c) => sum + c.ms, 0);
+                detail.append(el("h3", { className: "sub" }, "Calls to other services"));
+                detail.append(el("p", { className: "hint" }, (r.callCount === 1 ? "1 call, " : r.callCount + " calls, together ") + ms(callMs) + "; the request took " + ms(r.ms) + "."));
+                if (r.callCount > r.calls.length) detail.append(el("p", { className: "hint" }, "Showing the first " + r.calls.length + " of " + r.callCount + "."));
+                detail.append(calls(r));
               }
               const d = el("details", { className: "request", open: open.has(r.id) }, summary, detail);
               d.addEventListener("toggle", () => d.open ? open.add(r.id) : open.delete(r.id));
@@ -154,6 +163,27 @@ final class DevUiPage {
               return el("div", { className: "scroll" }, el("table", { className: "statements", role: "table" },
                 el("thead", {}, el("tr", { role: "row" }, th("#", "num"), th("Timeline"), th("Time", "num"), th("Rows", "num"), th("SQL"))), body));
             }
+            function calls(r) {
+              const span = Math.max(r.ms, ...r.calls.map(c => c.startMs + c.ms), 0.01);
+              const body = el("tbody");
+              r.calls.forEach((c, i) => {
+                const bar = el("span", { className: "bar call" + (c.failed ? " failed" : "") });
+                bar.style.left = Math.min(100, c.startMs / span * 100) + "%";
+                bar.style.width = Math.min(100, c.ms / span * 100) + "%";
+                const track = el("div", { className: "track", role: "img", ariaLabel: "Starts at " + ms(c.startMs) + ", takes " + ms(c.ms) }, bar);
+                const answer = c.status === null ? el("span", { className: "failed-text" }, "no answer")
+                  : el("span", { className: statusClass(c.status) }, String(c.status));
+                body.append(el("tr", { role: "row" },
+                  el("td", { className: "num", role: "cell" }, String(i + 1)),
+                  el("td", { role: "cell" }, track),
+                  el("td", { className: "num", role: "cell" }, ms(c.ms)),
+                  el("td", { className: "num", role: "cell" }, answer),
+                  el("td", { className: "sql", role: "cell" }, el("code", {}, c.method + " " + c.target))));
+              });
+              const th = (text, cls) => el("th", { className: cls || "", role: "columnheader", scope: "col" }, text);
+              return el("div", { className: "scroll" }, el("table", { className: "statements", role: "table", ariaLabel: "Calls to other services" },
+                el("thead", {}, el("tr", { role: "row" }, th("#", "num"), th("Timeline"), th("Time", "num"), th("Status", "num"), th("Call"))), body));
+            }
             const refresh = document.getElementById("refresh");
             const status = document.getElementById("queries-status");
             function loadQueries() {
@@ -161,7 +191,7 @@ final class DevUiPage {
               refresh.textContent = "Refreshing…";
               fetch("/_marlin/api/queries").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(q => {
                 status.className = "hint";
-                status.textContent = q.requests.length ? "" : "No requests yet. Call one of your routes, then refresh: the SQL it ran shows here.";
+                status.textContent = q.requests.length ? "" : "No requests yet. Call one of your routes, then refresh: the SQL it ran and the calls it made show here.";
                 document.getElementById("requests").replaceChildren(...q.requests.map(request));
               }).catch(e => {
                 status.className = "hint error";

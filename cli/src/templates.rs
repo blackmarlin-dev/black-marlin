@@ -25,6 +25,8 @@ templates! {
     ENUM => "java/enum.java",
     MIGRATION => "java/migration.sql",
     MIGRATION_DRAFT => "java/migration-draft.sql",
+    CLIENT => "java/client.java",
+    CLIENT_TEST => "java/client-test.java",
 
     RES_MODULE => "resource/Module.java",
     RES_ENTITY => "resource/Entity.java",

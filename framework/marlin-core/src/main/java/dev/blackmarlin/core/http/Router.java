@@ -45,11 +45,12 @@ public final class Router {
             }
             Map<String, String> params = matchSegments(segments(route.path()), requested);
             if (params != null) {
-                // Prefer literal segments over parameters: /users/me beats /users/{id}.
                 if (!route.path().contains("{")) {
                     return Optional.of(new Match(route, params));
                 }
-                if (fallback == null) {
+                // Prefer literal segments over parameters, from the left: /users/me beats /users/{id},
+                // and /stars/totals/{user} beats /stars/{owner}/{repo} whichever was declared first.
+                if (fallback == null || moreLiteral(segments(route.path()), segments(fallback.route().path()))) {
                     fallback = new Match(route, params);
                 }
             }
@@ -72,6 +73,18 @@ public final class Router {
     private static String[] segments(String path) {
         String normalized = Route.normalize(path);
         return normalized.equals("/") ? new String[0] : normalized.substring(1).split("/");
+    }
+
+    /** Whether {@code a} has a literal segment where {@code b} first has a parameter. */
+    private static boolean moreLiteral(String[] a, String[] b) {
+        for (int i = 0; i < a.length && i < b.length; i++) {
+            boolean paramA = a[i].startsWith("{");
+            boolean paramB = b[i].startsWith("{");
+            if (paramA != paramB) {
+                return paramB;
+            }
+        }
+        return false;
     }
 
     private static Map<String, String> matchSegments(String[] pattern, String[] actual) {

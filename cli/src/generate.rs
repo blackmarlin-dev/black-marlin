@@ -72,6 +72,7 @@ pub enum Kind {
     Validator,
     Migration,
     Resource,
+    Client,
 }
 
 impl Kind {
@@ -91,10 +92,11 @@ impl Kind {
             "validator" | "va" => Kind::Validator,
             "migration" | "mig" => Kind::Migration,
             "resource" | "res" => Kind::Resource,
+            "client" | "cl" => Kind::Client,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig) or resource (res)."
+                 migration (mig), resource (res) or client (cl)."
             ),
         })
     }
@@ -110,6 +112,7 @@ impl Kind {
             Kind::Middleware => "Middleware",
             Kind::Exception => "Exception",
             Kind::Validator => "Validator",
+            Kind::Client => "Client",
             _ => "",
         }
     }
@@ -134,6 +137,7 @@ impl Kind {
             Kind::Dto => Role::Dto,
             Kind::Exception => Role::Exception,
             Kind::Validator => Role::Validator,
+            Kind::Client => Role::Client,
         }
     }
 }
@@ -148,6 +152,8 @@ struct Registration {
 #[derive(Default)]
 struct Plan {
     files: Vec<(PathBuf, String)>,
+    /// Existing files to update, such as application.yml.
+    edits: Vec<(PathBuf, String)>,
     registrations: Vec<Registration>,
     notes: Vec<String>,
 }
@@ -159,6 +165,10 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
     if !args.dry_run && !args.force {
         check_clean_tree(project)?;
+    }
+    let mut added = None;
+    if kind == Kind::Client && !uses_client(project) {
+        added = Some(crate::capabilities::add(project, "http-client", args.dry_run)?);
     }
     let plan = plan(project, kind, args)?;
 
@@ -182,6 +192,9 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
             }
+            std::fs::write(path, content).with_context(|| format!("cannot write {}", path.display()))?;
+        }
+        for (path, content) in &plan.edits {
             std::fs::write(path, content).with_context(|| format!("cannot write {}", path.display()))?;
         }
     }
@@ -208,10 +221,21 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
 
     let files: Vec<String> = plan.files.iter().map(|(p, _)| project.relative(p)).collect();
+    let updated: Vec<String> = plan.edits.iter().map(|(p, _)| project.relative(p)).collect();
     let mut text = String::new();
+    if let Some(added) = &added {
+        if let Some(changed) = added.json["changed"].as_array() {
+            for c in changed {
+                text.push_str(&format!("{} {} (marlin add http-client)\n", if args.dry_run { "Would update" } else { "Updated" }, c.as_str().unwrap_or_default()));
+            }
+        }
+    }
     let verb = if args.dry_run { "Would create" } else { "Created" };
     for f in &files {
         text.push_str(&format!("{verb} {f}\n"));
+    }
+    for f in &updated {
+        text.push_str(&format!("{} {f}\n", if args.dry_run { "Would update" } else { "Updated" }));
     }
     for r in &registered {
         text.push_str(&format!(
@@ -227,7 +251,7 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
     Ok(Output::new(
         json!({ "kind": format!("{kind:?}").to_lowercase(), "name": args.name, "dryRun": args.dry_run,
-                "files": files, "registered": registered, "notes": notes }),
+                "files": files, "updated": updated, "registered": registered, "notes": notes }),
         text,
     ))
 }
@@ -271,7 +295,9 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     let path = names::kebab(&simple);
     let lower = names::kebab(&simple).replace('-', " ");
     let status = exception_status(&args.name);
+    let key = names::kebab(&simple);
     let values = [
+        ("key", key.as_str()),
         ("pkg", pkg.as_str()),
         ("basePkg", base_pkg.as_str()),
         ("Name", simple.as_str()),
@@ -292,6 +318,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Dto => t::DTO,
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
+        Kind::Client => t::CLIENT,
         Kind::Migration | Kind::Resource => unreachable!(),
     };
     let secured = has_security(project);
@@ -305,13 +332,21 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
             project.test_dir_for(&dir).join(format!("{class}Test.java")),
             fill(t::SERVICE_TEST, &values),
         )),
+        Kind::Client => {
+            plan.files.push((project.test_dir_for(&dir).join(format!("{class}Test.java")), fill(t::CLIENT_TEST, &values)));
+            plan.edits.extend(client_settings(project, &key)?);
+            plan.notes.push(format!(
+                "set {} in .env to the {lower} service's URL, and replace the example calls in {class} with its own",
+                client_env(&key)
+            ));
+        }
         _ => {}
     }
 
     let key = match kind {
         Kind::Module => Some("imports"),
         Kind::Controller => Some("controllers"),
-        Kind::Service | Kind::Repository | Kind::Guard | Kind::Validator => Some("providers"),
+        Kind::Service | Kind::Repository | Kind::Guard | Kind::Validator | Kind::Client => Some("providers"),
         _ => None,
     };
     if let Some(key) = key {
@@ -645,6 +680,36 @@ fn check_clean_tree(project: &Project) -> Result<()> {
 
 /// Whether `marlin add security` ran, so new controllers default to signed-in callers.
 /// Whether `marlin add postgres` has run: the app has marlin-data.
+fn uses_client(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-client"))
+}
+
+/// The environment variable holding a client's URL: `payments-api` reads PAYMENTS_API_URL.
+fn client_env(key: &str) -> String {
+    format!("{}_URL", key.to_uppercase().replace('-', "_"))
+}
+
+/// `marlin.clients.<key>` in application.yml and its URL in .env.example, unless already there.
+fn client_settings(project: &Project, key: &str) -> Result<Vec<(PathBuf, String)>> {
+    let env = client_env(key);
+    let marker = format!("client-{key}");
+    let mut edits = Vec::new();
+    let yml = project.resources().join("application.yml");
+    let text = std::fs::read_to_string(&yml).unwrap_or_default();
+    if !crate::yaml::flatten(&text).contains_key(&format!("marlin.clients.{key}.url")) {
+        let block = format!(
+            "marlin:\n  clients:\n    {key}:\n      url: ${{{env}:http://localhost:8081}}\n      # Per attempt; calls that are safe to repeat are retried on 429, 502, 503, 504 and failed connections.\n      timeout: 10s\n      retries: 2\n"
+        );
+        edits.push((yml, crate::capabilities::merge_yaml(&text, &block, &marker)));
+    }
+    let example = project.root.join(".env.example");
+    let text = std::fs::read_to_string(&example).unwrap_or_default();
+    if !text.lines().any(|l| l.starts_with(&format!("{env}="))) {
+        edits.push((example, format!("{}\n\n# marlin:{marker}:start\n# The {key} service.\n{env}=http://localhost:8081\n# marlin:{marker}:end\n", text.trim_end())));
+    }
+    Ok(edits)
+}
+
 fn has_postgres(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-data"))
 }
@@ -941,6 +1006,27 @@ mod tests {
             .find(|(p, _)| project.relative(p) == rel)
             .map(|(_, c)| c.as_str())
             .unwrap_or_else(|| panic!("{rel} not planned; got {:?}", plan.files.iter().map(|(p, _)| project.relative(p)).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn clients_get_an_interface_a_test_and_their_settings() {
+        let p = project_in("layer", "-client");
+        std::fs::create_dir_all(p.resources()).unwrap();
+        std::fs::write(p.resources().join("application.yml"), "app:\n  name: shop\n\nmarlin:\n  server:\n    port: 8080\n").unwrap();
+        let planned = super::plan(&p, Kind::Client, &args("payments-api", Some("billing"))).unwrap();
+        let client = file(&planned, &p, "billing/client/PaymentsApiClient.java");
+        assert!(client.contains("@HttpClient(\"payments-api\")\npublic interface PaymentsApiClient"), "{client}");
+        assert!(client.contains("package com.acme.shop.billing.client;"), "{client}");
+        let test = planned.files.iter().find(|(f, _)| f.ends_with("PaymentsApiClientTest.java")).unwrap();
+        assert!(test.1.contains("new PaymentsApiClient_Client(http)"), "{}", test.1);
+        let yml = planned.edits.iter().find(|(f, _)| f.ends_with("application.yml")).unwrap();
+        let flat = crate::yaml::flatten(&yml.1);
+        assert_eq!(flat.get("marlin.clients.payments-api.url").map(String::as_str), Some("${PAYMENTS_API_URL:http://localhost:8081}"), "{}", yml.1);
+        assert_eq!(flat.get("marlin.server.port").map(String::as_str), Some("8080"), "{}", yml.1);
+        assert_eq!(yml.1.matches("marlin:").count(), 1 + yml.1.matches("# marlin:").count(), "one marlin: section: {}", yml.1);
+        let env = planned.edits.iter().find(|(f, _)| f.ends_with(".env.example")).unwrap();
+        assert!(env.1.contains("PAYMENTS_API_URL=http://localhost:8081"), "{}", env.1);
+        assert_eq!(planned.registrations[0].key, "providers");
     }
 
     #[test]

@@ -90,6 +90,18 @@ const CAPABILITIES: &[Capability] = &[
                build Sessions with new RedisSessionStore(redis) in AccountsModule. Tests start Redis in Docker.",
     },
     Capability {
+        name: "http-client",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-client\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Run `marlin g client <name>` for an @HttpClient interface with its settings under marlin.clients.<name> and a test, \
+               or build one by hand with Http.builder(). Calls that are safe to repeat are retried; failures throw HttpCallException \
+               and answer 502 when uncaught. Test with StubServer from marlin-testing.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -264,7 +276,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
 /// Puts a capability's YAML block inside the sections the file already has, so `db:` under an
 /// existing `db:` (or `marlin:` under `marlin:`) never becomes a duplicate key. Only the keys the
 /// file lacks are written, between `# marlin:<name>:start/end` markers at the right indent.
-fn merge_yaml(text: &str, block: &str, name: &str) -> String {
+pub(crate) fn merge_yaml(text: &str, block: &str, name: &str) -> String {
     let mut lines: Vec<String> = text.trim_end().lines().map(str::to_string).collect();
     let mut block: Vec<String> = block.lines().map(str::to_string).collect();
     let (mut from, mut to, mut indent) = (0, lines.len(), 0);

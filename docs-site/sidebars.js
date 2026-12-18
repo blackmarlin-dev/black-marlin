@@ -24,6 +24,7 @@ module.exports = {
         'guides/data',
         'guides/data-and-security',
         'guides/redis',
+        'guides/http-client',
         'guides/agentic',
       ],
     },

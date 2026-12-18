@@ -35,13 +35,19 @@ fi
 for arch in layer feature hexagonal modular; do
   server=helidon
   [ "$arch" = modular ] && server=jdk
-  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds, enum payment-status"
+  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds, enum payment-status, client github"
   cd "$work"
   "$marlin" new "shop-$arch" --arch "$arch" --server "$server" >/dev/null
   cd "shop-$arch"
   "$marlin" g res payments
   "$marlin" g s refunds -p payments --force
   "$marlin" g enum payment-status -p payments --force
+  # Adds marlin-client to the build, marlin.clients.github to application.yml and a StubServer test.
+  "$marlin" g client github -p payments --force
+  grep -q "dev.blackmarlin:marlin-client" build.gradle.kts \
+    || { echo "error: marlin g client didn't add marlin-client to shop-$arch's build" >&2; exit 1; }
+  grep -q 'url: ${GITHUB_URL:http://localhost:8081}' src/main/resources/application.yml \
+    || { echo "error: marlin g client didn't add marlin.clients.github to shop-$arch's application.yml" >&2; exit 1; }
   "$marlin" doctor
 
   step "Building and testing shop-$arch"
@@ -57,6 +63,10 @@ for arch in layer feature hexagonal modular; do
     || { echo "error: marlin routes doesn't show /payments as PUBLIC in shop-$arch" >&2; exit 1; }
   grep -q "$server engine on virtual threads" build/test-results/test/*.xml \
     || { echo "error: shop-$arch's tests didn't run on the $server engine" >&2; exit 1; }
+  ls build/test-results/test/*GithubClientTest.xml >/dev/null 2>&1 \
+    || { echo "error: shop-$arch's generated GithubClientTest didn't run" >&2; exit 1; }
+  grep -q 'failures="0" errors="0"' build/test-results/test/*GithubClientTest.xml \
+    || { echo "error: shop-$arch's GithubClientTest failed" >&2; exit 1; }
 done
 
 step "marlin new with postgres, security and ai features, and JSON logs"

@@ -61,6 +61,11 @@ Requests to Black Marlin's own routes (`/_marlin`, `/docs`, `/health`) aren't li
 **Refresh**, or switch back to the tab, to load newer requests. The list lives in memory and
 starts empty when the app restarts. `GET /_marlin/api/queries` returns the same data as JSON.
 
+Calls to other services made with [marlin-client](http-client.md) show under **Calls to other
+services** in the same request, on the same time scale as its SQL. Each call shows its method, the
+URL without the query string (which can hold keys), the time it took (retries included) and the
+status, or "no answer" when the service never answered.
+
 `marlin-dev` should be `runtimeOnly` and is meant for development; leave it out of production
 images.
 

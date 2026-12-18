@@ -83,6 +83,11 @@ Guidance for AI coding agents working in this Black Marlin project.
   `marlin add kubernetes` (Kustomize under k8s/) and `marlin add github-actions` / `gitlab-ci`.
   Rerun them after `marlin add postgres` or `redis`; files you've edited are kept unless `--force`.
   Images package `marlin build` output; never put secrets in them or in committed k8s files.
+- Other services: `marlin g client <name>` writes an `@HttpClient` interface (methods with
+  `@Get`/`@Post`/... and `@Param`, `@Query`, `@Header`, `@Body` parameters) that the build
+  implements; its URL is `marlin.clients.<name>.url`. Don't write HTTP calls by hand with
+  `java.net.http` or another library. Failed calls throw `HttpCallException`; uncaught, they
+  answer 502. Test with `StubServer` from marlin-testing.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
   `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
   module instead of AppModule to start only that slice. Replace a provider with

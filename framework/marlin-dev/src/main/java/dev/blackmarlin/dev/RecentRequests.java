@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** The last requests the app answered, with the SQL each ran, for the Dev UI's query timeline. */
+/** The last requests the app answered, with the SQL each ran and the HTTP calls it made, for the Dev UI's timeline. */
 final class RecentRequests {
 
     /** How many requests the Dev UI keeps. */
@@ -65,6 +65,19 @@ final class RecentRequests {
             statements.add(statement);
         }
         out.put("statements", statements);
+        out.put("callCount", log.callCount());
+        List<Map<String, Object>> calls = new ArrayList<>();
+        for (QueryLog.Call c : log.calls()) {
+            Map<String, Object> call = new LinkedHashMap<>();
+            call.put("method", c.method());
+            call.put("target", c.target());
+            call.put("startMs", millis(c.start()));
+            call.put("ms", millis(c.nanos()));
+            call.put("status", c.status() < 0 ? null : c.status());
+            call.put("failed", c.failed());
+            calls.add(call);
+        }
+        out.put("calls", calls);
         return out;
     }
 

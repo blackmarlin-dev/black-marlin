@@ -49,7 +49,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
-    "dev.blackmarlin.data.Repository"})
+    "dev.blackmarlin.data.Repository", "dev.blackmarlin.client.HttpClient"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -237,6 +237,17 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenRepositories = new LinkedHashMap<>();
     private boolean sawModule;
 
+    private HttpClientGenerator clients;
+    private final Set<String> listedClients = new HashSet<>();
+    private final Map<String, Element> seenClients = new LinkedHashMap<>();
+
+    private HttpClientGenerator clients() {
+        if (clients == null) {
+            clients = new HttpClientGenerator(processingEnv);
+        }
+        return clients;
+    }
+
     private RepositoryGenerator repositories() {
         if (repositories == null) {
             repositories = new RepositoryGenerator(processingEnv);
@@ -278,6 +289,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenRepositories.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     repositories().ensure(type, this::error);
+                }
+            }
+        }
+        // HTTP clients likewise: new GitHub_Client(http) works without a module.
+        TypeElement clientAnnotation = processingEnv.getElementUtils().getTypeElement(HttpClientGenerator.HTTP_CLIENT);
+        if (clientAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(clientAnnotation)) {
+                seenClients.putIfAbsent(qualified(element), element);
+                if (element instanceof TypeElement type) {
+                    clients().ensure(type, this::error);
                 }
             }
         }
@@ -350,6 +371,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is a @Repository but no @Module lists it in providers, so nothing can"
                             + " inject it. Add it to the providers of the module that owns its table.", element);
+                }
+            });
+            seenClients.forEach((name, element) -> {
+                if (sawModule && !listedClients.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getSimpleName() + " is an @HttpClient but no @Module lists it in providers, so nothing can"
+                            + " inject it. Add it to the providers of the module that calls the service.", element);
                 }
             });
             seenTransactional.forEach((name, element) -> {
@@ -786,6 +814,21 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
                     "new " + repository.get().implName() + "(" + String.join(", ", deps.stream().map(d -> "%" + d + "%").toList())
                         + ")");
+            }
+            if (HttpClientGenerator.applies(type)) {
+                listedClients.add(name);
+                if (!list.equals("providers")) {
+                    fail(module, type.getSimpleName() + " is an @HttpClient, so it goes in providers, not " + list + ".");
+                    return null;
+                }
+                var client = clients().ensure(type, this::fail);
+                if (client.isEmpty()) {
+                    ok = false;   // the client's own errors are already reported
+                    broken.add(name);
+                    return null;
+                }
+                return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type,
+                    List.of(HttpClientGenerator.CONFIG), "new " + client.get().implName() + "(%" + HttpClientGenerator.CONFIG + "%)");
             }
             if (type.getKind() != ElementKind.CLASS || type.getModifiers().contains(Modifier.ABSTRACT)) {
                 fail(module, type.getSimpleName() + " in " + list + " is an interface or abstract class. Provide it"

@@ -10,9 +10,10 @@ import java.util.Optional;
 import java.util.concurrent.Callable;
 
 /**
- * The SQL statements one request ran, in order. Black Marlin binds a log for every request, and
- * the data layer records each statement in it; {@code @QueryBudget}, the Dev UI and tests read
- * it. Outside a request nothing is recorded unless the work runs inside {@link #capture}.
+ * The SQL statements one request ran, in order, and the HTTP calls it made to other services.
+ * Black Marlin binds a log for every request; the data layer records each statement in it and
+ * marlin-client each call. {@code @QueryBudget} counts statements only; the Dev UI and tests read
+ * both. Outside a request nothing is recorded unless the work runs inside {@link #capture}.
  *
  * <pre>{@code
  * QueryLog log = QueryLog.capture(() -> orders.findDetailsById(id));
@@ -41,11 +42,29 @@ public final class QueryLog {
         }
     }
 
+    /**
+     * One HTTP call to another service.
+     *
+     * @param method the HTTP method
+     * @param target the URL without its query string, which can hold keys
+     * @param start  when it was sent, in nanoseconds after the log began
+     * @param nanos  how long it took, retries included
+     * @param status the response status, or -1 when no response came
+     */
+    public record Call(String method, String target, long start, long nanos, int status) {
+
+        public boolean failed() {
+            return status < 0 || status >= 500;
+        }
+    }
+
     private final QueryLog parent;
     private final long began = System.nanoTime();
     private final List<Statement> statements = new ArrayList<>();
+    private final List<Call> calls = new ArrayList<>();
     private int count;
     private long nanos;
+    private int callCount;
 
     private QueryLog(QueryLog parent) {
         this.parent = parent;
@@ -96,6 +115,38 @@ public final class QueryLog {
         if (CURRENT.isBound()) {
             CURRENT.get().add(sql, System.nanoTime() - nanos, nanos, rows);
         }
+    }
+
+    /**
+     * Records an HTTP call in the current log, if there is one. marlin-client calls this; there's
+     * no need to call it from application code.
+     */
+    public static void recordCall(String method, String target, long nanos, int status) {
+        if (CURRENT.isBound()) {
+            CURRENT.get().addCall(method, target, System.nanoTime() - nanos, nanos, status);
+        }
+    }
+
+    private void addCall(String method, String target, long sent, long took, int status) {
+        synchronized (this) {
+            callCount++;
+            if (calls.size() < KEEP) {
+                calls.add(new Call(method, target, Math.max(0, sent - began), took, status));
+            }
+        }
+        if (parent != null) {
+            parent.addCall(method, target, sent, took, status);
+        }
+    }
+
+    /** How many HTTP calls were made. */
+    public synchronized int callCount() {
+        return callCount;
+    }
+
+    /** The HTTP calls, in order: the first 200 when more were made. */
+    public synchronized List<Call> calls() {
+        return List.copyOf(calls);
     }
 
     private void add(String sql, long sent, long took, int rows) {

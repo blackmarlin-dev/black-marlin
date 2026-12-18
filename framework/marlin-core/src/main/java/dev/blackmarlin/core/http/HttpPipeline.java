@@ -229,7 +229,10 @@ public final class HttpPipeline implements RequestDispatcher {
             return;
         }
         if (cause instanceof HttpStatusException http) {
-            sendProblem(ctx, http.status(), http.getMessage());
+            if (http.responseStatus() >= 500) {
+                LOG.log(System.Logger.Level.WARNING, ctx.method() + " " + ctx.path() + " answered " + http.responseStatus() + ": " + http.getMessage());
+            }
+            sendProblem(ctx, http.responseStatus(), exposeErrors ? http.getMessage() : http.detail());
             return;
         }
         if (errorHandler != null) {
