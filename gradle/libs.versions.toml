@@ -12,8 +12,20 @@ helidon = "4.5.8"
 # Argon2id for marlin-accounts; the JDK has no Argon2.
 bouncycastle = "1.87"
 jedis = "8.1.0"
+# Benchmarks only (benchmarks/data): never a dependency of the framework.
+jmh = "1.37"
+spring = "7.1.1"
+spring-data-jpa = "4.2.1"
+hibernate = "7.4.18.Final"
+hikaricp = "7.1.0"
 
 [libraries]
+jmh-core = { module = "org.openjdk.jmh:jmh-core", version.ref = "jmh" }
+jmh-generator = { module = "org.openjdk.jmh:jmh-generator-annprocess", version.ref = "jmh" }
+spring-orm = { module = "org.springframework:spring-orm", version.ref = "spring" }
+spring-data-jpa = { module = "org.springframework.data:spring-data-jpa", version.ref = "spring-data-jpa" }
+hibernate-core = { module = "org.hibernate.orm:hibernate-core", version.ref = "hibernate" }
+hikaricp = { module = "com.zaxxer:HikariCP", version.ref = "hikaricp" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A1 and A2 built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** accepted; phase A built (A1–A3) · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries
@@ -78,9 +78,8 @@ It starts after the Helidon engine and the security work.
   resources keep their in-memory adapter for now: the domain record stays free of `@Table`.
 - Tests: processor checks in `RepositoriesTest`; runtime behaviour on Postgres 17 in
   `tests/data` (skipped without Docker).
-- Not yet: the benchmark harness against Spring Data JPA and hand-written JDBC (A3), and every
-  check against the schema (phase B): until then a column typo in SQL fails when the query first
-  runs, not at build time.
+- Not yet: every check against the schema (phase B): until then a column typo in SQL fails when
+  the query first runs, not at build time.
 
 ## As built (A2)
 - The processor writes `<Entity>_` beside each repository's entity: a `Property<E, T>` per
@@ -100,3 +99,27 @@ It starts after the Helidon engine and the security work.
   contain); a foreign or damaged cursor is a 400. Null key values can't be continued from, and
   say so. Only "next" is supported; going back is the client's history.
 - Not built: projections and joins in the builder (phase C), bulk `update` through it.
+
+## As built (A3)
+- `benchmarks/data` runs six operations with JMH (one caller, average time) on three stacks
+  against one Postgres 17 in Docker: marlin-data's generated repository, hand-written SQL on `Db`,
+  and Spring Data JPA 4.2 on Hibernate 7.4 with HikariCP, each written as its documentation
+  shows. `run.sh` starts and removes its own labelled container; `--smoke` checks the harness.
+- `_Impl` is now generated for every `@Repository`, listed in a module or not, so apps without
+  modules can create one, and errors in unlisted repositories are reported. The "not listed"
+  warning only appears in builds that have modules.
+- The first run showed `Db` costing an extra round trip per call: every pooled connection was
+  validated with `isValid` before use, and every statement outside a transaction got its own
+  BEGIN/COMMIT. `Db` now trusts a connection used in the last 500 ms (as HikariCP does) and runs
+  a single statement outside a transaction in autocommit mode. On the same laptop, find-by-id
+  went from about 976 µs to 354 µs.
+- Laptop results after that fix (2026-12-18, `benchmarks/data/results/2026-12-18-0522.md`;
+  macOS, Postgres in Docker, so absolute numbers include the VM's network): marlin-data was
+  within noise of hand-written SQL on every operation except insertOne, where the error bars were
+  wide. Against Spring Data JPA, find-by-id took about half the time (354 vs 716 µs) and the
+  newest-50 query 494 vs 649 µs; insert of 1,000 took 22 vs 36 ms; two keyset pages took 1.1 vs
+  15.1 ms. Spring Data writes keyset conditions as `created_at < ? or (created_at = ? and id < ?)`
+  where marlin-data writes the row comparison `(created_at, id) < (?, ?)`; that is the likely
+  cause, not yet confirmed with EXPLAIN.
+- These are one laptop run. Under the repository's rule, the docs and README make no performance
+  claim until a run on documented hardware with nothing else running.

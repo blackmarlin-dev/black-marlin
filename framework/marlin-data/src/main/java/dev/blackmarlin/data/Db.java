@@ -36,7 +36,7 @@ import java.util.function.Function;
  * a production pool (HikariCP-class) replaces this one before 1.0.
  *
  * <p>Inside a transaction ({@link #inTransaction}, or a {@code @Transactional} method), every
- * call on this Db joins it, on one connection. Outside one, each call runs in its own. The
+ * call on this Db joins it, on one connection. Outside one, each call is one statement in autocommit mode. The
  * transaction belongs to the thread that opened it: work handed to {@code async(...)} runs in
  * its own transactions.
  */
@@ -47,7 +47,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     private final String password;
     private final Semaphore permits;
     private final int poolSize;
-    private final BlockingQueue<Connection> idle;
+    private final BlockingQueue<Pooled> idle;
     private final long acquireTimeoutMs;
     /** The transaction open on this thread, for this Db. */
     private final ScopedValue<ConnectionTx> current = ScopedValue.newInstance();
@@ -67,15 +67,40 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     }
 
     public <T> List<T> query(String sql, RowMapper<T> mapper, Object... params) {
-        return inTransaction(tx -> tx.query(sql, mapper, params));
+        return statement(tx -> tx.query(sql, mapper, params));
     }
 
     public <T> Optional<T> queryOne(String sql, RowMapper<T> mapper, Object... params) {
-        return inTransaction(tx -> tx.queryOne(sql, mapper, params));
+        return statement(tx -> tx.queryOne(sql, mapper, params));
     }
 
     public int update(String sql, Object... params) {
-        return inTransaction(tx -> tx.update(sql, params));
+        return statement(tx -> tx.update(sql, params));
+    }
+
+    /**
+     * One statement: in the current transaction, or on its own in autocommit mode. A single
+     * statement is atomic by itself, so wrapping it in BEGIN and COMMIT would only add a round trip.
+     */
+    private <T> T statement(Function<Tx, T> work) {
+        if (current.isBound()) {
+            return work.apply(current.get());
+        }
+        Connection connection = acquire();
+        boolean healthy = true;
+        try {
+            connection.setAutoCommit(true);
+            return work.apply(new ConnectionTx(connection));
+        } catch (SQLException e) {
+            healthy = false;
+            throw new DataException("Cannot use the database connection: " + e.getMessage(), e);
+        } catch (DataException e) {
+            // Connection errors (SQL state class 08) mean this connection is done; other errors don't.
+            healthy = e.sqlState() == null || !e.sqlState().startsWith("08");
+            throw e;
+        } finally {
+            release(connection, healthy);
+        }
     }
 
     /** Runs work in one transaction, or the current one: commits on return, rolls back on any exception. */
@@ -162,10 +187,14 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             Thread.currentThread().interrupt();
             throw new DataException("Interrupted while waiting for a connection", e);
         }
-        Connection pooled = idle.poll();
+        Pooled pooled = idle.poll();
         try {
-            if (pooled != null && pooled.isValid(1)) {
-                return pooled;
+            // Checking costs a round trip, so like HikariCP, trust a connection used moments ago.
+            if (pooled != null && (System.nanoTime() - pooled.releasedAt() < TRUST_RECENT_NANOS || pooled.connection().isValid(1))) {
+                return pooled.connection();
+            }
+            if (pooled != null) {
+                closeQuietly(pooled.connection());
             }
             return DriverManager.getConnection(url, user, password);
         } catch (SQLException e) {
@@ -176,7 +205,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
     private void release(Connection connection, boolean healthy) {
         try {
-            if (healthy && !connection.isClosed() && idle.offer(connection)) {
+            if (healthy && !connection.isClosed() && idle.offer(new Pooled(connection, System.nanoTime()))) {
                 return;
             }
             connection.close();
@@ -195,6 +224,21 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         }
     }
 
+    /** How long after its last use a pooled connection is handed out without checking it. */
+    private static final long TRUST_RECENT_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+
+    /** An idle connection and when it was returned. */
+    private record Pooled(Connection connection, long releasedAt) {
+    }
+
+    private static void closeQuietly(Connection connection) {
+        try {
+            connection.close();
+        } catch (SQLException ignored) {
+            // Already broken.
+        }
+    }
+
     private static Object arrayElement(Object value) {
         return value instanceof Enum<?> e ? e.name() : value;
     }
@@ -206,10 +250,10 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
     @Override
     public void close() {
-        Connection c;
-        while ((c = idle.poll()) != null) {
+        Pooled p;
+        while ((p = idle.poll()) != null) {
             try {
-                c.close();
+                p.connection().close();
             } catch (SQLException ignored) {
                 // Shutting down.
             }

@@ -231,6 +231,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private RepositoryGenerator repositories;
     private final Set<String> listedRepositories = new HashSet<>();
     private final Map<String, Element> seenRepositories = new LinkedHashMap<>();
+    private boolean sawModule;
 
     private RepositoryGenerator repositories() {
         if (repositories == null) {
@@ -265,9 +266,21 @@ public final class MarlinProcessor extends AbstractProcessor {
         catalog(round, "PermissionCatalog", permissionCatalog, permissionCatalogClasses);
         groups(round, true);
         groups(round, false);
+        // Repositories first: each gets its implementation whether or not a module lists it, so apps
+        // without modules can create one with new Orders_Impl(db).
+        TypeElement repositoryAnnotation = processingEnv.getElementUtils().getTypeElement(RepositoryGenerator.REPOSITORY);
+        if (repositoryAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(repositoryAnnotation)) {
+                seenRepositories.putIfAbsent(qualified(element), element);
+                if (element instanceof TypeElement type) {
+                    repositories().ensure(type, this::error);
+                }
+            }
+        }
         TypeElement moduleAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Module");
         if (moduleAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
+                sawModule = true;
                 if (element.getKind() != ElementKind.CLASS || !(element instanceof TypeElement type)) {
                     error(element, "@Module goes on a class. Move it to a final class, for example `public final class UsersModule {}`.");
                     continue;
@@ -312,16 +325,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenTransactional.putIfAbsent(qualified(owner), owner);
             }
         }
-        TypeElement repositoryAnnotation = processingEnv.getElementUtils().getTypeElement(RepositoryGenerator.REPOSITORY);
-        if (repositoryAnnotation != null) {
-            for (Element element : round.getElementsAnnotatedWith(repositoryAnnotation)) {
-                seenRepositories.putIfAbsent(qualified(element), element);
-            }
-        }
         if (round.processingOver()) {
-            // Checked last so every module has been seen.
+            // Checked last so every module has been seen. Apps without modules create repositories themselves.
             seenRepositories.forEach((name, element) -> {
-                if (!listedRepositories.contains(name)) {
+                if (sawModule && !listedRepositories.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is a @Repository but no @Module lists it in providers, so nothing can"
                             + " inject it. Add it to the providers of the module that owns its table.", element);
@@ -742,6 +749,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
                 var repository = repositories().ensure(type, this::fail);
                 if (repository.isEmpty()) {
+                    ok = false;   // the repository's own errors are already reported
                     return null;
                 }
                 List<String> deps = new ArrayList<>(List.of(RepositoryGenerator.DB));
