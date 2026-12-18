@@ -52,4 +52,10 @@ public interface CrudRepository<T, ID> {
 
     /** Deletes the row; false when there was none. */
     boolean deleteById(ID id);
+
+    /**
+     * A typed query, with conditions from the entity's generated properties:
+     * {@code select().where(Order_.status.eq(PAID)).orderBy(Order_.createdAt.desc()).slice(20, cursor)}.
+     */
+    Select<T> select();
 }

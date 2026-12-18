@@ -64,7 +64,9 @@ Guidance for AI coding agents working in this Black Marlin project.
   listed in the module's providers; Black Marlin generates the JDBC at build time. Writes are
   explicit (`insert`, `update`, `upsert`; no cascades). Add queries by method name
   (`findByStatusOrderByCreatedAtDesc`) or `@Query` (import `dev.blackmarlin.data.Query`, not the
-  HTTP one): a condition like `"status = :status"` or full SQL. `@TenantId` rows are filtered by
+  HTTP one): a condition like `"status = :status"` or full SQL. Optional filters use
+  `repo.select().where(Order_.status.eq(s))...`; long lists use `.slice(size, cursor)` (keyset),
+  not `page()`. `@TenantId` rows are filtered by
   the current tenant in every query; never bypass it with raw `Db` SQL.
 - Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
   <name>`). Flyway runs it once at startup. Never edit a migration that has already run.

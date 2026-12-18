@@ -143,6 +143,77 @@ int ship(List<UUID> ids);
 `:name` binds the method parameter with that name; every parameter must be used. `::type` casts
 and text in quotes are left alone. A `List` parameter is sent as a Postgres array.
 
+## Typed queries
+
+For queries whose shape depends on the request, such as search endpoints with optional
+filters, use `select()`. The build writes `Order_` next to `Order`, with one typed property per
+column, so a misspelt column or a wrong value type is a compile error:
+
+```java
+List<Order> paid = orders.select()
+    .where(Order_.status.eq(Status.PAID).and(Order_.total.ge(min)))
+    .orderBy(Order_.createdAt.desc())
+    .limit(20)
+    .list();
+```
+
+Build conditions step by step from `Condition.always()`, which matches every row:
+
+```java
+Condition<Order> where = Condition.always();
+if (status != null) {
+    where = where.and(Order_.status.eq(status));
+}
+if (email != null) {
+    where = where.and(Order_.customerEmail.contains(email));
+}
+return orders.select().where(where).orderBy(sort).page(page);
+```
+
+| On every property | On text properties |
+| --- | --- |
+| `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `between` | `like` (your pattern) |
+| `in(list)`, `notIn(list)` | `startsWith`, `endsWith`, `contains` (value taken literally) |
+| `isNull()`, `isNotNull()` | `eqIgnoreCase` |
+| `asc()`, `desc()` for `orderBy` | |
+
+Conditions combine with `and`, `or` and `not()`. Comparing with `null` throws: write
+`isNull()`. Lists, `@Json` and `byte[]` components have no property, because they can't be
+compared in SQL.
+
+A `Select` ends with `list()`, `first()`, `count()`, `exists()`, `page(PageRequest)`,
+`slice(size, cursor)`, or `delete()`. `delete()` refuses to run without a `where`.
+`orderBy(Sort)` takes property names from a request, such as `?sort=total`, and answers 400 for an
+unknown one. Results are always ordered, with the id last, so pages never overlap.
+
+## Keyset pagination
+
+`page()` uses `OFFSET`, so Postgres reads and throws away every earlier row: page 1000 is slow,
+and a row inserted meanwhile shifts every later page by one. `slice()` continues after the last
+row it returned instead:
+
+```java
+@Get
+public Slice<OrderView> list(@Query String cursor) {
+    return orders.select()
+        .where(Order_.status.eq(Status.PAID))
+        .orderBy(Order_.createdAt.desc())
+        .slice(50, cursor)              // null for the first page
+        .map(OrderView::of);
+}
+```
+
+```json
+{ "items": [ ... ], "next": "MmE0ZjE..." }
+```
+
+The client sends `next` back to get the following page; it's `null` on the last one. The query
+is `where (created_at, id) < (?, ?) order by created_at desc, id desc limit 51`, which an index on
+`(created_at, id)` answers directly. Mixed directions, such as `status.asc(), total.desc()`, work
+too, with a longer `or` condition. Order by columns that are never null.
+
+A cursor from another query or order, or one that was edited, is answered with 400.
+
 For anything else, inject `Db` and write the JDBC yourself; see [JDBC](data-and-security.md#jdbc).
 
 ## Multi-tenancy
@@ -181,7 +252,6 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-A typed query builder with keyset pagination, then checking entities and SQL against a schema
-snapshot at build time (`marlin db sync`), and loading nested results such as
-`OrderDetails(Order, Customer, List<OrderItem>)` with one query per level. The plan is ADR 0014
-(`docs/adr/0014-compile-time-data-layer.md` in the repository).
+Checking entities and SQL against a schema snapshot at build time (`marlin db sync`), and loading
+nested results such as `OrderDetails(Order, Customer, List<OrderItem>)` with one query per level.
+The plan is ADR 0014 (`docs/adr/0014-compile-time-data-layer.md` in the repository).
