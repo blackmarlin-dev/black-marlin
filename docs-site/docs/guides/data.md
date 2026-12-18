@@ -244,6 +244,43 @@ without the claim gets a 403 too.
   `@Query(value = "...", acrossTenants = true)`, which then only runs inside `acrossTenants`. The
   build fails otherwise. Condition-only `@Query` methods get the filter added.
 
+## Checking entities against the schema
+
+`marlin db sync` applies your migrations to a throwaway Postgres in Docker, in the order Flyway
+uses, and writes the resulting schema to `db/schema.json`. The first run also adds a block to
+`build.gradle.kts` (marked `// marlin:db-schema`) that passes the file to the annotation
+processor. From then on the build checks every `@Table` record against it:
+
+```text
+Order.java:18: error: Order.customerEmail maps to column customer_email, which orders doesn't
+have. Did you mean customer_mail? Name the column with @Column("..."), or add it in a new
+migration and run `marlin db sync`.
+```
+
+| Check | Fails when |
+| --- | --- |
+| Table and columns | `@Table` or a component's column isn't in the schema (the closest name is suggested) |
+| Types | The Java type can't hold the column's values: `BigDecimal` on `double precision`, `Instant` on `timestamp` without time zone |
+| Nulls | A primitive (`int`, `long`) maps to a column that allows null |
+| Required columns | A `NOT NULL` column with no default has no component, so every insert would fail |
+| The id | `@Id` isn't the table's single-column primary key, or a `Long` id has no identity or default |
+| `@Version` | Its column allows null |
+| Generated columns | A component maps to a `generated always as` column, which inserts can't write |
+| Postgres enums | A column is a `create type ... as enum`; marlin-data stores enums as text, so use text with a check constraint |
+
+Commit `db/schema.json`. The build doesn't need Docker or a database, and CI checks the same
+snapshot. It records each migration's SHA-256, so adding, changing or removing a migration
+without running `marlin db sync` fails the build:
+
+```text
+error: db/schema.json is out of date: V7__add_refunds.sql is new. Run `marlin db sync`, then
+commit db/schema.json.
+```
+
+Use `--image postgres:16-alpine` to sync against the version you run in production; the default
+is `postgres:17-alpine`. Without `db/schema.json` nothing is checked, and the build works as it
+always has.
+
 ## Transactions
 
 Repository calls join the current transaction, so a `@Transactional` service method that calls
@@ -252,6 +289,6 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-Checking entities and SQL against a schema snapshot at build time (`marlin db sync`), and loading
-nested results such as `OrderDetails(Order, Customer, List<OrderItem>)` with one query per level.
+Checking `@Query` SQL against the same snapshot (Postgres describes each statement during
+`marlin db sync`), and loading nested results such as `OrderDetails(Order, Customer, List<OrderItem>)` with one query per level.
 The plan is ADR 0014 (`docs/adr/0014-compile-time-data-layer.md` in the repository).

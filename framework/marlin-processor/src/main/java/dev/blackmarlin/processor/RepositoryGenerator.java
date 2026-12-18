@@ -63,7 +63,7 @@ final class RepositoryGenerator {
     }
 
     private record Prop(String name, String column, TypeMirror type, Codec codec, boolean id, boolean version,
-                        boolean createdAt, boolean updatedAt, boolean tenant) {
+                        boolean createdAt, boolean updatedAt, boolean tenant, boolean json, Element element) {
 
         String accessor(String var) {
             return var + "." + name + "()";
@@ -94,9 +94,11 @@ final class RepositoryGenerator {
     private final ProcessingEnvironment env;
     private final Map<String, Optional<Result>> done = new HashMap<>();
     private final Set<String> metamodels = new HashSet<>();
+    private final SchemaCheck schema;
 
     RepositoryGenerator(ProcessingEnvironment env) {
         this.env = env;
+        this.schema = SchemaCheck.load(env);
     }
 
     static boolean applies(TypeElement type) {
@@ -154,7 +156,9 @@ final class RepositoryGenerator {
             return Optional.empty();
         }
         Entity entity = entity(entityType, repo, fail);
-        if (entity == null) {
+        if (entity == null || !schema.check(entityType, entity.table(), entity.props().stream()
+                .map(p -> new SchemaCheck.Mapped(p.name(), p.column(), p.type(), p.json(), p.id(), p.version(), p.element()))
+                .toList(), entity.generatedId(), fail)) {
             return Optional.empty();
         }
         TypeMirror idArg = crud.getTypeArguments().get(1);
@@ -235,7 +239,8 @@ final class RepositoryGenerator {
                 continue;
             }
             props.add(new Prop(name, columnName, component.asType(), codec, has(component, D + "Id"), has(component, D + "Version"),
-                has(component, D + "CreatedAt"), has(component, D + "UpdatedAt"), has(component, D + "TenantId")));
+                has(component, D + "CreatedAt"), has(component, D + "UpdatedAt"), has(component, D + "TenantId"),
+                has(component, D + "Json"), component));
         }
         if (!ok) {
             return null;

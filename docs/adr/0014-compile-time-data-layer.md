@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A built (A1–A3) · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** accepted; phase A built (A1–A3), phase B1 built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries
@@ -123,3 +123,31 @@ It starts after the Helidon engine and the security work.
   cause, not yet confirmed with EXPLAIN.
 - These are one laptop run. Under the repository's rule, the docs and README make no performance
   claim until a run on documented hardware with nothing else running.
+
+## As built (B1)
+- `marlin db sync` starts a labelled, throwaway Postgres container (`postgres:17-alpine` unless
+  `--image` says otherwise), applies `src/main/resources/db/migration` in Flyway's order
+  (versions compared numerically, then repeatable `R__` files by name; a duplicate version is an
+  error), each file in its own transaction, and reads the schema from the catalogs with one SQL
+  query (`cli/src/db_snapshot.sql`). It writes `db/schema.json`: Postgres version, each
+  migration's SHA-256, enum types, and per table the columns (`format_type` name with domains
+  resolved, enum flag, nullability, default, identity, generated), primary key, unique indexes
+  and foreign keys. The container is removed however sync ends. On a laptop one sync takes about
+  2.5 s, most of it Postgres starting.
+- The first sync appends a `// marlin:db-schema` block to `build.gradle.kts` that passes
+  `-Amarlin.schema` and `-Amarlin.migrations` to every `JavaCompile` task and declares both as
+  inputs, so a new migration reruns compilation. Builds stay offline: the snapshot is committed
+  and nothing connects to a database.
+- `SchemaCheck` in the processor reads the snapshot (a small JSON reader, no dependency) and
+  compares the recorded checksums with the migrations folder; any difference is one error that
+  names each file and `marlin db sync`, and no entity is checked against a stale schema. A
+  missing file is a warning. Each `@Table` record is then checked for table and columns (with the
+  closest name suggested), type fit, primitives on nullable columns, unmapped `NOT NULL` columns
+  without a default, the `@Id` as the single-column primary key, a default or identity for
+  database-generated ids, `@Version` not null, generated columns and Postgres enum columns.
+  Identifiers are folded to lower case, as Postgres does with the unquoted names the generated
+  SQL uses.
+- Components and modules that depend on a repository that failed these checks are no longer
+  reported as missing a provider; the repository's own error is the one shown.
+- Not built: `@Query` SQL checks (B2), and unique indexes and foreign keys are recorded but not
+  yet used.
