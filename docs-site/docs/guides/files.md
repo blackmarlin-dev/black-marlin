@@ -4,8 +4,8 @@ title: Files
 
 # Files
 
-Send files and large responses as streams, take uploads and forms, and limit the size of request
-bodies. A storage module for disk and S3-compatible services is next.
+Send files and large responses as streams, take uploads and forms, keep files on disk or in S3
+with one API, and limit the size of request bodies.
 
 ## Sending a file
 
@@ -160,6 +160,153 @@ A file part in a field the record doesn't declare is skipped without being store
 a `@Form` route is documented as `multipart/form-data` when it takes files, and
 `application/x-www-form-urlencoded` otherwise, with `Upload` fields as binary.
 
+## Storage
+
+`marlin-storage` keeps files by key on local disk, in an S3 bucket or in memory, behind one
+`Storage` interface. Code written against it runs on each of them, so an app can keep files in a
+folder during development and in S3 in production by changing config. `marlin add storage` adds
+it, with this module:
+
+```java
+@Module(exports = Storage.class)
+public final class StorageModule {
+
+    @Provides
+    static Storage storage(Config config) {
+        return Storage.fromConfig(config, "files");   // settings under marlin.storage.files
+    }
+}
+```
+
+### Storing and serving files
+
+```java
+public record AvatarForm(@MaxSize("2MB") @ContentType("image/*") Upload image) {
+}
+
+@Put("/{id}/avatar")
+@Authenticated
+public void upload(@Param UUID id, @Form AvatarForm form) {
+    String key = Keys.unique("avatars", form.image().extension());   // avatars/2026/12/18/<uuid>.png
+    storage.put(key, form.image());
+    users.setAvatarKey(id, key);
+}
+
+@Get("/{id}/avatar")
+@Public
+public Download avatar(@Param UUID id) {
+    return storage.download(users.avatarKey(id));   // 404 when missing; Range and 304 work
+}
+```
+
+| Method | Does |
+| --- | --- |
+| `put(key, upload)`, `put(key, bytes, type)`, `put(key, path)` | Stores a file, replacing any file at that key |
+| `put(key, stream, length, type)` | Stores a stream without holding it in memory. Pass `-1` when the length isn't known. |
+| `stat(key)`, `exists(key)` | The file's size, content type, ETag and modification time, or empty |
+| `open(key)`, `open(key, offset, length)`, `bytes(key)` | Reads the file, or part of it |
+| `download(key)` | The file as a response, streamed, with its type and ETag, answering `Range` and conditional requests |
+| `delete(key)` | Deletes the file and says whether there was one |
+| `list(prefix)` | The files whose keys start with `prefix`, in key order |
+| `copy(from, to)` | Copies a file, with its content type |
+| `url(key, ttl)` | A link that downloads the file without signing in, until it expires |
+| `uploadUrl(key, contentType, ttl)` | A link a browser can `PUT` a file to directly |
+
+A key is a path such as `avatars/7f3c.png`. It can't start or end with `/`, contain `//` or a
+backslash, or have `.` or `..` segments, so no key reaches outside the storage. Make keys with
+`Keys.unique(prefix, extension)` rather than from the user's file name, and keep them in your
+tables rather than URLs. Opening or downloading a missing file throws `ObjectNotFoundException`,
+which answers 404.
+
+### Where files go
+
+| `type` | Files go | Use it for |
+| --- | --- | --- |
+| `local` (default) | In a folder, one file per key: `root`, by default `storage/<name>` | One instance, or several that share a volume. Writes go to a temporary file that's moved into place, so a reader never sees half a file. |
+| `s3` | In an S3 bucket: AWS S3, Cloudflare R2, MinIO, RustFS, Backblaze B2, DigitalOcean Spaces and other S3-compatible services | Several instances, containers and large files. Uploads stream; files of unknown size, or over 5 GB, go up in 8 MB parts. |
+| `memory` | In memory, lost when the app stops | Tests and demos |
+
+Local storage keeps a file's content type in an extended attribute of the file. Where the file
+system has none, the type comes from the key's extension.
+
+```yaml
+marlin:
+  storage:
+    files:
+      type: s3
+      bucket: acme-files
+      region: eu-west-1
+      # For a service other than AWS, its endpoint, for example Cloudflare R2:
+      # endpoint: https://<account>.r2.cloudflarestorage.com
+      # region: auto
+```
+
+| Key, under `marlin.storage.<name>` | Default | Meaning |
+| --- | --- | --- |
+| `type` | `local` | `local`, `s3` or `memory` |
+| `root` | `storage/<name>` | The folder of a local storage |
+| `signing-key` | none | Signs the links of local and memory storages: at least 32 random characters |
+| `base-url` | none | Put in front of those links, such as `https://api.example.com`. Without it they start at `/_marlin/storage/`. |
+| `max-upload-size` | `100MB` | The largest file a signed upload link of a local or memory storage accepts |
+| `bucket` | none | The S3 bucket; required for `s3` |
+| `region` | `AWS_REGION`, then `us-east-1` | The bucket's region |
+| `endpoint` | AWS | The service's URL, for services other than AWS |
+| `path-style` | `true` with an endpoint | Puts the bucket in the path rather than the host name |
+| `access-key`, `secret-key`, `session-token` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | The credentials. Instance and pod roles aren't read yet, so set keys. |
+
+S3 errors name the setting to fix: a wrong secret, a missing bucket or a bucket in another region.
+
+### Signed links
+
+`url(key, ttl)` gives a link anyone can download the file from until it expires, and
+`uploadUrl(key, contentType, ttl)` a link a browser can upload to without the file passing
+through the app:
+
+```java
+@Post("/{id}/avatar-upload")
+@Authenticated
+public PresignedUpload avatarUpload(@Param UUID id) {
+    return storage.uploadUrl("avatars/" + id + ".png", "image/png", Duration.ofMinutes(10));
+}
+```
+
+```js
+const { url, method, headers } = await fetch(`/users/${id}/avatar-upload`, { method: 'POST' }).then(r => r.json());
+await fetch(url, { method, headers, body: file });   // must send the signed Content-Type
+```
+
+- **S3:** the links are S3 presigned URLs, which last at most 7 days. For uploads from a
+  browser, give the bucket a CORS rule that allows `PUT` from your site.
+- **Local and memory:** the links point at the app, at `/_marlin/storage/<name>`, and are signed
+  with HMAC-SHA256 using `signing-key`. A download is served with a `Content-Security-Policy`
+  sandbox, so a stored HTML or SVG file can't run script on the app's origin. An upload is
+  stored only with the `Content-Type` it was signed for, up to `max-upload-size`, and answers
+  204. Without a `signing-key`, nothing is served there.
+
+### Health and tests
+
+- `/health/ready` checks each storage under its name: a local storage that its folder is
+  writable, an S3 storage that its bucket answers.
+- `marlin add storage` makes tests keep files in memory (`type: memory` in
+  `application-test.yml`).
+- When a test profile uses `type: s3`, marlin-testcontainers starts an S3 server (RustFS) in
+  Docker, creates the bucket, and points the storage at it. Set
+  `marlin.test.storage.enabled: false` to keep your own endpoint.
+- `TestClient.postForm(path, fields)` posts a form with files:
+
+```java
+client.postForm("/avatars", Map.of("image", TestClient.file("me.png", "image/png", bytes)));
+```
+
+### Signing other AWS calls
+
+`SigV4` signs requests for any AWS API. With marlin-client:
+
+```java
+SigV4 aws = new SigV4(accessKey, secretKey, null, "eu-west-1", "sqs");
+Http sqs = Http.builder().baseUrl("https://sqs.eu-west-1.amazonaws.com").intercept(aws.interceptor()).build();
+```
+
 ## Request body size
 
 Request bodies other than multipart uploads are limited to 10 MB by default. A larger one is refused with
@@ -188,3 +335,6 @@ public void upload(@Param UUID id, Context ctx) throws IOException {
     }
 }
 ```
+
+`ctx.bodyStream(limit, setting)` gives a route its own limit. A body over it is refused with 413,
+naming `setting` as the key to raise.

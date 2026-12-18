@@ -60,6 +60,7 @@ templates! {
     QUEUE_REDIS_MODULE => "queue/RedisQueueModule.java",
     QUEUE_DATABASE_MODULE => "queue/DatabaseQueueModule.java",
     QUEUE_MEMORY_MODULE => "queue/MemoryQueueModule.java",
+    STORAGE_MODULE => "storage/StorageModule.java",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",

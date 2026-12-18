@@ -126,6 +126,19 @@ const CAPABILITIES: &[Capability] = &[
                backoff and concurrency per queue. The Dev UI lists queues and failed jobs.",
     },
     Capability {
+        name: "storage",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-storage\")"],
+        build_block: "",
+        config: "marlin:\n  storage:\n    files:\n      # local (a folder on disk), s3 (AWS S3 or an S3-compatible service) or memory.\n      type: ${STORAGE_TYPE:local}\n      # For local: the folder, relative to where the app runs.\n      root: ${STORAGE_ROOT:storage/files}\n      # Signs the download and upload links of local files: at least 32 random characters.\n      signing-key: ${STORAGE_SIGNING_KEY:}\n      # For s3. Set endpoint only for services other than AWS, such as https://<account>.r2.cloudflarestorage.com.\n      bucket: ${STORAGE_BUCKET:}\n      region: ${STORAGE_REGION:}\n      endpoint: ${STORAGE_ENDPOINT:}\n      # Empty uses AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.\n      access-key: ${STORAGE_ACCESS_KEY:}\n      secret-key: ${STORAGE_SECRET_KEY:}\n",
+        test_config: "marlin:\n  storage:\n    files:\n      # Tests keep files in memory. For type s3, marlin-testcontainers starts an S3 server in Docker.\n      type: memory\n      signing-key: test-only-signing-key-not-for-production-0123\n",
+        env: "# Where files go: local (storage/files), s3 or memory.\nSTORAGE_TYPE=local\n# Signs links to local files: at least 32 random characters.\nSTORAGE_SIGNING_KEY=\n# For STORAGE_TYPE=s3 (region and keys default to AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY):\nSTORAGE_BUCKET=\nSTORAGE_REGION=\nSTORAGE_ENDPOINT=\nSTORAGE_ACCESS_KEY=\nSTORAGE_SECRET_KEY=\n",
+        note: "storage/StorageModule provides Storage. Files go in storage/files (git-ignored) until you set STORAGE_TYPE=s3 and \
+               STORAGE_BUCKET. Store an upload with storage.put(Keys.unique(\"avatars\", upload.extension()), upload), and serve \
+               a file by returning storage.download(key) from a route. Set STORAGE_SIGNING_KEY for storage.url(key, ttl) links. \
+               With several instances or in containers, use s3. Tests keep files in memory.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],
@@ -276,6 +289,15 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "redis" {
         writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
+    }
+    if name == "storage" {
+        writes.extend(module_file(project, "storage/StorageModule.java", crate::templates::STORAGE_MODULE, "StorageModule", "storage")?);
+        // Anchored, so the app's own storage package isn't ignored too.
+        let gitignore = project.root.join(".gitignore");
+        let text = std::fs::read_to_string(&gitignore).unwrap_or_default();
+        if !text.lines().any(|l| matches!(l.trim(), "/storage/" | "/storage" | "storage/")) {
+            writes.push((gitignore, format!("{}\n\n# Files kept by local storage (marlin add storage)\n/storage/\n", text.trim_end())));
+        }
     }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
     if changed.is_empty() {
@@ -675,6 +697,14 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
             project.relative(&accounts)
+        ));
+    }
+    let storage = project.java_main().join(project.base_package.replace('.', "/")).join("storage/StorageModule.java");
+    if name == "storage" && storage.exists() {
+        text.push_str(&format!(
+            "Next: delete {} and StorageModule from AppModule's imports, and the code that uses Storage, which no longer compiles. \
+             Stored files stay where they are.\n",
+            project.relative(&storage)
         ));
     }
     let queue = project.java_main().join(project.base_package.replace('.', "/")).join("queue/QueueModule.java");

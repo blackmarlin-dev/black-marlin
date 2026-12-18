@@ -32,6 +32,7 @@ include(
     "framework:marlin-client",
     "framework:marlin-scheduler",
     "framework:marlin-queue",
+    "framework:marlin-storage",
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",

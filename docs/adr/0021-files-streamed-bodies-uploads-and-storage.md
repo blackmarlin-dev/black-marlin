@@ -1,6 +1,6 @@
 # 0021. Files: streamed bodies, uploads, and storage
 
-**Status:** accepted; streamed bodies, downloads and uploads built, storage next · **Date:** 2026-12-18
+**Status:** accepted; built · **Date:** 2026-12-18
 
 ## Context
 Until now both engines read the whole request body into memory, with no size limit, and sent
@@ -64,19 +64,51 @@ left streamed request bodies for this step.
     type, and a file that starts like HTML is `text/html` whatever its name.
   - Metadata gains `bodyMedia`. OpenAPI and `marlin routes` (a BODY column) read it.
 
-### Storage (next)
+### Storage (built)
 - **A new module, `marlin-storage`.** It has one `Storage` interface with three
-  implementations: local disk, S3-compatible services (AWS S3, MinIO, R2, Spaces), and memory
-  for tests.
-- **S3 requests are signed with SigV4.** The signer is an interceptor of the HTTP client,
-  built on the JDK's HMAC-SHA256.
-- **Presigned URLs** let browsers upload and download directly.
+  implementations: `LocalStorage` (a folder), `S3Storage` (AWS S3 and S3-compatible services)
+  and `MemoryStorage` (tests). `Storage.fromConfig(config, name)` picks one from
+  `marlin.storage.<name>.type`, so moving from disk to S3 is a config change.
+- **Keys are checked paths.** A key can't be empty, absolute, have `//`, a backslash, control
+  characters or `.`/`..` segments, so no key reaches outside a local root. `Keys.unique` makes
+  `prefix/yyyy/MM/dd/<uuid>.ext`.
+- **Local writes are atomic.** A file is written to a temporary file in the target folder and
+  moved into place. Its content type is kept in a user-defined extended attribute when the file
+  system has them, and otherwise comes from the extension. Deleting a file removes the folders
+  it leaves empty.
+- **S3 requests are signed with SigV4 in `marlin-storage`, on `java.net.http`.** The plan said a
+  marlin-client interceptor, but marlin-client holds bodies as `byte[]`, and storage must stream.
+  `SigV4` is public and offers `interceptor()` for marlin-client calls to other AWS APIs. It's
+  tested against AWS's published signature examples.
+  - Known lengths up to 5 GB go up in one streamed `PUT` (`UNSIGNED-PAYLOAD`).
+  - Unknown lengths and larger files go up in 8 MB parts, hashed. A failed multipart upload is
+    aborted.
+  - Errors are mapped to messages that name the setting to fix: credentials, bucket, region.
+  - Responses are parsed with external entities and DOCTYPEs disabled.
+  - Credentials come from config or from the `AWS_*` variables, never a mix. Instance and pod
+    roles aren't read yet.
+- **Presigned URLs.**
+  - S3 storages presign `GET` and `PUT`, for at most 7 days. Uploads sign the `Content-Type`.
+  - Local and memory storages sign links with HMAC-SHA256 under `signing-key`. `StorageFeature`
+    serves them at `/_marlin/storage/<name>`. Downloads carry a CSP sandbox and `nosniff`, so
+    stored HTML or SVG can't run script on the app's origin. Uploads must send the signed
+    content type and fit `max-upload-size`. Without a key, nothing is served.
+  - `Context.bodyStream(limit, setting)` lets that route accept more than
+    `marlin.server.max-body-size`.
 - **Objects come back as `Download.ranged`,** so a stored video can be streamed with seeking.
+- **Each storage is a health check,** under its name: a writable folder, or a bucket that answers.
+- **Testing.**
+  - Tests use memory storage by default.
+  - For `type: s3`, `S3TestResource` in marlin-testcontainers starts RustFS in Docker and creates
+    the buckets. MinIO stopped publishing container images, so the plan's MinIO isn't used.
+  - `TestClient.postForm` sends forms with files.
+- **CLI.** `marlin add storage` writes `storage/StorageModule`, config with `STORAGE_*`
+  variables, memory storage for tests, and `/storage/` in `.gitignore`.
 
 ## Consequences
 - Apps that accepted bodies over 10MB must raise `marlin.server.max-body-size`. That's
   acceptable before 1.0.
-- `Context` gained `bodyStream()` and `download(...)`, and the engine SPI gained two default
-  methods. Third-party engines don't exist yet, so this costs nothing now.
+- `Context` gained `bodyStream()`, `bodyStream(limit, setting)` and `download(...)`, and the
+  engine SPI gained two default methods. Third-party engines don't exist yet, so this costs nothing now.
 - A handler that returns a `String` is still written as JSON. Plain text goes through
   `ctx.text(...)`. A text return type is a possible follow-up.

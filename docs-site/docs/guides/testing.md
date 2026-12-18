@@ -32,7 +32,7 @@ parameters:
 
 | Parameter | What you get |
 | --- | --- |
-| `TestClient` | An HTTP client for the app: `get`, `post`, `put`, `delete`, `withHeader` |
+| `TestClient` | An HTTP client for the app: `get`, `post`, `put`, `delete`, `withHeader`, and `postForm` for forms with files (`TestClient.file(name, type, bytes)`) |
 | `TestApp` | The started app: `client()`, `get(Type.class)`, `app()` |
 | Any provider | The app's own instance, by its class or by an interface exactly one provider implements |
 | `MarlinApp`, `Config` | The app and its effective config |
