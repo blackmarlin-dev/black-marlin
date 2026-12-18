@@ -154,10 +154,30 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
                 problems.add(e.getMessage());
             }
         }
+        // Components that take new credentials confirm them before anything changes.
+        List<Config.Watch> watchers = fresh.watches().stream().filter(w -> changed.stream().anyMatch(w::covers)).toList();
+        if (problems.isEmpty()) {
+            for (Config.Watch w : watchers) {
+                try {
+                    w.change().check(fresh);
+                } catch (Exception e) {
+                    problems.add("The new " + String.join(", ", w.keys().stream().filter(changed::contains).toList())
+                        + " didn't work: " + e.getMessage());
+                }
+            }
+        }
         if (!problems.isEmpty()) {
             return rejected(String.join("\n", problems), trigger);
         }
         changes.apply();
+        for (Config.Watch w : watchers) {
+            try {
+                w.change().apply(fresh);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "Applying the new " + String.join(", ", w.keys()) + " failed; the component"
+                    + " may still use the old values until a restart: " + e.getMessage(), e);
+            }
+        }
         previous = current;
         current = fresh;
         version++;
@@ -232,8 +252,9 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
             .flatMap(b -> b.reader().keys().stream()).toList();
     }
 
+    /** Whether a change to the key takes effect without a restart: a Live component or a watcher reads it. */
     private boolean isLive(String key) {
-        return recordKeys().stream().anyMatch(k -> k.live() && k.covers(key));
+        return startup.watched(key) || recordKeys().stream().anyMatch(k -> k.live() && k.covers(key));
     }
 
     private String readBy(String key) {

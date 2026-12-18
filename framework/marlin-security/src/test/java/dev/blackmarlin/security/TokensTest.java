@@ -306,4 +306,42 @@ class TokensTest {
             throw new IllegalStateException(e);
         }
     }
+
+    @Test
+    void aRotatedSecretSignsNewTokensWhileOldOnesLastTheOverlap(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        String one = "first-secret-0123456789-0123456789";
+        String two = "second-secret-0123456789-0123456789";
+        java.nio.file.Files.createDirectories(dir.resolve("config"));
+        java.nio.file.Path yml = dir.resolve("config/application.yml");
+        java.nio.file.Files.writeString(yml, "auth:\n  jwt-secret: " + one + "\n  audience: orders-api\n");
+        dev.blackmarlin.core.config.Config config = dev.blackmarlin.core.config.Config.load(dir, new String[0], Map.of(),
+            TokensTest.class.getClassLoader());
+        var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+        TestClock clock = new TestClock();
+        JwtAuthenticator jwt = JwtAuthenticator.builder().fromConfig(config, "auth").clock(clock).build();
+        Map<String, Object> longLived = Map.of("exp", Instant.now().plus(Duration.ofHours(3)).getEpochSecond());
+        String before = Jwt.sign(claims(longLived), one);
+        assertEquals(200, call(jwt, before).status());
+
+        java.nio.file.Files.writeString(yml, "auth:\n  jwt-secret: " + two + "\n  audience: orders-api\n");
+        var rotated = reloader.reload();
+        assertTrue(rotated.applied(), rotated.error());
+        assertEquals(List.of("auth.jwt-secret"), rotated.live());
+        String after = Jwt.sign(claims(longLived), two);
+        assertEquals(200, call(jwt, after).status());
+        assertEquals(200, call(jwt, before).status(), "a token signed just before the rotation still works");
+
+        clock.advance(Duration.ofMinutes(61));
+        TestResponse old = call(jwt, before);
+        assertEquals(401, old.status());
+        assertTrue(old.body().contains("its signature doesn't match this app's key"), old.body());
+        assertEquals(200, call(jwt, after).status());
+
+        java.nio.file.Files.writeString(yml, "auth:\n  jwt-secret: short\n  audience: orders-api\n");
+        var refused = reloader.reload();
+        assertEquals("The new auth.jwt-secret didn't work: JwtAuthenticator needs a secret of at least 32 characters, and the"
+            + " new auth.jwt-secret has 5. Set a long random value", refused.error());
+        assertEquals(200, call(jwt, after).status());
+    }
 }

@@ -1,6 +1,7 @@
 package dev.blackmarlin.core.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.inject.Container;
@@ -114,5 +115,47 @@ class ConfigReloaderTest {
         assertTrue(change.applied());
         assertEquals(1, change.version());
         assertTrue(reloader.history().isEmpty());
+    }
+
+    @Test
+    void watchersCheckNewCredentialsBeforeAnythingChanges(@TempDir Path dir) throws Exception {
+        write(dir, "db:\n  password: one\n  url: jdbc:x\nrate:\n  per-minute: 60\n");
+        Container container = new Container();
+        ConfigReloader reloader = reloader(dir, container);
+        Rate rate = ConfigRecords.bind(container, Rate.class, READER);
+        Config startup = container.get(Config.class);
+        List<String> applied = new java.util.ArrayList<>();
+        startup.watch(List.of("db.password"), new ConfigChange() {
+            @Override
+            public void check(Config fresh) {
+                if (fresh.require("db.password").equals("wrong")) {
+                    throw new IllegalStateException("the database refused the password");
+                }
+            }
+
+            @Override
+            public void apply(Config fresh) {
+                applied.add(fresh.require("db.password"));
+            }
+        });
+        assertTrue(startup.watched("db.password"));
+
+        write(dir, "db:\n  password: two\n  url: jdbc:x\nrate:\n  per-minute: 61\n");
+        ConfigReloader.Change ok = reloader.reload();
+        assertTrue(ok.applied());
+        assertEquals(List.of("two"), applied);
+        assertEquals(List.of("db.password", "rate.per-minute"), ok.live());
+        assertEquals(List.of(), ok.restartRequired(), "a watched key needs no restart");
+        assertEquals("secret", ok.hashes().get("db.password"));
+
+        write(dir, "db:\n  password: wrong\n  url: jdbc:x\nrate:\n  per-minute: 99\n");
+        ConfigReloader.Change rejected = reloader.reload();
+        assertFalse(rejected.applied());
+        assertEquals("The new db.password didn't work: the database refused the password", rejected.error());
+        assertEquals(61, rate.perMinute().get(), "nothing changed, Live values included");
+        assertEquals(List.of("two"), applied);
+
+        write(dir, "db:\n  password: two\n  url: jdbc:y\nrate:\n  per-minute: 61\n");
+        assertEquals(List.of("db.url"), reloader.reload().restartRequired(), "an unwatched key still waits for a restart");
     }
 }

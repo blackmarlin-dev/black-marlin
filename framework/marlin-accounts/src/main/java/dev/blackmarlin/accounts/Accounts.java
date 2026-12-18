@@ -64,7 +64,8 @@ public final class Accounts {
     private final AccountStore accounts;
     private final RefreshTokenStore refreshTokens;
     private final PasswordHasher hasher;
-    private final String secret;
+    // Swapped when auth.jwt-secret rotates; JwtAuthenticator keeps accepting the old one for a while.
+    private volatile String secret;
     private final Duration accessTtl;
     private final Duration refreshTtl;
     private final int lockoutAfter;
@@ -312,6 +313,7 @@ public final class Accounts {
         private final RefreshTokenStore refreshTokens;
         private PasswordHasher hasher = PasswordHasher.argon2id();
         private String secret;
+        private Config config;
         private Duration accessTtl = Duration.ofMinutes(15);
         private Duration refreshTtl = Duration.ofDays(30);
         private int lockoutAfter = 5;
@@ -379,6 +381,7 @@ public final class Accounts {
          * {@code .argon2.iterations} and {@code .argon2.parallelism}.
          */
         public Builder fromConfig(Config config) {
+            this.config = config;
             config.get("auth.jwt-secret").filter(s -> !s.isBlank()).ifPresent(this::secret);
             String p = "marlin.accounts.";
             accessTtl = config.getDuration(p + "access-token-ttl", accessTtl);
@@ -408,7 +411,26 @@ public final class Accounts {
                 throw new IllegalStateException("access-token-ttl is " + accessTtl + ", but access tokens can't be revoked."
                     + " Keep it at an hour or less and let clients refresh.");
             }
-            return new Accounts(this);
+            Accounts accounts = new Accounts(this);
+            if (config != null) {
+                // A rotated secret signs new access tokens at once; JwtAuthenticator accepts both for the overlap.
+                config.watch(java.util.List.of("auth.jwt-secret"), new dev.blackmarlin.core.config.ConfigChange() {
+                    @Override
+                    public void check(Config fresh) {
+                        String next = fresh.get("auth.jwt-secret").orElse("");
+                        if (next.length() < 32) {
+                            throw new IllegalStateException("Accounts needs auth.jwt-secret to have at least 32 characters, and"
+                                + " the new one has " + next.length() + ". Set a long random value");
+                        }
+                    }
+
+                    @Override
+                    public void apply(Config fresh) {
+                        accounts.secret = fresh.require("auth.jwt-secret");
+                    }
+                });
+            }
+            return accounts;
         }
     }
 }

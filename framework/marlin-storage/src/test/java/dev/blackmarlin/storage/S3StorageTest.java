@@ -98,4 +98,56 @@ class S3StorageTest extends StorageContract {
         String url = Storage.fromConfig(aws, "files").url("a b.txt", Duration.ofMinutes(1)).toString();
         assertTrue(url.startsWith("https://my-files.s3.eu-west-1.amazonaws.com/a%20b.txt?X-Amz-Algorithm="), url);
     }
+
+    private static java.nio.file.Path yml(java.nio.file.Path dir, String endpoint, String access, String secret) throws Exception {
+        java.nio.file.Files.createDirectories(dir.resolve("config"));
+        java.nio.file.Path file = dir.resolve("config/application.yml");
+        java.nio.file.Files.writeString(file, "marlin:\n  storage:\n    files:\n      type: s3\n      bucket: marlin-storage-test\n"
+            + "      endpoint: " + endpoint + "\n      access-key: " + access + "\n      secret-key: " + secret + "\n");
+        return file;
+    }
+
+    @Test
+    void rotatedKeysThatS3RefusesChangeNothing(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        yml(dir, endpoint, S3TestResource.accessKey(), S3TestResource.secretKey());
+        Config config = Config.load(dir, new String[0], Map.of(), getClass().getClassLoader());
+        var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+        Storage rotating = S3Storage.fromConfig(config, "files");
+        rotating.put(dir.getFileName() + "/before.txt", utf8("x"), "text/plain");
+
+        yml(dir, endpoint, S3TestResource.accessKey(), "not-the-secret");
+        var refused = reloader.reload();
+        assertTrue(refused.error().startsWith("The new marlin.storage.files.secret-key didn't work: S3 refused them for bucket"
+            + " 'marlin-storage-test' (403)."), refused.error());
+        rotating.put(dir.getFileName() + "/after.txt", utf8("x"), "text/plain");
+        rotating.delete(dir.getFileName() + "/before.txt");
+        rotating.delete(dir.getFileName() + "/after.txt");
+    }
+
+    @Test
+    void acceptedKeysSignWhatComesNext(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String stub = "http://127.0.0.1:" + server.getAddress().getPort();
+            yml(dir, stub, "AKIAOLD", "old-secret");
+            Config config = Config.load(dir, new String[0], Map.of(), getClass().getClassLoader());
+            var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
+            Storage rotating = S3Storage.fromConfig(config, "files");
+            assertTrue(rotating.url("a.txt", Duration.ofMinutes(1)).toString().contains("X-Amz-Credential=AKIAOLD"));
+
+            yml(dir, stub, "AKIANEW", "new-secret");
+            var rotated = reloader.reload();
+            assertTrue(rotated.applied(), rotated.error());
+            assertEquals(java.util.List.of(), rotated.restartRequired());
+            assertTrue(rotating.url("a.txt", Duration.ofMinutes(1)).toString().contains("X-Amz-Credential=AKIANEW"));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

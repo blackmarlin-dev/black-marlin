@@ -146,6 +146,20 @@ class ConfigRecordsTest {
     }
 
     @Test
+    void aLiveSecretRotatesInAppCode() throws Exception {
+        Compilation c = compile("WebhookConfig", """
+            @Config("webhook")
+            public record WebhookConfig(Live<Secret> signingKey) {}
+            """);
+        c.assertSucceeded();
+        ConfigReader<Object> reader = reader(c, "shop.WebhookConfig_Config");
+        ConfigKey key = reader.keys().getFirst();
+        assertTrue(key.live() && key.secret(), key.toString());
+        Object value = reader.read(config(Map.of(), "--webhook.signing-key=whsec_1"));
+        assertEquals("WebhookConfig[signingKey=******]", value.toString());
+    }
+
+    @Test
     void aSecretTakesNoDefault() {
         compile("Settings", "@Config(\"settings\")\npublic record Settings(@Default(\"hunter2\") Secret password) {}")
             .assertError("Settings.password is a Secret with @Default, which would put the secret in the source code and the build."

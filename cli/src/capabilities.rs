@@ -82,9 +82,9 @@ const CAPABILITIES: &[Capability] = &[
             "testImplementation(\"dev.blackmarlin:marlin-testcontainers\")",
         ],
         build_block: "",
-        config: "marlin:\n  redis:\n    url: ${REDIS_URL:redis://localhost:6379}\n    # Starts every key and channel, so apps can share a Redis.\n    prefix: \"{{name}}:\"\n",
+        config: "marlin:\n  redis:\n    url: ${REDIS_URL:redis://localhost:6379}\n    # Set here rather than in the URL, so a reload can rotate it without a restart.\n    password: ${REDIS_PASSWORD:}\n    # Starts every key and channel, so apps can share a Redis.\n    prefix: \"{{name}}:\"\n",
         test_config: "",
-        env: "# redis://[user:password@]host:6379[/db], or rediss:// for TLS.\nREDIS_URL=redis://localhost:6379\n",
+        env: "# redis://host:6379[/db], or rediss:// for TLS.\nREDIS_URL=redis://localhost:6379\n# Empty for a Redis without a password.\nREDIS_PASSWORD=\n",
         note: "redis/RedisModule provides Redis: @Idempotent responses, @RateLimit counts and cache invalidations are now shared by every instance, \
                and /health/ready checks Redis. Inject Redis for your own keys. To keep browser sessions in Redis, \
                build Sessions with new RedisSessionStore(redis) in AccountsModule. Tests start Redis in Docker.",
