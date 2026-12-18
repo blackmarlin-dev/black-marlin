@@ -10,6 +10,7 @@ mod config_cmd;
 mod db;
 mod doctor;
 mod generate;
+mod keys;
 mod mcp;
 mod metadata;
 mod names;

@@ -5,7 +5,22 @@ title: Dev mode, Swagger and the Dev UI
 # Dev mode, Swagger and the Dev UI
 
 `marlin dev` builds the app, runs it with the `dev` profile and restarts it when a file under
-`src/` changes.
+`src/` changes. While it runs, single keys control it:
+
+| Key | Does |
+| --- | --- |
+| `r` | Rebuild and restart now, such as after changing a `.env` file |
+| `o` | Open the Dev UI (`marlin add dev-ui` adds it) |
+| `d` | Open the API docs, Swagger UI (`marlin add openapi`) |
+| `c` | Clear the screen |
+| `h` | Show the keys |
+| `q` or Ctrl+C | Stop the app gracefully and quit; during a build, cancel it |
+
+`o` and `d` open `localhost` on the port the `dev` profile resolves to, with `.env` and
+environment variables applied as `marlin config dev` shows them. Keys work in a terminal; when
+`marlin dev` runs without one (an IDE task, CI), it just watches files. On Windows, type the key
+and press Enter. If the app stops on its own, `marlin dev` says so and starts it again on the next
+save or `r`.
 
 In the `dev` profile:
 

@@ -42,6 +42,11 @@ public final class HelidonEngine implements Engine {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
+        // Helidon logs a listener that can't bind and stops, instead of throwing.
+        if (!server.isRunning() || server.port() < 0) {
+            server.stop();
+            throw new java.net.BindException("Helidon couldn't listen on " + options.host() + ":" + options.port());
+        }
         return new RunningServer() {
             @Override
             public int port() {
