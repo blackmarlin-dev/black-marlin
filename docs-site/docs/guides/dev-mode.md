@@ -66,6 +66,9 @@ services** in the same request, on the same time scale as its SQL. Each call sho
 URL without the query string (which can hold keys), the time it took (retries included) and the
 status, or "no answer" when the service never answered.
 
+Apps with [scheduled jobs](scheduler.md) get a **Jobs** section: each job's schedules, its next
+run, its last run (time, statements and error) and a **Run now** button.
+
 `marlin-dev` should be `runtimeOnly` and is meant for development; leave it out of production
 images.
 

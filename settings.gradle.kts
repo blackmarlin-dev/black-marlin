@@ -30,6 +30,7 @@ include(
     "framework:marlin-accounts",
     "framework:marlin-redis",
     "framework:marlin-client",
+    "framework:marlin-scheduler",
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",

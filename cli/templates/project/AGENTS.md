@@ -88,6 +88,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   implements; its URL is `marlin.clients.<name>.url`. Don't write HTTP calls by hand with
   `java.net.http` or another library. Failed calls throw `HttpCallException`; uncaught, they
   answer 502. Test with `StubServer` from marlin-testing.
+- Scheduled work (`marlin add scheduler`): `@Cron("0 0 3 * * *")` or `@Every("5m")` on a public
+  method of a provider, taking nothing or a `JobContext`. Stack annotations for several schedules
+  on one job; `@Every(value = "7d", at = "09:00")` for a time of day. Don't start threads or
+  executors for this. Jobs are off in the test profile: test them by calling the method.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
   `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
   module instead of AppModule to start only that slice. Replace a provider with

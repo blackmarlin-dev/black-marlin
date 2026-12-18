@@ -6,6 +6,7 @@ dependencies {
     testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(project(":framework:marlin-data"))
     testImplementation(project(":framework:marlin-client"))
+    testImplementation(project(":framework:marlin-scheduler"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

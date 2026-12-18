@@ -1,0 +1,414 @@
+package dev.blackmarlin.scheduler;
+
+import dev.blackmarlin.core.Lifecycle;
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.query.QueryLog;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Runs the app's {@code @Cron} and {@code @Every} jobs, each run on its own virtual thread.
+ *
+ * <ul>
+ *   <li>A job never overlaps itself on one instance: a run due while the last is still going is
+ *       skipped, with a warning.</li>
+ *   <li>With a {@link JobLock}, each run happens on one instance only.</li>
+ *   <li>Runs missed while the app was down or the machine asleep aren't caught up.</li>
+ *   <li>A failed run is logged; the next one happens as planned. For retries, use a queue.</li>
+ *   <li>Jobs are off in the {@code test} profile unless {@code marlin.scheduler.enabled} is true;
+ *       tests call the methods directly.</li>
+ * </ul>
+ *
+ * On shutdown it stops starting runs and waits up to {@code marlin.server.shutdown-grace} for
+ * running ones, then interrupts them.
+ */
+public final class Scheduler implements Lifecycle {
+
+    private static final System.Logger LOG = System.getLogger("dev.blackmarlin.scheduler");
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]+)(?::([^}]*))?}");
+    private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(ms|s|m|h|d)");
+
+    private final List<Entry> entries = new ArrayList<>();
+    private final JobLock lock;
+    private final boolean enabled;
+    private final Duration grace;
+    private final Clock clock;
+    private final Set<Thread> running = ConcurrentHashMap.newKeySet();
+    private ScheduledExecutorService timer;
+    private volatile boolean stopped;
+
+    /** One job, with what's known about its runs. */
+    private static final class Entry {
+        final Job job;
+        final Trigger trigger;   // null when turned off with "-"
+        final AtomicBoolean busy = new AtomicBoolean();
+        final AtomicLong runs = new AtomicLong();
+        final AtomicLong failures = new AtomicLong();
+        final AtomicLong skipped = new AtomicLong();
+        final AtomicLong elsewhere = new AtomicLong();
+        volatile Instant next;
+        volatile Map<String, Object> last;
+
+        Entry(Job job, Trigger trigger) {
+            this.job = job;
+            this.trigger = trigger;
+        }
+    }
+
+    /**
+     * Checks every job's schedule, failing with the job and the fix when one is wrong.
+     *
+     * @param lock the lock that makes runs happen once across instances, or null
+     */
+    public Scheduler(Config config, List<Job> jobs, JobLock lock, Clock clock) {
+        this.lock = lock;
+        this.clock = clock;
+        this.enabled = config.getBoolean("marlin.scheduler.enabled", !config.hasProfile("test"));
+        this.grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
+        ZoneId defaultZone = zone(config.getString("marlin.scheduler.zone", "UTC"), "marlin.scheduler.zone", null);
+        for (Job job : jobs) {
+            List<Trigger> triggers = new ArrayList<>();
+            for (Job.Schedule schedule : job.schedules()) {
+                String expression = resolve(config, job, schedule.expression());
+                if (!expression.equals("-")) {
+                    triggers.add(trigger(job, schedule, expression, defaultZone, clock));
+                }
+            }
+            entries.add(new Entry(job, triggers.isEmpty() ? null
+                : triggers.size() == 1 ? triggers.getFirst() : new Trigger.AnyTrigger(List.copyOf(triggers))));
+        }
+    }
+
+    private static Trigger trigger(Job job, Job.Schedule schedule, String expression, ZoneId defaultZone, Clock clock) {
+        ZoneId zone = schedule.zone().isEmpty() ? defaultZone : zone(schedule.zone(), "the zone of job " + job.name(), job);
+        if (schedule.cron()) {
+            CronExpression cron;
+            try {
+                cron = CronExpression.parse(expression);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException("The schedule of job " + job.name() + " (" + job.source() + ") is wrong: "
+                    + e.getMessage(), e);
+            }
+            Trigger trigger = new Trigger.CronTrigger(cron, zone);
+            if (trigger.next(clock.instant()).isEmpty()) {
+                throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") never runs: no date matches \""
+                    + expression + "\", such as 30 February. Check the day and month fields.");
+            }
+            return trigger;
+        }
+        Duration interval = duration(expression, job);
+        if (schedule.at().isEmpty()) {
+            return new Trigger.EveryTrigger(interval, expression);
+        }
+        if (interval.toMillis() % Duration.ofDays(1).toMillis() != 0) {
+            throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") runs every " + expression + " at "
+                + schedule.at() + ", but a time of day needs an interval in whole days, such as 1d or 10d.");
+        }
+        LocalTime at = timeOfDay(schedule.at()).orElseThrow(() -> new IllegalStateException("Job " + job.name() + " ("
+            + job.source() + ") runs at \"" + schedule.at() + "\", which isn't a time of day. Use 10:00, 22:30, 10am or 6:30pm."));
+        return new Trigger.DaysAtTrigger(interval.toDays(), at, zone, expression);
+    }
+
+    /** {@code 10:00}, {@code 10:00:30}, {@code 10am}, {@code 6:30pm}. */
+    static Optional<LocalTime> timeOfDay(String text) {
+        Matcher m = Pattern.compile("(\\d{1,2})(?::(\\d{2}))?(?::(\\d{2}))?\\s*(am|pm)?").matcher(text.strip().toLowerCase(Locale.ROOT));
+        if (!m.matches() || m.group(2) == null && m.group(4) == null) {
+            return Optional.empty();
+        }
+        int hour = Integer.parseInt(m.group(1));
+        int minute = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+        int second = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
+        if (m.group(4) != null) {
+            if (hour < 1 || hour > 12) {
+                return Optional.empty();
+            }
+            hour = hour % 12 + (m.group(4).equals("pm") ? 12 : 0);
+        }
+        if (hour > 23 || minute > 59 || second > 59) {
+            return Optional.empty();
+        }
+        return Optional.of(LocalTime.of(hour, minute, second));
+    }
+
+    /** Whether jobs run here: false in the test profile unless marlin.scheduler.enabled is true. */
+    public boolean enabled() {
+        return enabled;
+    }
+
+    /** The lock in use, or null. */
+    public JobLock lock() {
+        return lock;
+    }
+
+    @Override
+    public synchronized void onStart() {
+        if (!enabled) {
+            LOG.log(System.Logger.Level.INFO, "Scheduled jobs are off" + (entries.isEmpty() ? "." : " (" + entries.size()
+                + "): set marlin.scheduler.enabled: true to run them here."));
+            return;
+        }
+        timer = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "marlin-scheduler");
+            t.setDaemon(true);
+            return t;
+        });
+        Instant now = clock.instant();
+        int on = 0;
+        for (Entry entry : entries) {
+            if (entry.trigger != null) {
+                plan(entry, now);
+                on++;
+            }
+        }
+        if (on > 0) {
+            LOG.log(System.Logger.Level.INFO, "Scheduled " + on + (on == 1 ? " job" : " jobs")
+                + (lock == null ? "; each instance runs them (provide a JobLock to run each once across instances)." : "."));
+        }
+    }
+
+    @Override
+    public void onStop() {
+        stopped = true;
+        synchronized (this) {
+            if (timer != null) {
+                timer.shutdownNow();
+            }
+        }
+        long deadline = System.nanoTime() + grace.toNanos();
+        for (Thread thread : List.copyOf(running)) {
+            try {
+                long left = deadline - System.nanoTime();
+                if (left > 0) {
+                    thread.join(Duration.ofNanos(left));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        for (Thread thread : List.copyOf(running)) {
+            LOG.log(System.Logger.Level.WARNING, "Job " + thread.getName().substring(4) + " was still running after "
+                + grace.toSeconds() + "s of shutdown; interrupting it. Raise marlin.server.shutdown-grace to give jobs longer.");
+            thread.interrupt();
+        }
+    }
+
+    /** The trigger of a job, or null when it's off; for tests. */
+    Trigger trigger(String name) {
+        return entries.stream().filter(e -> e.job.name().equals(name)).findFirst().map(e -> e.trigger).orElse(null);
+    }
+
+    /**
+     * Starts a run of {@code name} now, on this instance, without the lock.
+     *
+     * @return empty when there's no such job, else whether a run started (false while one is running)
+     */
+    public Optional<Boolean> runNow(String name) {
+        for (Entry entry : entries) {
+            if (entry.job.name().equals(name)) {
+                return Optional.of(execute(entry, clock.instant(), true));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Every job, its schedule and its last run, for the Dev UI. */
+    public List<Map<String, Object>> status() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Entry e : entries) {
+            Map<String, Object> job = new LinkedHashMap<>();
+            job.put("name", e.job.name());
+            job.put("source", e.job.source());
+            job.put("schedule", e.trigger == null ? "off" : e.trigger.describe());
+            job.put("schedules", e.trigger == null ? List.of()
+                : e.trigger instanceof Trigger.AnyTrigger any ? any.triggers().stream().map(Trigger::describe).toList()
+                : List.of(e.trigger.describe()));
+            job.put("next", enabled && e.trigger != null && e.next != null ? e.next.toString() : null);
+            job.put("running", e.busy.get());
+            job.put("runs", e.runs.get());
+            job.put("failures", e.failures.get());
+            job.put("skipped", e.skipped.get());
+            job.put("elsewhere", e.elsewhere.get());
+            job.put("last", e.last);
+            out.add(job);
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- running
+
+    private void plan(Entry entry, Instant after) {
+        Optional<Instant> next = entry.trigger.next(after);
+        if (next.isEmpty() || stopped) {
+            entry.next = null;
+            return;
+        }
+        Instant tick = next.get();
+        entry.next = tick;
+        long delay = Math.max(0, Duration.between(clock.instant(), tick).toMillis());
+        synchronized (this) {
+            if (!timer.isShutdown()) {
+                timer.schedule(() -> fire(entry, tick), delay, TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    private void fire(Entry entry, Instant tick) {
+        if (stopped) {
+            return;
+        }
+        Instant now = clock.instant();
+        // From the later of the tick and now, so a machine that slept doesn't replay missed runs.
+        plan(entry, now.isAfter(tick) ? now : tick);
+        execute(entry, tick, false);
+    }
+
+    private boolean execute(Entry entry, Instant tick, boolean manual) {
+        Job job = entry.job;
+        if (!entry.busy.compareAndSet(false, true)) {
+            if (!manual) {
+                entry.skipped.incrementAndGet();
+                LOG.log(System.Logger.Level.WARNING, "Job " + job.name() + " was still running when its next run was due at " + tick
+                    + "; skipped that run. Make it faster, or run it less often.");
+            }
+            return false;
+        }
+        if (!manual && lock != null) {
+            boolean claimed;
+            try {
+                claimed = lock.claim(job.name(), tick, hold(entry, tick));
+            } catch (RuntimeException e) {
+                entry.busy.set(false);
+                entry.failures.incrementAndGet();
+                LOG.log(System.Logger.Level.WARNING, "Couldn't claim the run of job " + job.name() + " due at " + tick + ", so it"
+                    + " didn't run: " + e.getMessage() + ". Check the " + lock.getClass().getSimpleName() + "'s connection.");
+                return false;
+            }
+            if (!claimed) {
+                entry.busy.set(false);
+                entry.elsewhere.incrementAndGet();
+                return false;
+            }
+        }
+        Thread.ofVirtual().name("job-" + job.name()).start(() -> {
+            running.add(Thread.currentThread());
+            Instant started = clock.instant();
+            long began = System.nanoTime();
+            Throwable[] failure = new Throwable[1];
+            try {
+                QueryLog log = QueryLog.capture(() -> {
+                    try {
+                        job.task().run(new JobContext(job.name(), tick, manual));
+                    } catch (Throwable e) {
+                        failure[0] = e;
+                    }
+                });
+                record(entry, tick, started, System.nanoTime() - began, failure[0], log.count(), manual);
+            } finally {
+                running.remove(Thread.currentThread());
+                entry.busy.set(false);
+            }
+        });
+        return true;
+    }
+
+    private void record(Entry entry, Instant tick, Instant started, long nanos, Throwable failure, int statements, boolean manual) {
+        entry.runs.incrementAndGet();
+        Map<String, Object> last = new LinkedHashMap<>();
+        last.put("scheduledAt", tick.toString());
+        last.put("startedAt", started.toString());
+        last.put("ms", Math.round(nanos / 10_000.0) / 100.0);
+        last.put("ok", failure == null);
+        last.put("error", failure == null ? null : failure.toString());
+        last.put("statements", statements);
+        last.put("manual", manual);
+        entry.last = last;
+        if (failure != null) {
+            entry.failures.incrementAndGet();
+            LOG.log(System.Logger.Level.ERROR, "Job " + entry.job.name() + " (" + entry.job.source() + ") failed; it runs again as"
+                + " scheduled.", failure);
+        } else if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
+            LOG.log(System.Logger.Level.DEBUG, "Job " + entry.job.name() + " ran in " + last.get("ms") + " ms");
+        }
+    }
+
+    /** How long a claim lasts: until the run after this one, between a second and a day. */
+    private static Duration hold(Entry entry, Instant tick) {
+        Duration until = entry.trigger.next(tick).map(n -> Duration.between(tick, n)).orElse(Duration.ofDays(1));
+        return until.compareTo(Duration.ofSeconds(1)) < 0 ? Duration.ofSeconds(1)
+            : until.compareTo(Duration.ofDays(1)) > 0 ? Duration.ofDays(1) : until;
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    private static String resolve(Config config, Job job, String expression) {
+        Matcher m = PLACEHOLDER.matcher(expression);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String key = m.group(1).strip();
+            Optional<String> value = config.get(key);
+            if (value.isEmpty() && m.group(2) == null) {
+                throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") reads its schedule from " + key
+                    + ", which isn't set. Set it in application.yml, or give a default: ${" + key + ":0 0 3 * * *}.");
+            }
+            m.appendReplacement(out, Matcher.quoteReplacement(value.orElse(m.group(2)).strip()));
+        }
+        m.appendTail(out);
+        return out.toString().strip();
+    }
+
+    private static Duration duration(String text, Job job) {
+        Duration d;
+        Matcher m = DURATION.matcher(text.strip().toLowerCase(Locale.ROOT));
+        try {
+            if (m.matches()) {
+                long n = Long.parseLong(m.group(1));
+                d = switch (m.group(2)) {
+                    case "ms" -> Duration.ofMillis(n);
+                    case "s" -> Duration.ofSeconds(n);
+                    case "m" -> Duration.ofMinutes(n);
+                    case "h" -> Duration.ofHours(n);
+                    default -> Duration.ofDays(n);
+                };
+            } else {
+                d = Duration.parse(text.strip());
+            }
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") runs every \"" + text + "\", which isn't"
+                + " an interval. Use 500ms, 30s, 5m, 1h, 1d or ISO-8601 such as PT90S.", e);
+        }
+        if (d.toMillis() < 10) {
+            throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") runs every " + text + "; the shortest"
+                + " interval is 10ms.");
+        }
+        return d;
+    }
+
+    private static ZoneId zone(String id, String what, Job job) {
+        try {
+            return ZoneId.of(id.equalsIgnoreCase("UTC") ? "UTC" : id);
+        } catch (DateTimeException e) {
+            throw new IllegalStateException(what + (job == null ? "" : " (" + job.source() + ")") + " is \"" + id + "\", which isn't"
+                + " a time zone. Use a region such as Europe/Paris or America/New_York, or UTC.", e);
+        }
+    }
+}
