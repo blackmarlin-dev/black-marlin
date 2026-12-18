@@ -9,10 +9,12 @@ import java.time.Instant;
  *
  * @param method  the HTTP method as sent
  * @param path    the path, without the query string
+ * @param route   the matched route's path, like {@code /orders/{id}}, or null when none matched
+ * @param internal whether the route is one of Black Marlin's own, like {@code /health} or the Dev UI
  * @param status  the response status
  * @param time    from receiving the request to the response being ready
  * @param queries the SQL it ran
  * @param at      when it finished
  */
-public record CompletedRequest(String method, String path, int status, Duration time, QueryLog queries, Instant at) {
+public record CompletedRequest(String method, String path, String route, boolean internal, int status, Duration time, QueryLog queries, Instant at) {
 }

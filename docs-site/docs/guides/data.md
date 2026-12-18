@@ -461,5 +461,5 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-A query timeline in the Dev UI, soft delete, and audit columns. The plan is ADR 0014
+Soft delete and audit columns. The plan is ADR 0014
 (`docs/adr/0014-compile-time-data-layer.md` in the repository).

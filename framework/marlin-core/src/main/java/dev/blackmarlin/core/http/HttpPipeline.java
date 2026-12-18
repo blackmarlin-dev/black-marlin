@@ -97,7 +97,8 @@ public final class HttpPipeline implements RequestDispatcher {
                 logRequest(ctx);
             }));
             if (!observers.isEmpty()) {
-                CompletedRequest done = new CompletedRequest(ctx.rawMethod(), ctx.path(), ctx.finalStatus(),
+                CompletedRequest done = new CompletedRequest(ctx.rawMethod(), ctx.path(),
+                    ctx.route() == null ? null : ctx.route().path(), ctx.route() != null && ctx.route().internal(), ctx.finalStatus(),
                     java.time.Duration.ofNanos(System.nanoTime() - started), queries, java.time.Instant.now());
                 for (var observer : observers) {
                     try {
@@ -155,6 +156,7 @@ public final class HttpPipeline implements RequestDispatcher {
         }
         ctx.pathParams(match.get().params());
         Route route = match.get().route();
+        ctx.route(route);
         List<Interceptor> interceptors = interceptorsFor(route);
         Handler handler = interceptors.isEmpty() ? route.handler() : c -> intercept(ctx, route, interceptors, 0);
         runChain(ctx, route.middlewares(), 0, handler);

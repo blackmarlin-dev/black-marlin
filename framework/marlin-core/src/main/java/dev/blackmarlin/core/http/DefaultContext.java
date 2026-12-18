@@ -30,6 +30,7 @@ final class DefaultContext implements Context {
     private final HttpMethod method;
     private final String path;
     private Map<String, String> pathParams = Map.of();
+    private Route route;
     private Map<String, String> query;
     private byte[] requestBody;
 
@@ -62,6 +63,15 @@ final class DefaultContext implements Context {
     }
 
     /** The status {@link #commit()} sends: a 200 with nothing sent becomes 204. */
+    void route(Route route) {
+        this.route = route;
+    }
+
+    /** The matched route, or null before routing or when none matched. */
+    Route route() {
+        return route;
+    }
+
     int finalStatus() {
         return !responded && status == 200 ? 204 : status;
     }
