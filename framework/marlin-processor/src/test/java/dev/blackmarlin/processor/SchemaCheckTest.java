@@ -584,4 +584,38 @@ class SchemaCheckTest {
         sources.put("shop.Orders", IMPORTS + ORDERS);
         Compilation.compile(sources, options).assertError("Order.id is the @Id, but orders has no primary key.");
     }
+
+    // ------------------------------------------------------------------ soft delete and authors
+
+    /** {@link #ORDER} with who created and changed it, and soft delete. */
+    private static final String AUDITED_ORDER = ORDER.replace("@CreatedAt Instant createdAt)",
+        "@CreatedAt Instant createdAt,\n    @CreatedBy String createdBy,\n    @UpdatedBy String updatedBy,\n"
+            + "    @DeletedAt Instant deletedAt)");
+
+    private static List<String> auditedColumns(boolean deletedAtNullable) {
+        List<String> columns = new ArrayList<>(ORDERS_COLUMNS);
+        columns.add(column("created_by", "text", true, null));
+        columns.add(column("updated_by", "text", true, null));
+        columns.add(column("deleted_at", "timestamp with time zone", deletedAtNullable, null));
+        return columns;
+    }
+
+    @Test
+    void aDeletedAtColumnMustAllowNull() {
+        compile(project(table("orders", auditedColumns(true), "id")), AUDITED_ORDER).assertSucceeded();
+        compile(project(table("orders", auditedColumns(false), "id")), AUDITED_ORDER)
+            .assertError("Order.deletedAt is @DeletedAt, so live rows hold null, but orders.deleted_at is NOT NULL.",
+                "Run `marlin g migration` to draft `alter table orders alter column deleted_at drop not null`");
+    }
+
+    @Test
+    void aDraftAddsAuthorsAndTheDeletionTimeAsNullable() {
+        String order = AUDITED_ORDER.replace("String note,", "@Nullable String note,");
+        assertContains(draft(project(table("orders", ORDERS_COLUMNS, "id")), order),
+            "alter table orders add column created_by text;",
+            "alter table orders add column updated_by text;",
+            "alter table orders add column deleted_at timestamp with time zone;");
+        assertContains(draft(project(table("orders", auditedColumns(false), "id")), order),
+            "-- Order.deletedAt is @DeletedAt: live rows hold null.\nalter table orders alter column deleted_at drop not null;");
+    }
 }

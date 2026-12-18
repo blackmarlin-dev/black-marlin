@@ -37,6 +37,8 @@ public record Order(
 | `@Version` | An `int` or `long` the update checks and increments: optimistic locking. |
 | `@CreatedAt`, `@UpdatedAt` | `Instant` or `OffsetDateTime`, set from the database clock. |
 | `@TenantId` | The row's tenant; see [multi-tenancy](#multi-tenancy). |
+| `@DeletedAt` | Soft delete; see [soft delete](#soft-delete). |
+| `@CreatedBy`, `@UpdatedBy` | Who added and last changed the row; see [who changed a row](#who-changed-a-row). |
 | `@Json` | Stored as `jsonb` with the app's Jackson mapper. |
 
 Column types: `String`, `UUID`, numbers and their boxes, `boolean`, `BigDecimal`, `Instant`,
@@ -322,6 +324,54 @@ assertEquals(3, log.count(), log.statements().toString());
 `log.repeated()` lists the statements that ran more than once, which is where a query in a
 loop shows up.
 
+## Soft delete
+
+Give the entity a nullable `@DeletedAt` column, and deleting marks the row instead of removing it:
+
+```java
+@Table("memos")
+public record Memo(@Id UUID id, String body, @DeletedAt Instant deletedAt) {
+}
+
+@Repository
+public interface Memos extends SoftDeleteRepository<Memo, UUID> {
+}
+```
+
+- `deleteById`, `deleteBy...` methods and `select().where(...).delete()` set `deleted_at` to the
+  database's `now()`. Each marks only live rows, so deleting twice returns `false` (or 0) the
+  second time.
+- Every generated read skips deleted rows: `findById`, `findAll`, `count`, `existsById`, methods
+  by name, condition-only `@Query`, `select()`, and related rows in
+  [result shapes](#related-rows). `update` of a deleted row is a 404.
+- `SoftDeleteRepository` adds `restoreById(id)`, which makes the row live again, and
+  `purgeById(id)`, which removes it from the table. `CrudRepository` works too, without those two.
+- `upsert` with a deleted row's id makes it live again with the new values.
+- For a trash view, `select().withDeleted()` includes deleted rows; add
+  `where(Memo_.deletedAt.isNotNull())` for only those.
+- A full-SQL `@Query` that selects from the table must mention `deleted_at` itself, with
+  `deleted_at is null` or `deleted_at is not null`, or the build fails and says so.
+
+Unique constraints still see deleted rows. If a value must be reusable after a delete, use a
+partial index: `create unique index on memos (slug) where deleted_at is null`.
+
+## Who changed a row
+
+`@CreatedBy` and `@UpdatedBy` hold the subject of the signed-in caller who added and last changed
+the row:
+
+```java
+@Table("memos")
+public record Memo(@Id UUID id, String body, @CreatedBy String createdBy, @UpdatedBy String updatedBy) {
+}
+```
+
+`insert` sets both, `update` and `upsert` set `@UpdatedBy`, and `update` never changes
+`@CreatedBy`. During a request the principal always wins, so a request body can't claim someone
+else wrote the row. Outside a request (a job or an import), on a public route, the record's own
+value is written. Use `String`, or `UUID` or `Long` when your subjects are those. A subject that
+doesn't fit the type fails the write and says so. Deleting doesn't change `@UpdatedBy`.
+
 ## Multi-tenancy
 
 Mark the tenant column with `@TenantId` and provide `Tenants`, which says where the current tenant
@@ -461,5 +511,5 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-Soft delete and audit columns. The plan is ADR 0014
-(`docs/adr/0014-compile-time-data-layer.md` in the repository).
+MySQL behind the same API, as ADR 0014 (`docs/adr/0014-compile-time-data-layer.md` in the
+repository) plans, and `@Cached` reads backed by Redis (ADR 0016).

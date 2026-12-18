@@ -23,7 +23,8 @@ import java.util.function.Supplier;
  * }</pre>
  *
  * <p>Results are always ordered, with the id last, so pages never overlap. A tenant-scoped entity
- * is filtered by the current tenant, as in every generated query. A {@code Select} is a builder:
+ * is filtered by the current tenant, and one with {@link DeletedAt} skips deleted rows unless
+ * {@link #withDeleted} is called, as in every generated query. A {@code Select} is a builder:
  * build it, run it once, and don't share it between threads.
  */
 public final class Select<E> {
@@ -35,6 +36,7 @@ public final class Select<E> {
     private final List<Ordering<E>> orders = new ArrayList<>();
     private Integer limit;
     private long offset;
+    private boolean withDeleted;
 
     /**
      * Called by generated repositories.
@@ -51,6 +53,20 @@ public final class Select<E> {
     /** Adds a condition; several calls must all hold. */
     public Select<E> where(Condition<E> condition) {
         where = where.and(condition);
+        return this;
+    }
+
+    /**
+     * Includes soft-deleted rows, for a trash view or an audit. Add
+     * {@code where(Order_.deletedAt.isNotNull())} for only those. {@link #delete} still only
+     * marks live rows.
+     */
+    public Select<E> withDeleted() {
+        if (model.deletedColumn() == null) {
+            throw new IllegalStateException(model.entity() + " has no @DeletedAt component, so there are no deleted rows to"
+                + " include. Remove withDeleted().");
+        }
+        withDeleted = true;
         return this;
     }
 
@@ -163,7 +179,7 @@ public final class Select<E> {
 
     /**
      * Deletes the matching rows and returns how many. Needs a {@link #where}: to empty a table,
-     * write the SQL yourself.
+     * write the SQL yourself. With {@link DeletedAt}, marks live rows deleted instead.
      */
     public long delete() {
         if (where.isAlways()) {
@@ -171,6 +187,11 @@ public final class Select<E> {
                 + ". Add a condition; to empty the table, write the SQL with Db.");
         }
         List<Object> params = new ArrayList<>();
+        if (model.deletedColumn() != null) {
+            withDeleted = false;
+            return db.update("update " + model.table() + " set " + model.deletedColumn() + " = now()"
+                + whereSql(where, currentTenant(), params), params.toArray());
+        }
         return db.update("delete from " + model.table() + whereSql(where, currentTenant(), params), params.toArray());
     }
 
@@ -182,13 +203,17 @@ public final class Select<E> {
 
     private String whereSql(Condition<E> condition, Object tenantValue, List<Object> params) {
         List<String> parts = new ArrayList<>();
+        boolean live = model.deletedColumn() != null && !withDeleted;
         if (!condition.isAlways()) {
-            parts.add(tenantValue == null ? condition.sql() : "(" + condition.sql() + ")");
+            parts.add(tenantValue == null && !live ? condition.sql() : "(" + condition.sql() + ")");
             params.addAll(condition.params());
         }
         if (tenantValue != null) {
             parts.add(model.tenantColumn() + " = ?");
             params.add(tenantValue);
+        }
+        if (live) {
+            parts.add(model.deletedColumn() + " is null");
         }
         return parts.isEmpty() ? "" : " where " + String.join(" and ", parts);
     }

@@ -394,6 +394,15 @@ final class SchemaCheck {
                         : "Use " + boxed(m.type()) + ", or add NOT NULL to the column in a new migration."));
                 ok = false;
             }
+            if (has(m.element(), "DeletedAt") && !column.nullable() && draft != null) {
+                draft(table.qualified(), "-- " + where + " is @DeletedAt: live rows hold null.\nalter table " + table.qualified()
+                    + " alter column " + column.name() + " drop not null;");
+            } else if (has(m.element(), "DeletedAt") && !column.nullable()) {
+                fail.accept(m.element(), where + " is @DeletedAt, so live rows hold null, but " + place + " is NOT NULL. Run"
+                    + " `marlin g migration` to draft `alter table " + table.qualified() + " alter column " + column.name()
+                    + " drop not null`, or write it in a new migration.");
+                ok = false;
+            }
             if (m.id()) {
                 if (!table.primaryKey().equals(List.of(column.name()))) {
                     fail.accept(m.element(), where + " is the @Id, but " + (table.primaryKey().isEmpty()
@@ -639,11 +648,17 @@ final class SchemaCheck {
         return accepted.isEmpty() ? "text" : accepted.getFirst();
     }
 
-    /** Whether the column may hold null: a reference type marked with an annotation named Nullable. */
+    /**
+     * Whether the column may hold null: a reference type marked with an annotation named Nullable,
+     * or a deletion time or author, which are null for live rows and work done outside a request.
+     */
     private static boolean nullable(Mapped m) {
         if (m.type().getKind().isPrimitive() || m.id() || m.version() || has(m.element(), "TenantId")
             || has(m.element(), "CreatedAt") || has(m.element(), "UpdatedAt")) {
             return false;
+        }
+        if (has(m.element(), "DeletedAt") || has(m.element(), "CreatedBy") || has(m.element(), "UpdatedBy")) {
+            return true;
         }
         return m.element().getAnnotationMirrors().stream().anyMatch(a -> a.getAnnotationType().asElement().getSimpleName()
             .contentEquals("Nullable")) || m.type().getAnnotationMirrors().stream().anyMatch(a -> a.getAnnotationType()

@@ -6,11 +6,12 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Tenants;
 
-@Module(providers = {Orders.class, Events.class, Notes.class, Books.class}, controllers = {NotesController.class, BooksController.class})
+@Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Memos.class},
+    controllers = {NotesController.class, BooksController.class, MemosController.class})
 public final class DataTestModule {
 
     private static final String SCHEMA = """
-        drop table if exists orders, events, notes, chapters, covers, book_notes, books, authors;
+        drop table if exists orders, events, notes, chapters, covers, book_notes, books, authors, memos;
         create table orders (
             id uuid primary key,
             reference text not null constraint orders_reference_key unique,
@@ -53,6 +54,12 @@ public final class DataTestModule {
             tenant_id text not null,
             book_id uuid not null references books (id),
             text text not null);
+        create table memos (
+            id uuid primary key,
+            body text not null,
+            created_by text,
+            updated_by text,
+            deleted_at timestamptz);
         """;
 
     /** A Db on the test Postgres, with fresh tables. */

@@ -41,6 +41,7 @@ final class RepositoryGenerator {
     static final String DB = D + "Db";
     static final String TENANTS = D + "Tenants";
     private static final String CRUD = D + "CrudRepository";
+    private static final String SOFT = D + "SoftDeleteRepository";
     private static final String PAGE = D + "Page";
     private static final String PAGE_REQUEST = D + "PageRequest";
     private static final String SORT = D + "Sort";
@@ -63,7 +64,13 @@ final class RepositoryGenerator {
     }
 
     private record Prop(String name, String column, TypeMirror type, Codec codec, boolean id, boolean version,
-                        boolean createdAt, boolean updatedAt, boolean tenant, boolean json, Element element) {
+                        boolean createdAt, boolean updatedAt, boolean tenant, boolean json, boolean createdBy,
+                        boolean updatedBy, boolean deletedAt, Element element) {
+
+        /** Set by Black Marlin rather than taken from the record on update. */
+        boolean actor() {
+            return createdBy || updatedBy;
+        }
 
         String accessor(String var) {
             return var + "." + name + "()";
@@ -71,7 +78,8 @@ final class RepositoryGenerator {
     }
 
     private record Entity(TypeElement type, String simple, String qualified, String table, List<Prop> props, Prop id,
-                          Prop version, Prop createdAt, Prop updatedAt, Prop tenant) {
+                          Prop version, Prop createdAt, Prop updatedAt, Prop tenant, Prop createdBy, Prop updatedBy,
+                          Prop deletedAt) {
 
         Optional<Prop> prop(String name) {
             return props.stream().filter(p -> p.name().equals(name)).findFirst();
@@ -158,10 +166,14 @@ final class RepositoryGenerator {
             return Optional.empty();
         }
         DeclaredType crud = null;
+        boolean softRepo = false;
         for (TypeMirror parent : repo.getInterfaces()) {
-            if (parent instanceof DeclaredType declared
-                && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(CRUD)) {
-                crud = declared;
+            if (parent instanceof DeclaredType declared) {
+                String parentName = ((TypeElement) declared.asElement()).getQualifiedName().toString();
+                if (parentName.equals(CRUD) || parentName.equals(SOFT)) {
+                    crud = declared;
+                    softRepo |= parentName.equals(SOFT);
+                }
             }
         }
         if (crud == null || crud.getTypeArguments().size() != 2) {
@@ -186,8 +198,14 @@ final class RepositoryGenerator {
             return Optional.empty();
         }
 
+        if (softRepo && entity.deletedAt() == null) {
+            fail.accept(repo, simple + " extends SoftDeleteRepository, but " + entity.simple() + " has no @DeletedAt component."
+                + " Add `@DeletedAt Instant deletedAt` to " + entity.simple() + " (a nullable column), or extend CrudRepository.");
+            return Optional.empty();
+        }
+
         String impl = name(repo);
-        Writer w = new Writer(entity, impl, repo);
+        Writer w = new Writer(entity, impl, repo, softRepo);
         boolean ok = true;
         for (Element member : env.getElementUtils().getAllMembers(repo)) {
             if (member.getKind() != ElementKind.METHOD) {
@@ -196,7 +214,7 @@ final class RepositoryGenerator {
             ExecutableElement method = (ExecutableElement) member;
             TypeElement owner = (TypeElement) method.getEnclosingElement();
             String ownerName = owner.getQualifiedName().toString();
-            if (ownerName.equals("java.lang.Object") || ownerName.equals(CRUD)) {
+            if (ownerName.equals("java.lang.Object") || ownerName.equals(CRUD) || ownerName.equals(SOFT)) {
                 continue;
             }
             boolean hasQuery = has(method, D + "Query");
@@ -299,7 +317,8 @@ final class RepositoryGenerator {
             }
             props.add(new Prop(name, columnName, component.asType(), codec, has(component, D + "Id"), has(component, D + "Version"),
                 has(component, D + "CreatedAt"), has(component, D + "UpdatedAt"), has(component, D + "TenantId"),
-                has(component, D + "Json"), component));
+                has(component, D + "Json"), has(component, D + "CreatedBy"), has(component, D + "UpdatedBy"),
+                has(component, D + "DeletedAt"), component));
         }
         if (!ok) {
             return null;
@@ -309,12 +328,36 @@ final class RepositoryGenerator {
         Prop created = single(props, Prop::createdAt, "@CreatedAt", type, simple, fail, false);
         Prop updated = single(props, Prop::updatedAt, "@UpdatedAt", type, simple, fail, false);
         Prop tenant = single(props, Prop::tenant, "@TenantId", type, simple, fail, false);
+        Prop createdBy = single(props, Prop::createdBy, "@CreatedBy", type, simple, fail, false);
+        Prop updatedBy = single(props, Prop::updatedBy, "@UpdatedBy", type, simple, fail, false);
+        Prop deletedAt = single(props, Prop::deletedAt, "@DeletedAt", type, simple, fail, false);
         if (id == null && props.stream().noneMatch(Prop::id)) {
             return null;
         }
         if (version != null && !List.of("int", "long").contains(version.type().toString())) {
             fail.accept(type, simple + "." + version.name() + " is @Version, so it must be an int or long.");
             return null;
+        }
+        for (Prop p : props) {
+            int roles = (p.id() ? 1 : 0) + (p.version() ? 1 : 0) + (p.createdAt() ? 1 : 0) + (p.updatedAt() ? 1 : 0)
+                + (p.tenant() ? 1 : 0) + (p.createdBy() ? 1 : 0) + (p.updatedBy() ? 1 : 0) + (p.deletedAt() ? 1 : 0);
+            if (roles > 1) {
+                fail.accept(p.element(), simple + "." + p.name() + " has " + roles + " of @Id, @Version, @CreatedAt, @UpdatedAt,"
+                    + " @TenantId, @CreatedBy, @UpdatedBy and @DeletedAt, but each column has one job. Keep one.");
+                return null;
+            }
+        }
+        if (deletedAt != null && !List.of("java.time.Instant", "java.time.OffsetDateTime").contains(deletedAt.type().toString())) {
+            fail.accept(type, simple + "." + deletedAt.name() + " is @DeletedAt, so it must be an Instant or OffsetDateTime:"
+                + " the database clock sets it, and live rows hold null.");
+            return null;
+        }
+        for (Prop actor : java.util.Arrays.asList(createdBy, updatedBy)) {
+            if (actor != null && !List.of("java.lang.String", "java.util.UUID", "java.lang.Long").contains(actor.type().toString())) {
+                fail.accept(type, simple + "." + actor.name() + " is @" + (actor.createdBy() ? "CreatedBy" : "UpdatedBy")
+                    + ", so it must be a String, UUID or Long, the type of your principals' subjects.");
+                return null;
+            }
         }
         for (Prop time : java.util.Arrays.asList(created, updated)) {
             if (time != null && !List.of("java.time.Instant", "java.time.OffsetDateTime").contains(time.type().toString())) {
@@ -334,7 +377,8 @@ final class RepositoryGenerator {
             fail.accept(type, simple + "." + id.name() + " is the @Id, so it must be a UUID, a number or a String.");
             return null;
         }
-        return new Entity(type, simple, type.getQualifiedName().toString(), tableName, props, id, version, created, updated, tenant);
+        return new Entity(type, simple, type.getQualifiedName().toString(), tableName, props, id, version, created, updated, tenant,
+            createdBy, updatedBy, deletedAt);
     }
 
     private static Prop single(List<Prop> props, java.util.function.Predicate<Prop> test, String what, TypeElement type,
@@ -452,14 +496,17 @@ final class RepositoryGenerator {
         private final Map<String, String> loaders = new LinkedHashMap<>();
         /** Shapes being resolved, to catch one that holds itself. */
         private final Set<String> resolving = new HashSet<>();
+        /** Whether the repository extends SoftDeleteRepository, so it has restoreById and purgeById. */
+        private final boolean softRepo;
         /** Whether a related entity is tenant-scoped, so the class needs Tenants even if its own entity isn't. */
         private boolean relatedTenants;
         private final Map<String, String> constants = new LinkedHashMap<>();
         private final List<String> methods = new ArrayList<>();
         private final Map<String, String> mappers = new LinkedHashMap<>();
 
-        Writer(Entity e, String impl, TypeElement repo) {
+        Writer(Entity e, String impl, TypeElement repo, boolean softRepo) {
             this.e = e;
+            this.softRepo = softRepo;
             this.repo = repo;
             this.repoName = repo.getQualifiedName().toString();
             this.implSimple = MarlinProcessor.simple(impl);
@@ -508,8 +555,20 @@ final class RepositoryGenerator {
             return e.tenant().column();
         }
 
-        /** {@code select <columns> from <table>} with the condition and, when filtered, the tenant. */
+        private boolean soft() {
+            return e.deletedAt() != null;
+        }
+
+        /**
+         * The where clause: the condition, the tenant when filtered, and for soft-deleted entities
+         * only live rows.
+         */
         private String where(String condition, boolean filtered) {
+            return where(condition, filtered, soft() ? " is null" : null);
+        }
+
+        /** As {@link #where(String, boolean)}, with {@code deleted} the test on the @DeletedAt column, or null for none. */
+        private String where(String condition, boolean filtered, String deleted) {
             List<String> parts = new ArrayList<>();
             if (!condition.isBlank()) {
                 parts.add(condition.toLowerCase(Locale.ROOT).contains(" or ") ? "(" + condition + ")" : condition);
@@ -517,7 +576,17 @@ final class RepositoryGenerator {
             if (filtered) {
                 parts.add(tenantColumn() + " = ?");
             }
+            if (deleted != null) {
+                parts.add(e.deletedAt().column() + deleted);
+            }
             return parts.isEmpty() ? "" : " where " + String.join(" and ", parts);
+        }
+
+        /** Deletes the rows matching {@code condition}: for soft-deleted entities, marks them deleted. */
+        private String delete(String condition, boolean filtered) {
+            return soft()
+                ? "update " + e.table() + " set " + e.deletedAt().column() + " = now()" + where(condition, filtered)
+                : "delete from " + e.table() + where(condition, filtered);
         }
 
         /** For tenant-scoped entities, the line that reads the current tenant (null across tenants). */
@@ -607,8 +676,15 @@ final class RepositoryGenerator {
                 + "        return db.queryOne(" + sql("EXISTS_BY_ID", f -> "select exists(select 1 from " + e.table()
                 + where(id + " = ?", f) + ")") + ", row -> row.getBoolean(1)" + args(byId) + ").orElseThrow();\n"));
             methods.add(method("boolean deleteById(" + idType() + " id)", prelude()
-                + "        return db.update(" + sql("DELETE_BY_ID", f -> "delete from " + e.table() + where(id + " = ?", f))
-                + args(byId) + ") > 0;\n"));
+                + "        return db.update(" + sql("DELETE_BY_ID", f -> delete(id + " = ?", f)) + args(byId) + ") > 0;\n"));
+            if (softRepo) {
+                methods.add(method("boolean restoreById(" + idType() + " id)", prelude()
+                    + "        return db.update(" + sql("RESTORE_BY_ID", f -> "update " + e.table() + " set " + e.deletedAt().column()
+                    + " = null" + where(id + " = ?", f, " is not null")) + args(byId) + ") > 0;\n"));
+                methods.add(method("boolean purgeById(" + idType() + " id)", prelude()
+                    + "        return db.update(" + sql("PURGE_BY_ID", f -> "delete from " + e.table() + where(id + " = ?", f, null))
+                    + args(byId) + ") > 0;\n"));
+            }
             insert();
             update();
             upsert();
@@ -668,7 +744,20 @@ final class RepositoryGenerator {
             if (p.tenant()) {
                 return "tenantFor(" + p.accessor(var) + ")";
             }
+            if (p.actor()) {
+                return p.codec().write(actor(p, p.accessor(var)));
+            }
             return p.codec().write(p.accessor(var));
+        }
+
+        /** Who made the change, for a @CreatedBy or @UpdatedBy column: the principal, else {@code given}. */
+        private String actor(Prop p, String given) {
+            String parse = switch (p.type().toString()) {
+                case "java.util.UUID" -> "java.util.UUID::fromString";
+                case "java.lang.Long" -> "Long::valueOf";
+                default -> "subject -> subject";
+            };
+            return "dev.blackmarlin.data.Repositories.actor(" + given + ", " + parse + ", " + q(e.simple() + "." + p.name()) + ")";
         }
 
         private void insert() {
@@ -742,16 +831,30 @@ final class RepositoryGenerator {
             methods.add(method("java.util.List<" + t + "> insertAll(java.util.List<" + t + "> entities)", allBody));
         }
 
-        /** The columns {@code update} sets from the record: not the id, tenant, creation time or version. */
+        /**
+         * The columns {@code update} sets from the record: not the id, tenant, version, audit
+         * columns or deletion time.
+         */
         private List<Prop> updatedProps() {
-            return e.props().stream().filter(p -> !p.id() && !p.tenant() && !p.createdAt() && !p.version() && !p.updatedAt())
-                .toList();
+            return e.props().stream().filter(p -> !p.id() && !p.tenant() && !p.createdAt() && !p.version() && !p.updatedAt()
+                && !p.actor() && !p.deletedAt()).toList();
         }
 
+        /**
+         * The SET clauses of {@code update} ({@code prefix} null, with parameters) or of
+         * {@code upsert} (values from {@code prefix}, {@code excluded.}). An upsert also writes
+         * the deletion time, so upserting a deleted row's id makes it live again.
+         */
         private List<String> setClauses(String prefix) {
             List<String> sets = new ArrayList<>();
             for (Prop p : updatedProps()) {
                 sets.add(p.column() + " = " + (prefix == null ? "?" : prefix + p.column()));
+            }
+            if (e.updatedBy() != null) {
+                sets.add(e.updatedBy().column() + " = " + (prefix == null ? "?" : prefix + e.updatedBy().column()));
+            }
+            if (prefix != null && e.deletedAt() != null) {
+                sets.add(e.deletedAt().column() + " = " + prefix + e.deletedAt().column());
             }
             if (e.updatedAt() != null) {
                 sets.add(e.updatedAt().column() + " = now()");
@@ -767,6 +870,9 @@ final class RepositoryGenerator {
             List<String> params = new ArrayList<>();
             for (Prop p : updatedProps()) {
                 params.add(p.codec().write(p.accessor("entity")));
+            }
+            if (e.updatedBy() != null) {
+                params.add(valueOf(e.updatedBy(), "entity"));
             }
             params.add(e.id().accessor("entity"));
             String condition = e.id().column() + " = ?";
@@ -1230,7 +1336,8 @@ final class RepositoryGenerator {
                 String row = r.nested() != null ? shape(r) : t.qualified();
                 String n = r.name();
                 String constName = constantName(shape.getSimpleName() + "_" + n);
-                String select = "select " + t.columns() + " from " + t.table() + " where " + r.targetKey().column() + " = any(?)";
+                String select = "select " + t.columns() + " from " + t.table() + " where " + r.targetKey().column() + " = any(?)"
+                    + (t.deletedAt() != null ? " and " + t.deletedAt().column() + " is null" : "");
                 String order = " order by " + t.id().column();
                 String sqlRef;
                 String params = "dev.blackmarlin.data.Sql.array(" + q(r.targetKey().codec().sqlType()) + ", " + n + "Keys)";
@@ -1567,7 +1674,7 @@ final class RepositoryGenerator {
                     }
                     String prefix = type.equals("void") ? "" : "return " + (type.equals("long") ? "(long) " : "");
                     methods.add(method(m, prelude() + "        " + prefix + "db.update(" + sql(constName,
-                        f -> "delete from " + e.table() + where(condition, f)) + args(bound) + ");\n"));
+                        f -> delete(condition, f)) + args(bound) + ");\n"));
                     return noExtras(m, sort, page, order, limit, fail);
                 }
                 default -> {
@@ -1701,6 +1808,14 @@ final class RepositoryGenerator {
                 fail.accept(m, "@Query on " + name + " doesn't filter by tenant, but " + e.simple() + " is tenant-scoped. Add "
                     + tenantColumn() + " = :tenant to the SQL, or set acrossTenants = true if it's meant to read every tenant"
                     + " (calls then need tenants.acrossTenants).");
+                return false;
+            }
+            boolean reads = text.toLowerCase(Locale.ROOT).matches("(?s)^\\s*(select|with)\\b.*");
+            if (soft() && reads && !Pattern.compile("\\b" + Pattern.quote(e.deletedAt().column()) + "\\b",
+                Pattern.CASE_INSENSITIVE).matcher(text).find()) {
+                fail.accept(m, "@Query on " + name + " reads " + e.table() + " without " + e.deletedAt().column() + ", but "
+                    + e.simple() + " has @DeletedAt, so it would return deleted rows. Add " + e.deletedAt().column()
+                    + " is null to the SQL, or " + e.deletedAt().column() + " is not null to read only deleted ones.");
                 return false;
             }
             String guard = tenant() && across && !usesTenant
@@ -1940,6 +2055,10 @@ final class RepositoryGenerator {
                 s.append(" * Every query filters by ").append(tenantColumn())
                     .append(" from Tenants; the _ACROSS_TENANTS statements run only inside tenants.acrossTenants.\n");
             }
+            if (soft()) {
+                s.append(" * Reads skip rows whose ").append(e.deletedAt().column())
+                    .append(" is set, and deletes set it instead of removing the row.\n");
+            }
             s.append(" * Don't edit this file: change ").append(repo.getSimpleName()).append(" or ").append(e.simple())
                 .append(" and rebuild.\n");
             s.append(" */\n");
@@ -1957,6 +2076,7 @@ final class RepositoryGenerator {
                 .append("        new dev.blackmarlin.data.TableModel<>(").append(q(e.simple())).append(", ").append(q(e.table()))
                 .append(", ").append(q(e.columns())).append(",\n            ").append(implSimple).append("::map, ")
                 .append(meta).append('.').append(e.id().name()).append(", ").append(tenant() ? q(tenantColumn()) : "null")
+                .append(", ").append(soft() ? q(e.deletedAt().column()) : "null")
                 .append(", ").append(meta).append(".PROPERTIES);\n\n");
             s.append("    private final ").append(DB).append(" db;\n");
             if (usesTenants()) {

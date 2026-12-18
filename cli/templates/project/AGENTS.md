@@ -70,7 +70,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   `record OrderDetails(Order order, Customer customer, List<OrderItem> items)` returned by
   `findDetailsById`: one query per component, never a loop of queries. Put `@QueryBudget(n)` on
   routes that read the database: over it, tests fail with the statement that repeated. `@TenantId` rows are
-  filtered by the current tenant in every query; never bypass it with raw `Db` SQL.
+  filtered by the current tenant in every query; never bypass it with raw `Db` SQL. `@DeletedAt`
+  makes deletes soft (extend `SoftDeleteRepository` for `restoreById`/`purgeById`); full-SQL
+  `@Query` must then say `deleted_at is null`. `@CreatedBy`/`@UpdatedBy` are filled from the
+  signed-in principal; don't set them from request bodies.
 - Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
   <name>`). Flyway runs it once at startup. Never edit a migration that has already run. If the
   project has `db/schema.json`, run `marlin db sync` after adding a migration or changing a

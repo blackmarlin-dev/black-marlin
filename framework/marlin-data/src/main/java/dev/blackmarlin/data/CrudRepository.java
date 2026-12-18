@@ -50,7 +50,10 @@ public interface CrudRepository<T, ID> {
     /** Inserts the row, or updates it when its id exists. No version check. */
     T upsert(T entity);
 
-    /** Deletes the row; false when there was none. */
+    /**
+     * Deletes the row; false when there was none. With a {@link DeletedAt} component, marks it
+     * deleted instead, and false when it already was.
+     */
     boolean deleteById(ID id);
 
     /**
