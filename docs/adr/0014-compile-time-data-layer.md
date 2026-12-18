@@ -249,3 +249,26 @@ It starts after the Helidon engine and the security work.
   statement. Status, failures and repeats are spelled out in text, not only in color.
 - SQL values are never recorded, so the page shows nothing a log line wouldn't.
 
+## As built (E3: soft delete and audit columns)
+- `@DeletedAt` (an `Instant` or `OffsetDateTime`) adds `deleted_at is null` to the shared
+  `where` of every generated statement, so reads, counts, exists, `update`, methods by name,
+  condition-only `@Query` and shape relations all skip deleted rows. `deleteById`, derived deletes
+  and `Select.delete()` become `update ... set deleted_at = now()` on live rows. `TableModel`
+  carries the column for `Select`, which also has `withDeleted()`.
+- `SoftDeleteRepository<T, ID>` extends `CrudRepository` with `restoreById` and `purgeById`; the
+  build fails when its entity has no `@DeletedAt`. `upsert` writes `deleted_at` from the record,
+  so upserting a deleted id revives it; `update` never touches it.
+- A full-SQL `@Query` that starts with `select` or `with` must mention the column. That is the
+  tenant rule's counterpart, and mentioning it is also how a query reads deleted rows, so no
+  extra flag is needed.
+- `@CreatedBy`/`@UpdatedBy` (`String`, `UUID`, `Long`) take the current request principal's
+  subject through `Repositories.actor`; the principal wins over the record so request bodies
+  can't forge authors, and outside a request the record's value is kept. Deletes don't touch
+  `@UpdatedBy`, so `Select.delete()` and `deleteById` stay one statement with no parameters
+  beyond the condition.
+- One component has one role: two of `@Id`, `@Version`, `@CreatedAt`, `@UpdatedAt`, `@TenantId`,
+  `@CreatedBy`, `@UpdatedBy` and `@DeletedAt` on one component fails the build.
+- Schema checks: a NOT NULL `@DeletedAt` column fails the build; drafts write `drop not null`.
+  Drafts add the three columns as nullable.
+- Unique constraints still see deleted rows; the guide points to partial unique indexes.
+

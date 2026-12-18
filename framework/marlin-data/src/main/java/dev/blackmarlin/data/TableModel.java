@@ -12,10 +12,11 @@ import java.util.List;
  * @param mapper       reads a row into the entity
  * @param id           the id property, the last tie-breaker in every order
  * @param tenantColumn the {@code @TenantId} column, or {@code null}
+ * @param deletedColumn the {@code @DeletedAt} column, or {@code null}
  * @param properties   every property a query may filter or sort by
  */
 public record TableModel<E>(String entity, String table, String columns, RowMapper<E> mapper, Property<E, ?> id,
-                            String tenantColumn, List<Property<E, ?>> properties) {
+                            String tenantColumn, String deletedColumn, List<Property<E, ?>> properties) {
 
     public TableModel {
         properties = List.copyOf(properties);

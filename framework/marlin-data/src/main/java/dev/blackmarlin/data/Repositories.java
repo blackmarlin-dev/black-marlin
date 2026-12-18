@@ -153,4 +153,26 @@ public final class Repositories {
     public static Object[] withTenant(Object value, Object tenant) {
         return tenant == null ? new Object[] {value} : new Object[] {value, tenant};
     }
+
+    /**
+     * The value of a {@code @CreatedBy} or {@code @UpdatedBy} column: the current request's
+     * principal, parsed to the column's type, or {@code given} when there's no principal.
+     *
+     * @param component the record component, for the message when the subject doesn't parse
+     */
+    public static <T> T actor(T given, Function<String, T> parse, String component) {
+        String subject = dev.blackmarlin.core.http.RequestScope.find()
+            .flatMap(dev.blackmarlin.core.access.Principal::current)
+            .map(dev.blackmarlin.core.access.Principal::subject)
+            .orElse(null);
+        if (subject == null) {
+            return given;
+        }
+        try {
+            return parse.apply(subject);
+        } catch (RuntimeException e) {
+            throw new DataException(component + " holds who made the change, but the current principal's subject '" + subject
+                + "' doesn't fit its type. Make " + component + " a String, or give principals subjects of its type.", e);
+        }
+    }
 }
