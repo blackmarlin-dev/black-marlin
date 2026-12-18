@@ -1,0 +1,624 @@
+package dev.blackmarlin.client;
+
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.config.ConfigException;
+import dev.blackmarlin.core.http.RequestScope;
+import dev.blackmarlin.core.query.QueryLog;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import javax.net.ssl.SSLContext;
+
+/**
+ * An HTTP client for calling other services, on {@code java.net.http}. Build one per service and
+ * share it: it keeps its connections open between calls.
+ *
+ * <pre>{@code
+ * Http github = Http.builder()
+ *     .baseUrl("https://api.github.com")
+ *     .header("Accept", "application/vnd.github+json")
+ *     .bearer(token)
+ *     .build();
+ *
+ * Repo repo = github.get("/repos/{owner}/{repo}", "octocat", "hello-world").json(Repo.class);
+ * Issue issue = github.post("/repos/{owner}/{repo}/issues", owner, repo).body(newIssue).json(Issue.class);
+ * }</pre>
+ *
+ * <p>Calls block, which is cheap on the virtual thread every request runs on; use
+ * {@code Async.async(() -> ...)} to make several at once. Inside a request, each call sends the
+ * request's {@code X-Request-Id} along and is shown in the Dev UI's timeline. Calls that are safe
+ * to repeat are retried ({@link Retry}); statuses outside 2xx are thrown as
+ * {@link HttpCallException.Status}.
+ */
+public final class Http implements AutoCloseable {
+
+    private static final System.Logger LOG = System.getLogger("dev.blackmarlin.client");
+    private static final Set<String> IDEMPOTENT = Set.of("GET", "HEAD", "OPTIONS", "PUT", "DELETE");
+    private static final Set<Integer> RETRIED = Set.of(429, 502, 503, 504);
+    /** How much of a streamed error body is read for the exception. */
+    private static final int ERROR_BODY = 64 * 1024;
+
+    private final String name;
+    private final URI base;
+    private final Map<String, List<String>> headers;
+    private final Supplier<String> authorization;
+    private final Duration timeout;
+    private final Duration connectTimeout;
+    private final Retry retry;
+    private final long maxBody;
+    private final boolean forwardAuthorization;
+    private final boolean forwardRequestId;
+    private final List<Interceptor> interceptors;
+    private final java.net.http.HttpClient.Version version;
+    private final java.net.http.HttpClient client;
+
+    private Http(Builder b) {
+        this.name = b.name;
+        this.base = b.base;
+        this.headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        this.headers.putAll(b.headers);
+        this.authorization = b.authorization;
+        this.timeout = b.timeout;
+        this.connectTimeout = b.connectTimeout;
+        this.retry = b.retry;
+        this.maxBody = b.maxBody;
+        this.forwardAuthorization = b.forwardAuthorization;
+        this.forwardRequestId = b.forwardRequestId;
+        this.interceptors = List.copyOf(b.interceptors);
+        this.version = b.version;
+        var builder = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(connectTimeout)
+            .followRedirects(java.net.http.HttpClient.Redirect.NORMAL);
+        if (ProxySelector.getDefault() != null) {
+            builder.proxy(ProxySelector.getDefault());
+        }
+        if (b.sslContext != null) {
+            builder.sslContext(b.sslContext);
+        }
+        this.client = builder.build();
+    }
+
+    /** A client with the defaults and no base URL: calls pass full URLs. */
+    public static Http create() {
+        return builder().build();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** The client named {@code name}, from {@code marlin.clients.<name>.*}. See {@link Builder#fromConfig}. */
+    public static Http fromConfig(Config config, String name) {
+        return builder().fromConfig(config, name).build();
+    }
+
+    /** Starts a GET. {@code values} fill the path's {@code {placeholders}} in order. */
+    public Call get(String path, Object... values) {
+        return request("GET", path, values);
+    }
+
+    public Call post(String path, Object... values) {
+        return request("POST", path, values);
+    }
+
+    public Call put(String path, Object... values) {
+        return request("PUT", path, values);
+    }
+
+    public Call patch(String path, Object... values) {
+        return request("PATCH", path, values);
+    }
+
+    public Call delete(String path, Object... values) {
+        return request("DELETE", path, values);
+    }
+
+    public Call head(String path, Object... values) {
+        return request("HEAD", path, values);
+    }
+
+    /** Starts a call with any method. A path that starts with http:// or https:// is used as is. */
+    public Call request(String method, String path, Object... values) {
+        return new Call(this, method.toUpperCase(java.util.Locale.ROOT), path, values);
+    }
+
+    /** The client's name, or null. */
+    public String name() {
+        return name;
+    }
+
+    /** The base URL, or null. */
+    public URI baseUrl() {
+        return base;
+    }
+
+    @Override
+    public void close() {
+        client.close();
+    }
+
+    // ---------------------------------------------------------------- sending
+
+    Response execute(Call call, boolean streaming) {
+        URI uri = call.uri();
+        String method = call.method();
+        Map<String, List<String>> sent = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        sent.putAll(headers);
+        if (authorization != null) {
+            sent.put("Authorization", List.of(authorization.get()));
+        }
+        RequestScope.find().ifPresent(ctx -> {
+            if (forwardRequestId) {
+                sent.putIfAbsent("X-Request-Id", List.of(ctx.requestId()));
+            }
+            if (forwardAuthorization) {
+                ctx.header("Authorization").ifPresent(value -> sent.putIfAbsent("Authorization", List.of(value)));
+            }
+        });
+        sent.putAll(call.headers());
+        Retry retries = call.retry() != null ? call.retry() : retry;
+        Duration wait = call.timeout() != null ? call.timeout() : timeout;
+        boolean safe = IDEMPOTENT.contains(method) || sent.containsKey("Idempotency-Key");
+        long began = System.nanoTime();
+        String target = target(uri);
+        for (int attempt = 0; ; attempt++) {
+            OutgoingRequest request = new OutgoingRequest(method, uri, sent, call.body(), attempt);
+            Response response;
+            try {
+                response = proceed(0, request, wait, streaming);
+            } catch (HttpCallException.Timeout | HttpCallException.Unreachable e) {
+                boolean neverSent = e.getCause() instanceof ConnectException || e.getCause() instanceof HttpConnectTimeoutException;
+                if (attempt < retries.retries() && (safe || neverSent)) {
+                    pause(retries.backoff(attempt + 1), method, target, e.getMessage(), attempt + 1, retries);
+                    continue;
+                }
+                QueryLog.recordCall(method, target, System.nanoTime() - began, -1);
+                throw e;
+            } catch (RuntimeException e) {
+                QueryLog.recordCall(method, target, System.nanoTime() - began, -1);
+                throw e;
+            }
+            response.method = method;
+            response.target = target;
+            response.client = name;
+            if (!response.ok() && safe && RETRIED.contains(response.status()) && attempt < retries.retries()) {
+                Optional<Duration> after = Response.retryAfter(response.headers());
+                if (after.isEmpty() || after.get().compareTo(retries.maxDelay()) <= 0) {
+                    response.close();
+                    int retry = attempt + 1;
+                    pause(after.orElseGet(() -> retries.backoff(retry)), method, target,
+                        "answered " + response.status(), attempt + 1, retries);
+                    continue;
+                }
+            }
+            long took = System.nanoTime() - began;
+            QueryLog.recordCall(method, target, took, response.status());
+            if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
+                LOG.log(System.Logger.Level.DEBUG, method + " " + target + " -> " + response.status() + " in " + show(Duration.ofNanos(took)));
+            }
+            return response;
+        }
+    }
+
+    private Response proceed(int index, OutgoingRequest request, Duration wait, boolean streaming) {
+        if (index == interceptors.size()) {
+            return transport(request, wait, streaming);
+        }
+        Response response = interceptors.get(index).intercept(request, next -> proceed(index + 1, next, wait, streaming));
+        if (response == null) {
+            throw new IllegalStateException("An interceptor on " + describe() + " returned null. Return chain.proceed(request),"
+                + " or a Response of your own.");
+        }
+        return response;
+    }
+
+    private Response transport(OutgoingRequest out, Duration wait, boolean streaming) {
+        String method = out.method();
+        String target = target(out.uri());
+        HttpRequest.Builder builder = HttpRequest.newBuilder(out.uri()).timeout(wait)
+            .version(version != null ? version : "https".equalsIgnoreCase(out.uri().getScheme())
+                ? java.net.http.HttpClient.Version.HTTP_2 : java.net.http.HttpClient.Version.HTTP_1_1)
+            .method(method, out.body() == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(out.body()));
+        out.headers().forEach((header, values) -> values.forEach(value -> {
+            try {
+                builder.header(header, value);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("The header " + header + " can't be set on " + method + " " + target
+                    + ": the HTTP client sets it itself. Remove it.", e);
+            }
+        }));
+        HttpRequest request = builder.build();
+        try {
+            if (streaming) {
+                HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                return Response.streamed(response.statusCode(), response.headers().map(), response.body());
+            }
+            CompletableFuture<HttpResponse<byte[]>> pending = client.sendAsync(request, limited(maxBody));
+            try {
+                HttpResponse<byte[]> response = pending.get(wait.toNanos(), TimeUnit.NANOSECONDS);
+                return Response.of(response.statusCode(), response.headers().map(), response.body());
+            } catch (java.util.concurrent.TimeoutException e) {
+                pending.cancel(true);
+                throw new HttpCallException.Timeout(method, target, name, wait, false, e);
+            } catch (ExecutionException e) {
+                throw failure(method, target, e.getCause(), wait);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new HttpCallException.Unreachable(method, target, name, e);
+        } catch (IOException e) {
+            throw failure(method, target, e, wait);
+        }
+    }
+
+    private HttpCallException failure(String method, String target, Throwable cause, Duration wait) {
+        while (cause instanceof CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return switch (cause) {
+            case HttpConnectTimeoutException c -> new HttpCallException.Timeout(method, target, name, connectTimeout, true, c);
+            case HttpTimeoutException t -> new HttpCallException.Timeout(method, target, name, wait, false, t);
+            case TooLarge big -> new HttpCallException.BadBody(method, target, name, "answered more than " + bytes(big.limit)
+                + ". Call .stream() for large answers, or raise the limit with Http.builder().maxBody(...).", big);
+            default -> new HttpCallException.Unreachable(method, target, name, cause);
+        };
+    }
+
+    HttpCallException statusError(Call call, Response response) {
+        byte[] body;
+        try (InputStream in = response.stream()) {
+            body = in.readNBytes(ERROR_BODY);
+        } catch (IOException e) {
+            body = new byte[0];
+        }
+        return new HttpCallException.Status(response.method, response.target, name, response.status(), response.headers(), body);
+    }
+
+    private void pause(Duration wait, String method, String target, String why, int retry, Retry retries) {
+        LOG.log(System.Logger.Level.WARNING, method + " " + target + " " + firstLine(why) + "; retry " + retry + " of "
+            + retries.retries() + " in " + show(wait) + ".");
+        try {
+            Thread.sleep(wait);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new HttpCallException.Unreachable(method, target, name, e);
+        }
+    }
+
+    // ---------------------------------------------------------------- URLs
+
+    URI resolve(String pathAndQuery) {
+        if (pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) {
+            return URI.create(pathAndQuery);
+        }
+        if (base == null) {
+            throw new IllegalStateException("The call to " + pathAndQuery + " has no host: pass a full URL such as"
+                + " https://api.example.com" + (pathAndQuery.startsWith("/") ? "" : "/") + pathAndQuery
+                + ", or give the client one with Http.builder().baseUrl(...).");
+        }
+        String root = base.toString();
+        if (root.endsWith("/")) {
+            root = root.substring(0, root.length() - 1);
+        }
+        if (pathAndQuery.isEmpty()) {
+            return URI.create(root);
+        }
+        return URI.create(root + (pathAndQuery.startsWith("/") || pathAndQuery.startsWith("?") ? "" : "/") + pathAndQuery);
+    }
+
+    /** The URL without user info or query string: safe for logs. */
+    static String target(URI uri) {
+        String port = uri.getPort() < 0 ? "" : ":" + uri.getPort();
+        return uri.getScheme() + "://" + uri.getHost() + port + (uri.getRawPath() == null ? "" : uri.getRawPath());
+    }
+
+    /** Percent-encodes everything but unreserved characters, so values can't change the URL's shape. */
+    static String encode(String value, boolean query) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
+            char c = (char) (b & 0xff);
+            if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~') {
+                out.append(c);
+            } else {
+                out.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16))).append(Character.toUpperCase(Character.forDigit(c & 15, 16)));
+            }
+        }
+        return out.toString();
+    }
+
+    private String describe() {
+        return name != null ? "the " + name + " client" : base != null ? "the client for " + base : "this client";
+    }
+
+    static String show(Duration d) {
+        long ms = d.toMillis();
+        return ms < 1000 ? ms + " ms" : ms % 1000 == 0 ? ms / 1000 + "s" : String.format(java.util.Locale.ROOT, "%.1fs", ms / 1000.0);
+    }
+
+    private static String bytes(long n) {
+        return n % (1024 * 1024) == 0 ? n / (1024 * 1024) + " MB" : n % 1024 == 0 ? n / 1024 + " KB" : n + " bytes";
+    }
+
+    private static String firstLine(String text) {
+        int i = text.indexOf(". ");
+        return i < 0 ? text : text.substring(0, i);
+    }
+
+    // ---------------------------------------------------------------- bounded bodies
+
+    private static final class TooLarge extends IOException {
+        final long limit;
+
+        TooLarge(long limit) {
+            super("body larger than " + limit + " bytes");
+            this.limit = limit;
+        }
+    }
+
+    private static HttpResponse.BodyHandler<byte[]> limited(long max) {
+        return info -> new Limited(max, info.headers().firstValueAsLong("Content-Length").orElse(-1));
+    }
+
+    /** Reads a body into memory, failing once it passes {@code max} bytes. */
+    private static final class Limited implements HttpResponse.BodySubscriber<byte[]> {
+        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
+        private final long max;
+        private final ByteArrayOutputStream out;
+        private Flow.Subscription subscription;
+        private long seen;
+
+        Limited(long max, long declared) {
+            this.max = max;
+            this.out = new ByteArrayOutputStream(declared > 0 && declared <= max ? (int) declared : 256);
+            if (declared > max) {
+                result.completeExceptionally(new TooLarge(max));
+            }
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription s) {
+            subscription = s;
+            if (result.isDone()) {
+                s.cancel();
+            } else {
+                s.request(Long.MAX_VALUE);
+            }
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            if (result.isDone()) {
+                return;
+            }
+            for (ByteBuffer buffer : buffers) {
+                seen += buffer.remaining();
+                if (seen > max) {
+                    subscription.cancel();
+                    result.completeExceptionally(new TooLarge(max));
+                    return;
+                }
+                byte[] chunk = new byte[buffer.remaining()];
+                buffer.get(chunk);
+                out.writeBytes(chunk);
+            }
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            result.completeExceptionally(error);
+        }
+
+        @Override
+        public void onComplete() {
+            result.complete(out.toByteArray());
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return result;
+        }
+    }
+
+    // ---------------------------------------------------------------- builder
+
+    public static final class Builder {
+
+        private String name;
+        private URI base;
+        private final Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        private Supplier<String> authorization;
+        private Duration timeout = Duration.ofSeconds(10);
+        private Duration connectTimeout = Duration.ofSeconds(5);
+        private Retry retry = Retry.of(2);
+        private long maxBody = 10L * 1024 * 1024;
+        private boolean forwardAuthorization;
+        private boolean forwardRequestId = true;
+        private final List<Interceptor> interceptors = new ArrayList<>();
+        private java.net.http.HttpClient.Version version;
+        private SSLContext sslContext;
+
+        private Builder() {
+        }
+
+        /**
+         * Reads {@code marlin.clients.<name>.*}:
+         * <ul>
+         *   <li>{@code url}: the base URL, required;
+         *   <li>{@code timeout} (10s) and {@code connect-timeout} (5s);
+         *   <li>{@code retries} (2): see {@link Retry};
+         *   <li>{@code token}: sent as {@code Authorization: Bearer <token>}; or {@code username}
+         *       and {@code password} for Basic;
+         *   <li>{@code headers.<Name>}: sent with every call, such as {@code headers.X-Api-Key};
+         *   <li>{@code forward-authorization} (false): send the caller's own {@code Authorization}
+         *       header along. Only for services you run, that accept the same tokens.
+         * </ul>
+         */
+        public Builder fromConfig(Config config, String name) {
+            this.name = name;
+            String p = "marlin.clients." + name + ".";
+            String url = config.get(p + "url").orElseThrow(() -> new ConfigException("The " + name + " client has no URL. Set "
+                + p + "url in application.yml, such as `url: ${" + env(p + "url") + ":https://api.example.com}`."));
+            baseUrl(url, p + "url");
+            timeout = config.getDuration(p + "timeout", timeout);
+            connectTimeout = config.getDuration(p + "connect-timeout", connectTimeout);
+            int retries = config.getInt(p + "retries", retry.retries());
+            retry = retries == retry.retries() ? retry : Retry.of(retries);
+            config.get(p + "token").ifPresent(this::bearer);
+            config.get(p + "username").ifPresent(user -> basic(user, config.getString(p + "password", "")));
+            forwardAuthorization = config.getBoolean(p + "forward-authorization", forwardAuthorization);
+            String headerPrefix = p + "headers.";
+            for (String key : config.sources().keySet()) {
+                if (key.startsWith(headerPrefix)) {
+                    String header = key.substring(headerPrefix.length());
+                    config.get(key).ifPresent(value -> header(header, value));
+                }
+            }
+            return this;
+        }
+
+        /** The name used in errors and in {@link HttpCallException#client()}. */
+        public Builder name(String name) {
+            this.name = name;
+            return this;
+        }
+
+        /** Where relative paths go, such as {@code https://api.github.com} or {@code http://orders:8080/v1}. */
+        public Builder baseUrl(String url) {
+            return baseUrl(url, "the base URL");
+        }
+
+        private Builder baseUrl(String url, String what) {
+            URI uri;
+            try {
+                uri = URI.create(url.strip());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException(what + " isn't a URL: use one such as https://api.example.com, not " + url + ".", e);
+            }
+            if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) || uri.getHost() == null) {
+                throw new IllegalStateException(what + " must start with http:// or https:// and name a host, such as"
+                    + " https://api.example.com, not " + url + ".");
+            }
+            if (uri.getRawQuery() != null) {
+                throw new IllegalStateException(what + " can't have a query string (" + url + "). Add parameters to each call"
+                    + " with .query(name, value), or to every call with an interceptor.");
+            }
+            this.base = uri;
+            return this;
+        }
+
+        /** A header sent with every call. */
+        public Builder header(String name, String value) {
+            headers.put(name, List.of(value));
+            return this;
+        }
+
+        /** Sends {@code Authorization: Bearer <token>}. */
+        public Builder bearer(String token) {
+            String value = "Bearer " + token;
+            authorization = () -> value;
+            return this;
+        }
+
+        /** Sends {@code Authorization: Bearer <token>} with a token read before each attempt, for tokens that expire. */
+        public Builder bearer(Supplier<String> token) {
+            authorization = () -> "Bearer " + token.get();
+            return this;
+        }
+
+        /** Sends Basic credentials. */
+        public Builder basic(String username, String password) {
+            String value = "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8));
+            authorization = () -> value;
+            return this;
+        }
+
+        /** How long a call waits for its answer, per attempt. 10 seconds by default. */
+        public Builder timeout(Duration timeout) {
+            this.timeout = timeout;
+            return this;
+        }
+
+        /** How long connecting may take. 5 seconds by default. */
+        public Builder connectTimeout(Duration connectTimeout) {
+            this.connectTimeout = connectTimeout;
+            return this;
+        }
+
+        /** Retries for calls that are safe to repeat. {@code Retry.of(2)} by default. */
+        public Builder retry(Retry retry) {
+            this.retry = retry;
+            return this;
+        }
+
+        /** The largest answer read into memory, 10 MB by default. Use {@link Call#stream()} for larger ones. */
+        public Builder maxBody(long bytes) {
+            this.maxBody = bytes;
+            return this;
+        }
+
+        /**
+         * Sends the current request's {@code Authorization} header along when the client has no
+         * credentials of its own. Off by default: only turn it on for services you run.
+         */
+        public Builder forwardAuthorization(boolean forward) {
+            this.forwardAuthorization = forward;
+            return this;
+        }
+
+        /** Sends the current request's {@code X-Request-Id} along. On by default. */
+        public Builder forwardRequestId(boolean forward) {
+            this.forwardRequestId = forward;
+            return this;
+        }
+
+        /** Adds an interceptor; they run in the order added. */
+        public Builder intercept(Interceptor interceptor) {
+            interceptors.add(interceptor);
+            return this;
+        }
+
+        /** The HTTP version. By default HTTP/2 for https:// (falling back to 1.1) and HTTP/1.1 for http://. */
+        public Builder version(java.net.http.HttpClient.Version version) {
+            this.version = version;
+            return this;
+        }
+
+        /** TLS settings, such as a client certificate for mTLS or a private CA. */
+        public Builder sslContext(SSLContext sslContext) {
+            this.sslContext = sslContext;
+            return this;
+        }
+
+        public Http build() {
+            return new Http(this);
+        }
+
+        private static String env(String key) {
+            return key.toUpperCase(java.util.Locale.ROOT).replace('.', '_').replace('-', '_');
+        }
+    }
+}

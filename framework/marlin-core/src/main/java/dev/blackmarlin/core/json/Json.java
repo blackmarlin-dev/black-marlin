@@ -13,6 +13,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.TokenStreamLocation;
 import tools.jackson.core.exc.StreamReadException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.cfg.DateTimeFeature;
@@ -81,6 +82,47 @@ public final class Json {
             return MAPPER.readValue(json, type);
         } catch (JacksonException e) {
             throw readError(e);
+        }
+    }
+
+    /**
+     * Parses JSON into a generic type, such as {@code Json.read(text, new TypeReference<List<Order>>() {})}.
+     * Errors name the field that's wrong.
+     */
+    public static <T> T read(String json, TypeReference<T> type) {
+        try {
+            return MAPPER.readValue(json, type);
+        } catch (JacksonException e) {
+            throw readError(e);
+        }
+    }
+
+    /** Parses UTF-8 JSON bytes and converts them to the given type. */
+    public static <T> T read(byte[] json, Class<T> type) {
+        try {
+            return MAPPER.readValue(json, type);
+        } catch (JacksonException e) {
+            throw readError(e);
+        }
+    }
+
+    /** Parses UTF-8 JSON bytes into a generic type. */
+    public static <T> T read(byte[] json, TypeReference<T> type) {
+        try {
+            return MAPPER.readValue(json, type);
+        } catch (JacksonException e) {
+            throw readError(e);
+        }
+    }
+
+    /** Writes a value as compact UTF-8 JSON. */
+    public static byte[] writeBytes(Object value) {
+        try {
+            return MAPPER.writeValueAsBytes(value);
+        } catch (JacksonException e) {
+            String type = value == null ? "null" : value.getClass().getName();
+            throw new JsonException("Cannot write " + type + " as JSON: " + e.getOriginalMessage()
+                + ". Pass a record, map, list or simple value, or add Jackson annotations to the type.", e);
         }
     }
 

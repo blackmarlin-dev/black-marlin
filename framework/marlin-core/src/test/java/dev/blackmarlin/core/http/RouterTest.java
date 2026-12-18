@@ -30,6 +30,17 @@ class RouterTest {
     }
 
     @Test
+    void prefersLiteralSegmentsInRoutesWithParametersWhicheverCameFirst() {
+        Router router = new Router();
+        router.add(route(HttpMethod.GET, "/stars/{owner}/{repo}", "A#repo"));
+        router.add(route(HttpMethod.GET, "/stars/totals/{user}", "A#totals"));
+        router.add(route(HttpMethod.GET, "/stars/{owner}/latest", "A#latest"));
+        assertEquals("A#totals", router.match(HttpMethod.GET, "/stars/totals/ann").orElseThrow().route().source());
+        assertEquals("A#latest", router.match(HttpMethod.GET, "/stars/ann/latest").orElseThrow().route().source());
+        assertEquals("A#repo", router.match(HttpMethod.GET, "/stars/ann/hello").orElseThrow().route().source());
+    }
+
+    @Test
     void rejectsConflictingRoutesNamingBothSources() {
         Router router = new Router();
         router.add(route(HttpMethod.GET, "/users/{id}", "A#one"));

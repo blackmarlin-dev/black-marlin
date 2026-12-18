@@ -1,0 +1,9 @@
+marlin:
+  clients:
+    github:
+      # Each test points this at its StubServer.
+      url: http://127.0.0.1:1
+      retries: 0
+    internal:
+      url: http://127.0.0.1:1
+      forward-authorization: true

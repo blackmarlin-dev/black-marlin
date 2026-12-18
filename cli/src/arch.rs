@@ -36,6 +36,8 @@ pub enum Role {
     Interceptor,
     Middleware,
     Validator,
+    /// An @HttpClient interface for another service.
+    Client,
 }
 
 impl Arch {
@@ -89,6 +91,7 @@ impl Arch {
                 Interceptor => "interceptor",
                 Middleware => "middleware",
                 Validator => "validator",
+                Client => "client",
             },
             Arch::Hexagonal => match role {
                 Module => "",
@@ -96,11 +99,12 @@ impl Arch {
                 Service | Exception | Validator => "application",
                 Controller | Dto | Guard | Interceptor | Middleware => "adapter/web",
                 RepositoryAdapter => "adapter/persistence",
+                Client => "adapter/http",
             },
             Arch::Modular => match role {
                 Module => "",
                 Service | Dto | Entity | Enum | Exception => "api",
-                Controller | Repository | RepositoryAdapter | Guard | Interceptor | Middleware | Validator => "internal",
+                Controller | Repository | RepositoryAdapter | Guard | Interceptor | Middleware | Validator | Client => "internal",
             },
         }
     }
@@ -110,7 +114,7 @@ impl Arch {
         use Role::*;
         let mut all: Vec<&'static str> = [
             Controller, Service, Repository, RepositoryAdapter, Dto, Entity, Enum, Exception, Guard, Interceptor,
-            Middleware, Validator,
+            Middleware, Validator, Client,
         ]
         .into_iter()
         .map(|r| self.folder(r))
@@ -156,7 +160,7 @@ impl Arch {
             Arch::Layer => {
                 "Layout: **layer** (`architecture: layer` in marlin.yml). Each feature is a package with its\n\
                  `*Module` at the root and one sub-package per kind: `controller`, `service`, `repository`,\n\
-                 `dto`, `entity`, `enums`, `exception`, `guard`, `validator`. Classes are public so the\n\
+                 `dto`, `entity`, `enums`, `exception`, `guard`, `validator`, `client`. Classes are public so the\n\
                  sub-packages can use each other."
             }
             Arch::Feature => {
@@ -167,7 +171,8 @@ impl Arch {
                 "Layout: **hexagonal** (`architecture: hexagonal` in marlin.yml). Each feature has `domain`\n\
                  (entities and port interfaces such as `PaymentsRepository`, no framework imports),\n\
                  `application` (services that use the ports), `adapter.web` (controllers and request DTOs) and\n\
-                 `adapter.persistence` (port implementations). Dependencies point inward: adapters use the\n\
+                 `adapter.persistence` (port implementations), and `adapter.http` for @HttpClient interfaces\n\
+                 that call other services. Dependencies point inward: adapters use the\n\
                  application, the application uses the domain. A service asks for the port interface; the\n\
                  module lists the adapter in `providers`, and the build injects it."
             }

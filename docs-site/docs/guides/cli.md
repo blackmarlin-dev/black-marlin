@@ -9,8 +9,8 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | Command | What it does |
 | --- | --- |
 | `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile |
-| `marlin g <kind> <name>` | Generate code and register it |
-| `marlin add <capability>` / `remove` | postgres, redis, security, access, accounts, cors, openapi, ai, dev-ui, native, format |
+| `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)) |
+| `marlin add <capability>` / `remove` | postgres, redis, security, access, accounts, cors, http-client, openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
 | `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)) |
@@ -84,6 +84,7 @@ Here is `marlin g res payments` in each layout. The module stays at `payments/Pa
 | `Payment` | `entity/` | `payments/` | `domain/` | `api/` |
 | `PaymentNotFoundException` | `exception/` | `payments/` | `application/` | `api/` |
 | Enums (`marlin g enum`) | `enums/` | `payments/` | `domain/` | `api/` |
+| HTTP clients (`marlin g client`) | `client/` | `payments/` | `adapter/http/` | `internal/` |
 
 - **hexagonal** adds `adapter/persistence/InMemoryPaymentsRepository`, which implements the
   `PaymentsRepository` port. The service asks for the port, the module provides the adapter, and

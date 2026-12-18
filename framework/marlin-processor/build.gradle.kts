@@ -5,6 +5,7 @@ description = "Compile-time annotation processor: generates readable wiring and 
 dependencies {
     testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(project(":framework:marlin-data"))
+    testImplementation(project(":framework:marlin-client"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

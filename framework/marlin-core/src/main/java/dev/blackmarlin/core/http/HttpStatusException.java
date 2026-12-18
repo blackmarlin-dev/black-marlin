@@ -13,8 +13,31 @@ public class HttpStatusException extends RuntimeException {
         this.status = status;
     }
 
+    public HttpStatusException(int status, String message, Throwable cause) {
+        super(message, cause);
+        this.status = status;
+    }
+
     public int status() {
         return status;
+    }
+
+    /**
+     * The status the route answers with. The same as {@link #status()}, except for exceptions
+     * about another service's answer: a failed call to it answers 502 here, while its
+     * {@code status()} is what the other service said.
+     */
+    public final int responseStatus() {
+        return status;
+    }
+
+    /**
+     * The problem document's {@code detail}: what the caller is told. The message by default;
+     * exceptions whose message is for the server log, such as a failed call to another service,
+     * return less. The dev profile always sends the full message.
+     */
+    public String detail() {
+        return getMessage();
     }
 
     public static HttpStatusException badRequest(String message) {
