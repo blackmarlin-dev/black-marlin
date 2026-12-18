@@ -67,6 +67,13 @@ for arch in layer feature hexagonal modular; do
     || { echo "error: shop-$arch's generated GithubClientTest didn't run" >&2; exit 1; }
   grep -q 'failures="0" errors="0"' build/test-results/test/*GithubClientTest.xml \
     || { echo "error: shop-$arch's GithubClientTest failed" >&2; exit 1; }
+  if [ "$arch" = feature ]; then
+    # The formatter calls javac internals, so a JDK upgrade can break it on every file.
+    step "marlin add format, then marlin format: generated code formats and passes the check on this JDK"
+    "$marlin" add format >/dev/null
+    "$marlin" format
+    ./gradlew --quiet spotlessCheck
+  fi
 done
 
 step "marlin new with postgres, security and ai features, and JSON logs"
