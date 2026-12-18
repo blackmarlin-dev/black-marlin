@@ -1,13 +1,18 @@
 # Benchmarks
 
-Planned. One reference app (REST, PostgreSQL, JWT auth) built in Black Marlin, Spring Boot,
-Quarkus and Micronaut, in JVM and native modes.
+Measured here: startup to first response, idle and loaded RSS, p50/p99 latency, throughput and
+CPU cost. Load comes from [oha](https://github.com/hatoo/oha). Code, hardware and results are
+published together.
 
-Measured: startup to first response, idle and loaded RSS, p50/p95/p99 latency, throughput and
-build time. Load comes from an existing Rust load generator such as
-[oha](https://github.com/hatoo/oha). Code, hardware and results are published together.
+Planned: native images, JWT-authenticated routes, and Micronaut.
 
 ## What's here
+
+- `frameworks/`: the same five routes (plain text, JSON, a validated POST, one row and twenty rows
+  from Postgres) in Black Marlin, Spring Boot, Quarkus, NestJS on Express and on Fastify, and
+  FastAPI. `frameworks/run.sh` checks that every app does the same work, then measures startup,
+  memory, throughput, latency and requests per CPU-second; `--smoke` builds and checks every app
+  without load. See `frameworks/README.md` for the fairness settings.
 
 - `engines/`: the same Marlin app on the Helidon and JDK engines. `engines/run.sh` measures
   startup, memory, throughput and latency with oha; `--smoke` checks the harness without load.
