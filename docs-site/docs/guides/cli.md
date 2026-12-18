@@ -23,7 +23,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
 | `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |
 | `marlin config [profile]` | Effective config with sources, and each `@Config` record's keys |
-| `marlin config check [--profile p] [--strict]` | Unknown keys and values that don't convert, for a profile; with `--strict`, required keys nothing sets ([typed config](configuration.md#typed-config-records)) |
+| `marlin config check [--profile p] [--strict] [--env-file f]` | Unknown keys and values that don't convert, for a profile; with `--strict`, also starts the app in check-only mode, reading secret stores, encrypted secrets and every `@Config` record, then exits before migrations and the port ([checking other profiles](configuration.md#checking-other-profiles)) |
 | `marlin secrets init\|set\|list\|remove\|add-recipient --profile p` | Secrets kept in git, encrypted with age in `secrets-<profile>.yml` ([secrets](configuration.md#secrets)) |
 | `marlin mcp` | MCP server over stdio for coding agents |
 

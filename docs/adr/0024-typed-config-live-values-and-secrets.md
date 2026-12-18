@@ -1,6 +1,6 @@
 # 0024. Config: typed records, live values, and secrets that rotate
 
-**Status:** accepted; C1–C4 built · **Date:** 2026-12-18
+**Status:** accepted; C1–C5 built · **Date:** 2026-12-18
 
 ## Context
 Config is read by key name at runtime (`config.getString("payments.url", ...)`). Nothing knows
@@ -175,6 +175,42 @@ A `Secret` component can be `Live<Secret>` to get the same behaviour in app code
   connection and sends `PING`. A changed URL still needs a restart, since it may name another
   server. A Redis that starts without a password can't gain one without a restart.
 - `Live<Secret>` needed nothing new: C2's `Live` and C3's `Secret` compose.
+
+## As built (C5)
+- `SecretSource` gained `poll(context)`: a store returns how often to read it again.
+  `ConfigReloader` starts one virtual thread at the shortest interval, and each poll is an
+  ordinary reload: checked as a whole, then applied, with the same history, audit and rollback.
+  `Sink.putVariable` lets a store set values named like environment variables (`DB_PASSWORD`), as
+  secret files already could.
+- marlin-secrets has three more sources. Each is off until its `marlin.secrets.<store>.*` keys
+  are set. A field named like a key sets that key; any other name is matched like an environment
+  variable. The default poll is 5 minutes, and `poll: 0` turns it off.
+  - **Vault or OpenBao**: KV v2 at `marlin.secrets.vault.address`/`.paths`/`.mount`. It logs in with
+    `VAULT_TOKEN`, or with Kubernetes auth from the pod's service account token. A Kubernetes login
+    is kept until two thirds of its lease has passed, then repeated. Static tokens aren't renewed;
+    a periodic token kept alive by Vault Agent covers that case. It supports namespaces and a
+    private CA file.
+  - **AWS Secrets Manager**: `marlin.secrets.aws.secrets`. A JSON secret sets its fields; a plain
+    one sets the key named by the last part of its name.
+  - **Google Secret Manager**: `marlin.secrets.gcp.secrets`, at the latest version or `name@version`.
+    Credentials are Application Default Credentials: a service account key (an RS256 JWT
+    exchanged for a token), gcloud's application-default login, or the metadata server (GKE
+    Workload Identity, Cloud Run, GCE). Payload checksums are verified.
+- A new module, marlin-aws, holds SigV4 (moved from marlin-storage) and the standard credentials
+  chain: the `AWS_*` variables, web identity (EKS IRSA, through STS), `~/.aws/credentials`, the
+  container endpoint (ECS, EKS Pod Identity), then IMDSv2. Temporary credentials refresh five
+  minutes before they expire. If a refresh fails, the current credentials are used until they
+  expire. S3 storage uses the chain when its keys aren't in config, so it now runs on instance
+  and pod roles.
+- **Check before deploying.** `--marlin.config.check=true` (or `MARLIN_CONFIG_CHECK=true`) starts
+  the app as far as installing features. Config loads with every store, the modules are wired so
+  their records are read, and then the app exits: 0 with a report of the records read and where
+  the secrets came from, never their values; 1 with the message that would have stopped
+  startup. It skips startup tasks such as migrations, `onStart` and the port. `marlin config
+  check --strict` builds the app and runs this. `--env-file` supplies the deployment's
+  variables to both the file checks and the app. The file-only required-key check that
+  `--strict` used to do is gone: it couldn't see what a store would provide, and the started
+  app can.
 
 ## Not doing
 - **A config server.** Files, mounted secrets, Redis broadcast and the secret stores already

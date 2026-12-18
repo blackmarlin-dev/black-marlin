@@ -1,5 +1,8 @@
 package dev.blackmarlin.storage;
 
+import dev.blackmarlin.aws.AwsCredentials;
+import dev.blackmarlin.aws.AwsCredentialsProvider;
+import dev.blackmarlin.aws.SigV4;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.config.ConfigException;
 import dev.blackmarlin.core.health.Health;
@@ -44,8 +47,10 @@ import org.w3c.dom.NodeList;
  *   <li>{@code endpoint}: for services other than AWS, such as {@code http://localhost:9000}</li>
  *   <li>{@code path-style}: put the bucket in the path, not the host name; default true when an
  *       endpoint is set</li>
- *   <li>{@code access-key}, {@code secret-key}, {@code session-token}: default
- *       {@code AWS_ACCESS_KEY_ID}, {@code AWS_SECRET_ACCESS_KEY} and {@code AWS_SESSION_TOKEN}</li>
+ *   <li>{@code access-key}, {@code secret-key}, {@code session-token}: when unset, the standard AWS
+ *       chain ({@link dev.blackmarlin.aws.AwsCredentialsProvider#standard()}): the
+ *       {@code AWS_ACCESS_KEY_ID} variables, an EKS service account's role, {@code ~/.aws/credentials},
+ *       an ECS task role or the EC2 instance profile</li>
  * </ul>
  */
 public final class S3Storage implements Storage, HealthCheck {
@@ -80,16 +85,22 @@ public final class S3Storage implements Storage, HealthCheck {
         String region = config.get(prefix + "region").filter(r -> !r.isBlank()).orElseGet(() -> env("AWS_REGION", "us-east-1"));
         Optional<String> endpoint = config.get(prefix + "endpoint").filter(e -> !e.isBlank());
         boolean pathStyle = config.getBoolean(prefix + "path-style", endpoint.isPresent());
-        // Keys come from config or from the environment, never one of each.
+        // Keys come from config or from the AWS chain, never one of each.
         Optional<String> configured = config.get(prefix + "access-key").filter(k -> !k.isBlank());
-        String accessKey = configured.orElseGet(() -> env("AWS_ACCESS_KEY_ID", null));
-        String secretKey = configured.isPresent() ? config.get(prefix + "secret-key").filter(k -> !k.isBlank()).orElse(null)
-            : env("AWS_SECRET_ACCESS_KEY", null);
-        String token = configured.isPresent() ? config.get(prefix + "session-token").filter(k -> !k.isBlank()).orElse(null)
-            : env("AWS_SESSION_TOKEN", null);
-        if (accessKey == null || secretKey == null) {
-            throw new ConfigException("Storage '" + name + "' has no S3 credentials. Set " + prefix + "access-key and " + prefix
-                + "secret-key, or the AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY environment variables.");
+        AwsCredentialsProvider credentials;
+        if (configured.isPresent()) {
+            String secretKey = config.get(prefix + "secret-key").filter(k -> !k.isBlank()).orElseThrow(() -> new ConfigException(
+                "Storage '" + name + "' has " + prefix + "access-key but no " + prefix + "secret-key. Set both."));
+            credentials = AwsCredentialsProvider.of(new AwsCredentials(configured.get(), secretKey,
+                config.get(prefix + "session-token").filter(k -> !k.isBlank()).orElse(null), null));
+        } else {
+            credentials = AwsCredentialsProvider.standard();
+            try {
+                credentials.credentials();
+            } catch (ConfigException e) {
+                throw new ConfigException("Storage '" + name + "' has no S3 credentials. Set " + prefix + "access-key and "
+                    + prefix + "secret-key. " + e.getMessage(), e);
+            }
         }
         URI base = URI.create(endpoint.orElse("https://s3." + region + ".amazonaws.com").replaceAll("/+$", ""));
         if (base.getScheme() == null || base.getHost() == null) {
@@ -99,9 +110,9 @@ public final class S3Storage implements Storage, HealthCheck {
         URI bucketUri = pathStyle
             ? URI.create(base + "/" + SigV4.encode(bucket, true))
             : URI.create(base.getScheme() + "://" + bucket + "." + base.getRawAuthority() + (base.getRawPath() == null ? "" : base.getRawPath()));
-        S3Storage storage = new S3Storage(name, bucket, bucketUri, new SigV4(accessKey, secretKey, token, region, "s3"), Clock.systemUTC());
+        S3Storage storage = new S3Storage(name, bucket, bucketUri, new SigV4(credentials, region, "s3"), Clock.systemUTC());
         if (configured.isPresent()) {
-            // Keys from the environment can't change in a running process; keys in config can.
+            // The chain refreshes its own credentials; keys in config rotate through a reload.
             config.watch(java.util.List.of(prefix + "access-key", prefix + "secret-key", prefix + "session-token"),
                 storage.rotation(prefix, region));
         }

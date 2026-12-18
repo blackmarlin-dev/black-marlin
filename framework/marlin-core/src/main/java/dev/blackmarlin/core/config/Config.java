@@ -53,7 +53,8 @@ public final class Config {
      * What secret sources set: keys they added (masked), files named like environment variables
      * (for keys no YAML line mentions), and the folders read, which a reload watches.
      */
-    private record Secrets(Set<String> keys, Map<String, String> vars, Map<String, String> varSources, List<Path> dirs) {
+    private record Secrets(Set<String> keys, Map<String, String> vars, Map<String, String> varSources, List<Path> dirs,
+                           List<java.time.Duration> polls) {
     }
 
     private final Map<String, String> values;
@@ -182,7 +183,8 @@ public final class Config {
     private static Secrets loadSecrets(Path workingDir, List<String> profiles, ClassLoader loader,
                                        Function<String, Optional<String>> setting, Map<String, String> values,
                                        Map<String, String> sources) {
-        Secrets secrets = new Secrets(new HashSet<>(), new LinkedHashMap<>(), new LinkedHashMap<>(), new java.util.ArrayList<>());
+        Secrets secrets = new Secrets(new HashSet<>(), new LinkedHashMap<>(), new LinkedHashMap<>(), new java.util.ArrayList<>(),
+            new java.util.ArrayList<>());
         Optional<String> dirs = setting.apply("marlin.secrets.dirs");
         if (dirs.isPresent()) {
             for (String dir : dirs.get().split(",")) {
@@ -205,15 +207,26 @@ public final class Config {
         }
 
         SecretSource.Context context = new SecretSource.Context(workingDir, List.copyOf(profiles), loader, setting);
-        SecretSource.Sink sink = (key, value, source) -> {
-            values.put(key, value);
-            sources.put(key, source);
-            secrets.keys().add(key);
+        SecretSource.Sink sink = new SecretSource.Sink() {
+            @Override
+            public void put(String key, String value, String source) {
+                values.put(key, value);
+                sources.put(key, source);
+                secrets.keys().add(key);
+            }
+
+            @Override
+            public void putVariable(String name, String value, String source) {
+                String variable = name.toUpperCase(java.util.Locale.ROOT).replace('-', '_');
+                secrets.vars().put(variable, value);
+                secrets.varSources().put(variable, source);
+            }
         };
         boolean installed = false;
         for (SecretSource source : ServiceLoader.load(SecretSource.class, loader)) {
             installed = true;
             source.load(context, sink);
+            source.poll(context).filter(d -> d.isPositive()).ifPresent(secrets.polls()::add);
         }
         if (!installed) {
             for (String profile : profiles) {
@@ -692,12 +705,31 @@ public final class Config {
     }
 
     /**
+     * Keys that secret files and {@link SecretSource}s set, for reports such as the config check.
+     * Values named like environment variables count once a key reads them.
+     *
+     * @return the keys, sorted
+     */
+    public java.util.SortedSet<String> storedSecrets() {
+        return new java.util.TreeSet<>(secrets.keys());
+    }
+
+    /**
      * Folders secret files are read from, which a reload watches.
      *
      * @return the folders, possibly none
      */
     public List<Path> secretDirs() {
         return List.copyOf(secrets.dirs());
+    }
+
+    /**
+     * How often a secret store asks to be read again, the shortest when there are several.
+     *
+     * @return the interval, or empty when no source polls
+     */
+    public Optional<java.time.Duration> secretsPoll() {
+        return secrets.polls().stream().min(java.util.Comparator.naturalOrder());
     }
 
     /** Masks a key everywhere; called for keys {@code @Config} records read as {@link Secret}. */

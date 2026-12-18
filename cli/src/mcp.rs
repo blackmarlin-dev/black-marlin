@@ -83,7 +83,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_config", "description": "Effective config for comma-separated profiles, with each value's source. Secrets are masked.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
-        { "name": "marlin_config_check", "description": "Check a profile's config against the app's @Config records: unknown keys, values that don't convert, and (with strict) required keys nothing sets.",
+        { "name": "marlin_config_check", "description": "Check a profile's config against the app's @Config records: unknown keys and values that don't convert; with strict, also builds the app and starts it in check-only mode, reading secret stores and every @Config record as startup would.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "strict": { "type": "boolean" }, "project": project } } },
         { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
@@ -108,7 +108,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
         }
         "marlin_doctor" => crate::doctor::run(&project),
         "marlin_config" => crate::config_cmd::run(&project, args["profile"].as_str()),
-        "marlin_config_check" => crate::config_cmd::check(&project, args["profile"].as_str(), args["strict"].as_bool().unwrap_or(false)),
+        "marlin_config_check" => crate::config_cmd::check(&project, args["profile"].as_str(), args["strict"].as_bool().unwrap_or(false), None),
         "marlin_generate" => {
             let (Some(kind), Some(item)) = (args["kind"].as_str(), args["name"].as_str()) else {
                 bail!("kind and name are required");

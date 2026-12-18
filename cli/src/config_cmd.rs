@@ -295,13 +295,23 @@ fn distance(a: &str, b: &str) -> usize {
     previous[b.len()]
 }
 
-/// `marlin config check`: fails on unknown keys and values that don't convert; with `--strict`,
-/// also on required keys that nothing in the files, .env or the environment sets.
-pub fn check(project: &Project, profile: Option<&str>, strict: bool) -> Result<Output> {
+/// `marlin config check`: fails on unknown keys and values that don't convert. With `--strict` it
+/// then builds the app and starts it with `--marlin.config.check=true`, which reads the secret
+/// stores and every @Config record as startup would and exits before migrations and the port; a
+/// required key nothing sets fails there, wherever the stores would have set it.
+pub fn check(project: &Project, profile: Option<&str>, strict: bool, env_file: Option<&std::path::Path>) -> Result<Output> {
+    let env = match env_file {
+        Some(f) => read_env_file(f)?,
+        None => BTreeMap::new(),
+    };
+    for (k, v) in &env {
+        // The static checks below and the app started by --strict both read them as the environment.
+        std::env::set_var(k, v);
+    }
     let meta = metadata::load(project)?;
     let records = metadata::config_records(&meta.value);
     let config = load(project, parse_profiles(profile))?;
-    let found = findings(&config, &records, strict);
+    let found = findings(&config, &records, false);
     let keys: usize = records.iter().map(|r| r.keys.len()).sum();
     let shown = if config.profiles.is_empty() { "the base config".to_string() } else { format!("profile {}", config.profiles.join(", ")) };
     let errors: Vec<&Finding> = found.iter().filter(|f| f.error).collect();
@@ -314,16 +324,79 @@ pub fn check(project: &Project, profile: Option<&str>, strict: bool) -> Result<O
         let list: Vec<String> = errors.iter().chain(notes.iter()).map(|f| format!("  - {}", f.text)).collect();
         bail!("config check failed for {shown} ({}): startup would fail.\n{}", config.loaded.join(", "), list.join("\n"));
     }
-    if records.is_empty() {
+    let started = if strict { Some(start_checking(project, &config.profiles)?) } else { None };
+    if let Some(report) = &started {
+        text.push_str(report);
+        text.push('\n');
+    } else if records.is_empty() {
         text.push_str("No @Config records yet, so there's nothing to check.\n");
     } else {
-        text.push_str("OK\n");
+        text.push_str("OK. Run with --strict to also start the app in check-only mode, with its secret stores.\n");
     }
     Ok(Output::new(
         json!({ "profiles": config.profiles, "records": records.len(), "keys": keys,
-            "notes": notes.iter().map(|f| f.text.clone()).collect::<Vec<_>>() }),
+            "notes": notes.iter().map(|f| f.text.clone()).collect::<Vec<_>>(), "started": started }),
         text,
     ))
+}
+
+/// KEY=value lines, as a deployment's environment: `export`, quotes and comments as in .env.
+fn read_env_file(path: &std::path::Path) -> Result<BTreeMap<String, String>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("cannot read --env-file {}: {e}. Pass a file of KEY=value lines.", path.display()))?;
+    let mut env = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            bail!("{} line {} isn't KEY=value. Fix it, or start it with # to skip it.", path.display(), n + 1);
+        };
+        let v = v.trim();
+        let v = v.strip_prefix('"').and_then(|x| x.strip_suffix('"'))
+            .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+            .unwrap_or(v);
+        env.insert(k.trim().to_string(), v.to_string());
+    }
+    Ok(env)
+}
+
+/// Builds the distribution and starts it in check-only mode; returns its report.
+fn start_checking(project: &Project, profiles: &[String]) -> Result<String> {
+    let status = crate::run::gradle_command(project)
+        .args(["-q", "installDist"])
+        .stdin(std::process::Stdio::null())
+        // Build output goes to stderr, so --json output stays parseable.
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| anyhow::anyhow!("cannot run Gradle: {e}. Is the gradlew script present and executable?"))?;
+    if !status.success() {
+        bail!("the app doesn't build, so it can't be started to check its config. Fix the build (`marlin build`), then check again.");
+    }
+    crate::metadata::mark_built(project);
+    let launcher = crate::run::launcher_path(project);
+    let mut cmd = std::process::Command::new(&launcher);
+    cmd.current_dir(&project.root).stdin(std::process::Stdio::null()).arg("--marlin.config.check=true");
+    if !profiles.is_empty() {
+        let p = profiles.join(",");
+        cmd.env("MARLIN_PROFILE", &p).arg(format!("--profile={p}"));
+    }
+    let out = cmd.output().map_err(|e| anyhow::anyhow!("cannot start {}: {e}", launcher.display()))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() {
+        if let Some(at) = stdout.find("Config check passed") {
+            return Ok(stdout[at..].trim_end().to_string());
+        }
+        bail!("the app exited without checking its config. It needs Black Marlin with check-only startup; update the marlin version in build.gradle.kts.");
+    }
+    if let Some(at) = stderr.find("Config check failed:") {
+        bail!("{}", stderr[at..].trim_end());
+    }
+    let tail: Vec<&str> = stderr.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
+    bail!("the app stopped before its config check finished (exit {}):\n{}", out.status.code().unwrap_or(-1), tail.join("\n"))
 }
 
 /// After `marlin build`: unknown keys and values that don't convert, in application.yml and each
@@ -457,6 +530,23 @@ mod tests {
                 (true, "payments.gatway-url isn't a key of PaymentsConfig (from application-prod.yml). Did you mean payments.gateway-url?".into()),
             ]
         );
+    }
+
+    #[test]
+    fn env_files_read_like_a_deployments_variables() {
+        let dir = std::env::temp_dir().join(format!("marlin-env-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("deploy.env");
+        std::fs::write(&file, "# prod\nexport DB_URL=\"postgres://db/app\"\nTOKEN='a=b'\n\nPLAIN=x\n").unwrap();
+        let env = super::read_env_file(&file).unwrap();
+        assert_eq!(env.get("DB_URL").map(String::as_str), Some("postgres://db/app"));
+        assert_eq!(env.get("TOKEN").map(String::as_str), Some("a=b"));
+        assert_eq!(env.get("PLAIN").map(String::as_str), Some("x"));
+        std::fs::write(&file, "NOT A LINE\n").unwrap();
+        let err = super::read_env_file(&file).unwrap_err().to_string();
+        assert!(err.contains("line 1 isn't KEY=value"), "{err}");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

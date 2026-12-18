@@ -22,6 +22,10 @@ changes within a major version.
 - **Services:** generated HTTP clients, Redis, scheduled jobs, background job queues, streamed
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars, and
   email.
+- **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
+  app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
+  files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
+  downtime, and `marlin config check --strict` before a deploy.
 - **Tools:** OpenAPI and Swagger UI, the Dev UI, `@MarlinTest`, the `marlin` CLI (also as an MCP
   server for AI coding agents), `marlin-ai`, and Docker, Kubernetes and CI files.
 
@@ -31,7 +35,6 @@ The order may change. Each item gets an architecture decision record before it's
 
 | Feature | What it adds |
 | --- | --- |
-| Live config and secrets | Typed config records known at build time; settings that change while the app runs and settings that need a restart, declared in code; changes checked as a whole and rolled back if invalid; secrets from files, Vault or cloud secret managers, rotated without downtime; encrypted values in git; `marlin config check` before a deploy |
 | `@Encrypt` and `@Mask` | Columns encrypted in the database, with exact-match search where asked for and key rotation; values masked in responses, logs, audit events and the Dev UI, and shown to callers with a permission |
 | MFA and one-time codes | TOTP with recovery codes, codes by email and SMS, step-up sign-in for sensitive routes, a general one-time code API |
 | OAuth2 | Sign-in with external providers, and tokens for calls between services |

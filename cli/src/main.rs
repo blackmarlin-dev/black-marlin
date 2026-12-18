@@ -208,9 +208,15 @@ enum ConfigAction {
         /// Comma-separated profiles, such as prod.
         #[arg(long)]
         profile: Option<String>,
-        /// Fail when a required key isn't set by the files, .env or the environment here.
+        /// Also build the app and start it in check-only mode: it reads secret stores (Vault, AWS,
+        /// Google), encrypted secrets and every @Config record as startup would, then exits
+        /// without migrations or a port.
         #[arg(long)]
         strict: bool,
+        /// Variables to check with, as the deployment sets them (KEY=value lines); they win over
+        /// .env and this shell's environment.
+        #[arg(long, value_name = "FILE")]
+        env_file: Option<std::path::PathBuf>,
     },
 }
 
@@ -340,7 +346,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
         Command::Config { action, profile } => {
             let project = project::Project::find(dir.as_deref())?;
             match action {
-                Some(ConfigAction::Check { profile, strict }) => config_cmd::check(&project, profile.as_deref(), strict).map(Some),
+                Some(ConfigAction::Check { profile, strict, env_file }) => {
+                    config_cmd::check(&project, profile.as_deref(), strict, env_file.as_deref()).map(Some)
+                }
                 None => config_cmd::run(&project, profile.as_deref()).map(Some),
             }
         }

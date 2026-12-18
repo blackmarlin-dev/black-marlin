@@ -4,7 +4,7 @@ dependencies {
     api(project(":framework:marlin-testing"))
     api(libs.testcontainers.postgresql)
     // S3TestResource creates buckets with SigV4; it only runs in apps that have marlin-storage.
-    compileOnly(project(":framework:marlin-storage"))
+    compileOnly(project(":framework:marlin-aws"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

@@ -2,8 +2,8 @@ description = "File storage: one Storage API over local disk, S3-compatible serv
 
 dependencies {
     api(project(":framework:marlin-core"))
-    // SigV4.interceptor() signs marlin-client calls; apps that use it already have marlin-client.
-    compileOnly(project(":framework:marlin-client"))
+    // SigV4 signing and the AWS credentials chain.
+    api(project(":framework:marlin-aws"))
 
     testImplementation(project(":framework:marlin-client"))
     testImplementation(project(":framework:marlin-server-jdk"))

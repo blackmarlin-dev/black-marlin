@@ -113,13 +113,30 @@ a default in place. Tests start the app, so a mistake in `application.yml` or
 ### Checking other profiles
 
 ```bash
-marlin config check --profile prod            # unknown keys and values that don't convert
-marlin config check --profile prod --strict   # also: required keys nothing sets here
+marlin config check --profile prod                               # unknown keys and values that don't convert
+marlin config check --profile prod --strict                      # also: start the app in check-only mode
+marlin config check --profile prod --strict --env-file prod.env  # with the deployment's variables
 ```
 
 `marlin build` runs the first check for `application.yml` and each profile file, so a typo in
-`application-prod.yml` fails the build rather than the deployment. Run the `--strict` form where
-the deployment's environment is present. `marlin config` lists each record's keys with their
+`application-prod.yml` fails the build rather than the deployment.
+
+`--strict` builds the app and starts it with `--marlin.config.check=true`. It does what startup
+does up to the port: it loads config, decrypts `secrets-prod.yml`, reads the secret stores, wires
+the modules so every `@Config` record they use is read, and installs features. Then it exits, before
+migrations, `onStart` and the port. A required key nothing sets, a store it can't reach or a
+secret it can't decrypt fails the pipeline with the same message startup would print:
+
+```text
+Config check failed: startup would stop with:
+  Vault refused to read secret/payments (403). Give the token's policy `read` on secret/data/payments, or fix
+  marlin.secrets.vault.paths.
+```
+
+When it passes, it lists the records it read and how many secrets came from each source. It
+never shows their values. Run it in CI with the deployment's credentials, or pass
+`--env-file` with the variables the deployment sets. Those variables win over `.env` and the
+shell's environment. `marlin config` lists each record's keys with their
 values and sources, and the Dev UI shows them under **Typed config**.
 
 In tests, replace a record like any provider:
@@ -251,10 +268,64 @@ secrets:
 The file is packaged with the app like `application-prod.yml`, so the image needs nothing else.
 Startup fails with the fix when the key is missing or wrong, or when the file is there but
 `marlin-secrets` isn't. `marlin config prod` shows the encrypted keys as set, and
-`marlin config check --profile prod --strict` counts them.
+`marlin config check --profile prod --strict` decrypts them as the deployment would.
 
 Keys are age's X25519 keys. age 0.13 recommends its new post-quantum keys, but marlin-secrets
 can't read those yet, so `marlin secrets` makes X25519 keys.
+
+### Secret stores
+
+marlin-secrets also reads HashiCorp Vault (or OpenBao), AWS Secrets Manager and Google Secret
+Manager. Each store is off until its keys are set. Every store reads its secrets at startup and
+again every `poll` (default `5m`; `0` reads only at startup and on reloads). A changed value goes
+through a normal reload: it's checked with everything else, then applied, and components that
+[rotate credentials](#rotating-credentials) start using it.
+
+A field named like a key (`payments.api-key`) sets that key. Any other name is matched like an
+environment variable, so `DB_PASSWORD` sets `db.password`. Values from stores rank like other
+secrets: above the YAML files, below `.env`, the environment and flags.
+
+```yaml
+# Vault or OpenBao, KV version 2
+marlin.secrets.vault:
+  address: https://vault.internal:8200   # or VAULT_ADDR
+  paths: [payments, shared]              # `vault kv get -mount=secret payments`; later paths win
+  mount: secret
+  kubernetes-role: payments              # log in as the pod's service account; else VAULT_TOKEN
+  namespace: team-a                      # Vault Enterprise and HCP; or VAULT_NAMESPACE
+  ca-file: /etc/ssl/vault-ca.pem         # when Vault's certificate has a private CA
+```
+
+```yaml
+# AWS Secrets Manager
+marlin.secrets.aws:
+  secrets: [prod/payments, prod/webhook.secret]
+  region: eu-west-1                      # or AWS_REGION
+```
+
+A secret that holds a JSON object, as the console's key/value view writes it, sets one key per
+field. A plain secret sets the key named by the last part of its name, so `prod/webhook.secret`
+sets `webhook.secret`. Credentials come from the standard AWS chain: `AWS_ACCESS_KEY_ID`, an EKS
+service account's role, `~/.aws/credentials`, an ECS task role or the EC2 instance profile. The
+role needs `secretsmanager:GetSecretValue` on each secret, and `kms:Decrypt` if the secret uses
+its own KMS key. Each poll costs one API call per secret.
+
+```yaml
+# Google Secret Manager
+marlin.secrets.gcp:
+  project: my-project                    # or GOOGLE_CLOUD_PROJECT, or the credentials' project
+  secrets: [payments, db-password, webhook-secret@3]   # latest version unless @version
+```
+
+Google secret names can't contain dots, so a plain secret is matched like an environment
+variable: `db-password` sets `db.password`. JSON secrets set their fields. Credentials are
+Application Default Credentials: `GOOGLE_APPLICATION_CREDENTIALS` (a service account key),
+`gcloud auth application-default login` on a laptop, or the metadata server on GKE (Workload
+Identity), Cloud Run and Compute Engine. The account needs `roles/secretmanager.secretAccessor`.
+
+If a store can't be read at startup, the app doesn't start, and the message names the fix. If a
+poll fails later, that reload is rejected, the current values stay, and the next poll tries
+again.
 
 ## Rotating credentials
 
@@ -266,7 +337,7 @@ next reload hands it to whatever uses it, without a restart:
 | `db.user`, `db.password` (`Db.builder().fromConfig(config, "db")`) | New connections use them. Idle connections opened with the old ones close, and ones in use close when they're returned. |
 | `auth.jwt-secret` or `auth.public-key` (`JwtAuthenticator`, marlin-accounts) | New access tokens are signed with the new secret. Tokens signed with the old one are accepted for `auth.rotation-overlap` (default `1h`, the longest access token marlin-accounts issues). |
 | `marlin.mail.smtp.username`, `.password` | The next email signs in with them. |
-| `marlin.storage.<name>.access-key`, `.secret-key`, `.session-token` | The next request and presigned URL are signed with them. Keys from `AWS_*` variables can't change in a running process. |
+| `marlin.storage.<name>.access-key`, `.secret-key`, `.session-token` | The next request and presigned URL are signed with them. Without keys in config, S3 uses the AWS chain, whose role credentials refresh on their own. |
 | `marlin.redis.username`, `marlin.redis.password` | New connections sign in with them; open ones stay signed in. They take the place of the password in `marlin.redis.url`, which still needs a restart to change. |
 
 Each one is **tried before anything changes**: the reload signs in to the database, the SMTP

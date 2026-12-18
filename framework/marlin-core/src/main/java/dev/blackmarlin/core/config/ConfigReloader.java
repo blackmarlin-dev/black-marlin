@@ -77,6 +77,7 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
     private Broadcast broadcast;
     private volatile WatchService watcher;
     private Thread watchThread;
+    private volatile Thread pollThread;
 
     /**
      * A reloader for an app's config; MarlinApp creates one and registers it.
@@ -343,6 +344,19 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
      */
     @Override
     public void onStart() throws IOException {
+        startup.secretsPoll().ifPresent(every -> pollThread = Thread.ofVirtual().name("marlin-config-poll").start(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(every);
+                    reload("a poll of the secret stores");
+                } catch (InterruptedException e) {
+                    return;
+                } catch (RuntimeException e) {
+                    LOG.log(System.Logger.Level.ERROR, "Polling the secret stores failed; trying again in " + every + ": "
+                        + e.getMessage(), e);
+                }
+            }
+        }));
         if (!startup.getBoolean("marlin.config.reload.watch", true)) {
             return;
         }
@@ -406,6 +420,9 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
         }
         if (watchThread != null) {
             watchThread.interrupt();
+        }
+        if (pollThread != null) {
+            pollThread.interrupt();
         }
     }
 }

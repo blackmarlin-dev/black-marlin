@@ -1,4 +1,4 @@
-package dev.blackmarlin.storage;
+package dev.blackmarlin.aws;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
