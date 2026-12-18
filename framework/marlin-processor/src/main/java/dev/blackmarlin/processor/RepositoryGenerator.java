@@ -77,6 +77,11 @@ final class RepositoryGenerator {
             return props.stream().filter(p -> p.name().equals(name)).findFirst();
         }
 
+        /** The component mapped to {@code column}, compared as Postgres folds unquoted names. */
+        Optional<Prop> byColumn(String column) {
+            return props.stream().filter(p -> p.column().equalsIgnoreCase(column)).findFirst();
+        }
+
         String columns() {
             return String.join(", ", props.stream().map(Prop::column).toList());
         }
@@ -94,6 +99,8 @@ final class RepositoryGenerator {
     private final ProcessingEnvironment env;
     private final Map<String, Optional<Result>> done = new HashMap<>();
     private final Set<String> metamodels = new HashSet<>();
+    /** Entities checked so far, by name: each is checked and reported once, however many repositories use it. */
+    private final Map<String, Optional<Entity>> entities = new HashMap<>();
     private final SchemaCheck schema;
     /** Every @Query as the generated code runs it, for {@code marlin db sync} to describe. */
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
@@ -161,10 +168,8 @@ final class RepositoryGenerator {
             fail.accept(repo, simple + " must name an entity record in CrudRepository<Entity, Id>.");
             return Optional.empty();
         }
-        Entity entity = entity(entityType, repo, fail);
-        if (entity == null || !schema.check(entityType, entity.table(), entity.props().stream()
-                .map(p -> new SchemaCheck.Mapped(p.name(), p.column(), p.type(), p.json(), p.id(), p.version(), p.element()))
-                .toList(), entity.generatedId(), fail)) {
+        Entity entity = checkedEntity(entityType, repo, fail);
+        if (entity == null) {
             return Optional.empty();
         }
         TypeMirror idArg = crud.getTypeArguments().get(1);
@@ -177,7 +182,7 @@ final class RepositoryGenerator {
         }
 
         String impl = name(repo);
-        Writer w = new Writer(entity, impl, repo.getQualifiedName().toString());
+        Writer w = new Writer(entity, impl, repo);
         boolean ok = true;
         for (Element member : env.getElementUtils().getAllMembers(repo)) {
             if (member.getKind() != ElementKind.METHOD) {
@@ -198,7 +203,12 @@ final class RepositoryGenerator {
                 }
                 continue;
             }
-            ok &= hasQuery ? w.query(method, fail) : w.derived(method, fail);
+            if (hasQuery) {
+                ok &= w.query(method, fail);
+            } else {
+                Boolean loads = w.loads(method, fail);
+                ok &= loads != null ? loads : w.derived(method, fail);
+            }
         }
         if (!ok) {
             return Optional.empty();
@@ -210,7 +220,45 @@ final class RepositoryGenerator {
         if (metamodels.add(meta) && env.getElementUtils().getTypeElement(meta) == null) {
             write(entityType, entityType, meta, metamodel(entity, meta));
         }
-        return Optional.of(new Result(impl, entity.tenant() != null));
+        return Optional.of(new Result(impl, w.usesTenants()));
+    }
+
+    /** The entity, checked against the schema once; null after reporting why it can't be used. */
+    private Entity checkedEntity(TypeElement type, TypeElement repo, BiConsumer<Element, String> fail) {
+        String key = type.getQualifiedName().toString();
+        if (!entities.containsKey(key)) {
+            Entity entity = entity(type, repo, fail);
+            boolean ok = entity != null && schema.check(type, entity.table(), entity.props().stream()
+                .map(p -> new SchemaCheck.Mapped(p.name(), p.column(), p.type(), p.json(), p.id(), p.version(), p.element()))
+                .toList(), entity.generatedId(), fail);
+            entities.put(key, ok ? Optional.of(entity) : Optional.empty());
+        }
+        return entities.get(key).orElse(null);
+    }
+
+    /**
+     * The record, when {@code type} is a result shape: a record (not itself a table) whose first
+     * component is a {@code @Table} record, the entity the shape is built around.
+     */
+    private TypeElement shapeOf(TypeMirror type) {
+        if (!(env.getTypeUtils().asElement(type) instanceof TypeElement record) || record.getKind() != ElementKind.RECORD
+            || has(record, D + "Table") || record.getRecordComponents().isEmpty()) {
+            return null;
+        }
+        return tableRecord(record.getRecordComponents().getFirst().asType()) != null ? record : null;
+    }
+
+    /** The {@code @Table} record {@code type} names, or null. */
+    private TypeElement tableRecord(TypeMirror type) {
+        return env.getTypeUtils().asElement(type) instanceof TypeElement t && t.getKind() == ElementKind.RECORD
+            && has(t, D + "Table") ? t : null;
+    }
+
+    /** The item type of a {@code java.util.List}, or null when {@code type} isn't one. */
+    private static TypeMirror listItem(TypeMirror type) {
+        return type instanceof DeclaredType d && d.getTypeArguments().size() == 1
+            && ((TypeElement) d.asElement()).getQualifiedName().contentEquals("java.util.List")
+            ? d.getTypeArguments().getFirst() : null;
     }
 
     private Entity entity(TypeElement type, TypeElement repo, BiConsumer<Element, String> fail) {
@@ -394,13 +442,21 @@ final class RepositoryGenerator {
         private final Entity e;
         private final String implSimple;
         private final String repoName;
+        private final TypeElement repo;
+        /** Result shapes by record name, and the method that loads each (null for one that failed). */
+        private final Map<String, String> loaders = new LinkedHashMap<>();
+        /** Shapes being resolved, to catch one that holds itself. */
+        private final Set<String> resolving = new HashSet<>();
+        /** Whether a related entity is tenant-scoped, so the class needs Tenants even if its own entity isn't. */
+        private boolean relatedTenants;
         private final Map<String, String> constants = new LinkedHashMap<>();
         private final List<String> methods = new ArrayList<>();
         private final Map<String, String> mappers = new LinkedHashMap<>();
 
-        Writer(Entity e, String impl, String repoName) {
+        Writer(Entity e, String impl, TypeElement repo) {
             this.e = e;
-            this.repoName = repoName;
+            this.repo = repo;
+            this.repoName = repo.getQualifiedName().toString();
             this.implSimple = MarlinProcessor.simple(impl);
             mappers.put(e.qualified(), mapper("map", e.qualified(), e.props().stream()
                 .map(p -> new Column(p.column(), p.codec())).toList()));
@@ -437,6 +493,10 @@ final class RepositoryGenerator {
 
         private boolean tenant() {
             return e.tenant() != null;
+        }
+
+        boolean usesTenants() {
+            return tenant() || relatedTenants;
         }
 
         private String tenantColumn() {
@@ -772,8 +832,21 @@ final class RepositoryGenerator {
 
         // -------------------------------------------------------------- results
 
-        /** How a method's result is shaped. */
-        private record Shape(Kind kind, String element, String mapper, List<Prop> columns) {
+        /**
+         * How a method's result is shaped. {@code load}, when set, is the method that turns the
+         * entity's rows into a result shape.
+         */
+        private record Shape(Kind kind, String element, String mapper, List<Prop> columns, String load) {
+
+            /** {@code rows}, an expression for a list of entities, as the method returns it. */
+            String list(String rows) {
+                return load == null ? rows : load + "(" + rows + ")";
+            }
+
+            /** {@code row}, an expression for an optional entity, as the method returns it. */
+            String optional(String row) {
+                return load == null ? row : row + ".map(row -> " + load + "(java.util.List.of(row)).getFirst())";
+            }
         }
 
         private enum Kind { LIST, OPTIONAL, PAGE, SCALAR }
@@ -800,7 +873,12 @@ final class RepositoryGenerator {
             TypeMirror item = ((DeclaredType) returned).getTypeArguments().getFirst();
             String itemName = item.toString();
             if (itemName.equals(e.qualified())) {
-                return new Shape(kind, itemName, implSimple + "::map", e.props());
+                return new Shape(kind, itemName, implSimple + "::map", e.props(), null);
+            }
+            TypeElement shape = shapeOf(item);
+            if (shape != null) {
+                String load = rootLoader(shape, m, fail);
+                return load == null ? null : new Shape(kind, itemName, implSimple + "::map", e.props(), load);
             }
             if (!(env.getTypeUtils().asElement(item) instanceof TypeElement record) || record.getKind() != ElementKind.RECORD) {
                 fail.accept(m, name + " returns " + returned + ", but " + MarlinProcessor.simple(itemName) + " isn't "
@@ -821,11 +899,373 @@ final class RepositoryGenerator {
             String mapperName = "map" + record.getSimpleName();
             mappers.putIfAbsent(itemName, mapper(mapperName, itemName,
                 columns.stream().map(p -> new Column(p.column(), p.codec())).toList()));
-            return new Shape(kind, itemName, implSimple + "::" + mapperName, columns);
+            return new Shape(kind, itemName, implSimple + "::" + mapperName, columns, null);
         }
 
         private String columnsOf(Shape shape) {
             return String.join(", ", shape.columns().stream().map(Prop::column).toList());
+        }
+
+        // -------------------------------------------------------------- result shapes
+
+        /** One relation of a result shape: the rows of {@code target} whose {@code targetKey} is a root's {@code rootKey}. */
+        private record Relation(String name, Entity target, Prop rootKey, Prop targetKey, boolean many, String path,
+                                String duplicate, String nested, String nestedRoot) {
+        }
+
+        /** The answer when a relation can't be resolved and nothing should be said: see SchemaCheck.quiet. */
+        private static final Relation UNRESOLVED = new Relation(null, null, null, null, false, null, null, null, null);
+
+        /**
+         * A method that loads a result shape for rows read elsewhere, such as from {@code select()}:
+         * {@code List<OrderDetails> details(List<Order> orders)} or {@code OrderDetails details(Order order)}.
+         *
+         * @return null when {@code m} doesn't take the entity, else whether it was written
+         */
+        Boolean loads(ExecutableElement m, BiConsumer<Element, String> fail) {
+            if (m.getParameters().size() != 1) {
+                return null;
+            }
+            VariableElement param = m.getParameters().getFirst();
+            TypeMirror item = listItem(param.asType());
+            boolean many = item != null && item.toString().equals(e.qualified());
+            if (!many && !param.asType().toString().equals(e.qualified())) {
+                return null;
+            }
+            String name = m.getSimpleName().toString();
+            TypeMirror out = many ? listItem(m.getReturnType()) : m.getReturnType();
+            TypeElement shape = out == null ? null : shapeOf(out);
+            String example = e.simple() + "Details(" + e.simple() + " " + decapitalize(e.simple()) + ", ...)";
+            if (shape == null) {
+                fail.accept(m, name + " takes " + (many ? "a List of " + e.simple() + " rows" : "one " + e.simple())
+                    + ", so it loads a result shape for them. Return " + (many ? "List<" + example + ">" : example)
+                    + ": a record that starts with the " + e.simple() + ", followed by its related rows.");
+                return false;
+            }
+            String load = rootLoader(shape, m, fail);
+            if (load == null) {
+                return false;
+            }
+            String p = param.getSimpleName().toString();
+            methods.add(method(m, many ? "        return " + load + "(" + p + ");\n"
+                : "        return " + load + "(java.util.List.of(" + p + ")).getFirst();\n"));
+            return true;
+        }
+
+        /** The loader of a shape a method of this repository returns; it must be built around this entity. */
+        private String rootLoader(TypeElement shape, ExecutableElement m, BiConsumer<Element, String> fail) {
+            TypeMirror first = shape.getRecordComponents().getFirst().asType();
+            if (!first.toString().equals(e.qualified())) {
+                String other = MarlinProcessor.simple(first.toString());
+                fail.accept(m, m.getSimpleName() + " returns " + shape.getSimpleName() + ", which is built around " + other
+                    + " (its first component), but " + MarlinProcessor.simple(repoName) + " stores " + e.simple() + ". Start "
+                    + shape.getSimpleName() + " with the " + e.simple() + ", or load it from the repository of " + other + ".");
+                return null;
+            }
+            return loader(shape, e, fail);
+        }
+
+        /**
+         * Writes the method that loads {@code shape} for a list of {@code root} rows, once: one query
+         * per relation, however many rows. Null after reporting why the shape doesn't work.
+         */
+        private String loader(TypeElement shape, Entity root, BiConsumer<Element, String> fail) {
+            String key = shape.getQualifiedName().toString();
+            if (loaders.containsKey(key)) {
+                return loaders.get(key);
+            }
+            if (!resolving.add(key)) {
+                fail.accept(shape, shape.getSimpleName() + " holds itself (through " + String.join(", ", resolving.stream()
+                    .map(MarlinProcessor::simple).sorted().toList()) + "), so loading it would never end. Give each level its"
+                    + " own record, such as EmployeeView(Employee employee, List<Employee> reports).");
+                return null;
+            }
+            try {
+                List<Relation> relations = new ArrayList<>();
+                boolean ok = true;
+                boolean unresolved = false;
+                List<? extends RecordComponentElement> components = shape.getRecordComponents();
+                for (RecordComponentElement c : components.subList(1, components.size())) {
+                    Relation r = relation(shape, c, root, fail);
+                    if (r == null) {
+                        ok = false;
+                    } else if (r == UNRESOLVED) {
+                        unresolved = true;
+                    } else {
+                        relations.add(r);
+                    }
+                }
+                if (!ok) {
+                    loaders.put(key, null);
+                    return null;
+                }
+                String name = "load" + shape.getSimpleName();
+                for (int i = 2; loaders.containsValue(name); i++) {
+                    name = "load" + shape.getSimpleName() + i;
+                }
+                loaders.put(key, name);
+                methods.add(unresolved ? unresolvedLoader(name, shape, root) : writeLoader(name, shape, root, relations));
+                return name;
+            } finally {
+                resolving.remove(key);
+            }
+        }
+
+        /** How one component after the entity relates to it; null after reporting, or UNRESOLVED. */
+        private Relation relation(TypeElement shape, RecordComponentElement c, Entity root, BiConsumer<Element, String> fail) {
+            String where = shape.getSimpleName() + "." + c.getSimpleName();
+            TypeMirror item = listItem(c.asType());
+            boolean many = item != null;
+            TypeMirror related = many ? item : c.asType();
+            TypeElement nested = shapeOf(related);
+            TypeElement table = nested != null ? tableRecord(nested.getRecordComponents().getFirst().asType()) : tableRecord(related);
+            if (table == null) {
+                fail.accept(c, where + " is " + (many ? "a List of " : "a ") + MarlinProcessor.simple(related.toString())
+                    + ". After its entity, a result shape holds related @Table records: one (Customer customer), a List of"
+                    + " them (List<OrderItem> items), or a record built around one of them (List<ItemLine> items). Read"
+                    + " other values with a @Query.");
+                return null;
+            }
+            Entity target = checkedEntity(table, repo, fail);
+            if (target == null) {
+                return null;
+            }
+            AnnotationMirror via = annotation(c, D + "Via");
+            Relation r = via != null ? via(where, c, stringValue(via, "value"), root, target, many, fail)
+                : fromSchema(where, c, root, target, many, fail);
+            if (r == null || r == UNRESOLVED) {
+                return r;
+            }
+            if (target.tenant() != null) {
+                relatedTenants = true;
+            }
+            if (nested == null) {
+                return r;
+            }
+            String nestedLoad = loader(nested, target, fail);
+            return nestedLoad == null ? null : new Relation(r.name(), target, r.rootKey(), r.targetKey(), many, r.path(),
+                r.duplicate(), nestedLoad, nested.getRecordComponents().getFirst().getSimpleName().toString());
+        }
+
+        /** A relation through the column {@code @Via} names. */
+        private Relation via(String where, RecordComponentElement c, String column, Entity root, Entity target, boolean many,
+                             BiConsumer<Element, String> fail) {
+            Optional<Prop> onRoot = many ? Optional.empty() : root.byColumn(column);
+            if (onRoot.isPresent()) {
+                return link(where, c, root, target, onRoot.get(), target.id(), false, false, fail);
+            }
+            Optional<Prop> onTarget = target.byColumn(column);
+            if (onTarget.isPresent()) {
+                Boolean unique = many ? Boolean.TRUE : schema.unique(target.table(), column);
+                if (Boolean.FALSE.equals(unique)) {
+                    fail.accept(c, notUnique(where, root, target, column));
+                    return null;
+                }
+                return link(where, c, root, target, root.id(), onTarget.get(), many, unique == null, fail);
+            }
+            fail.accept(c, where + " is @Via(\"" + column + "\"), but " + (many
+                ? target.simple() + " has no component for column " + column + ". A List follows a column of " + target.table()
+                    + " that holds the " + root.simple() + "'s id."
+                : "neither " + root.simple() + " nor " + target.simple() + " has a component for column " + column + ".")
+                + " Name a mapped column, or add a component for it.");
+            return null;
+        }
+
+        /** A relation through the one foreign key between the tables in db/schema.json. */
+        private Relation fromSchema(String where, RecordComponentElement c, Entity root, Entity target, boolean many,
+                                    BiConsumer<Element, String> fail) {
+            List<SchemaCheck.Link> forward = many ? List.of() : schema.links(root.table(), target.table());
+            List<SchemaCheck.Link> reverse = schema.links(target.table(), root.table());
+            String suggested = many ? snake(root.simple()) + "_" + root.id().column() : snake(c.getSimpleName().toString()) + "_"
+                + target.id().column();
+            if (forward == null || reverse == null) {
+                if (schema.quiet()) {
+                    return UNRESOLVED;
+                }
+                fail.accept(c, where + " needs @Via(\"" + suggested + "\") naming the column that links " + root.table()
+                    + " and " + target.table() + ": this build has no db/schema.json to find the foreign key in. Run"
+                    + " `marlin db sync` and the build finds it, or add @Via.");
+                return null;
+            }
+            record Candidate(String text, boolean reverse, String column) {
+            }
+            List<Candidate> found = new ArrayList<>();
+            String notUnique = null;
+            for (SchemaCheck.Link l : forward) {
+                if (l.references().equalsIgnoreCase(target.id().column())) {
+                    found.add(new Candidate(root.table() + "." + l.column(), false, l.column()));
+                }
+            }
+            for (SchemaCheck.Link l : reverse) {
+                if (!l.references().equalsIgnoreCase(root.id().column())) {
+                    continue;
+                }
+                if (many || Boolean.TRUE.equals(schema.unique(target.table(), l.column()))) {
+                    found.add(new Candidate(target.table() + "." + l.column(), true, l.column()));
+                } else if (found.stream().noneMatch(f -> f.column().equals(l.column()))) {
+                    notUnique = l.column();
+                }
+            }
+            if (found.isEmpty()) {
+                fail.accept(c, notUnique != null ? notUnique(where, root, target, notUnique)
+                    : where + " needs a foreign key " + (many ? "from " + target.table() + " to " + root.table()
+                        : "between " + root.table() + " and " + target.table()) + " on their ids, and db/schema.json has none."
+                        + " Add one in a new migration and run `marlin db sync`, or name the column with @Via(\"" + suggested
+                        + "\").");
+                return null;
+            }
+            if (found.size() > 1) {
+                fail.accept(c, where + " could follow " + String.join(" or ", found.stream().map(Candidate::text).distinct()
+                    .toList()) + ". Say which with @Via(\"" + found.getFirst().column() + "\").");
+                return null;
+            }
+            Candidate chosen = found.getFirst();
+            if (!chosen.reverse()) {
+                Optional<Prop> key = root.byColumn(chosen.column());
+                if (key.isEmpty()) {
+                    fail.accept(c, unmapped(where, root, chosen.column(), target.id()));
+                    return null;
+                }
+                return link(where, c, root, target, key.get(), target.id(), false, false, fail);
+            }
+            Optional<Prop> key = target.byColumn(chosen.column());
+            if (key.isEmpty()) {
+                fail.accept(c, unmapped(where, target, chosen.column(), root.id()));
+                return null;
+            }
+            return link(where, c, root, target, root.id(), key.get(), many, false, fail);
+        }
+
+        private String notUnique(String where, Entity root, Entity target, String column) {
+            return where + " holds one " + target.simple() + ", but " + target.table() + "." + column + " isn't unique, so a "
+                + root.simple() + " can have several. Make it a List<" + target.simple() + ">, or add a unique index on "
+                + target.table() + " (" + column + ") in a new migration.";
+        }
+
+        private String unmapped(String where, Entity owner, String column, Prop references) {
+            return where + " follows " + owner.table() + "." + column + ", which " + owner.simple() + " has no component for."
+                + " Add `" + MarlinProcessor.simple(boxed(references.type()).toString()) + " " + lowerCamel(column) + "` to "
+                + owner.simple() + ".";
+        }
+
+        /** Checks that the two keys can be matched, and describes the relation. */
+        private Relation link(String where, RecordComponentElement c, Entity root, Entity target, Prop rootKey, Prop targetKey,
+                              boolean many, boolean guard, BiConsumer<Element, String> fail) {
+            if (!env.getTypeUtils().isSameType(boxed(rootKey.type()), boxed(targetKey.type()))) {
+                fail.accept(c, where + " matches " + root.simple() + "." + rootKey.name() + " (" + MarlinProcessor.simple(
+                    rootKey.type().toString()) + ") with " + target.simple() + "." + targetKey.name() + " ("
+                    + MarlinProcessor.simple(targetKey.type().toString()) + "). Give them the same type.");
+                return null;
+            }
+            if (targetKey.codec().sqlType() == null) {
+                fail.accept(c, where + " matches on " + target.simple() + "." + targetKey.name() + ", which can't be sent as an"
+                    + " array. Link the tables with a UUID, number or text column.");
+                return null;
+            }
+            String path = (rootKey == root.id() ? target.table() + "." + targetKey.column() + " = " + root.table() + "."
+                + rootKey.column() : root.table() + "." + rootKey.column() + " = " + target.table() + "." + targetKey.column());
+            String duplicate = guard ? "k -> \"Two " + target.table() + " rows have " + targetKey.column() + " \" + k + \", but "
+                + where + " holds one. Make it a List, or add a unique index on " + target.table() + " (" + targetKey.column()
+                + ").\"" : "null";
+            return new Relation(c.getSimpleName().toString(), target, rootKey, targetKey, many, path, duplicate, null, null);
+        }
+
+        /** The loader's source: the relation queries, then one shape per root row. */
+        private String writeLoader(String name, TypeElement shape, Entity root, List<Relation> relations) {
+            String shapeType = shape.getQualifiedName().toString();
+            StringBuilder s = new StringBuilder();
+            s.append("    /** ").append(shape.getSimpleName()).append(" for each ").append(root.simple()).append(": ")
+                .append(relations.size() == 1 ? "one more query" : relations.size() + " more queries")
+                .append(", however many rows. */\n");
+            s.append("    private java.util.List<").append(shapeType).append("> ").append(name).append("(java.util.List<")
+                .append(root.qualified()).append("> roots) {\n");
+            s.append("        if (roots.isEmpty()) {\n            return java.util.List.of();\n        }\n");
+            if (relations.stream().anyMatch(r -> r.target().tenant() != null)) {
+                s.append("        String tenant = tenants.scope();\n");
+            }
+            List<String> args = new ArrayList<>();
+            args.add("root");
+            for (Relation r : relations) {
+                Entity t = r.target();
+                String k = boxed(r.rootKey().type()).toString();
+                String row = r.nested() != null ? shape(r) : t.qualified();
+                String n = r.name();
+                String constName = constantName(shape.getSimpleName() + "_" + n);
+                String select = "select " + t.columns() + " from " + t.table() + " where " + r.targetKey().column() + " = any(?)";
+                String order = " order by " + t.id().column();
+                String sqlRef;
+                String params = "dev.blackmarlin.data.Sql.array(" + q(r.targetKey().codec().sqlType()) + ", " + n + "Keys)";
+                if (t.tenant() != null) {
+                    String filtered = constant(constName, select + " and " + t.tenant().column() + " = ?" + order);
+                    String across = constant(filtered + "_ACROSS_TENANTS", select + order);
+                    sqlRef = "tenant == null ? " + across + " : " + filtered;
+                    String value = tenantValue(t, "tenant");
+                    params = "dev.blackmarlin.data.Repositories.withTenant(" + params + ", "
+                        + (value.equals("tenant") ? value : "tenant == null ? null : " + value) + ")";
+                } else {
+                    sqlRef = constant(constName, select + order);
+                }
+                String query = "db.query(" + sqlRef + ", " + mapperOf(t) + ", " + params + ")";
+                if (r.nested() != null) {
+                    query = r.nested() + "(" + query + ")";
+                }
+                String keyOf = r.nested() != null ? "x -> x." + r.nestedRoot() + "()." + r.targetKey().name() + "()"
+                    : t.qualified() + "::" + r.targetKey().name();
+                s.append("        // ").append(n).append(": ").append(r.path()).append('\n');
+                s.append("        java.util.List<").append(k).append("> ").append(n).append("Keys = dev.blackmarlin.data.Repositories.keys(roots, ")
+                    .append(root.qualified()).append("::").append(r.rootKey().name()).append(");\n");
+                s.append("        java.util.List<").append(row).append("> ").append(n).append("Rows = ").append(n)
+                    .append("Keys.isEmpty() ? java.util.List.of()\n            : ").append(query).append(";\n");
+                if (r.many()) {
+                    s.append("        java.util.Map<").append(k).append(", java.util.List<").append(row).append(">> ").append(n)
+                        .append("By = dev.blackmarlin.data.Repositories.grouped(").append(n).append("Rows,\n            ")
+                        .append(keyOf).append(");\n");
+                    args.add(n + "By.getOrDefault(root." + r.rootKey().name() + "(), java.util.List.of())");
+                } else {
+                    s.append("        java.util.Map<").append(k).append(", ").append(row).append("> ").append(n)
+                        .append("By = dev.blackmarlin.data.Repositories.byKey(").append(n).append("Rows,\n            ")
+                        .append(keyOf).append(", ").append(r.duplicate()).append(");\n");
+                    args.add(n + "By.get(root." + r.rootKey().name() + "())");
+                }
+            }
+            s.append("        java.util.List<").append(shapeType).append("> out = new java.util.ArrayList<>(roots.size());\n");
+            s.append("        for (").append(root.qualified()).append(" root : roots) {\n");
+            s.append("            out.add(new ").append(shapeType).append("(").append(String.join(",\n                ", args))
+                .append("));\n");
+            s.append("        }\n        return out;\n    }\n");
+            return s.toString();
+        }
+
+        /** The record a nested relation's rows are loaded into. */
+        private String shape(Relation r) {
+            return loaders.entrySet().stream().filter(x -> r.nested().equals(x.getValue())).findFirst().orElseThrow().getKey();
+        }
+
+        /** Written while {@code marlin db sync} compiles without a schema; that build only collects queries. */
+        private String unresolvedLoader(String name, TypeElement shape, Entity root) {
+            return "    private java.util.List<" + shape.getQualifiedName() + "> " + name + "(java.util.List<" + root.qualified()
+                + "> roots) {\n        throw new UnsupportedOperationException(" + q("Compiled by marlin db sync to read the"
+                + " queries. Build again to load " + shape.getSimpleName() + ".") + ");\n    }\n";
+        }
+
+        /** The mapper of a related entity's rows, written once. */
+        private String mapperOf(Entity t) {
+            if (t.qualified().equals(e.qualified())) {
+                return implSimple + "::map";
+            }
+            String name = "map" + t.simple();
+            mappers.putIfAbsent(t.qualified(), mapper(name, t.qualified(), t.props().stream()
+                .map(p -> new Column(p.column(), p.codec())).toList()));
+            return implSimple + "::" + name;
+        }
+
+        /** The current tenant id, held in {@code var}, as {@code t}'s tenant column holds it. */
+        private String tenantValue(Entity t, String var) {
+            return switch (t.tenant().type().toString()) {
+                case "java.util.UUID" -> "java.util.UUID.fromString(" + var + ")";
+                case "java.lang.Long" -> "Long.valueOf(" + var + ")";
+                default -> var;
+            };
         }
 
         // -------------------------------------------------------------- derived queries
@@ -869,7 +1309,8 @@ final class RepositoryGenerator {
             return most;
         }
 
-        private static final Pattern NAME = Pattern.compile("(find|count|exists|delete)(First|Top)?(\\d*)(All)?By(.+)");
+        /** The verb, First/Top and its number, a word that only names what's loaded (findDetailsById), and the rest. */
+        private static final Pattern NAME = Pattern.compile("(find|count|exists|delete)(First|Top)?(\\d*)([A-Z][A-Za-z0-9]*?)??By(.+)");
 
         boolean derived(ExecutableElement m, BiConsumer<Element, String> fail) {
             String name = m.getSimpleName().toString();
@@ -1135,25 +1576,26 @@ final class RepositoryGenerator {
             String paged = pageParam == null ? "" : (order.isEmpty() ? " + " + orderBy(pageParam + ".sort()") : "")
                 + " + \" limit ? offset ?\"";
             return switch (shape.kind()) {
-                case OPTIONAL -> prelude() + "        return db.queryOne(" + sql(constName, f -> sql.apply(f) + order + limit)
-                    + ", " + mapper + args(args) + ");\n";
+                case OPTIONAL -> prelude() + "        return " + shape.optional("db.queryOne(" + sql(constName,
+                    f -> sql.apply(f) + order + limit) + ", " + mapper + args(args) + ")") + ";\n";
                 case LIST -> {
                     if (pageParam != null) {
-                        yield prelude() + "        return db.query(" + sql(constName, f -> sql.apply(f) + order) + paged + ",\n"
-                            + "            " + mapper + ", dev.blackmarlin.data.Repositories.withPage(" + array(args) + ", "
-                            + pageParam + "));\n";
+                        yield prelude() + "        return " + shape.list("db.query(" + sql(constName, f -> sql.apply(f) + order)
+                            + paged + ",\n            " + mapper + ", dev.blackmarlin.data.Repositories.withPage(" + array(args)
+                            + ", " + pageParam + "))") + ";\n";
                     }
                     if (sortParam != null) {
-                        yield prelude() + "        return db.query(" + sql(constName, sql) + " + " + orderBy(sortParam)
-                            + (limit.isEmpty() ? "" : " + " + q(limit)) + ", " + mapper + args(args) + ");\n";
+                        yield prelude() + "        return " + shape.list("db.query(" + sql(constName, sql) + " + "
+                            + orderBy(sortParam) + (limit.isEmpty() ? "" : " + " + q(limit)) + ", " + mapper + args(args) + ")")
+                            + ";\n";
                     }
-                    yield prelude() + "        return db.query(" + sql(constName, f -> sql.apply(f) + order + limit) + ", "
-                        + mapper + args(args) + ");\n";
+                    yield prelude() + "        return " + shape.list("db.query(" + sql(constName, f -> sql.apply(f) + order + limit)
+                        + ", " + mapper + args(args) + ")") + ";\n";
                 }
                 case PAGE -> prelude()
-                    + "        java.util.List<" + shape.element() + "> items = db.query(" + sql(constName, f -> sql.apply(f) + order)
-                    + paged + ",\n            " + mapper + ", dev.blackmarlin.data.Repositories.withPage(" + array(args) + ", "
-                    + pageParam + "));\n"
+                    + "        java.util.List<" + shape.element() + "> items = " + shape.list("db.query(" + sql(constName,
+                    f -> sql.apply(f) + order) + paged + ",\n            " + mapper + ", dev.blackmarlin.data.Repositories.withPage("
+                    + array(args) + ", " + pageParam + "))") + ";\n"
                     + "        long total = db.queryOne(" + sql(constName + "_COUNT", countSql) + ", row -> row.getLong(1)"
                     + args(args) + ").orElseThrow();\n"
                     + "        return new dev.blackmarlin.data.Page<>(items, " + pageParam + ".page(), " + pageParam
@@ -1246,10 +1688,12 @@ final class RepositoryGenerator {
             if (result == null || !describe(m, parsed.sql(), described, expected(m), fail)) {
                 return false;
             }
+            Shape loaded = new Shape(result.kind(), null, null, List.of(), result.load());
             String call = switch (result.kind()) {
-                case LIST -> "return db.query(" + sqlConst + ", " + result.mapper() + joined + ");";
-                case OPTIONAL -> "return db.queryOne(" + sqlConst + ", " + result.mapper() + joined + ");";
-                case SCALAR -> "return db.queryOne(" + sqlConst + ", " + result.mapper() + joined + ").orElseThrow(() ->\n"
+                case LIST -> "return " + loaded.list("db.query(" + sqlConst + ", " + result.mapper() + joined + ")") + ";";
+                case OPTIONAL -> "return " + loaded.optional("db.queryOne(" + sqlConst + ", " + result.mapper() + joined + ")") + ";";
+                case SCALAR -> "return " + loaded.optional("db.queryOne(" + sqlConst + ", " + result.mapper() + joined + ")")
+                    + ".orElseThrow(() ->\n"
                     + "            new dev.blackmarlin.data.DataException(" + q(name + " returned no row.") + ", null));";
                 case PAGE -> throw new IllegalStateException();
             };
@@ -1314,7 +1758,7 @@ final class RepositoryGenerator {
             boolean wrapped = wrapper.equals("java.util.List") || wrapper.equals("java.util.Optional");
             TypeMirror item = wrapped ? ((DeclaredType) returned).getTypeArguments().getFirst() : returned;
             List<SchemaCheck.Expected> out = new ArrayList<>();
-            if (item.toString().equals(e.qualified())) {
+            if (item.toString().equals(e.qualified()) || shapeOf(item) != null) {
                 for (Prop p : e.props()) {
                     out.add(new SchemaCheck.Expected(e.simple() + "." + p.name(), p.column(), p.type(), p.json()));
                 }
@@ -1331,7 +1775,7 @@ final class RepositoryGenerator {
             return out;
         }
 
-        private record Returned(Kind kind, String mapper) {
+        private record Returned(Kind kind, String mapper, String load) {
         }
 
         /** What a full SELECT returns: rows of a record, or one value per row. */
@@ -1341,7 +1785,12 @@ final class RepositoryGenerator {
             Kind kind = wrapper.equals("java.util.List") ? Kind.LIST : wrapper.equals("java.util.Optional") ? Kind.OPTIONAL : Kind.SCALAR;
             TypeMirror item = kind == Kind.SCALAR ? returned : ((DeclaredType) returned).getTypeArguments().getFirst();
             if (item.toString().equals(e.qualified())) {
-                return new Returned(kind, implSimple + "::map");
+                return new Returned(kind, implSimple + "::map", null);
+            }
+            TypeElement shape = shapeOf(item);
+            if (shape != null) {
+                String load = rootLoader(shape, m, fail);
+                return load == null ? null : new Returned(kind, implSimple + "::map", load);
             }
             if (env.getTypeUtils().asElement(item) instanceof TypeElement record && record.getKind() == ElementKind.RECORD) {
                 List<Column> columns = new ArrayList<>();
@@ -1355,7 +1804,7 @@ final class RepositoryGenerator {
                 }
                 String mapperName = "map" + record.getSimpleName();
                 mappers.putIfAbsent(item.toString(), mapper(mapperName, item.toString(), columns));
-                return new Returned(kind, implSimple + "::" + mapperName);
+                return new Returned(kind, implSimple + "::" + mapperName, null);
             }
             Codec codec = plainCodec(item);
             if (codec == null || item.toString().startsWith("java.util.List")) {
@@ -1363,7 +1812,7 @@ final class RepositoryGenerator {
                     + " record (columns map to its components by name), " + e.simple() + ", or a single column's type.");
                 return null;
             }
-            return new Returned(kind, "row -> " + codec.read("1"));
+            return new Returned(kind, "row -> " + codec.read("1"), null);
         }
 
         /** The type Postgres sees for a bound value of this Java type (see Db.bind), or unknown. */
@@ -1471,13 +1920,13 @@ final class RepositoryGenerator {
                 .append(meta).append('.').append(e.id().name()).append(", ").append(tenant() ? q(tenantColumn()) : "null")
                 .append(", ").append(meta).append(".PROPERTIES);\n\n");
             s.append("    private final ").append(DB).append(" db;\n");
-            if (tenant()) {
+            if (usesTenants()) {
                 s.append("    private final ").append(TENANTS).append(" tenants;\n");
             }
             s.append("\n    public ").append(implSimple).append("(").append(DB).append(" db")
-                .append(tenant() ? ", " + TENANTS + " tenants" : "").append(") {\n");
+                .append(usesTenants() ? ", " + TENANTS + " tenants" : "").append(") {\n");
             s.append("        this.db = db;\n");
-            if (tenant()) {
+            if (usesTenants()) {
                 s.append("        this.tenants = tenants;\n");
             }
             s.append("    }\n");
@@ -1761,6 +2210,21 @@ final class RepositoryGenerator {
 
     static String snake(String name) {
         return name.replaceAll("([a-z0-9])([A-Z])", "$1_$2").replaceAll("([A-Z])([A-Z][a-z])", "$1_$2").toLowerCase(Locale.ROOT);
+    }
+
+    /** {@code customer_id} as {@code customerId}. */
+    private static String lowerCamel(String column) {
+        StringBuilder out = new StringBuilder();
+        boolean up = false;
+        for (char ch : column.toCharArray()) {
+            if (ch == '_') {
+                up = true;
+            } else {
+                out.append(up ? Character.toUpperCase(ch) : ch);
+                up = false;
+            }
+        }
+        return out.toString();
     }
 
     private static String decapitalize(String s) {

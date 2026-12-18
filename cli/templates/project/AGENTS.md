@@ -66,8 +66,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   (`findByStatusOrderByCreatedAtDesc`) or `@Query` (import `dev.blackmarlin.data.Query`, not the
   HTTP one): a condition like `"status = :status"` or full SQL. Optional filters use
   `repo.select().where(Order_.status.eq(s))...`; long lists use `.slice(size, cursor)` (keyset),
-  not `page()`. `@TenantId` rows are filtered by
-  the current tenant in every query; never bypass it with raw `Db` SQL.
+  not `page()`. Load related rows with a record that starts with the entity, such as
+  `record OrderDetails(Order order, Customer customer, List<OrderItem> items)` returned by
+  `findDetailsById`: one query per component, never a loop of queries. `@TenantId` rows are
+  filtered by the current tenant in every query; never bypass it with raw `Db` SQL.
 - Database changes: a new `src/main/resources/db/migration/V<n>__<name>.sql` (`marlin g migration
   <name>`). Flyway runs it once at startup. Never edit a migration that has already run. If the
   project has `db/schema.json`, run `marlin db sync` after adding a migration or changing a

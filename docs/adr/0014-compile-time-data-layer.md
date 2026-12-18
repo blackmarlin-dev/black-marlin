@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A built (A1–A3), phase B built (B1–B2) · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** accepted; phase A built (A1–A3), phase B built (B1–B2), phase C built (C1) · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries
@@ -173,3 +173,27 @@ It starts after the Helidon engine and the security work.
   `x` is null: a null is bound without a type. The check found it; the fix is a cast in the SQL.
 - Not checked: result nullability (Postgres doesn't report it for queries), and whether a
   modifying statement touches the rows it should.
+
+## As built (C1)
+- A result shape is a record (not a `@Table`) whose first component is the entity it's built
+  around. Each later component is a related `@Table` record (one row, null when the key is null),
+  a `List` of them (ordered by id, empty when none), or another shape around the related entity.
+  Derived `find` methods, short and full `@Query` (selecting the entity's columns) and loader
+  methods (one parameter, the entity or a `List` of it) can return shapes; derived names may have
+  a word before `By` that only names the result (`findDetailsById`).
+- The generated `load<Shape>(List<Entity>)` reads each component with one
+  `where key = any(?)` query on the distinct keys and matches rows in memory, so a shape costs one
+  query per component at each level, however many rows are loaded. No joins, so nothing is
+  multiplied or duplicated. A related tenant-scoped entity keeps its filter, and the repository
+  then takes `Tenants` even when its own entity isn't tenant-scoped.
+- Relations come from the snapshot's single-column foreign keys on the ids: for one row, a key on
+  the entity's table or a unique key on the related table; for a list, a key on the related
+  table. None, or more than one, fails the build naming `@Via("column")`, which also works with no
+  snapshot. The entity holding the key must map it, with the same type as the id it references.
+  With `@Via` and no snapshot, a one-row relation keyed on the related table is checked when
+  loading instead: two rows with the same key throw, naming the column.
+- A shape that holds itself fails the build. A `marlin db sync` build without a snapshot writes a
+  loader that throws, because that build only collects queries.
+- Each entity is checked against the schema once, however many repositories and shapes use it.
+- Not built: projections and joins in `select()` (the loader methods cover shapes there), many-to-
+  many through a join table without an entity for it, and counts inside a shape.

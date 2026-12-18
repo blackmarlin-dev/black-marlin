@@ -1,0 +1,53 @@
+package dev.blackmarlin.tests.data.app;
+
+import dev.blackmarlin.data.CrudRepository;
+import dev.blackmarlin.data.Page;
+import dev.blackmarlin.data.PageRequest;
+import dev.blackmarlin.data.Query;
+import dev.blackmarlin.data.Repository;
+import dev.blackmarlin.data.Via;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/** Result shapes: each loads its book rows, then one query per related table. */
+@Repository
+public interface Books extends CrudRepository<Book, UUID> {
+
+    /** A book with its author, its editor (or null) and its chapters in id order. */
+    record BookDetails(Book book, @Via("author_id") Author author, @Via("editor_id") Author editor,
+                       @Via("book_id") List<Chapter> chapters) {
+    }
+
+    /** Two levels: each chapter with the book it belongs to. */
+    record Shelf(Book book, @Via("book_id") List<ChapterLine> chapters) {
+    }
+
+    record ChapterLine(Chapter chapter, @Via("book_id") Book book) {
+    }
+
+    /** covers.book_id isn't unique, so two covers for one book is an error when loading. */
+    record WithCover(Book book, @Via("book_id") Cover cover) {
+    }
+
+    /** The current tenant's notes only. */
+    record Annotated(Book book, @Via("book_id") List<BookNote> notes) {
+    }
+
+    Optional<BookDetails> findDetailsById(UUID id);
+
+    List<BookDetails> findByAuthorIdOrderByTitle(UUID authorId);
+
+    Page<BookDetails> findDetailsByAuthorId(UUID authorId, PageRequest page);
+
+    @Query("select * from books where title like :pattern order by title")
+    List<BookDetails> titled(String pattern);
+
+    List<BookDetails> details(List<Book> books);
+
+    List<Shelf> findShelfByAuthorId(UUID authorId);
+
+    List<WithCover> withCovers(List<Book> books);
+
+    Optional<Annotated> findAnnotatedById(UUID id);
+}

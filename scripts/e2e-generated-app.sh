@@ -216,6 +216,47 @@ step "marlin db sync: the build checks entities against db/schema.json"
   "$marlin" db sync >/dev/null
   ./gradlew --quiet build
   mv "$repository.orig" "$repository"
+
+  # A result shape finds its relation from the foreign key in the snapshot, without @Via.
+  dir=$(dirname "$order")
+  package=$(sed -n 's/^package \(.*\);$/\1/p' "$order")
+  cat > src/main/resources/db/migration/V901__order_items.sql <<'SQL'
+create table order_items (
+    id uuid primary key,
+    order_id uuid not null references orders (id),
+    sku text not null);
+SQL
+  cat > "$dir/OrderItem.java" <<JAVA
+package $package;
+
+import dev.blackmarlin.data.Id;
+import dev.blackmarlin.data.Table;
+import java.util.UUID;
+
+@Table("order_items")
+public record OrderItem(@Id UUID id, UUID orderId, String sku) {
+}
+JAVA
+  cat > "$dir/OrderWithItems.java" <<JAVA
+package $package;
+
+import java.util.List;
+
+public record OrderWithItems(Order order, List<OrderItem> items) {
+}
+JAVA
+  cp "$repository" "$repository.orig"
+  sed -i.bak "s/^public interface OrdersRepository extends CrudRepository<Order, UUID> {\$/&\\
+    java.util.Optional<$package.OrderWithItems> findWithItemsById(UUID id);/" "$repository" && rm -f "$repository.bak"
+  grep -q "findWithItemsById" "$repository" || { echo "error: couldn't add a result shape to $repository" >&2; exit 1; }
+  "$marlin" db sync >/dev/null
+  grep -q '"table": "public.orders"' db/schema.json \
+    || { echo "error: marlin db sync didn't record the order_items foreign key" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "// items: order_items.order_id = orders.id" "$(find build/generated -name OrdersRepository_Impl.java)" \
+    || { echo "error: OrderWithItems didn't follow the foreign key from the snapshot" >&2; exit 1; }
+  mv "$repository.orig" "$repository"
+  rm "$dir/OrderItem.java" "$dir/OrderWithItems.java" src/main/resources/db/migration/V901__order_items.sql
   "$marlin" db sync >/dev/null
   rm build.log sync.txt
 )

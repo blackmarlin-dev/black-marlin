@@ -89,9 +89,10 @@ boolean existsByCustomerEmail(String email);
 long deleteByStatusAndCreatedAtBefore(Status status, Instant before);
 ```
 
-The name is `find`, `count`, `exists` or `delete`, then optionally `First` or `TopN`, then `By`
-and conditions joined by `And` or `Or`, then optionally `OrderBy<Property>Asc|Desc`. A condition
-is a property and an operator:
+The name is `find`, `count`, `exists` or `delete`, then optionally `First` or `TopN`, then an
+optional word that only names what's loaded (`findDetailsById`), then `By` and conditions joined
+by `And` or `Or`, then optionally `OrderBy<Property>Asc|Desc`. A condition is a property and an
+operator:
 
 | Operator | SQL |
 | --- | --- |
@@ -216,6 +217,72 @@ A cursor from another query or order, or one that was edited, is answered with 4
 
 For anything else, inject `Db` and write the JDBC yourself; see [JDBC](data-and-security.md#jdbc).
 
+## Related rows
+
+To load an order with its customer and items, declare the result as a record that starts with
+the entity, followed by what's related to it:
+
+```java
+public record OrderDetails(Order order, Customer customer, List<OrderItem> items) {
+}
+
+@Repository
+public interface Orders extends CrudRepository<Order, UUID> {
+
+    Optional<OrderDetails> findDetailsById(UUID id);
+
+    Page<OrderDetails> findDetailsByStatus(Status status, PageRequest page);
+
+    List<OrderDetails> details(List<Order> orders);   // for rows from select()
+}
+```
+
+After the entity, each component is one of these:
+
+| Component | What it holds |
+| --- | --- |
+| `Customer customer` | one related row, or `null` when the key is null |
+| `List<OrderItem> items` | the related rows, ordered by id; empty when there are none |
+| `CustomerCard customer` or `List<ItemLine> items` | a record built the same way around the related entity, for another level |
+
+The orders are read first, then each component with one query, however many orders came back:
+`select ... from order_items where order_id = any(?)`. `OrderDetails` above always takes three
+queries (four as a `Page`, which also counts), for one order or a thousand. Nothing is loaded later or on access. Every related row is
+a `@Table` record, and a tenant-scoped one keeps its tenant filter.
+
+The build finds how tables relate from the foreign keys in `db/schema.json` (see below). For a
+single row, the key can be on the entity (`orders.customer_id` references `customers.id`) or on
+the related table, as long as that column is unique (`invoices.order_id` with a unique index).
+For a `List`, the key is on the related table. The entity holding the key needs a component for
+it, such as `UUID customerId`, and both keys need the same type.
+
+When two foreign keys link the same tables, or the build has no `db/schema.json`, name the column
+with `@Via`:
+
+```java
+public record BookDetails(Book book, @Via("author_id") Author author, @Via("editor_id") Author editor) {
+}
+```
+
+```text
+error: BookDetails.author could follow books.author_id or books.editor_id. Say which with
+@Via("author_id").
+```
+
+Without a snapshot, the build can't tell whether a key on the related table is unique, so a
+single-row component checks it when loading. Two rows with the same key fail with a message
+naming the column.
+
+A full-SQL `@Query` can return a shape too, when it selects the entity's columns:
+`@Query("select * from orders where ...") List<OrderDetails> late()`. A method that takes the
+entity, or a list of it, and returns the shape loads it for rows you already have, such as from
+`select()` or a keyset `slice`.
+
+There are no joins, so each row comes back once and a query's cost doesn't multiply with the
+number of related rows. A record that holds itself, such as `CategoryTree(Category category,
+List<CategoryTree> children)`, doesn't build, because it would load without end. Give each level
+its own record instead. To read counts or sums, use a `@Query`.
+
 ## Multi-tenancy
 
 Mark the tenant column with `@TenantId` and provide `Tenants`, which says where the current tenant
@@ -316,5 +383,6 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-Loading nested results such as `OrderDetails(Order, Customer, List<OrderItem>)` with one query per level.
-The plan is ADR 0014 (`docs/adr/0014-compile-time-data-layer.md` in the repository).
+Drafting migrations from the difference between entities and the schema (`marlin g migration`),
+then query budgets per route and a query timeline in development. The plan is ADR 0014
+(`docs/adr/0014-compile-time-data-layer.md` in the repository).

@@ -61,7 +61,12 @@ final class SchemaCheck {
                           boolean identity, boolean generated) {
     }
 
-    private record Table(String schema, String name, Map<String, Column> columns, List<String> primaryKey) {
+    /** A single-column foreign key: {@code column} of the owning table references {@code references} of {@code target}. */
+    record Link(String name, String column, String target, String references) {
+    }
+
+    private record Table(String schema, String name, Map<String, Column> columns, List<String> primaryKey,
+                         List<List<String>> unique, List<Link> links) {
 
         String qualified() {
             return schema.equals("public") ? name : schema + "." + name;
@@ -69,6 +74,8 @@ final class SchemaCheck {
     }
 
     private final ProcessingEnvironment env;
+    /** Why there are no tables: an error was already reported, or {@code marlin db sync} is compiling. */
+    private boolean quiet;
     /** Tables by {@code schema.name}; null when there is nothing to check against. */
     private Map<String, Table> tables;
     /** The snapshot's query descriptions by key. */
@@ -82,6 +89,7 @@ final class SchemaCheck {
     static SchemaCheck load(ProcessingEnvironment env) {
         SchemaCheck check = new SchemaCheck(env);
         if (env.getOptions().get(SYNC_OPTION) != null) {
+            check.quiet = true;
             return check;
         }
         String schema = env.getOptions().get(SCHEMA_OPTION);
@@ -99,10 +107,12 @@ final class SchemaCheck {
             parsed = new JsonReader(Files.readString(file)).read();
         } catch (IOException | IllegalArgumentException e) {
             env.getMessager().printMessage(Diagnostic.Kind.ERROR, file + " can't be read (" + e.getMessage() + "). " + SYNC);
+            check.quiet = true;
             return check;
         }
         if (!(parsed instanceof Map<?, ?> root) || !Double.valueOf(1).equals(root.get("version"))) {
             env.getMessager().printMessage(Diagnostic.Kind.ERROR, file + " isn't a schema this processor reads. " + SYNC);
+            check.quiet = true;
             return check;
         }
         String migrations = env.getOptions().get(MIGRATIONS_OPTION);
@@ -110,6 +120,7 @@ final class SchemaCheck {
             String stale = stale(root.get("migrations"), Path.of(migrations));
             if (stale != null) {
                 env.getMessager().printMessage(Diagnostic.Kind.ERROR, "db/schema.json is out of date: " + stale + ". " + SYNC);
+                check.quiet = true;
                 return check;
             }
         }
@@ -128,6 +139,45 @@ final class SchemaCheck {
 
     boolean active() {
         return tables != null;
+    }
+
+    /**
+     * Whether a missing schema needs no message: the snapshot's own error was reported, or
+     * {@code marlin db sync} is compiling to collect queries.
+     */
+    boolean quiet() {
+        return quiet;
+    }
+
+    /** Postgres's name for an unquoted table name: lower case, with {@code public.} when no schema is given. */
+    private static String key(String tableName) {
+        String folded = tableName.toLowerCase(Locale.ROOT);
+        return folded.contains(".") ? folded : "public." + folded;
+    }
+
+    /**
+     * The single-column foreign keys from {@code from} to {@code to}, or null without a snapshot.
+     * Composite keys are left out: a relation matches one column.
+     */
+    List<Link> links(String from, String to) {
+        if (tables == null) {
+            return null;
+        }
+        Table table = tables.get(key(from));
+        if (table == null) {
+            return List.of();
+        }
+        return table.links().stream().filter(l -> l.target().equals(key(to))).toList();
+    }
+
+    /** Whether {@code column} alone is unique in {@code table} (its primary key or a unique index); null without a snapshot. */
+    Boolean unique(String tableName, String column) {
+        if (tables == null) {
+            return null;
+        }
+        Table table = tables.get(key(tableName));
+        String c = column.toLowerCase(Locale.ROOT);
+        return table != null && (table.primaryKey().equals(List.of(c)) || table.unique().contains(List.of(c)));
     }
 
     // ------------------------------------------------------------------ staleness
@@ -199,7 +249,25 @@ final class SchemaCheck {
             if (t.get("primaryKey") instanceof List<?> pk) {
                 pk.forEach(k -> key.add((String) k));
             }
-            Table table = new Table((String) t.get("schema"), (String) t.get("name"), columns, key);
+            List<List<String>> unique = new ArrayList<>();
+            if (t.get("unique") instanceof List<?> us) {
+                for (Object u : us) {
+                    if (u instanceof List<?> cols) {
+                        unique.add(cols.stream().map(String::valueOf).toList());
+                    }
+                }
+            }
+            List<Link> links = new ArrayList<>();
+            if (t.get("foreignKeys") instanceof List<?> fks) {
+                for (Object f : fks) {
+                    if (f instanceof Map<?, ?> fk && fk.get("columns") instanceof List<?> from && from.size() == 1
+                        && fk.get("references") instanceof List<?> to && to.size() == 1) {
+                        links.add(new Link(String.valueOf(fk.get("name")), String.valueOf(from.getFirst()),
+                            String.valueOf(fk.get("table")), String.valueOf(to.getFirst())));
+                    }
+                }
+            }
+            Table table = new Table((String) t.get("schema"), (String) t.get("name"), columns, key, unique, links);
             tables.put(table.schema() + "." + table.name(), table);
         }
         return tables;
@@ -221,8 +289,7 @@ final class SchemaCheck {
         String simple = type.getSimpleName().toString();
         // Unquoted identifiers fold to lower case in Postgres, and the generated SQL doesn't quote.
         String folded = tableName.toLowerCase(Locale.ROOT);
-        String key = folded.contains(".") ? folded : "public." + folded;
-        Table table = tables.get(key);
+        Table table = tables.get(key(tableName));
         if (table == null) {
             fail.accept(type, simple + " is @Table(\"" + tableName + "\"), but db/schema.json has no table " + folded + "."
                 + closest(folded, tables.values().stream().map(Table::qualified).toList())
