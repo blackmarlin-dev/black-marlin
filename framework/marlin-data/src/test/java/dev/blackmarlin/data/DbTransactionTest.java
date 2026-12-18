@@ -126,4 +126,22 @@ class DbTransactionTest {
         assertEquals(List.of(100), db.query("select balance from accounts where name = 'ada'", r -> r.getInt(1)),
             "a pool of 4 still works after 10 failed transactions");
     }
+
+    @Test
+    void singleStatementsRunOnTheirOwnAndAFailureLeavesThePoolUsable() {
+        // Pool of 4: more failures than connections would starve it if failures leaked connections.
+        for (int i = 0; i < 10; i++) {
+            DataException duplicate = assertThrows(DataException.class,
+                () -> db.update("insert into accounts values ('ada', 1)"));
+            assertTrue(duplicate.getMessage().contains("Update failed"), duplicate.getMessage());
+        }
+        db.update("update accounts set balance = 5 where name = 'bob'");
+        assertEquals(5, balance("bob"), "committed without a transaction");
+        // A transaction after autocommit statements still rolls back as a unit.
+        assertThrows(IllegalStateException.class, () -> db.inTransaction(() -> {
+            move(50);
+            throw new IllegalStateException("undo");
+        }));
+        assertEquals(100, balance("ada"));
+    }
 }

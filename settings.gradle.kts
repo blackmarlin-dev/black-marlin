@@ -45,4 +45,5 @@ include(
 
     // Benchmark apps (benchmarks/README.md)
     "benchmarks:engines",
+    "benchmarks:data",
 )

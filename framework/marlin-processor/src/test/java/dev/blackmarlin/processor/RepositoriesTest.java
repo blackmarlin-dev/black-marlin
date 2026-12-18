@@ -402,6 +402,25 @@ class RepositoriesTest {
         compilation.assertSucceeded();
         compilation.assertWarning("Orders is a @Repository but no @Module lists it in providers");
     }
+
+    @Test
+    void appsWithoutModulesStillGetTheImplementation() {
+        Compilation compilation = compile(
+            "Order", ORDER,
+            "Orders", "@Repository public interface Orders extends CrudRepository<Order, UUID> {}",
+            "Use", "public class Use { Orders orders(Db db) { return new Orders_Impl(db); } }");
+        compilation.assertSucceeded();
+        assertTrue(compilation.warnings().stream().noneMatch(w -> w.contains("no @Module lists it")), compilation.warnings()::toString);
+    }
+
+    @Test
+    void unlistedRepositoriesAreStillChecked() {
+        compile(
+            "Order", ORDER,
+            "Orders", "@Repository public interface Orders extends CrudRepository<Order, UUID> {\n"
+                + "    List<Order> findByColour(String colour);\n}")
+            .assertError("findByColour refers to 'colour', which isn't a component of Order");
+    }
     // ------------------------------------------------------------------ smaller checks, one build each
 
     private static Compilation entity(String record) {
