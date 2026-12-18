@@ -124,6 +124,15 @@ abstract class EngineContract {
     }
 
     @Test
+    void aPortInUseFailsStartupAndSaysWhatToChange() {
+        RunningApp first = listen(app());
+        java.io.UncheckedIOException e = assertThrows(java.io.UncheckedIOException.class,
+            () -> listen(app("--marlin.server.port=" + first.port())));
+        assertTrue(e.getMessage().startsWith("Cannot listen on 127.0.0.1:" + first.port() + ". Is another process using the"
+            + " port? Change marlin.server.port or set MARLIN_SERVER_PORT."), e.getMessage());
+    }
+
+    @Test
     void pathParamsQueryAndHeadersArriveDecoded() throws Exception {
         MarlinApp marlin = app();
         marlin.route(HttpMethod.GET, "/users/{id}", List.of(), ctx -> ctx.text(

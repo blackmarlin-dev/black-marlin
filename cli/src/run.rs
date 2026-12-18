@@ -1,8 +1,8 @@
 //! Running, building and testing through the project's Gradle wrapper.
 //!
 //! `marlin start [profile] --watch` builds the app's distribution, runs its launcher with
-//! MARLIN_PROFILE set, and restarts it when a source file changes. In-JVM reload (keeping the JVM
-//! and swapping class loaders) is the planned next step.
+//! MARLIN_PROFILE set, and restarts it when a source file changes or r is pressed (see keys.rs).
+//! In-JVM reload (keeping the JVM and swapping class loaders) is the planned next step.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context, Result};
 
+use crate::keys::{Key, Keys};
 use crate::project::Project;
 
 pub fn gradle_command(project: &Project) -> Command {
@@ -63,28 +64,138 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
         }
     }
     let launcher = launcher_path(project);
-    let mut snapshot = newest_source_change(project);
-    let mut child = build_and_spawn(project, &launcher, profile, watch)?;
     if !watch {
-        let status = child.as_mut().map(|c| c.wait()).transpose()?;
-        return match status {
-            Some(s) if !s.success() => bail!("the app exited with {s}"),
-            _ => Ok(()),
+        let Spawned::Running(mut child) = build_and_spawn(project, &launcher, profile, None)? else {
+            bail!("the build failed");
         };
+        let status = child.wait()?;
+        if !status.success() {
+            bail!("the app exited with {status}");
+        }
+        return Ok(());
     }
-    eprintln!("Watching src/ for changes. Press Ctrl+C to stop.");
+    let keys = Keys::listen();
+    let mut snapshot = newest_source_change(project);
+    let mut child = match build_and_spawn(project, &launcher, profile, keys.as_ref())? {
+        Spawned::Running(c) => Some(c),
+        Spawned::BuildFailed => {
+            build_failed(keys.is_some());
+            None
+        }
+        Spawned::Quit => return Ok(()),
+    };
+    match &keys {
+        Some(k) if k.line_mode => eprintln!("Watching src/ for changes. Type r and Enter to restart, h for more keys, q to quit."),
+        Some(_) => eprintln!("Watching src/ for changes. Press r to restart, o to open the Dev UI, h for more, q to quit."),
+        None => eprintln!("Watching src/ for changes. Press Ctrl+C to stop."),
+    }
     loop {
-        std::thread::sleep(Duration::from_millis(500));
-        let now = newest_source_change(project);
-        if now > snapshot {
-            snapshot = now;
-            eprintln!("\nChange detected: rebuilding and restarting…");
+        let pressed = match &keys {
+            Some(k) => k.next(Duration::from_millis(500)),
+            None => {
+                std::thread::sleep(Duration::from_millis(500));
+                None
+            }
+        };
+        let reason = match pressed {
+            Some(Key::Restart) => Some("Restarting"),
+            Some(Key::Quit) => {
+                eprintln!("\nStopping…");
+                if let Some(mut c) = child.take() {
+                    stop_gracefully(&mut c);
+                }
+                return Ok(());
+            }
+            Some(Key::Clear) => {
+                eprint!("\x1b[2J\x1b[3J\x1b[H");
+                None
+            }
+            Some(Key::Help) => {
+                eprintln!("\n{}", crate::keys::HELP);
+                None
+            }
+            Some(Key::OpenDevUi) => {
+                open_page(project, profile, "marlin-dev", "dev-ui", "/_marlin", "Dev UI");
+                None
+            }
+            Some(Key::OpenDocs) => {
+                let path = config_value(project, profile, "marlin.openapi.ui-path").unwrap_or_else(|| "/docs".into());
+                open_page(project, profile, "marlin-openapi", "openapi", &path, "API docs");
+                None
+            }
+            None => {
+                let now = newest_source_change(project);
+                if now > snapshot {
+                    snapshot = now;
+                    Some("Change detected: rebuilding and restarting")
+                } else {
+                    if let Some(c) = child.as_mut() {
+                        if let Ok(Some(status)) = c.try_wait() {
+                            child = None;
+                            eprintln!("\nThe app stopped ({status}). Save a file{} to start it again.",
+                                if keys.is_some() { " or press r" } else { "" });
+                        }
+                    }
+                    None
+                }
+            }
+        };
+        if let Some(reason) = reason {
+            snapshot = snapshot.max(newest_source_change(project));
+            eprintln!("\n{reason}…");
             if let Some(mut c) = child.take() {
                 stop_gracefully(&mut c);
             }
-            child = build_and_spawn(project, &launcher, profile, true)?;
+            child = match build_and_spawn(project, &launcher, profile, keys.as_ref())? {
+                Spawned::Running(c) => Some(c),
+                Spawned::BuildFailed => {
+                    build_failed(keys.is_some());
+                    None
+                }
+                Spawned::Quit => return Ok(()),
+            };
         }
     }
+}
+
+fn build_failed(keys: bool) {
+    eprintln!("Build failed. Fix the error and save{}; marlin will try again.", if keys { ", or press r" } else { "" });
+}
+
+/// How a build and start ended.
+enum Spawned {
+    Running(Child),
+    /// The build failed; Gradle has printed why.
+    BuildFailed,
+    /// q was pressed during the build.
+    Quit,
+}
+
+/// Opens a page of the running app, or says which capability serves it.
+fn open_page(project: &Project, profile: Option<&str>, module: &str, capability: &str, path: &str, what: &str) {
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    if !build.contains(module) {
+        eprintln!("\nThis app has no {what}: run `marlin add {capability}`.");
+        return;
+    }
+    let url = format!("http://localhost:{}{path}", app_port(project, profile));
+    if crate::keys::open(&url) {
+        eprintln!("\nOpened {url}");
+    } else {
+        eprintln!("\nOpen {url} in your browser.");
+    }
+}
+
+/// The port the app listens on in `profile`: marlin.server.port, or 8080.
+fn app_port(project: &Project, profile: Option<&str>) -> String {
+    config_value(project, profile, "marlin.server.port")
+        .filter(|p| !p.is_empty() && p != "0" && p.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or_else(|| "8080".into())
+}
+
+fn config_value(project: &Project, profile: Option<&str>, key: &str) -> Option<String> {
+    let out = crate::config_cmd::run(project, profile).ok()?;
+    out.json["values"].as_array()?.iter().find(|r| r["key"] == key)?["value"].as_str().map(str::to_string)
 }
 
 /// Stops the app the way Ctrl+C or a container stop does (SIGTERM), so its graceful shutdown runs:
@@ -108,22 +219,42 @@ fn stop_gracefully(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn build_and_spawn(project: &Project, launcher: &Path, profile: Option<&str>, keep_going: bool) -> Result<Option<Child>> {
-    let built = gradle_command(project).args(["-q", "installDist"]).status().context("cannot run Gradle")?;
-    if !built.success() {
-        if keep_going {
-            eprintln!("Build failed. Fix the error and save; marlin will try again.");
-            return Ok(None);
+/// Builds the app and starts it. With `keys`, q during the build cancels it and quits; other keys
+/// typed meanwhile are dropped, since the build is already starting the app afresh.
+fn build_and_spawn(
+    project: &Project,
+    launcher: &Path,
+    profile: Option<&str>,
+    keys: Option<&Keys>,
+) -> Result<Spawned> {
+    let mut gradle = gradle_command(project);
+    gradle.args(["-q", "installDist"]);
+    if keys.is_some() {
+        gradle.stdin(Stdio::null());
+    }
+    let mut build = gradle.spawn().context("cannot run Gradle")?;
+    let built = loop {
+        if let Some(status) = build.try_wait().context("cannot run Gradle")? {
+            break status;
         }
-        bail!("the build failed");
+        if keys.and_then(Keys::poll) == Some(Key::Quit) {
+            eprintln!("\nStopping the build…");
+            let _ = build.kill();
+            let _ = build.wait();
+            return Ok(Spawned::Quit);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if !built.success() {
+        return Ok(Spawned::BuildFailed);
     }
     crate::metadata::mark_built(project);
     let mut cmd = Command::new(launcher);
-    cmd.current_dir(&project.root).stdin(Stdio::inherit());
+    cmd.current_dir(&project.root).stdin(if keys.is_some() { Stdio::null() } else { Stdio::inherit() });
     if let Some(p) = profile {
         cmd.env("MARLIN_PROFILE", p).arg(format!("--profile={p}"));
     }
-    Ok(Some(cmd.spawn().with_context(|| format!("cannot start {}", launcher.display()))?))
+    Ok(Spawned::Running(cmd.spawn().with_context(|| format!("cannot start {}", launcher.display()))?))
 }
 
 fn launcher_path(project: &Project) -> PathBuf {

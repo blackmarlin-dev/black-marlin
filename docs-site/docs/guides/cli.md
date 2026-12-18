@@ -12,7 +12,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin g <kind> <name>` | Generate code and register it |
 | `marlin add <capability>` / `remove` | postgres, redis, security, access, accounts, cors, openapi, ai, dev-ui, native, format |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
-| `marlin dev` | `marlin start dev --watch` |
+| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)) |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
 | `marlin routes` | Every route, who may call it, handler and guards |
