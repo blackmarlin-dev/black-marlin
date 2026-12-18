@@ -11,6 +11,7 @@ import dev.blackmarlin.core.config.ConfigReader;
 import dev.blackmarlin.core.config.ConfigRecords;
 import dev.blackmarlin.core.config.ConfigReloader;
 import dev.blackmarlin.core.config.Live;
+import dev.blackmarlin.core.config.Secret;
 import dev.blackmarlin.core.inject.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +31,7 @@ class ConfigRecordsTest {
         import dev.blackmarlin.annotations.Module;
         import dev.blackmarlin.validation.*;
         import dev.blackmarlin.core.config.Live;
+        import dev.blackmarlin.core.config.Secret;
         import java.net.URI;
         import java.time.Duration;
         import java.util.*;
@@ -118,6 +120,40 @@ class ConfigRecordsTest {
     }
 
     @Test
+    void secretsAreReadAsWrittenAndNeverShown() throws Exception {
+        Compilation c = compile("GatewayConfig", """
+            @Config("gateway")
+            public record GatewayConfig(Secret apiKey, Optional<Secret> previousKey, @Default("8") @Min(8) int tokenLength) {}
+            """, "AppModule", "@Module\npublic final class AppModule {}");
+        c.assertSucceeded();
+        ConfigReader<Object> reader = reader(c, "shop.GatewayConfig_Config");
+        Object value = reader.read(config(Map.of("GATEWAY_API_KEY", " k-${1} ")));
+        assertEquals("GatewayConfig[apiKey=******, previousKey=Optional.empty, tokenLength=8]", value.toString());
+        Secret key = (Secret) value.getClass().getMethod("apiKey").invoke(value);
+        assertEquals(" k-${1} ", key.reveal());
+        assertTrue(reader.keys().getFirst().secret());
+        assertTrue(reader.keys().get(1).secret());
+        assertTrue(Config.isSecretKey("gateway.previous-key"));
+        assertEquals("\"******\"", dev.blackmarlin.core.json.Json.write(key));
+        assertTrue(c.resource("META-INF/marlin/marlin-metadata.json").contains("\"key\":\"gateway.api-key\",\"type\":\"Secret\""
+            + ",\"shape\":\"value\",\"default\":null,\"required\":true,\"description\":\"\",\"live\":false,\"secret\":true}"));
+
+        // A rejected value under a secret-looking name isn't echoed in the error either.
+        ConfigException e = assertThrows(ConfigException.class,
+            () -> reader.read(config(Map.of(), "--gateway.api-key=k", "--gateway.token-length=3")));
+        assertTrue(e.getMessage().contains("gateway.token-length must be at least 8, but is '******' (from command line)."),
+            e.getMessage());
+    }
+
+    @Test
+    void aSecretTakesNoDefault() {
+        compile("Settings", "@Config(\"settings\")\npublic record Settings(@Default(\"hunter2\") Secret password) {}")
+            .assertError("Settings.password is a Secret with @Default, which would put the secret in the source code and the build."
+                + " Remove @Default and set settings.password in a secret file, an encrypted secrets-<profile>.yml or the"
+                + " environment (SETTINGS_PASSWORD), or use Optional<Secret>.");
+    }
+
+    @Test
     void camelCaseKeysPointToTheirKebabForm() throws Exception {
         Compilation c = compile("Shop", """
             @Config("shop")
@@ -142,7 +178,7 @@ class ConfigRecordsTest {
         String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
         assertTrue(metadata.contains("\"config\": [{\"record\":\"shop.PaymentsConfig\",\"prefix\":\"payments\",\"keys\":[{\"key\":"
             + "\"payments.gateway-url\",\"type\":\"URI\",\"shape\":\"value\",\"default\":null,\"required\":true,"
-            + "\"description\":\"where payments go\",\"live\":false}"), metadata);
+            + "\"description\":\"where payments go\",\"live\":false,\"secret\":false}"), metadata);
     }
 
     private static final String RATES = """

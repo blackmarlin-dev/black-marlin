@@ -34,8 +34,8 @@ if it's tracked.
 
 ## Precedence
 
-Lowest to highest: built-in defaults, `application.yml`, profile files, `.env` files, environment
-variables, command-line flags (`--marlin.server.port=9000`). A key like `marlin.server.port` is
+Lowest to highest: built-in defaults, `application.yml`, profile files, [secrets](#secrets),
+`.env` files, environment variables, command-line flags (`--marlin.server.port=9000`). A key like `marlin.server.port` is
 overridden by the variable `MARLIN_SERVER_PORT`.
 
 ```bash
@@ -176,6 +176,85 @@ the value itself. `ConfigReloader` also has `version()`, `history()` (the last 2
 too.
 
 `marlin config` marks live keys, and the Dev UI tags them **live**.
+
+## Secrets
+
+Read a password, API key or signing key as a `Secret`:
+
+```java
+@Config("payments")
+public record PaymentsConfig(URI gatewayUrl, Secret apiKey, Optional<Secret> previousApiKey) {}
+
+request.header("Authorization", "Bearer " + config.apiKey().reveal());
+```
+
+A `Secret` prints, logs and serializes as `******`. `marlin config`, the Dev UI and startup errors
+mask its key, whatever the key's name, and reload audits record that it changed but no hash of
+it. Call `reveal()` where the value is used. A `Secret` can't have a `@Default`, because the
+build would then hold the secret; use `Optional<Secret>` when it may be missing.
+
+Secrets come from the places below. They sit above the YAML files and below `.env`, environment
+variables and flags, so a deployment can still override one. Values from a secret source are
+masked too, and taken as written: `${...}` in a password isn't a placeholder.
+
+### Secret files
+
+Docker and Kubernetes mount secrets as one file per value. Marlin reads `/run/secrets` when it
+exists, or the folders in `marlin.secrets.dirs`:
+
+```yaml
+marlin:
+  secrets:
+    dirs: [/var/run/payments-secrets]
+```
+
+A file named like a key (`payments.api-key`) sets that key. Any other name is matched like an
+environment variable: `PAYMENTS_API_KEY` or `payments_api_key`. One trailing newline is dropped.
+The folders are watched, so when Kubernetes updates a mounted Secret, the next reload picks it up.
+
+### Encrypted in git
+
+`marlin add secrets` installs `marlin-secrets`. It keeps secrets in the repository, encrypted with
+[age](https://age-encryption.org), one file per profile:
+
+```bash
+marlin secrets init --profile prod                      # this machine's prod key, and secrets-prod.yml
+marlin secrets set payments.api-key --profile prod      # prompts for the value; never put it on the command line
+marlin secrets set signing.key --profile prod --from-file private.pem
+marlin secrets list --profile prod                      # keys and who can read them, never values
+```
+
+```yaml
+# src/main/resources/secrets-prod.yml
+recipients:
+  - age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+secrets:
+  payments.api-key: |
+    -----BEGIN AGE ENCRYPTED FILE-----
+    YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBC...
+    -----END AGE ENCRYPTED FILE-----
+```
+
+- **Key names are plain text**, so a diff shows which secrets changed. Values need a private key.
+- **Setting a value needs only the public keys**, so anyone on the team can add a production
+  secret without being able to read the others.
+- **The private key stays out of git.** `init` saves it in `.marlin/keys/prod.key` (git ignores
+  `.marlin/keys/`), mode 600. Keep a copy in your password manager.
+- **The deployment gets the private key** as `MARLIN_SECRETS_KEY`, from your platform's secret
+  store or CI secrets, or as a file named by `marlin.secrets.key-file`. That one value unlocks
+  every other secret of the profile. Locally, the app reads `.marlin/keys/<profile>.key`.
+- **More readers.** A teammate runs `marlin secrets init --profile prod` to make their own key, and
+  someone who can already read the file runs `marlin secrets add-recipient age1... --profile prod`,
+  which encrypts every value again for both keys. To revoke a key, remove it from `recipients`,
+  set each value again, and change the secrets themselves: the old key could read them.
+
+The file is packaged with the app like `application-prod.yml`, so the image needs nothing else.
+Startup fails with the fix when the key is missing or wrong, or when the file is there but
+`marlin-secrets` isn't. `marlin config prod` shows the encrypted keys as set, and
+`marlin config check --profile prod --strict` counts them.
+
+Keys are age's X25519 keys. age 0.13 recommends its new post-quantum keys, but marlin-secrets
+can't read those yet, so `marlin secrets` makes X25519 keys.
 
 ## Reading keys directly
 

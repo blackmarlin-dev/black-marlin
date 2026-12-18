@@ -19,6 +19,7 @@ mod new_project;
 mod output;
 mod project;
 mod run;
+mod secrets;
 mod security;
 mod templates;
 mod yaml;
@@ -149,8 +150,54 @@ enum Command {
         profile: Option<String>,
     },
 
+    /// Keep secrets in git, encrypted with age in src/main/resources/secrets-<profile>.yml.
+    Secrets {
+        #[command(subcommand)]
+        action: SecretsAction,
+    },
+
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum SecretsAction {
+    /// Make this machine's key for a profile (in .marlin/keys, which git ignores) and, if it's new,
+    /// the profile's secrets file.
+    Init {
+        #[arg(long)]
+        profile: String,
+    },
+    /// Encrypt a value into the profile's file. The value comes from a hidden prompt, stdin or
+    /// --from-file, never the command line.
+    Set {
+        /// The config key, such as payments.api-key.
+        key: String,
+        #[arg(long)]
+        profile: String,
+        /// Read the value from a file, such as a PEM key.
+        #[arg(long)]
+        from_file: Option<std::path::PathBuf>,
+    },
+    /// List the keys in a profile's file and the public keys that can read them. Never values.
+    List {
+        #[arg(long)]
+        profile: String,
+    },
+    /// Remove a key from a profile's file.
+    Remove {
+        key: String,
+        #[arg(long)]
+        profile: String,
+    },
+    /// Let another key (a teammate's or a deployment's, age1...) read the profile's secrets. Needs
+    /// this machine's key, to encrypt every value again.
+    AddRecipient {
+        /// The public key, as `marlin secrets init` prints it.
+        recipient: String,
+        #[arg(long)]
+        profile: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -296,6 +343,17 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 Some(ConfigAction::Check { profile, strict }) => config_cmd::check(&project, profile.as_deref(), strict).map(Some),
                 None => config_cmd::run(&project, profile.as_deref()).map(Some),
             }
+        }
+        Command::Secrets { action } => {
+            let project = project::Project::find(dir.as_deref())?;
+            match action {
+                SecretsAction::Init { profile } => secrets::init(&project, &profile),
+                SecretsAction::Set { key, profile, from_file } => secrets::set(&project, &key, &profile, from_file.as_deref()),
+                SecretsAction::List { profile } => secrets::list(&project, &profile),
+                SecretsAction::Remove { key, profile } => secrets::remove(&project, &key, &profile),
+                SecretsAction::AddRecipient { recipient, profile } => secrets::add_recipient(&project, &recipient, &profile),
+            }
+            .map(Some)
         }
         Command::Mcp => mcp::serve(dir).map(|_| None),
     }

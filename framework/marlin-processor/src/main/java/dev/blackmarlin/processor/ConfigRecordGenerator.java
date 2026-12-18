@@ -39,7 +39,7 @@ final class ConfigRecordGenerator {
     static final String LIVE = "dev.blackmarlin.core.config.Live";
     private static final Pattern PREFIX = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*");
     private static final String SUPPORTED = "String, int, long, double, boolean (or their boxes), BigDecimal, an enum, Duration,"
-        + " URI, Path, LocalTime or ZoneId; Optional, List or Set of those; Map<String, ...> of those; or a record of its own keys";
+        + " URI, Path, LocalTime, ZoneId or Secret; Optional, List or Set of those; Map<String, ...> of those; or a record of its own keys";
     private static final Map<String, String[]> SCALARS = new LinkedHashMap<>();
 
     static {
@@ -59,6 +59,7 @@ final class ConfigRecordGenerator {
         SCALARS.put("java.nio.file.Path", new String[] {"PATH", "Path"});
         SCALARS.put("java.time.LocalTime", new String[] {"LOCAL_TIME", "LocalTime"});
         SCALARS.put("java.time.ZoneId", new String[] {"ZONE_ID", "ZoneId"});
+        SCALARS.put("dev.blackmarlin.core.config.Secret", new String[] {"SECRET", "Secret"});
     }
 
     /** A converter expression and how the type reads to people. */
@@ -77,7 +78,8 @@ final class ConfigRecordGenerator {
             return "{\"key\":" + MarlinProcessor.q(key) + ",\"type\":" + MarlinProcessor.q(type) + ",\"shape\":"
                 + MarlinProcessor.q(shape.toLowerCase(Locale.ROOT)) + ",\"default\":"
                 + (defaultValue == null ? "null" : MarlinProcessor.q(defaultValue)) + ",\"required\":" + required
-                + ",\"description\":" + MarlinProcessor.q(description) + ",\"live\":" + live + "}";
+                + ",\"description\":" + MarlinProcessor.q(description) + ",\"live\":" + live
+                + ",\"secret\":" + (type.equals("Secret") || type.endsWith("<Secret>")) + "}";
         }
     }
 
@@ -239,6 +241,13 @@ final class ConfigRecordGenerator {
             } else {
                 Scalar scalar = scalar(type);
                 if (scalar != null) {
+                    if (defaultValue != null && scalar.display().equals("Secret")) {
+                        reporter.error(component, where + " is a Secret with @Default, which would put the secret in the source"
+                            + " code and the build. Remove @Default and set " + key + " in a secret file, an encrypted"
+                            + " secrets-<profile>.yml or the environment (" + envName(key) + "), or use Optional<Secret>.");
+                        ok = false;
+                        continue;
+                    }
                     if (defaultValue != null) {
                         String problem = checkDefault(scalar, defaultValue);
                         if (problem != null) {
@@ -465,6 +474,11 @@ final class ConfigRecordGenerator {
     private static String display(TypeMirror type) {
         return type.getKind() == TypeKind.DECLARED || type.getKind() == TypeKind.ARRAY
             ? type.toString().replaceAll("\\b(?:[a-z_][a-z0-9_]*\\.)+([A-Z])", "$1") : type.toString();
+    }
+
+    /** The environment variable that sets a key, as core's Config.variable names it. */
+    private static String envName(String key) {
+        return key.toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_');
     }
 
     /** Why a default doesn't convert, or null when it does. */

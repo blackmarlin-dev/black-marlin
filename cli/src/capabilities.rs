@@ -179,6 +179,19 @@ const CAPABILITIES: &[Capability] = &[
                in production.",
     },
     Capability {
+        name: "secrets",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-secrets\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Keep secrets in git, encrypted: `marlin secrets init --profile prod` makes the prod key (saved in \
+               .marlin/keys/prod.key, which git ignores) and src/main/resources/secrets-prod.yml, then \
+               `marlin secrets set payments.api-key --profile prod` encrypts a value into it. Give the deployment the \
+               private key as MARLIN_SECRETS_KEY. Read secrets as Secret components of @Config records.",
+    },
+    Capability {
         name: "cors",
         plugins: &[],
         dependencies: &[],

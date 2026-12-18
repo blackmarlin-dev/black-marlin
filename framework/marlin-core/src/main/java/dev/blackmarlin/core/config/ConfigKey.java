@@ -26,6 +26,16 @@ public record ConfigKey(String key, String type, Shape shape, String defaultValu
     }
 
     /**
+     * Whether the key is read as a {@link Secret}, alone or in an {@code Optional}, list or map,
+     * so its value is masked everywhere.
+     *
+     * @return true for secret keys
+     */
+    public boolean secret() {
+        return type.equals("Secret") || type.endsWith("<Secret>");
+    }
+
+    /**
      * Whether a config key belongs to this one: the key itself, a list item, or an entry of a map.
      *
      * @param candidate a key from the config files

@@ -59,6 +59,8 @@ public record ConfigType<T>(String expected, Converter<T> converter) {
     public static final ConfigType<LocalTime> LOCAL_TIME = new ConfigType<>("a time of day such as 09:30", text -> LocalTime.parse(text.strip()));
     /** A time zone such as Europe/Paris or UTC. */
     public static final ConfigType<ZoneId> ZONE_ID = new ConfigType<>("a time zone such as Europe/Paris or UTC", text -> ZoneId.of(text.strip()));
+    /** A value that's never shown; kept exactly as written. */
+    public static final ConfigType<Secret> SECRET = new ConfigType<>("text", Secret::of);
 
     /**
      * An enum constant, written in any case with {@code -} for {@code _}: {@code read-only} is

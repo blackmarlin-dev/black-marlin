@@ -39,6 +39,7 @@ public final class ConfigRead {
         this.record = record;
         this.prefix = prefix;
         this.keys = keys;
+        keys.stream().filter(ConfigKey::secret).forEach(k -> Config.markSecret(k.key()));
     }
 
     /**
@@ -159,7 +160,7 @@ public final class ConfigRead {
             if (reported.contains(v.field())) {
                 continue;
             }
-            String shown = config.lookup(v.field()).map(text -> ", but is '" + text + "'" + from(v.field())).orElse("");
+            String shown = config.lookup(v.field()).map(text -> ", but is '" + shown(v.field(), text) + "'" + from(v.field())).orElse("");
             problems.add(v.field() + " " + v.message() + shown + ".");
         }
         for (String candidate : config.keys()) {
@@ -183,9 +184,14 @@ public final class ConfigRead {
             return type.converter().convert(text);
         } catch (Exception e) {
             reported.add(key);
-            problems.add(key + " must be " + type.expected() + ", but is '" + text + "'" + from(key) + ".");
+            problems.add(key + " must be " + type.expected() + ", but is '" + shown(key, text) + "'" + from(key) + ".");
             return null;
         }
+    }
+
+    /** The value for a message, or {@code ******} for a secret. */
+    private String shown(String key, String text) {
+        return config.isSecret(key) ? "******" : text;
     }
 
     private String from(String key) {

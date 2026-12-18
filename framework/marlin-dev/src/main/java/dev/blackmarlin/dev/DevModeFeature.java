@@ -115,7 +115,7 @@ public final class DevModeFeature implements Feature {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("key", key.key());
             row.put("type", key.type());
-            row.put("value", value == null ? null : Config.isSecretKey(key.key()) ? "******" : value);
+            row.put("value", value == null ? null : key.secret() || config.isSecret(key.key()) ? "******" : value);
             row.put("source", source);
             row.put("description", key.description());
             row.put("live", key.live());

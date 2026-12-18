@@ -26,6 +26,8 @@ struct Effective {
     values: BTreeMap<String, String>,
     sources: BTreeMap<String, String>,
     dotenv: BTreeMap<String, String>,
+    /// Keys set by an encrypted secrets-<profile>.yml: present, but their values aren't known here.
+    encrypted: std::collections::BTreeSet<String>,
 }
 
 impl Effective {
@@ -76,6 +78,19 @@ fn load(project: &Project, profiles: Vec<String>) -> Result<Effective> {
         }
     }
 
+    let mut encrypted = std::collections::BTreeSet::new();
+    for p in &profiles {
+        let keys = crate::secrets::keys(project, p);
+        if !keys.is_empty() {
+            loaded.push(format!("src/main/resources/secrets-{p}.yml"));
+        }
+        for k in keys {
+            values.insert(k.clone(), "******".into());
+            sources.insert(k.clone(), format!("secrets-{p}.yml, encrypted"));
+            encrypted.insert(k);
+        }
+    }
+
     let mut dotenv: BTreeMap<String, String> = BTreeMap::new();
     let mut env_files = vec![PathBuf::from(".env")];
     env_files.extend(profiles.iter().map(|p| PathBuf::from(format!(".env.{p}"))));
@@ -106,7 +121,7 @@ fn load(project: &Project, profiles: Vec<String>) -> Result<Effective> {
         }
         *value = resolve(value, &dotenv);
     }
-    Ok(Effective { profiles, loaded, values, sources, dotenv })
+    Ok(Effective { profiles, loaded, values, sources, dotenv, encrypted })
 }
 
 fn masked(key: &str, value: &str) -> String {
@@ -143,7 +158,7 @@ pub fn run(project: &Project, profile: Option<&str>) -> Result<Output> {
             let width = record.keys.iter().map(|k| k.key.len()).max().unwrap_or(10);
             for k in &record.keys {
                 let (shown, source) = match config.lookup(&k.key) {
-                    Some((v, s)) => (masked(&k.key, &v), s),
+                    Some((v, s)) => (if k.secret { "******".to_string() } else { masked(&k.key, &v) }, s),
                     None if config.values.keys().any(|c| k.covers(c)) => ("(set)".into(), "files".into()),
                     None => match &k.default {
                         Some(d) => (d.clone(), "@Default".into()),
@@ -180,9 +195,10 @@ fn findings(config: &Effective, records: &[ConfigRecord], require_all: bool) -> 
     for record in records {
         for k in &record.keys {
             match config.lookup(&k.key) {
-                Some((value, source)) if k.shape == "value" && !value.contains("<unset") => {
+                Some((value, source)) if k.shape == "value" && !value.contains("<unset") && !config.encrypted.contains(&k.key) => {
                     if let Some(expected) = invalid(k, &value) {
-                        out.push(Finding { error: true, text: format!("{} must be {expected}, but is '{value}' (from {source}).", k.key) });
+                        let shown = if k.secret { "******".to_string() } else { masked(&k.key, &value) };
+                        out.push(Finding { error: true, text: format!("{} must be {expected}, but is '{shown}' (from {source}).", k.key) });
                     }
                 }
                 None if k.required && !config.values.keys().any(|c| k.covers(c)) => out.push(Finding {
@@ -388,6 +404,7 @@ mod tests {
             required,
             description: String::new(),
             live: false,
+            secret: false,
         }
     }
 
@@ -413,6 +430,7 @@ mod tests {
             values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             sources: values.iter().map(|(k, _)| (k.to_string(), "application-prod.yml".to_string())).collect(),
             dotenv: BTreeMap::new(),
+            encrypted: Default::default(),
         }
     }
 
