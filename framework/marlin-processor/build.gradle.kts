@@ -8,6 +8,8 @@ dependencies {
     testImplementation(project(":framework:marlin-client"))
     testImplementation(project(":framework:marlin-scheduler"))
     testImplementation(project(":framework:marlin-queue"))
+    // Runs compiled test apps over HTTP, such as @Form uploads.
+    testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

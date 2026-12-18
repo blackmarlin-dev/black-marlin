@@ -4,8 +4,8 @@ title: Files
 
 # Files
 
-Send files and large responses as streams, and limit the size of request bodies. File uploads
-and the storage module are next.
+Send files and large responses as streams, take uploads and forms, and limit the size of request
+bodies. A storage module for disk and S3-compatible services is next.
 
 ## Sending a file
 
@@ -64,9 +64,105 @@ route again.
 In OpenAPI, a route that returns `Download` is documented with an
 `application/octet-stream` body, plus 206 and 304 responses.
 
+## Uploads and forms
+
+Describe the form as a record and bind it with `@Form`:
+
+```java
+import dev.blackmarlin.annotations.Form;
+import dev.blackmarlin.core.http.Upload;
+import dev.blackmarlin.validation.*;
+
+public record NewAvatar(
+    @NotBlank @Size(max = 80) String caption,
+    @NotNull @MaxSize("5MB") @ContentType({"image/png", "image/jpeg", "image/webp"}) Upload image) {
+}
+
+@Post("/avatars")
+@Status(201)
+@Authenticated
+public Avatar upload(@Form NewAvatar form, @CurrentUser User user) {
+    Path saved = form.image().transferTo(avatarsDir.resolve(user.id() + "." + form.image().extension()));
+    return avatars.save(user, form.caption(), saved);
+}
+```
+
+The build generates the code that reads the form (`NewAvatar_Form`), so there's no reflection.
+
+### Component types
+
+Each component reads the field with its name.
+
+| Component type | Reads |
+| --- | --- |
+| `String`, `int`/`Integer`, `long`, `double`, `boolean`, `UUID`, an enum, `BigDecimal` | A text field |
+| `LocalDate`, `LocalTime`, `LocalDateTime` | What `<input type="date">`, `time` and `datetime-local` send |
+| `List<String>`, or a `List` of another type above | A field that repeats, such as checkboxes with one name |
+| `Upload` | One file |
+| `List<Upload>` | Several files in one field. `@Size(max = 5)` limits how many. |
+
+Forms follow HTML's habits:
+
+- An empty input is `null`, not a 400; use `@NotNull` or `@NotBlank` to require it.
+- A ticked checkbox sends `on`, and an unticked one sends nothing, so a missing `boolean` is
+  `false`.
+- An empty file input is no file.
+
+Nested objects don't fit in a form. The build tells you to use a JSON `@Body` for those.
+
+### Checks on files
+
+| Annotation | Checks |
+| --- | --- |
+| `@MaxSize("5MB")` | The file's size, checked while it arrives: a larger file gets 413 before it's stored. It replaces `marlin.uploads.max-file-size` for this field, higher or lower, and the request size limit grows to fit. |
+| `@ContentType("image/*")` | The file's real type, read from its first bytes, not the type the client claims. A file named `cat.png` that contains HTML is `text/html` and fails `image/*`. Formats without a signature, such as CSV, are recognised by their extension. |
+
+All the other constraints work as they do for a JSON body. A form that fails them gets a 400
+listing every invalid field.
+
+### Upload
+
+| Method | Gives |
+| --- | --- |
+| `filename()` | The user's file name, made safe: no folders, control characters or leading dots. Prefer your own name or key when saving. |
+| `extension()` | `png`, in lower case |
+| `contentType()` | The detected type. `claimedContentType()` is what the client sent. |
+| `size()` | Bytes |
+| `open()`, `bytes()`, `text()` | The content |
+| `transferTo(path)` | Saves the file, moving it rather than copying when it's already on disk |
+
+An upload lives only as long as its request. Small files are held in memory, and larger ones in a
+temporary file that's deleted when the response has been sent. Save it, or put it in storage,
+before the route returns. Don't hand an `Upload` to a background job.
+
+### Why `@Form` and not `@Body`
+
+- `@Body` accepts only JSON, and answers 415 for anything else. A page on another site can't
+  send JSON with the user's cookies, but it can post a form. That's why forms have their own
+  annotation.
+- With cookie sessions, check the CSRF token on routes that take `@Form`.
+- With bearer tokens there's no such risk: another site can't attach the token.
+
+Without a record, `ctx.form()` gives the fields and files as `FormData`.
+
+### Upload settings
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `marlin.uploads.max-file-size` | `10MB` | Largest file, unless the field has `@MaxSize` |
+| `marlin.uploads.max-request-size` | `50MB` | Largest multipart request. Raised automatically to fit the files `@MaxSize` declares. |
+| `marlin.uploads.max-field-size` | `1MB` | Largest text field |
+| `marlin.uploads.max-parts` | `100` | Most fields and files in one request |
+| `marlin.uploads.memory-threshold` | `64KB` | Files larger than this go to a temporary file |
+| `marlin.uploads.temp-dir` | the system's | Where temporary files go |
+
+A file part in a field the record doesn't declare is skipped without being stored. In OpenAPI,
+a `@Form` route is documented as `multipart/form-data` when it takes files, and
+`application/x-www-form-urlencoded` otherwise, with `Upload` fields as binary.
+
 ## Request body size
 
-Request bodies are limited to 10 MB by default. A larger one is refused with
+Request bodies other than multipart uploads are limited to 10 MB by default. A larger one is refused with
 `413 Content Too Large`, and the error names the setting to raise:
 
 ```yaml

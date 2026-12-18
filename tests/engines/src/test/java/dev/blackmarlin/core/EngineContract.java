@@ -212,6 +212,37 @@ abstract class EngineContract {
     }
 
     @Test
+    void multipartUploadsStreamToTemporaryFiles() throws Exception {
+        MarlinApp marlin = app("--marlin.uploads.memory-threshold=16KB");
+        marlin.route(HttpMethod.POST, "/upload", List.of(), ctx -> {
+            var form = ctx.form();
+            var file = form.file("data");
+            byte[] bytes = file.bytes();
+            ctx.text(form.text("title").orElse("-") + "|" + file.filename() + "|" + file.size() + "|"
+                + java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)));
+        }, "test#upload");
+        RunningApp app = listen(marlin);
+
+        byte[] content = new byte[3 * 1024 * 1024 + 11];
+        new java.util.Random(11).nextBytes(content);
+        String boundary = "engineBoundary" + System.nanoTime();
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nQuarterly\r\n--" + boundary
+            + "\r\nContent-Disposition: form-data; name=\"data\"; filename=\"q4.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        body.writeBytes(content);
+        body.writeBytes(("\r\n--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(app.url() + "/upload"))
+            .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+            .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(body.toByteArray()))).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        assertEquals("Quarterly|q4.bin|" + content.length + "|" + sha, response.body());
+    }
+
+    @Test
     void bodiesOverTheLimitAreRefusedWith413() throws Exception {
         MarlinApp marlin = app("--marlin.server.max-body-size=1MB");
         marlin.route(HttpMethod.POST, "/echo", List.of(), ctx -> ctx.text(String.valueOf(ctx.bodyBytes().length)), "test#echo");

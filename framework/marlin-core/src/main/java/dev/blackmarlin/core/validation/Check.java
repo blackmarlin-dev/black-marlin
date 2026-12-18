@@ -3,6 +3,7 @@ package dev.blackmarlin.core.validation;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -141,5 +142,64 @@ public final class Check {
 
     private static String or(String message, String fallback) {
         return message == null || message.isEmpty() ? fallback : message;
+    }
+
+    /**
+     * Fails when an upload, or any upload in a list, is larger than {@code max} bytes.
+     *
+     * @param out     where failures go
+     * @param field   the field's path
+     * @param value   an {@code Upload}, a list of them, or {@code null}
+     * @param max     the largest size in bytes
+     * @param display the limit as written, such as {@code 5MB}
+     * @param message replaces the default message when not empty
+     */
+    public static void maxSize(Violations out, String field, Object value, long max, String display, String message) {
+        for (dev.blackmarlin.core.http.Upload upload : uploads(value)) {
+            if (upload.size() > max) {
+                out.add(field, or(message, "must be at most " + display));
+                return;
+            }
+        }
+    }
+
+    /**
+     * Fails when an upload's detected type, or any in a list, matches none of {@code accepted}.
+     *
+     * @param out      where failures go
+     * @param field    the field's path
+     * @param value    an {@code Upload}, a list of them, or {@code null}
+     * @param accepted types such as {@code image/png} or {@code image/*}
+     * @param message  replaces the default message when not empty
+     */
+    public static void contentType(Violations out, String field, Object value, String[] accepted, String message) {
+        for (dev.blackmarlin.core.http.Upload upload : uploads(value)) {
+            boolean ok = false;
+            for (String pattern : accepted) {
+                ok |= dev.blackmarlin.core.http.MediaTypes.matches(upload.contentType(), pattern);
+            }
+            if (!ok) {
+                out.add(field, or(message, "must be " + String.join(" or ", accepted) + ", but '" + upload.filename()
+                    + "' is " + dev.blackmarlin.core.http.MediaTypes.essence(upload.contentType())));
+                return;
+            }
+        }
+    }
+
+    private static List<dev.blackmarlin.core.http.Upload> uploads(Object value) {
+        Object v = unwrap(value);
+        if (v instanceof dev.blackmarlin.core.http.Upload upload) {
+            return List.of(upload);
+        }
+        if (v instanceof java.util.Collection<?> items) {
+            List<dev.blackmarlin.core.http.Upload> out = new java.util.ArrayList<>();
+            for (Object item : items) {
+                if (item instanceof dev.blackmarlin.core.http.Upload upload) {
+                    out.add(upload);
+                }
+            }
+            return out;
+        }
+        return List.of();
     }
 }

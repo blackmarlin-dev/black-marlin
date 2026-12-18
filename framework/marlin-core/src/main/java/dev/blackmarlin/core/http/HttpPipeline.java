@@ -112,6 +112,8 @@ public final class HttpPipeline implements RequestDispatcher {
                 ctx.commit();
             } catch (IOException e) {
                 LOG.log(System.Logger.Level.DEBUG, "Client went away before the response was sent", e);
+            } finally {
+                ctx.cleanup();
             }
         } finally {
             inFlight.decrementAndGet();

@@ -88,6 +88,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   implements; its URL is `marlin.clients.<name>.url`. Don't write HTTP calls by hand with
   `java.net.http` or another library. Failed calls throw `HttpCallException`; uncaught, they
   answer 502. Test with `StubServer` from marlin-testing.
+- Files: return `Download.file(path)` (or `bytes`/`ranged`/`stream`) from a route to send a file;
+  Range and 304 are handled. Take uploads with an `@Form` record whose `Upload` components carry
+  `@MaxSize("5MB")` and `@ContentType("image/*")` (checked against the file's bytes). `@Body` is
+  JSON only. Uploads live until the request ends: move them with `transferTo` first.
 - Scheduled work (`marlin add scheduler`): `@Cron("0 0 3 * * *")` or `@Every("5m")` on a public
   method of a provider, taking nothing or a `JobContext`. Stack annotations for several schedules
   on one job; `@Every(value = "7d", at = "09:00")` for a time of day. Don't start threads or

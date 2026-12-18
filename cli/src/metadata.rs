@@ -128,6 +128,7 @@ pub fn routes(project: &Project) -> Result<Output> {
             simple_handler(r["handler"].as_str().unwrap_or_default()),
             guards.join(", "),
             route_interceptors(&r).join(", "),
+            route_body(&r),
         ]);
         let mut entry = r.clone();
         entry["path"] = json!(path);
@@ -138,24 +139,40 @@ pub fn routes(project: &Project) -> Result<Output> {
         text.push_str(stale_note(&m));
         return Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text));
     }
-    // The interceptors column only appears when some route has interceptors.
-    let mut headers = vec!["METHOD", "PATH", "ACCESS", "HANDLER", "GUARDS"];
+    // The interceptors and body columns only appear when some route has them.
+    let mut columns: Vec<(usize, &str)> = vec![(0, "METHOD"), (1, "PATH"), (2, "ACCESS"), (3, "HANDLER"), (4, "GUARDS")];
     if rows.iter().any(|r| !r[5].is_empty()) {
-        headers.push("INTERCEPTORS");
+        columns.push((5, "INTERCEPTORS"));
     }
-    let widths: Vec<usize> = (0..headers.len())
-        .map(|i| rows.iter().map(|r| r[i].len()).chain([headers[i].len()]).max().unwrap_or(0))
+    if rows.iter().any(|r| !r[6].is_empty()) {
+        columns.push((6, "BODY"));
+    }
+    let widths: Vec<usize> = columns
+        .iter()
+        .map(|(i, h)| rows.iter().map(|r| r[*i].len()).chain([h.len()]).max().unwrap_or(0))
         .collect();
     let line = |cells: Vec<&str>| {
         let padded: Vec<String> = cells.iter().zip(&widths).map(|(c, w)| format!("{c:w$}")).collect();
         format!("{}\n", padded.join("  ").trim_end())
     };
-    let mut text = line(headers.clone());
+    let mut text = line(columns.iter().map(|(_, h)| *h).collect());
     for row in &rows {
-        text.push_str(&line(row.iter().take(headers.len()).map(String::as_str).collect()));
+        text.push_str(&line(columns.iter().map(|(i, _)| row[*i].as_str()).collect()));
     }
     text.push_str(stale_note(&m));
     Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text))
+}
+
+/// What a route reads from the request body: `JSON CreateOrder`, `form SignIn` or
+/// `multipart NewPost`. Empty for routes without a body.
+fn route_body(route: &Value) -> String {
+    let Some(body) = route["body"].as_str() else { return String::new() };
+    let kind = match route["bodyMedia"].as_str() {
+        Some("multipart/form-data") => "multipart",
+        Some("application/x-www-form-urlencoded") => "form",
+        _ => "JSON",
+    };
+    format!("{kind} {}", simple(body))
 }
 
 /// Who may call a route, as the processor summarised it: PUBLIC, "signed in", "roles ADMIN or SUPPORT".
@@ -351,6 +368,15 @@ mod tests {
         mark_built_in(&root);
         assert!(!stale(&metadata, &sources));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_body_column_names_the_record_and_how_it_is_sent() {
+        assert_eq!(route_body(&json!({ "body": "shop.CreateOrder", "bodyMedia": "application/json" })), "JSON CreateOrder");
+        assert_eq!(route_body(&json!({ "body": "shop.NewPost", "bodyMedia": "multipart/form-data" })), "multipart NewPost");
+        assert_eq!(route_body(&json!({ "body": "shop.SignIn", "bodyMedia": "application/x-www-form-urlencoded" })), "form SignIn");
+        assert_eq!(route_body(&json!({ "body": "shop.Old" })), "JSON Old", "metadata from before forms");
+        assert_eq!(route_body(&json!({ "body": null })), "");
     }
 
     #[test]
