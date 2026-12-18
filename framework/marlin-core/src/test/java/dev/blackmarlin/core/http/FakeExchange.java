@@ -18,10 +18,14 @@ final class FakeExchange implements Exchange {
     byte[] responseBody;
 
     FakeExchange(String method, String path, Map<String, String> requestHeaders, String body) {
+        this(method, path, requestHeaders, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    FakeExchange(String method, String path, Map<String, String> requestHeaders, byte[] body) {
         this.method = method;
         this.path = path;
         this.requestHeaders = requestHeaders;
-        this.body = body.getBytes(StandardCharsets.UTF_8);
+        this.body = body;
     }
 
     String bodyText() {

@@ -1,6 +1,6 @@
 # 0021. Files: streamed bodies, uploads, and storage
 
-**Status:** accepted; streamed bodies and downloads built, uploads and storage next · **Date:** 2026-12-18
+**Status:** accepted; streamed bodies, downloads and uploads built, storage next · **Date:** 2026-12-18
 
 ## Context
 Until now both engines read the whole request body into memory, with no size limit, and sent
@@ -39,7 +39,7 @@ left streamed request bodies for this step.
 - **Streamed responses aren't kept by `@Idempotent`.** Storing them would mean buffering them.
   A retry with the same key runs the route again.
 
-### Uploads (next)
+### Uploads (built)
 - **`@Form` records bind forms and files; `@Body` stays JSON-only.**
   - `@Body` refuses other content types with 415. That stops other sites posting forms with
     the user's cookies, so forms get their own explicit annotation.
@@ -56,6 +56,13 @@ left streamed request bodies for this step.
   - Small parts stay in memory; larger ones are spooled to temporary files, deleted when the
     request ends.
   - Limits are config (`marlin.uploads.*`), and every error names the key that raises it.
+  - The processor writes a `<Record>_Form` reader with the record's `FormSpec`. File parts in
+    fields the record doesn't declare are skipped unread, and `@MaxSize` limits are enforced
+    while the file streams in.
+  - The request limit grows to fit the declared files.
+  - Content is sniffed from its first 512 bytes. Zip-based Office files keep their extension's
+    type, and a file that starts like HTML is `text/html` whatever its name.
+  - Metadata gains `bodyMedia`. OpenAPI and `marlin routes` (a BODY column) read it.
 
 ### Storage (next)
 - **A new module, `marlin-storage`.** It has one `Storage` interface with three

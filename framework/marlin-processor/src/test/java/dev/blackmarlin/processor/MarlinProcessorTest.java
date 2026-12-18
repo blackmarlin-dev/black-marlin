@@ -382,7 +382,7 @@ class MarlinProcessorTest {
     @Test
     void unannotatedRouteParameter() {
         controller("@Get public String list(String filter) { return filter; }")
-            .assertError("Parameter filter of list needs @Param, @Query, @Header or @Body");
+            .assertError("Parameter filter of list needs @Param, @Query, @Header, @Body or @Form");
     }
 
     // ------------------------------------------------------------------ guards

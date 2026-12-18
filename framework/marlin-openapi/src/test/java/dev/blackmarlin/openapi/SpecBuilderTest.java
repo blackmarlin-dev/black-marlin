@@ -34,4 +34,19 @@ class SpecBuilderTest {
         assertEquals(true, content.containsKey("application/json"));
         assertFalse(json.containsKey("206"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFormWithFilesIsMultipartAndItsUploadsAreBinary() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
+        Map<String, Object> post = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("paths"))
+            .get("/reports")).get("post");
+        Map<String, Object> content = (Map<String, Object>) ((Map<String, Object>) post.get("requestBody")).get("content");
+        assertEquals(Map.of("schema", Map.of("$ref", "#/components/schemas/NewReport")), content.get("multipart/form-data"));
+
+        Map<String, Object> schema = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("components"))
+            .get("schemas")).get("NewReport");
+        Map<String, Object> file = (Map<String, Object>) ((Map<String, Object>) schema.get("properties")).get("file");
+        assertEquals("binary", file.get("format"));
+    }
 }

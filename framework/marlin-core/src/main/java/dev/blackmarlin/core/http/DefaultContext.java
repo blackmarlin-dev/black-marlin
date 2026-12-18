@@ -22,6 +22,7 @@ final class DefaultContext implements Context {
 
     static final String REQUEST_ID_HEADER = "X-Request-Id";
     static final String MAX_BODY_SIZE = "marlin.server.max-body-size";
+    static final String MAX_UPLOAD_SIZE = "marlin.uploads.max-request-size";
     static final long DEFAULT_MAX_BODY_SIZE = 10L << 20;
     private static final long[] UNSATISFIABLE = new long[0];
     private static final Pattern VALID_REQUEST_ID = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
@@ -39,6 +40,8 @@ final class DefaultContext implements Context {
     private Map<String, String> query;
     private byte[] requestBody;
     private boolean bodyTaken;
+    private FormData form;
+    private final List<java.nio.file.Path> temporary = new java.util.ArrayList<>();
     /** A streamed response body, from {@link #download}, sent by {@link #commit()}. */
     private BodyWriter streamWriter;
     private long streamLength;
@@ -344,6 +347,62 @@ final class DefaultContext implements Context {
         responseHeaders.keySet().removeIf(existing -> existing.equalsIgnoreCase(name) && !existing.equals(name));
         responseHeaders.put(name, value);
         return this;
+    }
+
+    @Override
+    public FormData form(FormSpec spec) {
+        if (form != null) {
+            return form;
+        }
+        String contentType = header("Content-Type").orElse("");
+        String media = MediaTypes.essence(contentType);
+        if (media.equals("multipart/form-data")) {
+            Multipart.Limits limits = Multipart.Limits.from(config);
+            // Files declared with @MaxSize raise the request limit to fit them, plus room for fields.
+            long configured = config.getSize(MAX_UPLOAD_SIZE, 50L << 20);
+            long requestLimit = spec.declaredBytes() > 0 ? Math.max(configured, spec.declaredBytes() + (1L << 20)) : configured;
+            form = Multipart.parse(bodyStream(requestLimit, MAX_UPLOAD_SIZE), Multipart.boundary(contentType), spec, limits, temporary);
+        } else if (media.equals("application/x-www-form-urlencoded")) {
+            form = urlEncoded(bodyText());
+        } else if (media.isEmpty() && bodyBytes().length == 0) {
+            form = FormData.empty();
+        } else {
+            throw new HttpStatusException(415, "Send the form as multipart/form-data (with files) or"
+                + " application/x-www-form-urlencoded, not " + (media.isEmpty() ? "without a Content-Type" : contentType.strip()) + ".");
+        }
+        return form;
+    }
+
+    private static FormData urlEncoded(String body) {
+        Map<String, List<String>> fields = new LinkedHashMap<>();
+        for (String pair : body.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String name = eq < 0 ? pair : pair.substring(0, eq);
+            String value = eq < 0 ? "" : pair.substring(eq + 1);
+            try {
+                fields.computeIfAbsent(URLDecoder.decode(name, StandardCharsets.UTF_8), k -> new java.util.ArrayList<>())
+                    .add(URLDecoder.decode(value, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                throw HttpStatusException.badRequest("The form has a badly encoded field: '" + pair + "'");
+            }
+        }
+        return new FormData(fields, new LinkedHashMap<>());
+    }
+
+    /** Deletes the request's temporary upload files. Called once the response is sent. */
+    void cleanup() {
+        for (java.nio.file.Path file : temporary) {
+            try {
+                java.nio.file.Files.deleteIfExists(file);
+            } catch (IOException e) {
+                System.getLogger(DefaultContext.class.getName()).log(System.Logger.Level.WARNING,
+                    "Cannot delete the temporary upload " + file, e);
+            }
+        }
+        temporary.clear();
     }
 
     private static boolean isJson(String contentType) {

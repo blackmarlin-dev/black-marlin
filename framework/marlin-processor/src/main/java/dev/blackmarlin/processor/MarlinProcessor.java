@@ -320,6 +320,15 @@ public final class MarlinProcessor extends AbstractProcessor {
         return transactional;
     }
 
+    private Forms forms;
+
+    private Forms forms() {
+        if (forms == null) {
+            forms = new Forms(processingEnv);
+        }
+        return forms;
+    }
+
     private Validation validation() {
         if (validation == null) {
             validation = new Validation(processingEnv);
@@ -1153,6 +1162,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String violations = freeLocal("violations", taken);
                 boolean paramChecks = false;
                 String bodyType = null;
+                String bodyMedia = "application/json";
                 for (VariableElement parameter : method.getParameters()) {
                     TypeMirror type = parameter.asType();
                     String literal = classLiteral(type);
@@ -1160,6 +1170,12 @@ public final class MarlinProcessor extends AbstractProcessor {
                     AnnotationMirror query = annotation(parameter, A + "Query");
                     AnnotationMirror header = annotation(parameter, A + "Header");
                     AnnotationMirror body = annotation(parameter, A + "Body");
+                    AnnotationMirror form = annotation(parameter, A + "Form");
+                    String formRead = null;
+                    if ((body != null || form != null) && bodyType != null) {
+                        fail(parameter, method.getSimpleName() + " takes a request body twice. A route has one @Body or"
+                            + " @Form parameter; put the other fields in the same record.");
+                    }
                     AnnotationMirror source = paramSource(parameter);
                     List<Validation.Constraint> constraints = v.constraints(parameter);
                     String local = freeLocal(parameter.getSimpleName().toString(), taken);
@@ -1208,10 +1224,43 @@ public final class MarlinProcessor extends AbstractProcessor {
                                 + " `record " + capitalize(parameter.getSimpleName().toString()) + "(List<"
                                 + v.heldRecord(type).getSimpleName() + "> items)`.");
                         }
+                        RecordComponentElement upload = record == null ? null : forms().uploadIn(record);
+                        if (upload != null) {
+                            fail(parameter, "@Body " + simple(bodyType) + " has an Upload component, '" + upload.getSimpleName()
+                                + "', but a JSON body can't carry files. Use @Form instead of @Body; the client then sends"
+                                + " multipart/form-data.");
+                        }
                         if (record != null && v.needsValidator(record) && v.ensureValidator(record, parameter, this::fail)) {
                             String validator = v.validatorName(record);
                             checks.add(validator + ".validate(" + local + ", \"\", " + violations + ");");
                             expr = validator + ".checked(" + expr + ")";
+                        }
+                    } else if (form != null) {
+                        bodyType = erasureOrPrimitive(type);
+                        TypeElement record = type.getKind() == TypeKind.DECLARED
+                            && ((DeclaredType) type).asElement().getKind() == ElementKind.RECORD
+                            ? (TypeElement) ((DeclaredType) type).asElement() : null;
+                        expr = "null";
+                        if (!constraints.isEmpty()) {
+                            fail(parameter, "Put constraints on the fields of " + simple(bodyType) + ", not on the @Form parameter.");
+                        }
+                        if (record == null) {
+                            fail(parameter, "@Form goes on a record whose components are the form's fields, for example `record "
+                                + capitalize(parameter.getSimpleName().toString()) + "(String title, Upload file)`, not on "
+                                + type + ".");
+                        } else {
+                            String reader = forms().ensureReader(record, parameter, this::fail);
+                            if (reader != null) {
+                                bodyMedia = forms().hasFiles(record) ? "multipart/form-data" : "application/x-www-form-urlencoded";
+                                collectSchema(type);
+                                formRead = reader + ".read(" + ctxVar + ")";
+                                expr = formRead;
+                                if (v.needsValidator(record) && v.ensureValidator(record, parameter, this::fail)) {
+                                    String validator = v.validatorName(record);
+                                    checks.add(validator + ".validate(" + local + ", \"\", " + violations + ");");
+                                    expr = validator + ".checked(" + formRead + ")";
+                                }
+                            }
                         }
                     } else if (source != null) {
                         expr = resolverCall(parameter, source, provided, external);
@@ -1219,11 +1268,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                         expr = ctxVar;
                     } else {
                         fail(parameter, "Parameter " + parameter.getSimpleName() + " of " + method.getSimpleName()
-                            + " needs @Param, @Query, @Header or @Body, a parameter annotation such as @CurrentUser, or must"
+                            + " needs @Param, @Query, @Header, @Body or @Form, a parameter annotation such as @CurrentUser, or must"
                             + " be a Context.");
                         expr = "null";
                     }
-                    if (bound == null && body == null && !constraints.isEmpty()) {
+                    if (bound == null && body == null && form == null && !constraints.isEmpty()) {
                         fail(parameter, "Constraints on " + parameter.getSimpleName() + " are never checked: only @Param, @Query,"
                             + " @Header and @Body fields are validated. Remove them.");
                     }
@@ -1231,7 +1280,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     locals.add(local);
                     // With parameter checks, every argument is bound first so one response lists every problem.
                     String plain = body != null && expr.endsWith(".checked(" + ctxVar + ".body(" + literal + "))")
-                        ? ctxVar + ".body(" + literal + ")" : expr;
+                        ? ctxVar + ".body(" + literal + ")" : formRead != null ? formRead : expr;
                     prelude.add("            var " + local + " = " + plain + ";\n");
                     for (String check : checks) {
                         prelude.add("            " + check + "\n");
@@ -1343,6 +1392,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"queryBudget\":" + (budgetValue == null ? "null" : budgetValue)
                     + ",\"params\":[" + String.join(",", paramJson) + "]"
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
+                    + ",\"bodyMedia\":" + (bodyType == null ? "null" : q(bodyMedia))
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
                     + "}");

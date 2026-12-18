@@ -77,8 +77,9 @@ final class SpecBuilder {
                 operation.put("parameters", parameters);
             }
             if (route.get("body") != null) {
+                String media = route.get("bodyMedia") instanceof String m ? m : "application/json";
                 operation.put("requestBody", Map.of("required", true,
-                    "content", Map.of("application/json", Map.of("schema", schema((String) route.get("body"))))));
+                    "content", Map.of(media, Map.of("schema", schema((String) route.get("body"))))));
             }
             Map<String, Object> responses = new LinkedHashMap<>();
             String status = String.valueOf(((Number) route.get("status")).intValue());
@@ -210,6 +211,7 @@ final class SpecBuilder {
         return switch (raw) {
             case "java.lang.String", "char", "java.lang.Character" -> Map.of("type", "string");
             case "java.util.UUID" -> Map.of("type", "string", "format", "uuid");
+            case "dev.blackmarlin.core.http.Upload" -> Map.of("type", "string", "format", "binary");
             case "java.net.URI" -> Map.of("type", "string", "format", "uri");
             case "int", "java.lang.Integer", "short", "java.lang.Short" -> Map.of("type", "integer", "format", "int32");
             case "long", "java.lang.Long", "java.math.BigInteger" -> Map.of("type", "integer", "format", "int64");

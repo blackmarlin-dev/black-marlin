@@ -110,6 +110,26 @@ public interface Context {
 
     String bodyText();
 
+    /**
+     * The submitted form: {@code multipart/form-data} with files, or
+     * {@code application/x-www-form-urlencoded}. Other content types fail with 415. Files go to
+     * temporary storage that's cleared when the request ends; {@code marlin.uploads.*} sets the
+     * limits. {@code @Form} records read this for you.
+     *
+     * @return the form's fields and files
+     */
+    default FormData form() {
+        return form(FormSpec.ANY);
+    }
+
+    /**
+     * The submitted form, taking files only in the fields {@code spec} names, with its limits.
+     *
+     * @param spec which fields take files, and how large
+     * @return the form's fields and files
+     */
+    FormData form(FormSpec spec);
+
     /** The JSON body as a type. A missing or invalid body fails with 400. */
     <T> T body(Class<T> type);
 

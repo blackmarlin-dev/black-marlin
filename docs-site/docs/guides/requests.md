@@ -70,6 +70,9 @@ public List<Order> list(@Query @Min(1) @Max(100) Integer limit,
                         @Header("X-Request-Id") String requestId) { ... }
 ```
 
+For forms and file uploads, bind a record with `@Form` instead of `@Body`; see
+[Files](files.md#uploads-and-forms).
+
 A missing query parameter or header is `null`. For a primitive such as `int page` it's a 400
 ("Query parameter 'page' is required"), so use `Integer` when it's optional.
 

@@ -2,8 +2,12 @@ package dev.blackmarlin.openapi.app;
 
 import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Form;
+import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.http.Download;
+import dev.blackmarlin.core.http.Upload;
 
 @Controller("/reports")
 @Public
@@ -15,6 +19,15 @@ public class Reports {
     @Get("/latest.pdf")
     public Download latest() {
         return Download.bytes(new byte[0], "application/pdf");
+    }
+
+    public record NewReport(String title, Upload file) {
+    }
+
+    @Post
+    @Status(201)
+    public Summary upload(@Form NewReport form) {
+        return new Summary(form.title());
     }
 
     @Get("/latest")

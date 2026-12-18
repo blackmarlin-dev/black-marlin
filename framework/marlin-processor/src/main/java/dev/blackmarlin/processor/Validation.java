@@ -35,7 +35,8 @@ final class Validation {
     private static final String CHECK = "dev.blackmarlin.core.validation.Check";
     private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
     private static final List<String> ORDER = List.of(
-        "NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Positive", "PositiveOrZero", "Email", "Pattern");
+        "NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Positive", "PositiveOrZero", "Email", "Pattern",
+        "MaxSize", "ContentType");
     private static final Set<String> REQUIRING = Set.of("NotNull", "NotBlank", "NotEmpty");
 
     /** Reports a build error on an element. */
@@ -61,6 +62,18 @@ final class Validation {
             return (String) values.get(key);
         }
 
+        /** A {@code String[]} member, which the annotation API gives as a list of values. */
+        List<String> texts(String key) {
+            Object v = values.get(key);
+            List<String> out = new ArrayList<>();
+            if (v instanceof List<?> list) {
+                for (Object item : list) {
+                    out.add(String.valueOf(item instanceof javax.lang.model.element.AnnotationValue a ? a.getValue() : item));
+                }
+            }
+            return out;
+        }
+
         String display() {
             return switch (kind) {
                 case "Size" -> {
@@ -75,6 +88,11 @@ final class Validation {
                 }
                 case "Min", "Max" -> "@" + kind + "(" + number("value") + ")";
                 case "Pattern" -> "@Pattern(" + MarlinProcessor.q(text("regexp")) + ")";
+                case "MaxSize" -> "@MaxSize(" + MarlinProcessor.q(text("value")) + ")";
+                case "ContentType" -> {
+                    String types = String.join(", ", texts("value").stream().map(MarlinProcessor::q).toList());
+                    yield "@ContentType(" + (texts("value").size() == 1 ? types : "{" + types + "}") + ")";
+                }
                 default -> "@" + kind;
             };
         }
@@ -137,6 +155,9 @@ final class Validation {
                     ? null
                     : "@" + c.kind() + " goes on a String, collection, map or array, but " + field + " is " + typeName
                         + "." + (shape == Shape.NUMBER ? " For numbers use @Min and @Max." : " Remove it or change the type.");
+                case "MaxSize", "ContentType" -> isUploads(type) ? null
+                    : "@" + c.kind() + " goes on an Upload or a List<Upload> in a @Form record, but " + field + " is "
+                        + typeName + "." + (c.kind().equals("MaxSize") ? " For text length use @Size." : " Remove it or change the type.");
                 case "Min", "Max", "Positive", "PositiveOrZero" -> shape == Shape.NUMBER ? null
                     : "@" + c.kind() + " goes on a number, but " + field + " is " + typeName + "."
                         + (shape == Shape.STRING ? " For text length use @Size." : " Remove it or change the type.");
@@ -157,6 +178,21 @@ final class Validation {
                 } catch (PatternSyntaxException e) {
                     problem = "@Pattern on " + field + " isn't a valid regular expression: " + e.getDescription()
                         + " near index " + e.getIndex() + ". Fix the expression.";
+                }
+            }
+            if (problem == null && c.kind().equals("MaxSize") && Forms.parseSize(c.text("value")) < 0) {
+                problem = "@MaxSize(" + MarlinProcessor.q(c.text("value")) + ") on " + field + " isn't a size. Write it like 512KB, 5MB or 2GB.";
+            }
+            if (problem == null && c.kind().equals("ContentType")) {
+                List<String> accepted = c.texts("value");
+                if (accepted.isEmpty()) {
+                    problem = "@ContentType on " + field + " accepts nothing. List the types, such as @ContentType(\"image/*\").";
+                }
+                for (String pattern : accepted) {
+                    if (problem == null && !pattern.matches("\\*/\\*|[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/([A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*|\\*)")) {
+                        problem = "@ContentType(" + MarlinProcessor.q(pattern) + ") on " + field
+                            + " isn't a content type. Write it like image/png or image/*.";
+                    }
                 }
             }
             if (c.kind().equals("Min")) {
@@ -190,6 +226,10 @@ final class Validation {
                 case "Size" -> head + ", " + c.number("min") + ", " + sizeMax(c.number("max")) + ", " + message + ");";
                 case "Min", "Max" -> head + ", " + c.number("value") + "L, " + message + ");";
                 case "Pattern" -> head + ", " + patterns.constant(hint, c.text("regexp")) + ", " + message + ");";
+                case "MaxSize" -> head + ", " + Forms.parseSize(c.text("value")) + "L, " + MarlinProcessor.q(c.text("value").strip())
+                    + ", " + message + ");";
+                case "ContentType" -> head + ", new String[] {" + String.join(", ", c.texts("value").stream().map(MarlinProcessor::q).toList())
+                    + "}, " + message + ");";
                 default -> head + ", " + message + ");";
             });
         }
@@ -481,6 +521,15 @@ final class Validation {
             return declared.getTypeArguments().getFirst();
         }
         return type;
+    }
+
+    /** Whether the type is an {@code Upload} or a collection of them. */
+    boolean isUploads(TypeMirror type) {
+        TypeMirror t = unwrapOptional(type);
+        if (shape(t) == Shape.COLLECTION && t instanceof DeclaredType declared && declared.getTypeArguments().size() == 1) {
+            t = declared.getTypeArguments().getFirst();
+        }
+        return t.getKind() == TypeKind.DECLARED && env.getTypeUtils().erasure(t).toString().equals(Forms.UPLOAD);
     }
 
     private Shape shape(TypeMirror type) {
