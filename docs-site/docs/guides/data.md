@@ -375,6 +375,45 @@ Use `--image postgres:16-alpine` to sync against the version you run in producti
 is `postgres:17-alpine`. Without `db/schema.json` nothing is checked, and the build works as it
 always has.
 
+### Drafting migrations
+
+Change the records first, then let Black Marlin write the SQL:
+
+```bash
+marlin g migration add_order_priority
+```
+
+With `db/schema.json` in the project, this compiles the app once with the schema checks turned
+into SQL, so the draft fixes exactly what the build would report:
+
+| The build would report | The draft writes |
+| --- | --- |
+| A table that doesn't exist | `create table`, with `primary key`, `not null`, defaults for `@Version` and timestamps, and a check listing an enum's values |
+| A missing column | `alter table ... add column`, with a value for rows that already exist (`0`, `''`, `false`, `now()`, an enum's first value), or a comment when there's no sensible one |
+| A column type that doesn't fit | `alter column ... type ... using` |
+| A Postgres enum column | a change to `text` with a check |
+| A primitive on a nullable column | `set not null` |
+| A database-generated id without a default | an identity column that starts after the highest id |
+| A `NOT NULL` column the record doesn't map | `drop not null`, with the `drop column` alternative in a comment |
+| A foreign key a result shape needs | the key, with an index for a `List` |
+
+```sql
+-- add_order_priority
+-- Drafted by `marlin g migration` from the difference between the @Table records and db/schema.json.
+-- ...
+
+-- Order.priority: rows that already exist get 0.
+alter table orders add column priority integer not null default 0;
+```
+
+Columns are `NOT NULL` unless the component has an annotation named `Nullable` (JSpecify's,
+Jakarta's or your own). A primitive never holds null. Read the draft before you commit it: it
+never drops a column or a table, and it doesn't write indexes, unique constraints or foreign keys
+other than those shapes need. Then run `marlin db sync`, which applies it to a throwaway database,
+and build. When the records already match, the migration is written empty for your own SQL, as
+it is with `--empty` or without a snapshot. Problems a migration can't fix, such as an `@Id` that
+isn't the primary key, still fail with their usual message.
+
 ## Transactions
 
 Repository calls join the current transaction, so a `@Transactional` service method that calls

@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A built (A1–A3), phase B built (B1–B2), phase C built (C1) · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** accepted; phase A built (A1–A3), phase B built (B1–B2), phase C built (C1), phase D built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries
@@ -197,3 +197,22 @@ It starts after the Helidon engine and the security work.
 - Each entity is checked against the schema once, however many repositories and shapes use it.
 - Not built: projections and joins in `select()` (the loader methods cover shapes there), many-to-
   many through a join table without an entity for it, and counts inside a shape.
+
+## As built (D)
+- `marlin g migration <name>` drafts SQL when the project has `db/schema.json`: it compiles once
+  with `-Pmarlin.draft=<file>` (the build block passes it as `-Amarlin.draft`), and `SchemaCheck`
+  writes SQL instead of failing for every difference a migration fixes: missing tables and
+  columns, types that don't fit, Postgres enum columns, primitives on nullable columns,
+  database-generated ids without a default, and unmapped `NOT NULL` columns. Other problems still
+  fail the draft build. `@Query` checks are skipped while drafting, and so are relations the
+  snapshot lacks; when a shape's relation has no key and the conventional column is mapped
+  (`customer_id` on the entity, `order_id` on a list's rows), the draft adds the foreign key,
+  with an index for lists.
+- The draft comes from the same checks as the build errors, so it fixes exactly what the build
+  reports and nothing it doesn't. Columns are `NOT NULL` unless the component carries an
+  annotation named `Nullable`. A `NOT NULL` column added to an existing table gets a value for
+  existing rows where one is natural, or a comment saying the statement fails on a table with
+  rows. Nothing is dropped.
+- No difference, `--empty`, or no snapshot writes the empty template as before. The command never
+  touches a database; `marlin db sync` then applies the draft to a throwaway one.
+- Only entities that repositories store or their shapes load are compared, as only they are checked.

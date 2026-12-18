@@ -217,15 +217,10 @@ step "marlin db sync: the build checks entities against db/schema.json"
   ./gradlew --quiet build
   mv "$repository.orig" "$repository"
 
-  # A result shape finds its relation from the foreign key in the snapshot, without @Via.
+  # marlin g migration drafts the table and the foreign key a result shape follows; the shape then
+  # finds its relation from that key in the snapshot, without @Via.
   dir=$(dirname "$order")
   package=$(sed -n 's/^package \(.*\);$/\1/p' "$order")
-  cat > src/main/resources/db/migration/V901__order_items.sql <<'SQL'
-create table order_items (
-    id uuid primary key,
-    order_id uuid not null references orders (id),
-    sku text not null);
-SQL
   cat > "$dir/OrderItem.java" <<JAVA
 package $package;
 
@@ -249,6 +244,11 @@ JAVA
   sed -i.bak "s/^public interface OrdersRepository extends CrudRepository<Order, UUID> {\$/&\\
     java.util.Optional<$package.OrderWithItems> findWithItemsById(UUID id);/" "$repository" && rm -f "$repository.bak"
   grep -q "findWithItemsById" "$repository" || { echo "error: couldn't add a result shape to $repository" >&2; exit 1; }
+  "$marlin" g migration order_items --force | tee draft.txt
+  drafted=$(find src/main/resources/db/migration -name 'V*__order_items.sql')
+  grep -q "Drafted from the difference" draft.txt && grep -q "^create table order_items ($" "$drafted" \
+    && grep -q "^alter table order_items add foreign key (order_id) references orders (id);$" "$drafted" \
+    || { echo "error: marlin g migration didn't draft order_items and its foreign key:" >&2; cat "$drafted" >&2; exit 1; }
   "$marlin" db sync >/dev/null
   grep -q '"table": "public.orders"' db/schema.json \
     || { echo "error: marlin db sync didn't record the order_items foreign key" >&2; exit 1; }
@@ -256,9 +256,11 @@ JAVA
   grep -q "// items: order_items.order_id = orders.id" "$(find build/generated -name OrdersRepository_Impl.java)" \
     || { echo "error: OrderWithItems didn't follow the foreign key from the snapshot" >&2; exit 1; }
   mv "$repository.orig" "$repository"
-  rm "$dir/OrderItem.java" "$dir/OrderWithItems.java" src/main/resources/db/migration/V901__order_items.sql
+  rm "$dir/OrderItem.java" "$dir/OrderWithItems.java" "$drafted"
   "$marlin" db sync >/dev/null
-  rm build.log sync.txt
+  "$marlin" g migration nothing_changed --force --dry-run | grep -q "nothing to draft" \
+    || { echo "error: marlin g migration drafted something although the entities match the snapshot" >&2; exit 1; }
+  rm build.log sync.txt draft.txt
 )
 
 step "OK: generated apps build and pass their tests ($work)"

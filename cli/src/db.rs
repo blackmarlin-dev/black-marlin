@@ -28,6 +28,7 @@ tasks.named<JavaCompile>("compileJava") {
     val migrations = layout.projectDirectory.dir("src/main/resources/db/migration").asFile
     options.compilerArgs.addAll(listOf("-Amarlin.schema=$schema", "-Amarlin.migrations=$migrations"))
     providers.gradleProperty("marlin.sync").orNull?.let { options.compilerArgs.add("-Amarlin.sync=$it") }
+    providers.gradleProperty("marlin.draft").orNull?.let { options.compilerArgs.add("-Amarlin.draft=$it") }
     inputs.files(schema, fileTree(migrations)).withPropertyName("marlinSchema").optional()
 }
 // marlin:db-schema:end
@@ -275,6 +276,29 @@ fn wire_build(build: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// The SQL that makes db/schema.json match the app's `@Table` records, drafted by the processor
+/// from the same checks the build runs. None when the project has no snapshot to compare with.
+pub fn draft(project: &Project) -> Result<Option<String>> {
+    if !project.root.join("db/schema.json").is_file() {
+        return Ok(None);
+    }
+    wire_build(&project.root.join("build.gradle.kts"))?;
+    let file = project.root.join("build/marlin/draft.sql");
+    let _ = std::fs::remove_file(&file);
+    let out = crate::run::gradle_command(project)
+        .args(["-q", "compileJava", "--rerun", &format!("-Pmarlin.draft={}", file.display())])
+        .output()
+        .context("couldn't run Gradle. Is the gradlew script present and executable?")?;
+    if !out.status.success() {
+        bail!(
+            "the app doesn't compile, so there's nothing to draft from:\n{}\nFix these, then run marlin g migration again.",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    // A framework older than drafting writes nothing: treat it as nothing to draft.
+    Ok(Some(std::fs::read_to_string(&file).unwrap_or_default()))
+}
+
 /// Compiles once in sync mode and reads the queries the processor wrote.
 fn compiled_queries(project: &Project) -> Result<Vec<Value>> {
     let sources = project.root.join("src/main/java");
@@ -432,7 +456,8 @@ mod tests {
         let text = std::fs::read_to_string(&build).unwrap();
         assert!(!text.contains("withType<JavaCompile>"), "{text}");
         assert!(text.contains("application {\n    mainClass"), "{text}");
-        assert!(text.contains("-Amarlin.sync=$it") && text.trim_end().ends_with(BUILD_END), "{text}");
+        assert!(text.contains("-Amarlin.sync=$it") && text.contains("-Amarlin.draft=$it"), "{text}");
+        assert!(text.trim_end().ends_with(BUILD_END), "{text}");
         assert!(!wire_build(&build).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }

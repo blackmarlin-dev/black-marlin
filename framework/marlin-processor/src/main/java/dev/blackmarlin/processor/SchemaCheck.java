@@ -38,6 +38,8 @@ final class SchemaCheck {
     static final String MIGRATIONS_OPTION = "marlin.migrations";
     /** Set by {@code marlin db sync}: write the queries to this file and check nothing. */
     static final String SYNC_OPTION = "marlin.sync";
+    /** Set by {@code marlin g migration}: write SQL that fixes what the checks find to this file, instead of failing. */
+    static final String DRAFT_OPTION = "marlin.draft";
     private static final String SYNC = "Run `marlin db sync`, then commit db/schema.json.";
 
     /** One record component as the repository maps it. */
@@ -80,6 +82,8 @@ final class SchemaCheck {
     private Map<String, Table> tables;
     /** The snapshot's query descriptions by key. */
     private Map<String, Map<?, ?>> described = Map.of();
+    /** In a draft build, the SQL drafted per table; null otherwise. */
+    private Map<String, List<String>> draft;
 
     private SchemaCheck(ProcessingEnvironment env) {
         this.env = env;
@@ -134,7 +138,32 @@ final class SchemaCheck {
             }
         }
         check.described = queries;
+        if (env.getOptions().get(DRAFT_OPTION) != null) {
+            check.draft = new TreeMap<>();
+        }
         return check;
+    }
+
+    /** Whether this build drafts a migration rather than failing on what a migration fixes. */
+    boolean drafting() {
+        return draft != null;
+    }
+
+    private void draft(String table, String sql) {
+        draft.computeIfAbsent(table, t -> new ArrayList<>()).add(sql);
+    }
+
+    /** Foreign keys result shapes need, written after every table exists. */
+    private final java.util.Set<String> draftedKeys = new java.util.LinkedHashSet<>();
+
+    /**
+     * Drafts the foreign key a result shape follows: {@code owner.column} references
+     * {@code table.references}, with an index when rows are looked up by it.
+     */
+    void draftForeignKey(String where, String owner, String column, String table, String references, boolean index) {
+        draftedKeys.add("-- " + where + " follows " + owner + "." + column + ".\nalter table " + owner + " add foreign key ("
+            + column + ") references " + table + " (" + references + ");" + (index ? "\ncreate index on " + owner + " ("
+            + column + ");" : ""));
     }
 
     boolean active() {
@@ -290,6 +319,10 @@ final class SchemaCheck {
         // Unquoted identifiers fold to lower case in Postgres, and the generated SQL doesn't quote.
         String folded = tableName.toLowerCase(Locale.ROOT);
         Table table = tables.get(key(tableName));
+        if (table == null && draft != null) {
+            draft(folded, createTable(type, folded, mapped, generatedId));
+            return true;
+        }
         if (table == null) {
             fail.accept(type, simple + " is @Table(\"" + tableName + "\"), but db/schema.json has no table " + folded + "."
                 + closest(folded, tables.values().stream().map(Table::qualified).toList())
@@ -303,6 +336,10 @@ final class SchemaCheck {
             mappedColumns.add(columnName);
             String where = simple + "." + m.component();
             Column column = table.columns().get(columnName);
+            if (column == null && draft != null) {
+                draft(table.qualified(), addColumn(table.qualified(), where, m, columnName));
+                continue;
+            }
             if (column == null) {
                 fail.accept(m.element(), where + " maps to column " + columnName + ", which " + table.qualified()
                     + " doesn't have." + closest(columnName, List.copyOf(table.columns().keySet()))
@@ -317,6 +354,13 @@ final class SchemaCheck {
                 ok = false;
                 continue;
             }
+            if (column.isEnum() && draft != null) {
+                String check = enumCheck(m, column.name());
+                draft(table.qualified(), "-- " + where + ": marlin-data stores enums as text.\nalter table " + table.qualified()
+                    + " alter column " + column.name() + " type text using " + column.name() + "::text;"
+                    + (check.isEmpty() ? "" : "\nalter table " + table.qualified() + " add" + check + ";"));
+                continue;
+            }
             if (column.isEnum()) {
                 fail.accept(m.element(), place + " is the Postgres enum " + column.type() + ". marlin-data stores enums as"
                     + " text, so writing " + where + " would fail. In a new migration, change the column to text with a"
@@ -326,13 +370,24 @@ final class SchemaCheck {
             }
             String base = base(column.type());
             List<String> accepted = accepted(m.type(), m.json());
+            if (!accepted.contains(base) && draft != null && !accepted.isEmpty()) {
+                String to = accepted.getFirst();
+                draft(table.qualified(), "-- " + where + " is " + describe(m) + "; the column was " + column.type()
+                    + ". Values that don't convert make this fail.\nalter table " + table.qualified() + " alter column "
+                    + column.name() + " type " + to + " using " + column.name() + "::" + to + ";");
+                continue;
+            }
             if (!accepted.contains(base)) {
                 fail.accept(m.element(), where + " (" + describe(m) + ") maps to " + place + ", which is " + column.type() + ". "
                     + suggestion(base) + ", or change the column to " + accepted.getFirst() + " in a new migration.");
                 ok = false;
                 continue;
             }
-            if (column.nullable() && m.type().getKind().isPrimitive()) {
+            if (column.nullable() && m.type().getKind().isPrimitive() && draft != null) {
+                draft(table.qualified(), "-- " + where + " is a " + m.type() + ", which can't hold null. This fails while a row"
+                    + " has null in " + column.name() + ": update those rows first.\nalter table " + table.qualified()
+                    + " alter column " + column.name() + " set not null;");
+            } else if (column.nullable() && m.type().getKind().isPrimitive()) {
                 fail.accept(m.element(), where + " (" + m.type() + ") maps to " + place + ", which allows null, and "
                     + m.type() + " can't hold null. " + (m.version()
                         ? "A @Version column must be NOT NULL: add NOT NULL DEFAULT 0 in a new migration."
@@ -348,7 +403,13 @@ final class SchemaCheck {
                             + column.name() + ")") + " in a new migration.");
                     ok = false;
                 }
-                if (generatedId && !column.hasDefault() && !column.identity()) {
+                if (generatedId && !column.hasDefault() && !column.identity() && draft != null) {
+                    String t = table.qualified();
+                    draft(t, "-- " + where + " is null for new rows, so the database numbers them, starting after the"
+                        + " highest id.\nalter table " + t + " alter column " + column.name() + " add generated by default as"
+                        + " identity;\nselect setval(pg_get_serial_sequence('" + t + "', '" + column.name() + "'), coalesce(max("
+                        + column.name() + "), 0) + 1, false) from " + t + ";");
+                } else if (generatedId && !column.hasDefault() && !column.identity()) {
                     fail.accept(m.element(), where + " (" + MarlinProcessor.simple(m.type().toString())
                         + ") is the @Id, so a null id means the database generates it, but " + place + " has no default or identity."
                         + " Declare it `" + base + " generated by default as identity` in a new migration, or set the id"
@@ -359,6 +420,11 @@ final class SchemaCheck {
         }
         for (Column column : table.columns().values()) {
             if (!column.nullable() && !column.hasDefault() && !column.identity() && !column.generated()
+                && !mappedColumns.contains(column.name()) && draft != null) {
+                draft(table.qualified(), "-- " + simple + " has no component for " + column.name() + ", so inserts leave it"
+                    + " empty. Or drop it: alter table " + table.qualified() + " drop column " + column.name() + ";\nalter table "
+                    + table.qualified() + " alter column " + column.name() + " drop not null;");
+            } else if (!column.nullable() && !column.hasDefault() && !column.identity() && !column.generated()
                 && !mappedColumns.contains(column.name())) {
                 fail.accept(type, table.qualified() + "." + column.name() + " is NOT NULL with no default, but " + simple
                     + " has no component for it, so every insert would fail. Add `" + suggestedType(base(column.type())) + " "
@@ -377,7 +443,7 @@ final class SchemaCheck {
      * @return false after reporting errors through {@code fail}
      */
     boolean checkQuery(Element method, Query query, BiConsumer<Element, String> fail) {
-        if (tables == null) {
+        if (tables == null || draft != null) {
             return true;
         }
         String on = "The @Query on " + query.method();
@@ -509,6 +575,128 @@ final class SchemaCheck {
             env.getMessager().printMessage(Diagnostic.Kind.ERROR, "Couldn't write " + file + " for marlin db sync: "
                 + e.getMessage() + ". Check that the build folder is writable.");
         }
+    }
+
+    // ------------------------------------------------------------------ drafting migrations
+
+    /** Writes the drafted SQL for {@code marlin g migration}: empty when the entities match the snapshot. */
+    void writeDraft() {
+        String file = env.getOptions().get(DRAFT_OPTION);
+        if (file == null || file.isBlank()) {
+            return;
+        }
+        List<String> statements = new ArrayList<>();
+        if (draft != null) {
+            draft.values().forEach(statements::addAll);
+            statements.addAll(draftedKeys);
+        }
+        String sql = String.join("\n\n", statements);
+        try {
+            Path path = Path.of(file);
+            Files.createDirectories(path.toAbsolutePath().getParent());
+            Files.writeString(path, sql.isEmpty() ? "" : sql + "\n");
+        } catch (IOException e) {
+            env.getMessager().printMessage(Diagnostic.Kind.ERROR, "Couldn't write " + file + " for marlin g migration: "
+                + e.getMessage() + ". Check that the build folder is writable.");
+        }
+    }
+
+    private String createTable(TypeElement type, String table, List<Mapped> mapped, boolean generatedId) {
+        List<String> lines = new ArrayList<>();
+        for (Mapped m : mapped) {
+            String column = m.column().toLowerCase(Locale.ROOT);
+            if (m.id()) {
+                lines.add(column + " " + sqlType(m) + (generatedId ? " generated by default as identity" : "") + " primary key");
+            } else {
+                lines.add(column + " " + sqlType(m) + (nullable(m) ? "" : " not null") + ownDefault(m) + enumCheck(m, column));
+            }
+        }
+        return "-- " + type.getSimpleName() + "\ncreate table " + table + " (\n    " + String.join(",\n    ", lines) + "\n);";
+    }
+
+    private String addColumn(String table, String where, Mapped m, String column) {
+        String add = "alter table " + table + " add column " + column + " " + sqlType(m);
+        if (nullable(m)) {
+            return "-- " + where + "\n" + add + enumCheck(m, column) + ";";
+        }
+        String own = ownDefault(m);
+        if (!own.isEmpty()) {
+            return "-- " + where + "\n" + add + " not null" + own + enumCheck(m, column) + ";";
+        }
+        String existing = existingRows(m);
+        if (existing == null) {
+            return "-- " + where + ": rows that already exist need a value. This fails if " + table + " has rows: add a"
+                + " default, or add the column as null, fill it, then set not null.\n" + add + " not null" + enumCheck(m, column)
+                + ";";
+        }
+        return "-- " + where + ": rows that already exist get " + existing + ".\n" + add + " not null default " + existing
+            + enumCheck(m, column) + ";";
+    }
+
+    /** The natural column type of a component. */
+    private String sqlType(Mapped m) {
+        List<String> accepted = accepted(m.type(), m.json());
+        return accepted.isEmpty() ? "text" : accepted.getFirst();
+    }
+
+    /** Whether the column may hold null: a reference type marked with an annotation named Nullable. */
+    private static boolean nullable(Mapped m) {
+        if (m.type().getKind().isPrimitive() || m.id() || m.version() || has(m.element(), "TenantId")
+            || has(m.element(), "CreatedAt") || has(m.element(), "UpdatedAt")) {
+            return false;
+        }
+        return m.element().getAnnotationMirrors().stream().anyMatch(a -> a.getAnnotationType().asElement().getSimpleName()
+            .contentEquals("Nullable")) || m.type().getAnnotationMirrors().stream().anyMatch(a -> a.getAnnotationType()
+            .asElement().getSimpleName().contentEquals("Nullable"));
+    }
+
+    private static boolean has(Element element, String simpleName) {
+        return element.getAnnotationMirrors().stream().anyMatch(a -> {
+            TypeElement t = (TypeElement) a.getAnnotationType().asElement();
+            return t.getQualifiedName().contentEquals("dev.blackmarlin.data." + simpleName);
+        });
+    }
+
+    /** The default every row gets, which the entity implies: version 0, timestamps now, empty lists. */
+    private String ownDefault(Mapped m) {
+        if (m.version()) {
+            return " default 0";
+        }
+        if (has(m.element(), "CreatedAt") || has(m.element(), "UpdatedAt")) {
+            return " default now()";
+        }
+        return sqlType(m).endsWith("[]") ? " default '{}'" : "";
+    }
+
+    /** A value for rows that exist when a NOT NULL column is added, or null when there's no sensible one. */
+    private String existingRows(Mapped m) {
+        List<String> values = enumValues(m);
+        if (!values.isEmpty()) {
+            return "'" + values.getFirst() + "'";
+        }
+        return switch (sqlType(m)) {
+            case "text" -> "''";
+            case "integer", "bigint", "smallint", "double precision", "real", "numeric" -> "0";
+            case "boolean" -> "false";
+            case "timestamp with time zone", "timestamp without time zone" -> "now()";
+            case "date" -> "current_date";
+            default -> null;
+        };
+    }
+
+    /** {@code " check (status in ('NEW', 'PAID'))"} for an enum component, else empty. */
+    private String enumCheck(Mapped m, String column) {
+        List<String> values = enumValues(m);
+        return values.isEmpty() ? "" : " check (" + column + " in (" + String.join(", ", values.stream().map(v -> "'" + v + "'")
+            .toList()) + "))";
+    }
+
+    private List<String> enumValues(Mapped m) {
+        if (!(env.getTypeUtils().asElement(m.type()) instanceof TypeElement t) || t.getKind() != ElementKind.ENUM) {
+            return List.of();
+        }
+        return t.getEnclosedElements().stream().filter(e -> e.getKind() == ElementKind.ENUM_CONSTANT)
+            .map(e -> e.getSimpleName().toString()).toList();
     }
 
     static String quote(String text) {

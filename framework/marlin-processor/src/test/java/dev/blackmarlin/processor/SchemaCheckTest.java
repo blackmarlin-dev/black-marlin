@@ -466,4 +466,122 @@ class SchemaCheckTest {
             .assertError("countFor's result (int) reads column count, which the SQL of Orders.countFor returns as bigint.",
                 "Make the component long");
     }
+
+    // ------------------------------------------------------------------ drafting migrations (marlin g migration)
+
+    private static final String NULLABLE = """
+        @java.lang.annotation.Target(java.lang.annotation.ElementType.RECORD_COMPONENT)
+        public @interface Nullable {
+        }
+        """;
+
+    /** {@link #ORDER} with its note marked nullable, as a draft reads it. */
+    private static final String DRAFT_ORDER = ORDER.replace("String note,", "@Nullable String note,");
+
+    /** The SQL a draft build writes; the build itself must pass. */
+    private static String draft(Project project, String order, String... extraNamesAndCode) {
+        try {
+            Path file = Files.createTempDirectory("marlin-draft-test").resolve("draft.sql");
+            Map<String, String> sources = new LinkedHashMap<>();
+            sources.put("shop.Nullable", IMPORTS + NULLABLE);
+            sources.put("shop.Order", IMPORTS + order);
+            sources.put("shop.Orders", IMPORTS + ORDERS);
+            for (int i = 0; i < extraNamesAndCode.length; i += 2) {
+                sources.put("shop." + extraNamesAndCode[i], IMPORTS + extraNamesAndCode[i + 1]);
+            }
+            List<String> options = new ArrayList<>(project.options());
+            options.add("-Amarlin.draft=" + file);
+            Compilation.compile(sources, options).assertSucceeded();
+            return Files.readString(file);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void assertContains(String text, String... parts) {
+        for (String part : parts) {
+            assertTrue(text.contains(part), "expected\n" + part + "\nin\n" + text);
+        }
+    }
+
+    @Test
+    void aDraftCreatesAMissingTable() {
+        assertContains(draft(project(), DRAFT_ORDER), """
+            -- Order
+            create table orders (
+                id uuid primary key,
+                customer_email text not null,
+                status text not null check (status in ('NEW', 'PAID')),
+                total numeric not null,
+                tags text[] not null default '{}',
+                note text,
+                version bigint not null default 0,
+                created_at timestamp with time zone not null default now()
+            );""");
+    }
+
+    @Test
+    void aDraftAddsMissingColumnsWithValuesForExistingRows() {
+        List<String> columns = with(with(with(ORDERS_COLUMNS, "note", null), "total", null), "status", null);
+        assertContains(draft(project(table("orders", columns, "id")), DRAFT_ORDER),
+            "-- Order.status: rows that already exist get 'NEW'.\nalter table orders add column status text not null default"
+                + " 'NEW' check (status in ('NEW', 'PAID'));",
+            "-- Order.total: rows that already exist get 0.\nalter table orders add column total numeric not null default 0;",
+            "-- Order.note\nalter table orders add column note text;");
+    }
+
+    @Test
+    void aDraftSaysWhenExistingRowsHaveNoValue() {
+        String order = DRAFT_ORDER.replace("@Id UUID id,", "@Id UUID id,\n    UUID customerId,");
+        assertContains(draft(project(table("orders", ORDERS_COLUMNS, "id")), order),
+            "-- Order.customerId: rows that already exist need a value. This fails if orders has rows: add a default, or add"
+                + " the column as null, fill it, then set not null.\nalter table orders add column customer_id uuid not null;");
+    }
+
+    @Test
+    void aDraftFixesTypesNullsEnumsAndUnmappedColumns() {
+        List<String> columns = new ArrayList<>(with(with(ORDERS_COLUMNS, "total", column("total", "text", false, null)),
+            "version", column("version", "bigint", true, "0")));
+        columns = with(columns, "status", column("status", "order_status", false, null, true, false, false));
+        columns.add(column("legacy_code", "text", false, null));
+        assertContains(draft(project(table("orders", columns, "id")), DRAFT_ORDER),
+            "alter table orders alter column total type numeric using total::numeric;",
+            "alter table orders alter column version set not null;",
+            "alter table orders alter column status type text using status::text;\nalter table orders add check (status in"
+                + " ('NEW', 'PAID'));",
+            "-- Order has no component for legacy_code, so inserts leave it empty. Or drop it: alter table orders drop column"
+                + " legacy_code;\nalter table orders alter column legacy_code drop not null;");
+    }
+
+    @Test
+    void aDraftNumbersADatabaseGeneratedIdAfterTheHighestOne() {
+        String events = table("events", List.of(column("id", "bigint", false, null), column("name", "text", false, null)), "id");
+        String sql = draft(project(table("orders", ORDERS_COLUMNS, "id"), events), DRAFT_ORDER, "Event", """
+            @Table("events")
+            public record Event(@Id Long id, String name) {
+            }
+            """, "Events", """
+            @Repository
+            public interface Events extends CrudRepository<Event, Long> {
+            }
+            """);
+        assertContains(sql, "alter table events alter column id add generated by default as identity;\nselect"
+            + " setval(pg_get_serial_sequence('events', 'id'), coalesce(max(id), 0) + 1, false) from events;");
+    }
+
+    @Test
+    void aDraftOfAMatchingSchemaIsEmpty() {
+        assertTrue(draft(project(table("orders", ORDERS_COLUMNS, "id")), ORDER).isEmpty());
+    }
+
+    @Test
+    void whatAMigrationCantFixStillFailsADraft() {
+        Project project = project(table("orders", ORDERS_COLUMNS));
+        List<String> options = new ArrayList<>(project.options());
+        options.add("-Amarlin.draft=" + project.schema().resolveSibling("draft.sql"));
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.Order", IMPORTS + ORDER);
+        sources.put("shop.Orders", IMPORTS + ORDERS);
+        Compilation.compile(sources, options).assertError("Order.id is the @Id, but orders has no primary key.");
+    }
 }
