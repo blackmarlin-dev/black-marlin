@@ -93,12 +93,18 @@ class SchemaCheckTest {
     }
 
     private static Project project(String... tables) {
+        return projectWithQueries("", tables);
+    }
+
+    /** Like {@link #project}, with {@code queries} as the snapshot's described queries (JSON array items). */
+    private static Project projectWithQueries(String queries, String... tables) {
         try {
             Path root = Files.createTempDirectory("marlin-schema-test");
             Path migrations = Files.createDirectories(root.resolve("src/main/resources/db/migration"));
             Files.writeString(migrations.resolve("V1__create_orders.sql"), MIGRATION);
             Path schema = Files.createDirectories(root.resolve("db")).resolve("schema.json");
-            Files.writeString(schema, snapshot(List.of(Map.entry("V1__create_orders.sql", sha256(MIGRATION))), tables));
+            Files.writeString(schema, snapshot(List.of(Map.entry("V1__create_orders.sql", sha256(MIGRATION))), tables)
+                .replace("\"queries\": []", "\"queries\": [" + queries + "]"));
             return new Project(schema, migrations);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -115,7 +121,8 @@ class SchemaCheckTest {
               "postgres": "17.2",
               "migrations": [%s],
               "enums": {"public.order_status": ["NEW", "PAID"]},
-              "tables": [%s]
+              "tables": [%s],
+              "queries": []
             }
             """.formatted(String.join(", ", files), String.join(", ", tables));
     }
@@ -298,5 +305,165 @@ class SchemaCheckTest {
 
         Files.writeString(project.schema(), "{\"version\": 1, \"tables\": [");
         compile(project, ORDER).assertError("can't be read", "Run `marlin db sync`");
+    }
+
+    // ------------------------------------------------------------------ @Query
+
+    private static final String QUERIES = """
+        @Repository
+        public interface Orders extends CrudRepository<Order, UUID> {
+
+            @Query("status = :status order by created_at desc")
+            List<Order> byStatus(Order.Status status);
+
+            @Query("select id, customer_email, total from orders where created_at > :since")
+            List<Summary> since(Instant since);
+
+            @Query("select count(*) from orders where (:email is null or customer_email = :email)")
+            long countFor(String email);
+
+            @Query("update orders set note = :note where id = :id")
+            int annotate(UUID id, String note);
+        }
+        """;
+
+    private static final String SUMMARY = "public record Summary(UUID id, String customerEmail, BigDecimal total) {\n}\n";
+
+    /** What Postgres says about each query, by method name; methods not listed describe cleanly. */
+    private static final Map<String, String> CLEAN = Map.of(
+        "byStatus", "\"columns\": [{\"name\": \"id\", \"type\": \"uuid\"}]",
+        "since", "\"columns\": [{\"name\": \"id\", \"type\": \"uuid\"}, {\"name\": \"customer_email\", \"type\":"
+            + " \"character varying(200)\"}, {\"name\": \"total\", \"type\": \"numeric(12,2)\"}]",
+        "countFor", "\"columns\": [{\"name\": \"count\", \"type\": \"bigint\"}]",
+        "annotate", "\"columns\": null");
+
+    private static Map<String, String> sources(String repository) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.Order", IMPORTS + ORDER);
+        sources.put("shop.Summary", IMPORTS + SUMMARY);
+        sources.put("shop.Orders", IMPORTS + repository);
+        return sources;
+    }
+
+    /** Compiles as {@code marlin db sync} does and returns the queries the processor wrote. */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> syncedQueries(String repository) throws IOException {
+        Path file = Files.createTempDirectory("marlin-sync").resolve("build/marlin/queries.json");
+        // A stale snapshot doesn't matter in sync mode: nothing is checked.
+        Project stale = project();
+        Compilation.compile(sources(repository), List.of("-Amarlin.sync=" + file, "-Amarlin.schema=" + stale.schema(),
+            "-Amarlin.migrations=" + stale.migrations())).assertSucceeded();
+        Map<String, Object> root = (Map<String, Object>) new SchemaCheck.JsonReader(Files.readString(file)).read();
+        return (List<Map<String, Object>>) root.get("queries");
+    }
+
+    /** The snapshot's query entries: each synced query with {@link #CLEAN}'s answer, or the override for its method. */
+    @SuppressWarnings("unchecked")
+    private static String described(List<Map<String, Object>> queries, Map<String, String> overrides) {
+        List<String> entries = new ArrayList<>();
+        for (Map<String, Object> q : queries) {
+            String method = ((String) q.get("method")).replace("Orders.", "");
+            List<String> params = new ArrayList<>();
+            for (Object p : (List<Object>) q.get("params")) {
+                Map<String, Object> m = (Map<String, Object>) p;
+                params.add("{\"name\": " + SchemaCheck.quote((String) m.get("name")) + ", \"type\": "
+                    + SchemaCheck.quote((String) m.get("type")) + ", \"nullable\": " + m.get("nullable") + "}");
+            }
+            entries.add("{\"key\": " + SchemaCheck.quote((String) q.get("key")) + ", \"method\": "
+                + SchemaCheck.quote((String) q.get("method")) + ", \"sql\": " + SchemaCheck.quote((String) q.get("sql"))
+                + ", \"params\": [" + String.join(", ", params) + "], " + overrides.getOrDefault(method, CLEAN.get(method))
+                + "}");
+        }
+        return String.join(",\n", entries);
+    }
+
+    private static Compilation compileQueries(String repository, Map<String, String> overrides) throws IOException {
+        Project project = projectWithQueries(described(syncedQueries(repository), overrides), table("orders", ORDERS_COLUMNS, "id"));
+        return Compilation.compile(sources(repository), project.options());
+    }
+
+    @Test
+    void syncModeWritesEachQueryAsPostgresWillSeeIt() throws IOException {
+        Map<String, Map<String, Object>> byMethod = new LinkedHashMap<>();
+        syncedQueries(QUERIES).forEach(q -> byMethod.put((String) q.get("method"), q));
+        assertTrue(byMethod.keySet().containsAll(List.of("Orders.byStatus", "Orders.since", "Orders.countFor", "Orders.annotate")),
+            byMethod.toString());
+        // The short form is described as the select it becomes.
+        assertTrue(((String) byMethod.get("Orders.byStatus").get("sql"))
+            .matches("select id, .* from orders where status = \\$1 order by created_at desc"), byMethod.toString());
+        assertTrue(byMethod.get("Orders.byStatus").get("params").toString().contains("type=character varying, nullable=true"),
+            byMethod.toString());
+        assertTrue(byMethod.get("Orders.since").get("params").toString().contains("timestamp with time zone"), byMethod.toString());
+        assertTrue(((String) byMethod.get("Orders.countFor").get("sql")).contains("($1 is null or customer_email = $2)"),
+            byMethod.toString());
+        assertTrue(((String) byMethod.get("Orders.annotate").get("key")).equals("shop.Orders#annotate(UUID,String)"),
+            byMethod.toString());
+    }
+
+    @Test
+    void describedQueriesThatFitCompile() throws IOException {
+        compileQueries(QUERIES, Map.of()).assertSucceeded();
+    }
+
+    @Test
+    void aQueryTheSnapshotHasNotSeenFails() throws IOException {
+        List<Map<String, Object>> synced = syncedQueries(QUERIES);
+        Project project = projectWithQueries(described(synced, Map.of()), table("orders", ORDERS_COLUMNS, "id"));
+        String added = QUERIES.replace("    @Query(\"update", """
+                    @Query("status = 'PAID'")
+                    List<Order> paid();
+
+                    @Query("update""");
+        Compilation.compile(sources(added), project.options())
+            .assertError("The @Query on Orders.paid isn't in db/schema.json yet", "Run `marlin db sync`, then commit");
+
+        String changed = QUERIES.replace("created_at > :since", "created_at >= :since");
+        Compilation.compile(sources(changed), project.options())
+            .assertError("The @Query on Orders.since changed since the last `marlin db sync`");
+
+        String retyped = QUERIES.replace("long countFor(String email)", "long countFor(UUID email)");
+        Compilation.compile(sources(retyped), project.options())
+            .assertError("The @Query on Orders.countFor changed since the last `marlin db sync`");
+    }
+
+    @Test
+    void sqlPostgresRejectsFailsAtTheMethod() throws IOException {
+        compileQueries(QUERIES, Map.of("since", """
+                "columns": null, "error": {"message": "operator does not exist: timestamp with time zone > character varying",
+                "hint": "No operator matches the given name and argument types."}"""))
+            .assertError("The @Query on Orders.since fails in Postgres: operator does not exist",
+                "Parameters are sent as :since timestamp with time zone.",
+                "Fix the SQL, or give a parameter the Java type of what it's compared with, then run `marlin db sync`.");
+    }
+
+    @Test
+    void aQueryThatFailsWithANullParameterNamesTheCast() throws IOException {
+        compileQueries(QUERIES, Map.of("countFor", """
+                "columns": [{"name": "count", "type": "bigint"}], "nullError": {"message":
+                "could not determine data type of parameter $1", "hint": null}"""))
+            .assertError("The @Query on Orders.countFor works while every parameter has a value, but fails when :email is null",
+                "Cast the parameter, such as :email::text,");
+    }
+
+    @Test
+    void resultColumnsMustMatchTheRecord() throws IOException {
+        compileQueries(QUERIES, Map.of("since", """
+                "columns": [{"name": "id", "type": "uuid"}, {"name": "email", "type": "text"},
+                {"name": "total", "type": "numeric"}]"""))
+            .assertError("Summary.customerEmail reads column customer_email, but the SQL of Orders.since returns id, email, total.",
+                "as customer_email");
+        compileQueries(QUERIES, Map.of("since", """
+                "columns": [{"name": "id", "type": "uuid"}, {"name": "customer_email", "type": "text"},
+                {"name": "total", "type": "double precision"}]"""))
+            .assertError("Summary.total (BigDecimal) reads column total, which the SQL of Orders.since returns as double precision.",
+                "Make the component double", "total::numeric");
+    }
+
+    @Test
+    void aScalarResultMustFitItsType() throws IOException {
+        String repository = QUERIES.replace("long countFor(String email)", "int countFor(String email)");
+        compileQueries(repository, Map.of())
+            .assertError("countFor's result (int) reads column count, which the SQL of Orders.countFor returns as bigint.",
+                "Make the component long");
     }
 }

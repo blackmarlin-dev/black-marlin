@@ -95,10 +95,16 @@ final class RepositoryGenerator {
     private final Map<String, Optional<Result>> done = new HashMap<>();
     private final Set<String> metamodels = new HashSet<>();
     private final SchemaCheck schema;
+    /** Every @Query as the generated code runs it, for {@code marlin db sync} to describe. */
+    private final List<SchemaCheck.Query> queries = new ArrayList<>();
 
     RepositoryGenerator(ProcessingEnvironment env) {
         this.env = env;
         this.schema = SchemaCheck.load(env);
+    }
+
+    List<SchemaCheck.Query> queries() {
+        return queries;
     }
 
     static boolean applies(TypeElement type) {
@@ -171,7 +177,7 @@ final class RepositoryGenerator {
         }
 
         String impl = name(repo);
-        Writer w = new Writer(entity, impl);
+        Writer w = new Writer(entity, impl, repo.getQualifiedName().toString());
         boolean ok = true;
         for (Element member : env.getElementUtils().getAllMembers(repo)) {
             if (member.getKind() != ElementKind.METHOD) {
@@ -387,12 +393,14 @@ final class RepositoryGenerator {
 
         private final Entity e;
         private final String implSimple;
+        private final String repoName;
         private final Map<String, String> constants = new LinkedHashMap<>();
         private final List<String> methods = new ArrayList<>();
         private final Map<String, String> mappers = new LinkedHashMap<>();
 
-        Writer(Entity e, String impl) {
+        Writer(Entity e, String impl, String repoName) {
             this.e = e;
+            this.repoName = repoName;
             this.implSimple = MarlinProcessor.simple(impl);
             mappers.put(e.qualified(), mapper("map", e.qualified(), e.props().stream()
                 .map(p -> new Column(p.column(), p.codec())).toList()));
@@ -1173,11 +1181,13 @@ final class RepositoryGenerator {
             Map<String, VariableElement> byName = new LinkedHashMap<>();
             params.forEach(p -> byName.put(p.getSimpleName().toString(), p));
             List<String> args = new ArrayList<>();
+            List<SchemaCheck.Param> described = new ArrayList<>();
             boolean usesTenant = false;
             for (String n : parsed.names()) {
                 if (n.equals("tenant") && tenant() && !byName.containsKey("tenant")) {
                     usesTenant = true;
                     args.add("tenant(tenants.current())");
+                    described.add(new SchemaCheck.Param("tenant", sentType(e.tenant().type()), false));
                     continue;
                 }
                 VariableElement p = byName.get(n);
@@ -1187,6 +1197,7 @@ final class RepositoryGenerator {
                     return false;
                 }
                 args.add(bindParam(p));
+                described.add(new SchemaCheck.Param(n, sentType(p.asType()), !p.asType().getKind().isPrimitive()));
             }
             for (String p : byName.keySet()) {
                 if (!parsed.names().contains(p)) {
@@ -1197,7 +1208,7 @@ final class RepositoryGenerator {
             }
             String constName = constantName(name);
             if (!full) {
-                return shorthand(m, parsed.sql(), args, sort, page, constName, fail);
+                return shorthand(m, parsed.sql(), args, described, sort, page, constName, fail);
             }
             if (sort != null || page != null) {
                 fail.accept(sort != null ? sort : page, name + " takes a " + (sort != null ? "Sort" : "PageRequest")
@@ -1229,10 +1240,10 @@ final class RepositoryGenerator {
                 }
                 String prefix = type.equals("void") ? "" : "return " + (type.equals("long") ? "(long) " : "");
                 methods.add(method(m, guard + "        " + prefix + "db.update(" + sqlConst + joined + ");\n"));
-                return true;
+                return describe(m, parsed.sql(), described, List.of(), fail);
             }
             Returned result = resultShape(m, fail);
-            if (result == null) {
+            if (result == null || !describe(m, parsed.sql(), described, expected(m), fail)) {
                 return false;
             }
             String call = switch (result.kind()) {
@@ -1246,8 +1257,9 @@ final class RepositoryGenerator {
             return true;
         }
 
-        private boolean shorthand(ExecutableElement m, String sql, List<String> args, VariableElement sort,
-                                  VariableElement page, String constName, BiConsumer<Element, String> fail) {
+        private boolean shorthand(ExecutableElement m, String sql, List<String> args, List<SchemaCheck.Param> described,
+                                  VariableElement sort, VariableElement page, String constName,
+                                  BiConsumer<Element, String> fail) {
             String lower = sql.toLowerCase(Locale.ROOT);
             int at = lower.lastIndexOf("order by");
             String condition = at < 0 ? sql : sql.substring(0, at).strip();
@@ -1276,7 +1288,47 @@ final class RepositoryGenerator {
             methods.add(method(m, find(constName, f -> select(columns) + where(cond.apply(f), f), order, "", args, shape,
                 sort == null ? null : sort.getSimpleName().toString(), page == null ? null : page.getSimpleName().toString(),
                 f -> "select count(*) from " + e.table() + where(cond.apply(f), f))));
-            return true;
+            // Described as the filtered select; its columns are the table's, which the entity check covers.
+            List<SchemaCheck.Param> all = new ArrayList<>(described);
+            if (tenant()) {
+                all.add(new SchemaCheck.Param("tenant", sentType(e.tenant().type()), false));
+            }
+            return describe(m, select(columns) + where(condition, tenant()) + order, all, List.of(), fail);
+        }
+
+        /** Records the query for {@code marlin db sync} and checks it against the snapshot's description. */
+        private boolean describe(ExecutableElement m, String sql, List<SchemaCheck.Param> params,
+                                 List<SchemaCheck.Expected> expected, BiConsumer<Element, String> fail) {
+            List<String> types = m.getParameters().stream().map(p -> MarlinProcessor.simple(p.asType().toString())).toList();
+            String method = MarlinProcessor.simple(repoName) + "." + m.getSimpleName();
+            SchemaCheck.Query query = new SchemaCheck.Query(repoName + "#" + m.getSimpleName() + "(" + String.join(",", types)
+                + ")", method, dollars(sql), params, expected);
+            queries.add(query);
+            return schema.checkQuery(m, query, fail);
+        }
+
+        /** The columns a full SELECT must return: the entity's, a record's components, or one value. */
+        private List<SchemaCheck.Expected> expected(ExecutableElement m) {
+            TypeMirror returned = m.getReturnType();
+            String wrapper = returned instanceof DeclaredType d ? ((TypeElement) d.asElement()).getQualifiedName().toString() : "";
+            boolean wrapped = wrapper.equals("java.util.List") || wrapper.equals("java.util.Optional");
+            TypeMirror item = wrapped ? ((DeclaredType) returned).getTypeArguments().getFirst() : returned;
+            List<SchemaCheck.Expected> out = new ArrayList<>();
+            if (item.toString().equals(e.qualified())) {
+                for (Prop p : e.props()) {
+                    out.add(new SchemaCheck.Expected(e.simple() + "." + p.name(), p.column(), p.type(), p.json()));
+                }
+            } else if (env.getTypeUtils().asElement(item) instanceof TypeElement record && record.getKind() == ElementKind.RECORD) {
+                for (RecordComponentElement c : record.getRecordComponents()) {
+                    AnnotationMirror column = annotation(c, D + "Column");
+                    out.add(new SchemaCheck.Expected(record.getSimpleName() + "." + c.getSimpleName(),
+                        column == null ? snake(c.getSimpleName().toString()) : stringValue(column, "value"), c.asType(),
+                        has(c, D + "Json")));
+                }
+            } else {
+                out.add(new SchemaCheck.Expected(m.getSimpleName() + "'s result", null, item, false));
+            }
+            return out;
         }
 
         private record Returned(Kind kind, String mapper) {
@@ -1312,6 +1364,64 @@ final class RepositoryGenerator {
                 return null;
             }
             return new Returned(kind, "row -> " + codec.read("1"));
+        }
+
+        /** The type Postgres sees for a bound value of this Java type (see Db.bind), or unknown. */
+        private String sentType(TypeMirror type) {
+            TypeMirror item = collectionItem(type);
+            if (item != null) {
+                Codec codec = plainCodec(item);
+                return codec != null && codec.sqlType() != null ? codec.sqlType() + "[]" : "unknown";
+            }
+            switch (type.getKind()) {
+                case INT -> {
+                    return "integer";
+                }
+                case LONG -> {
+                    return "bigint";
+                }
+                case SHORT -> {
+                    return "smallint";
+                }
+                case DOUBLE -> {
+                    return "double precision";
+                }
+                case FLOAT -> {
+                    return "real";
+                }
+                case BOOLEAN -> {
+                    return "boolean";
+                }
+                case ARRAY -> {
+                    return ((ArrayType) type).getComponentType().getKind() == TypeKind.BYTE ? "bytea" : "unknown";
+                }
+                case DECLARED -> {
+                    // below
+                }
+                default -> {
+                    return "unknown";
+                }
+            }
+            TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
+            if (element.getKind() == ElementKind.ENUM) {
+                return "character varying";
+            }
+            return switch (element.getQualifiedName().toString()) {
+                case "java.lang.String" -> "character varying";
+                case "java.lang.Integer" -> "integer";
+                case "java.lang.Long" -> "bigint";
+                case "java.lang.Short" -> "smallint";
+                case "java.lang.Double" -> "double precision";
+                case "java.lang.Float" -> "real";
+                case "java.lang.Boolean" -> "boolean";
+                case "java.math.BigDecimal" -> "numeric";
+                case "java.util.UUID" -> "uuid";
+                case "java.time.Instant", "java.time.OffsetDateTime" -> "timestamp with time zone";
+                case "java.time.LocalDate" -> "date";
+                case "java.time.LocalDateTime" -> "timestamp without time zone";
+                case "java.time.LocalTime" -> "time without time zone";
+                default -> "unknown";
+            };
         }
 
         private String bindParam(VariableElement p) {
@@ -1487,6 +1597,40 @@ final class RepositoryGenerator {
     }
 
     // ------------------------------------------------------------------ SQL text
+
+    /** JDBC SQL with {@code ?} placeholders as Postgres writes it: {@code $1}, {@code $2}, outside quotes and comments. */
+    static String dollars(String sql) {
+        StringBuilder out = new StringBuilder();
+        int n = 0;
+        for (int i = 0; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '"') {
+                int end = sql.indexOf(c, i + 1);
+                end = end < 0 ? sql.length() - 1 : end;
+                out.append(sql, i, end + 1);
+                i = end;
+            } else if (c == '-' && sql.startsWith("--", i)) {
+                int end = sql.indexOf('\n', i);
+                end = end < 0 ? sql.length() - 1 : end;
+                out.append(sql, i, end + 1);
+                i = end;
+            } else if (c == '/' && sql.startsWith("/*", i)) {
+                int end = sql.indexOf("*/", i + 2);
+                end = end < 0 ? sql.length() - 1 : end + 1;
+                out.append(sql, i, end + 1);
+                i = end;
+            } else if (c == '?' && sql.startsWith("??", i)) {
+                out.append('?');
+                i++;
+            } else if (c == '?') {
+                out.append('$').append(++n);
+            } else {
+                out.append(c);
+            }
+        }
+        String text = out.toString().strip();
+        return text.endsWith(";") ? text.substring(0, text.length() - 1).strip() : text;
+    }
 
     /** SQL with {@code :name} turned into {@code ?}, and the names in order. */
     private record Parsed(String sql, List<String> names) {

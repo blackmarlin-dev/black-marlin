@@ -244,7 +244,7 @@ without the claim gets a 403 too.
   `@Query(value = "...", acrossTenants = true)`, which then only runs inside `acrossTenants`. The
   build fails otherwise. Condition-only `@Query` methods get the filter added.
 
-## Checking entities against the schema
+## Checking entities and SQL against the schema
 
 `marlin db sync` applies your migrations to a throwaway Postgres in Docker, in the order Flyway
 uses, and writes the resulting schema to `db/schema.json`. The first run also adds a block to
@@ -268,6 +268,33 @@ migration and run `marlin db sync`.
 | Generated columns | A component maps to a `generated always as` column, which inserts can't write |
 | Postgres enums | A column is a `create type ... as enum`; marlin-data stores enums as text, so use text with a check constraint |
 
+### `@Query` SQL
+
+During the same sync, Postgres prepares every `@Query` with the parameter types the app sends
+(a `String` goes as `character varying`, an `Instant` as `timestamp with time zone`) and
+describes what it returns. The answers go into `db/schema.json`, and the build reports them at the
+method:
+
+```text
+OrdersRepository.java:32: error: The @Query on OrdersRepository.since fails in Postgres: operator
+does not exist: timestamp with time zone > character varying. ... Parameters are sent as :since
+character varying. Fix the SQL, or give a parameter the Java type of what it's compared with,
+then run `marlin db sync`.
+```
+
+- SQL Postgres rejects: a misspelled column (with Postgres' "Perhaps you meant" hint), a
+  missing table, or a parameter whose Java type doesn't fit where it's used.
+- Optional filters such as `(:name is null or name = :name)`: a null is sent without a type, so
+  Postgres can't tell what `:name is null` compares. The sync prepares the query a second time
+  as a null would arrive, and the build asks for a cast: `:name::text is null`.
+- Results: the columns must cover the entity or the record's components by name (`as
+  customer_email`, or `@Column` on the component), and their types must fit. `count(*)` is a
+  `bigint`, so it reads into a `long`.
+
+The short form (`@Query("status = :status")`) is checked as the select it becomes. Adding or
+changing a `@Query` without a sync fails the build until you run `marlin db sync`, which compiles
+the app first to read the queries.
+
 Commit `db/schema.json`. The build doesn't need Docker or a database, and CI checks the same
 snapshot. It records each migration's SHA-256, so adding, changing or removing a migration
 without running `marlin db sync` fails the build:
@@ -289,6 +316,5 @@ several repositories commits or rolls back all of them together. See
 
 ## Coming next
 
-Checking `@Query` SQL against the same snapshot (Postgres describes each statement during
-`marlin db sync`), and loading nested results such as `OrderDetails(Order, Customer, List<OrderItem>)` with one query per level.
+Loading nested results such as `OrderDetails(Order, Customer, List<OrderItem>)` with one query per level.
 The plan is ADR 0014 (`docs/adr/0014-compile-time-data-layer.md` in the repository).

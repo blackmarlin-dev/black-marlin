@@ -5,7 +5,7 @@
 
 use std::cmp::Ordering;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -18,16 +18,19 @@ use crate::project::Project;
 const SNAPSHOT_SQL: &str = include_str!("db_snapshot.sql");
 pub const DEFAULT_IMAGE: &str = "postgres:17-alpine";
 const BUILD_MARKER: &str = "// marlin:db-schema";
+const BUILD_END: &str = "// marlin:db-schema:end";
 
-/// The build lines that pass the snapshot and migrations to the processor.
-const BUILD_BLOCK: &str = r#"
-// marlin:db-schema: the build checks @Table records against db/schema.json; `marlin db sync` updates it.
-tasks.withType<JavaCompile>().configureEach {
+/// The build lines that pass the snapshot and migrations to the processor. `marlin db sync`
+/// compiles once with `-Pmarlin.sync=<file>`, which turns the checks off and writes the queries.
+const BUILD_BLOCK: &str = r#"// marlin:db-schema: the build checks @Table records and @Query SQL against db/schema.json; `marlin db sync` updates it.
+tasks.named<JavaCompile>("compileJava") {
     val schema = layout.projectDirectory.file("db/schema.json").asFile
     val migrations = layout.projectDirectory.dir("src/main/resources/db/migration").asFile
     options.compilerArgs.addAll(listOf("-Amarlin.schema=$schema", "-Amarlin.migrations=$migrations"))
+    providers.gradleProperty("marlin.sync").orNull?.let { options.compilerArgs.add("-Amarlin.sync=$it") }
     inputs.files(schema, fileTree(migrations)).withPropertyName("marlinSchema").optional()
 }
+// marlin:db-schema:end
 "#;
 
 /// A Flyway migration file: `V<version>__<description>.sql`, or `R__<description>.sql` (run last).
@@ -120,6 +123,8 @@ pub fn sync(project: &Project, image: &str) -> Result<Output> {
             project.relative(&dir)
         );
     }
+    let wired = wire_build(&project.root.join("build.gradle.kts"))?;
+    let queries = compiled_queries(project)?;
     if !docker(&["info"]).is_ok_and(|o| o.status.success()) {
         bail!("Docker isn't running. marlin db sync applies the migrations to a throwaway Postgres in Docker; start Docker and run it again.");
     }
@@ -159,6 +164,15 @@ pub fn sync(project: &Project, image: &str) -> Result<Output> {
         checksums.push(json!({ "file": m.file, "sha256": sha256_in(&name, &format!("/migrations/{}", m.file))? }));
     }
     let snapshot = describe(&name)?;
+    let mut described = Vec::new();
+    for query in &queries {
+        described.push(describe_query(&name, query)?);
+    }
+    let failing: Vec<String> = described
+        .iter()
+        .filter(|q| !q["error"].is_null() || !q["nullError"].is_null())
+        .map(|q| q["method"].as_str().unwrap_or_default().to_string())
+        .collect();
     let tables = snapshot["tables"].as_array().map(Vec::len).unwrap_or(0);
     let document = json!({
         "version": 1,
@@ -167,12 +181,11 @@ pub fn sync(project: &Project, image: &str) -> Result<Output> {
         "migrations": checksums,
         "enums": snapshot["enums"],
         "tables": snapshot["tables"],
+        "queries": described,
     });
     let file = project.root.join("db/schema.json");
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, serde_json::to_string_pretty(&document)? + "\n")?;
-    let wired = wire_build(&project.root.join("build.gradle.kts"))?;
-
     let mut text = format!(
         "Wrote {}: {tables} {} from {} {} ({image}).",
         project.relative(&file),
@@ -180,12 +193,18 @@ pub fn sync(project: &Project, image: &str) -> Result<Output> {
         migrations.len(),
         plural(migrations.len(), "migration")
     );
-    if wired {
-        text.push_str("\nbuild.gradle.kts now passes it to the processor, so the build checks @Table records against it.");
+    if !queries.is_empty() {
+        text.push_str(&format!("\nPostgres described {} @Query {}.", queries.len(), if queries.len() == 1 { "method" } else { "methods" }));
     }
-    text.push_str("\nCommit db/schema.json. Run marlin db sync again after adding or changing a migration.");
+    if !failing.is_empty() {
+        text.push_str(&format!("\nThese fail in Postgres, and the build will say why: {}.", failing.join(", ")));
+    }
+    if wired {
+        text.push_str("\nbuild.gradle.kts now passes it to the processor, so the build checks @Table records and @Query SQL against it.");
+    }
+    text.push_str("\nCommit db/schema.json. Run marlin db sync again after changing a migration or a @Query.");
     Ok(Output::new(
-        json!({ "schema": project.relative(&file), "tables": tables, "migrations": migrations.len(), "wiredBuild": wired }),
+        json!({ "schema": project.relative(&file), "tables": tables, "migrations": migrations.len(), "queries": queries.len(), "failingQueries": failing, "wiredBuild": wired }),
         text,
     ))
 }
@@ -227,17 +246,141 @@ fn describe(container: &str) -> Result<Value> {
     serde_json::from_slice(&out.stdout).context("the schema query didn't return JSON")
 }
 
-/// Adds the processor options to build.gradle.kts once; true when it changed the file.
-fn wire_build(build: &PathBuf) -> Result<bool> {
+/// Adds the processor options to build.gradle.kts, or brings an older block up to date; true
+/// when it changed the file.
+fn wire_build(build: &Path) -> Result<bool> {
     let text = std::fs::read_to_string(build).with_context(|| format!("couldn't read {}", build.display()))?;
-    if text.contains(BUILD_MARKER) {
+    if text.contains(BUILD_BLOCK) {
         return Ok(false);
     }
-    let mut out = text.trim_end().to_string();
-    out.push('\n');
+    let mut kept = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if !line.starts_with(BUILD_MARKER) {
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        // An older block: skip to its end marker, or to the closing brace the first version ended with.
+        for rest in lines.by_ref() {
+            if rest == BUILD_END || rest == "}" {
+                break;
+            }
+        }
+    }
+    let mut out = kept.trim_end().to_string();
+    out.push_str("\n\n");
     out.push_str(BUILD_BLOCK);
     std::fs::write(build, out)?;
     Ok(true)
+}
+
+/// Compiles once in sync mode and reads the queries the processor wrote.
+fn compiled_queries(project: &Project) -> Result<Vec<Value>> {
+    let sources = project.root.join("src/main/java");
+    if !mentions_query(&sources) {
+        return Ok(vec![]);
+    }
+    let file = project.root.join("build/marlin/queries.json");
+    let _ = std::fs::remove_file(&file);
+    let out = crate::run::gradle_command(project)
+        .args(["-q", "compileJava", "--rerun", &format!("-Pmarlin.sync={}", file.display())])
+        .output()
+        .context("couldn't run Gradle. Is the gradlew script present and executable?")?;
+    if !out.status.success() {
+        bail!(
+            "the app doesn't compile, so marlin db sync can't read its @Query methods:\n{}\nFix the build, then run marlin db sync again.",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        // A framework older than the query checks writes nothing.
+        return Ok(vec![]);
+    };
+    let parsed: Value = serde_json::from_str(&text).with_context(|| format!("{} isn't valid JSON", file.display()))?;
+    Ok(parsed["queries"].as_array().cloned().unwrap_or_default())
+}
+
+/// Whether any source file has a @Query; without one, sync skips compiling.
+fn mentions_query(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            mentions_query(&path)
+        } else {
+            path.extension().is_some_and(|e| e == "java")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("@Query"))
+        }
+    })
+}
+
+/// Asks Postgres to prepare a query with the types the app sends, and describe its result.
+fn describe_query(container: &str, query: &Value) -> Result<Value> {
+    let sql = query["sql"].as_str().unwrap_or_default();
+    let params: Vec<&Value> = query["params"].as_array().map(|p| p.iter().collect()).unwrap_or_default();
+    let typed: Vec<String> = params.iter().map(|p| p["type"].as_str().unwrap_or("unknown").to_string()).collect();
+    let mut described = query.clone();
+    let (columns, error) = prepare(container, sql, &typed, true)?;
+    described["columns"] = columns.map(Value::Array).unwrap_or(Value::Null);
+    described["error"] = error.clone().unwrap_or(Value::Null);
+    described["nullError"] = Value::Null;
+    if error.is_none() && params.iter().any(|p| p["nullable"].as_bool() == Some(true)) {
+        // A null is bound without a type, so Postgres has to infer it from the SQL.
+        let untyped: Vec<String> = params
+            .iter()
+            .zip(&typed)
+            .map(|(p, t)| if p["nullable"].as_bool() == Some(true) { "unknown".into() } else { t.clone() })
+            .collect();
+        let (_, null_error) = prepare(container, sql, &untyped, false)?;
+        described["nullError"] = null_error.unwrap_or(Value::Null);
+    }
+    Ok(described)
+}
+
+/// PREPAREs the statement; returns its result columns (None when it returns no rows) or the error.
+fn prepare(container: &str, sql: &str, types: &[String], describe: bool) -> Result<(Option<Vec<Value>>, Option<Value>)> {
+    let mut script = if types.is_empty() {
+        format!("PREPARE marlin_q AS {sql};\n")
+    } else {
+        format!("PREPARE marlin_q ({}) AS {sql};\n", types.join(", "))
+    };
+    if describe {
+        let nulls = vec!["NULL"; types.len()].join(", ");
+        script.push_str(&if types.is_empty() { "EXECUTE marlin_q \\gdesc\n".to_string() } else { format!("EXECUTE marlin_q ({nulls}) \\gdesc\n") });
+    }
+    let mut child = Command::new("docker")
+        .args(["exec", "-i", container, "psql", "-X", "-q", "-At", "-F", "\u{1f}", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "app"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("couldn't run docker")?;
+    child.stdin.take().unwrap().write_all(script.as_bytes())?;
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        return Ok((None, Some(postgres_error(&String::from_utf8_lossy(&out.stderr)))));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let columns: Vec<Value> = text
+        .lines()
+        .filter_map(|line| line.split_once('\u{1f}'))
+        .map(|(name, ty)| json!({ "name": name, "type": ty }))
+        .collect();
+    Ok((if columns.is_empty() { None } else { Some(columns) }, None))
+}
+
+/// The ERROR and HINT lines of psql's stderr.
+fn postgres_error(stderr: &str) -> Value {
+    let field = |label: &str| {
+        stderr
+            .lines()
+            .find_map(|l| l.find(label).map(|at| l[at + label.len()..].trim().to_string()))
+    };
+    json!({
+        "message": field("ERROR:").unwrap_or_else(|| stderr.trim().to_string()),
+        "hint": field("HINT:"),
+    })
 }
 
 #[cfg(test)]
@@ -272,8 +415,32 @@ mod tests {
         assert!(wire_build(&build).unwrap());
         assert!(!wire_build(&build).unwrap());
         let text = std::fs::read_to_string(&build).unwrap();
-        assert_eq!(text.matches(BUILD_MARKER).count(), 1);
+        assert_eq!(text.matches("// marlin:db-schema: ").count(), 1);
+        assert_eq!(text.matches(BUILD_END).count(), 1);
         assert!(text.contains("-Amarlin.schema=$schema"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replaces_the_first_version_of_the_block() {
+        let dir = std::env::temp_dir().join(format!("marlin-db-upgrade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let build = dir.join("build.gradle.kts");
+        let old = "plugins {\n    application\n}\n\n// marlin:db-schema: the build checks @Table records against db/schema.json.\ntasks.withType<JavaCompile>().configureEach {\n    val schema = 1\n}\n\napplication {\n    mainClass = \"x\"\n}\n";
+        std::fs::write(&build, old).unwrap();
+        assert!(wire_build(&build).unwrap());
+        let text = std::fs::read_to_string(&build).unwrap();
+        assert!(!text.contains("withType<JavaCompile>"), "{text}");
+        assert!(text.contains("application {\n    mainClass"), "{text}");
+        assert!(text.contains("-Amarlin.sync=$it") && text.trim_end().ends_with(BUILD_END), "{text}");
+        assert!(!wire_build(&build).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_error_and_hint_from_psql() {
+        let error = postgres_error("psql:<stdin>:1: ERROR:  column \"nmae\" does not exist\nLINE 1: PREPARE marlin_q AS select nmae\n                                   ^\nHINT:  Perhaps you meant to reference the column \"orders.name\".\n");
+        assert_eq!(error["message"], "column \"nmae\" does not exist");
+        assert_eq!(error["hint"], "Perhaps you meant to reference the column \"orders.name\".");
     }
 }
