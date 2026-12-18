@@ -533,6 +533,108 @@ JAVA
   ./gradlew --quiet compileJava
 )
 
+step "marlin add mail: a templated welcome email queued, rendered and read back in a test"
+(
+  cd agent-api
+  "$marlin" add mail
+  mail_module=src/main/java/com/example/agentapi/mail/MailModule.java
+  grep -q "imports = {TemplateModule.class, QueueModule.class}" "$mail_module" \
+    || { echo "error: MailModule doesn't use the app's templates and queue:" >&2; cat "$mail_module" >&2; exit 1; }
+  grep -q "MailModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: MailModule isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/jte/emails/welcome.jte ] || { echo "error: marlin add mail didn't write the welcome email" >&2; exit 1; }
+  grep -q "transport: memory" src/main/resources/application-test.yml \
+    || { echo "error: marlin add mail didn't keep test emails in memory" >&2; exit 1; }
+  again=$("$marlin" add mail)
+  echo "$again" | grep -q "already added" || { echo "error: a second marlin add mail changed files: $again" >&2; exit 1; }
+  "$marlin" g module signups --force >/dev/null
+  module=$(find src/main/java -name SignupsModule.java)
+  dir=$(dirname "$module")
+  package=$(echo "${dir#src/main/java/}" | tr / .)
+  test_dir="src/test/java/${dir#src/main/java/}"
+  mkdir -p "$test_dir"
+  cat > "$module" <<JAVA
+package $package;
+
+import com.example.agentapi.mail.MailModule;
+import dev.blackmarlin.annotations.Module;
+
+@Module(imports = MailModule.class, controllers = SignupsController.class)
+public final class SignupsModule {
+}
+JAVA
+  cat > "$dir/Signup.java" <<JAVA
+package $package;
+
+public record Signup(String name, String email) {
+}
+JAVA
+  cat > "$dir/SignupsController.java" <<JAVA
+package $package;
+
+import dev.blackmarlin.annotations.Body;
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.mail.Email;
+import dev.blackmarlin.mail.Mailer;
+import java.util.Map;
+
+@Public
+@Controller("/signups")
+public class SignupsController {
+
+    private final Mailer mailer;
+
+    public SignupsController(Mailer mailer) {
+        this.mailer = mailer;
+    }
+
+    @Post
+    public Map<String, String> signUp(@Body Signup signup) {
+        String job = mailer.queue(Email.to(signup.email()).subject("Welcome to Agent API")
+            .template("emails/welcome", Map.of("name", signup.name(), "verifyUrl", "https://agent.example/verify?u=1")));
+        return Map.of("job", job);
+    }
+}
+JAVA
+  cat > "$test_dir/SignupsControllerTest.java" <<JAVA
+package $package;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.mail.MailMessage;
+import dev.blackmarlin.mail.Mailer;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestResponse;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class SignupsControllerTest {
+
+    @Test
+    void aSignupQueuesAWelcomeEmail(TestClient client, Mailer mailer) {
+        TestResponse response = client.post("/signups", new Signup("Ada <b>", "ada@example.com"));
+        assertEquals(200, response.status(), response.body());
+
+        MailMessage mail = mailer.memory().await("ada@example.com", Duration.ofSeconds(15));
+        assertEquals("Welcome to Agent API", mail.subject());
+        assertEquals("test@example.com", mail.from().email());
+        assertTrue(mail.html().contains("Welcome, Ada &lt;b&gt;"), mail.html());
+        assertTrue(mail.text().contains("Verify your email (https://agent.example/verify?u=1)"), mail.text());
+        assertEquals("https://agent.example/verify?u=1", mail.links().getFirst());
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="aSignupQueuesAWelcomeEmail' build/test-results/test/*SignupsControllerTest*.xml \
+    || { echo "error: SignupsControllerTest didn't run" >&2; exit 1; }
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

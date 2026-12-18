@@ -220,12 +220,42 @@ public final class Queues implements Lifecycle {
      */
     public void attach(List<Workers.Definition<?>> definitions, Transactions transactions) {
         for (Workers.Definition<?> w : definitions) {
-            checkName(w.queue());
-            declare(w.queue(), w.type(), w.source());
-            settings(w.queue());
-            workers.add(w);
+            add(w);
         }
         this.transactions = transactions;
+    }
+
+    /**
+     * Works on queue {@code queue} with {@code handler}: for modules that bring their own worker,
+     * such as marlin-mail's. Apps put {@link Worker} on a method instead. Before the app starts the
+     * worker joins the others; after, it starts at once.
+     *
+     * @param source      where the worker comes from, for messages and the Dev UI
+     * @param concurrency jobs run at once on this instance, unless config sets it
+     * @throws IllegalStateException when the queue already has a worker
+     */
+    public synchronized <T> void worker(String queue, Class<T> type, Workers.Handler<T> handler, String source, int concurrency) {
+        if (concurrency < 1) {
+            throw new IllegalArgumentException("A worker runs at least 1 job at once, not " + concurrency + ".");
+        }
+        Workers.Definition<T> w = new Workers.Definition<>(queue, type, handler, source, concurrency);
+        add(w);
+        if (started && !stopping) {
+            startSlots(w);
+            startMaintenance();
+        }
+    }
+
+    private synchronized void add(Workers.Definition<?> w) {
+        checkName(w.queue());
+        Optional<Workers.Definition<?>> existing = worker(w.queue());
+        if (existing.isPresent()) {
+            throw new IllegalStateException("Queue " + w.queue() + " has two workers: " + existing.get().source() + " and "
+                + w.source() + ". A queue has one worker; use another queue for the other.");
+        }
+        declare(w.queue(), w.type(), w.source());
+        settings(w.queue());
+        workers.add(w);
     }
 
     @Override
@@ -233,16 +263,10 @@ public final class Queues implements Lifecycle {
         started = true;
         List<String> working = new ArrayList<>();
         for (Workers.Definition<?> w : workers) {
-            int n = concurrency(w.queue());
-            if (n <= 0) {
-                continue;
+            int n = startSlots(w);
+            if (n > 0) {
+                working.add(w.queue() + (n == 1 ? "" : " (" + n + " at once)"));
             }
-            Settings s = settings(w.queue());
-            Semaphore wake = wakeups.computeIfAbsent(w.queue(), k -> new Semaphore(0));
-            for (int i = 1; i <= n; i++) {
-                slots.add(Thread.ofVirtual().name("marlin-queue-" + w.queue() + "-" + i).start(() -> loop(w, s, wake)));
-            }
-            working.add(w.queue() + (n == 1 ? "" : " (" + n + " at once)"));
         }
         if (store instanceof InMemoryQueueStore && !types.isEmpty()) {
             boolean production = config != null && config.hasProfile("prod");
@@ -255,6 +279,28 @@ public final class Queues implements Lifecycle {
         }
         LOG.log(System.Logger.Level.INFO, "Working on " + (working.size() == 1 ? "queue " : "queues ") + String.join(", ", working)
             + " (" + store.getClass().getSimpleName() + ")");
+        startMaintenance();
+    }
+
+    /** Starts the worker's slots; how many. */
+    private int startSlots(Workers.Definition<?> w) {
+        int n = concurrency(w.queue());
+        Settings s = settings(w.queue());
+        Semaphore wake = wakeups.computeIfAbsent(w.queue(), k -> new Semaphore(0));
+        for (int i = 1; i <= n; i++) {
+            slots.add(Thread.ofVirtual().name("marlin-queue-" + w.queue() + "-" + i).start(() -> loop(w, s, wake)));
+        }
+        return Math.max(n, 0);
+    }
+
+    /** Leases, reclaims and trims, at a third of the shortest lease; once workers exist. */
+    private void startMaintenance() {
+        if (workers.isEmpty()) {
+            return;
+        }
+        if (maintenance != null) {
+            maintenance.shutdown();
+        }
         Duration lease = workers.stream().map(w -> settings(w.queue()).lease()).min(Duration::compareTo).orElseThrow();
         long period = Math.clamp(lease.toMillis() / 3, 100, 10_000);
         maintenance = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -345,6 +391,13 @@ public final class Queues implements Lifecycle {
             return;
         }
         String error = describe(failure);
+        if (failure instanceof PermanentFailure) {
+            record(job, "fail it", () -> store.fail(job.queue(), job.id(), owner, now, error));
+            LOG.log(System.Logger.Level.ERROR, "Job " + job.id() + " of queue " + job.queue() + " failed for good on attempt "
+                + job.attempt() + ", without retries: " + failure.getMessage() + " It stays in the failed list until it's retried"
+                + " or removed.");
+            return;
+        }
         if (job.attempt() < job.maxAttempts()) {
             Backoff backoff = Optional.ofNullable(Backoff.parse(job.backoff())).orElse(new Backoff(true, Duration.ofSeconds(1)));
             Duration wait = backoff.after(job.attempt());

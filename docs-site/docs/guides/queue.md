@@ -97,6 +97,10 @@ which holds the job's id, its attempt number and when it was added. List the cla
   - a queue has two workers;
   - the worker is on a controller.
 
+A library can also bring its own worker in code, with
+`queues.worker(name, Type.class, (payload, job) -> ..., source, concurrency)`.
+[marlin-mail](mail.md) works on the `mail` queue this way.
+
 ## Retries and failures
 
 A worker that throws fails that attempt. The job waits for its backoff, then runs again:
@@ -112,6 +116,14 @@ first lines of its stack, until it's retried or removed:
 - **In the Dev UI**, with Retry and Remove.
 - **In code**, with `queues.retry(name, id)` and `queues.remove(name, id)`. A retried job starts
   its attempts again.
+
+When running the job again can't succeed, such as an email to a mailbox that doesn't exist, throw
+`PermanentFailure`. The job fails at once, without its remaining attempts:
+
+```java
+Customer customer = customers.find(invoice.customerId())
+    .orElseThrow(() -> new PermanentFailure("Customer " + invoice.customerId() + " was deleted."));
+```
 
 A payload that no longer reads as the worker's type, after a field was renamed for example, fails
 at once without retries. It stays in the failed list until you fix the type and retry it.

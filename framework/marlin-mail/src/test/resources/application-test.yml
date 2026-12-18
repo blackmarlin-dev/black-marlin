@@ -1,0 +1,4 @@
+# For MailerTest: the test profile keeps emails in memory.
+marlin:
+  test:
+    marker: true

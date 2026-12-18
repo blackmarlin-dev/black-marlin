@@ -66,6 +66,9 @@ templates! {
     JTE_WELCOME => "template/welcome.jte",
     HBS_LAYOUT => "template/layout.hbs",
     HBS_WELCOME => "template/welcome.hbs",
+    MAIL_MODULE => "mail/MailModule.java",
+    MAIL_WELCOME_JTE => "mail/welcome.jte",
+    MAIL_WELCOME_HBS => "mail/welcome.hbs",
 
     P_SETTINGS => "project/settings.gradle.kts",
     P_BUILD => "project/build.gradle.kts",

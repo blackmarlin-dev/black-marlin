@@ -34,6 +34,7 @@ include(
     "framework:marlin-queue",
     "framework:marlin-storage",
     "framework:marlin-template",
+    "framework:marlin-mail",
     "framework:marlin-openapi",
     "framework:marlin-dev",
     "framework:marlin-testing",

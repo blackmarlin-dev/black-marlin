@@ -59,8 +59,9 @@ public class OrdersController {
 - The page is sent as `text/html; charset=utf-8`. In OpenAPI the route answers `text/html`.
 - `.status(422)` answers with another status, such as a form shown again with its errors.
 - `ctx.render(view)` does the same from a handler that takes the `Context`.
-- To render text outside a request, such as an email, inject `Templates` and call
-  `templates.render("emails/welcome", Map.of("name", name))`.
+- To render text outside a request, inject `Templates` and call
+  `templates.render("emails/welcome", Map.of("name", name))`. For emails,
+  [marlin-mail](mail.md) does this for you: `Email.to(...).template("emails/welcome", model)`.
 
 ## jte
 

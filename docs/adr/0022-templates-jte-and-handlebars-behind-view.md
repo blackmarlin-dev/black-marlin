@@ -42,4 +42,4 @@ at build time, and core stays small.
   and a third option to maintain. It can come later as another `ViewRenderer`.
 - jte's reload compiles in-process with the JDK compiler. That needs a JDK, which dev has.
 - Template names are paths without `..`, checked in `View.of` and `Templates.render`.
-- Next: marlin-mail renders its HTML and text bodies with `Templates`.
+- marlin-mail renders its HTML bodies with `Templates` ([0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md)); the text bodies are made from the HTML.
