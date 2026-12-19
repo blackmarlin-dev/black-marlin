@@ -232,6 +232,17 @@ sed -i.bak 's|"/items|"/payments|g' "$client" && rm -f "$client.bak"
 "$marlin" contract check | tee contract.txt
 grep -q "0 errors" contract.txt || { echo "error: marlin contract check failed on matching calls" >&2; exit 1; }
 
+step "marlin services: the four shops in one folder, and who calls whom"
+cd "$work"
+# shop-feature's payments client names shop-layer's service, which marlin dev here would wire up.
+sed -i.bak 's|      url: ${PAYMENTS_URL:http://localhost:8081}|      service: shop-layer|' shop-feature/src/main/resources/application.yml \
+  && rm -f shop-feature/src/main/resources/application.yml.bak
+"$marlin" services | tee services.txt
+grep -q "^4 services in " services.txt && grep -q "^  shop-feature .*shop-layer (client payments)" services.txt \
+  || { echo "error: marlin services didn't list the shops and shop-feature's call" >&2; exit 1; }
+"$marlin" services --graph --project shop-layer | grep -q "shop_feature -->|payments| shop_layer" \
+  || { echo "error: marlin services --graph didn't draw shop-feature calling shop-layer" >&2; exit 1; }
+
 step "marlin new with postgres, security and ai features, and JSON logs"
 cd "$work"
 "$marlin" new agent-api --db postgres --features security,ai --log-format json >/dev/null

@@ -83,6 +83,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_contract_check", "description": "Compare this app's @HttpClient calls with the services it calls, and its routes with the apps that call it (marlin.yml services and consumers): routes not served, required parameters or fields not sent, types and enum values the other side can't read. errors > 0 means a call would break.",
           "inputSchema": { "type": "object", "properties": { "service": { "type": "string", "description": "Only this service or consumer from marlin.yml." }, "project": project } } },
+        { "name": "marlin_services", "description": "The Black Marlin services in a folder (or beside this project): each one's dev port and which services its clients call, from marlin.clients.<name>; also a Mermaid flowchart of the calls. `marlin dev` in that folder runs them all.",
+          "inputSchema": { "type": "object", "properties": { "project": { "type": "string", "description": "The folder holding the services, or one of them (default: the current folder)." } } } },
         { "name": "marlin_config", "description": "Effective config for comma-separated profiles, with each value's source. Secrets are masked.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
         { "name": "marlin_config_check", "description": "Check a profile's config against the app's @Config records: unknown keys and values that don't convert; with strict, also builds the app and starts it in check-only mode, reading secret stores and every @Config record as startup would.",
@@ -101,6 +103,13 @@ fn tools() -> Value {
 
 fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Output> {
     let dir = args["project"].as_str().map(PathBuf::from).or_else(|| default_dir.cloned());
+    if name == "marlin_services" {
+        let start = match dir {
+            Some(d) => d,
+            None => std::env::current_dir()?,
+        };
+        return crate::services::run(&start, false);
+    }
     let project = Project::find(dir.as_deref())?;
     match name {
         "marlin_routes" => crate::metadata::routes(&project),
