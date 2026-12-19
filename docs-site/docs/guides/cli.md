@@ -73,8 +73,9 @@ Paths are packages counted from the base package in `marlin.yml`. Dots and slash
 ## Project layouts
 
 `marlin new <name> --arch <key>` chooses how each feature package is organised and saves it in
-`marlin.yml` as `architecture: <key>`. `marlin g` follows it from then on. Marlin never moves
-existing files, so changing the key only affects files generated afterwards.
+`marlin.yml` as `architecture: <key>`. `marlin g` and `marlin add` follow it from then on:
+`marlin add accounts` puts `AccountsController` in `accounts/controller/` in the layer layout.
+Marlin never moves existing files, so changing the key only affects files generated afterwards.
 
 Here is `marlin g res payments` in each layout. The module stays at `payments/PaymentsModule.java`.
 

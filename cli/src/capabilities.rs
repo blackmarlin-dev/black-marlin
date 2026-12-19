@@ -4,6 +4,7 @@
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
+use crate::arch::Role;
 use crate::output::Output;
 use crate::project::Project;
 
@@ -68,11 +69,11 @@ const CAPABILITIES: &[Capability] = &[
         config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n    # The name authenticator apps show next to the account (default: app.name).\n    # second-factor.issuer: Acme\n  # Codes sent by email or SMS: how long they work and how many wrong tries they allow.\n  one-time-codes:\n    ttl: PT10M\n    max-attempts: 5\n  sessions:\n    # Browser sessions end after this long without requests, or this long after sign-in.\n    idle-timeout: PT30M\n    absolute-timeout: PT12H\n    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).\n    same-site: lax\n",
         test_config: "",
         env: "",
-        note: "accounts/AccountsController serves POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out), \
+        note: "AccountsController (in accounts/, in the layout's controller folder) serves POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out), \
                cookie sessions for browsers (POST, GET and DELETE /auth/session) and GET /auth/me; delete the routes you don't use. \
                Access tokens are signed with JWT_SECRET, so set it in .env. Give accounts roles with Accounts.setRoles, \
                and issue API keys for services with IssuedApiKeys.issue. Sign-in and register are rate limited per client \
-               address; behind a proxy, set marlin.server.trusted-proxies. accounts/MfaController sets up second factors \
+               address; behind a proxy, set marlin.server.trusted-proxies. MfaController sets up second factors \
                (authenticator apps, recovery codes; email and SMS codes once AccountsModule has a CodeSender), and \
                @SecondFactor(within = \"PT10M\") asks for a recent one on sensitive routes. TOTP secrets are encrypted: \
                run `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).",
@@ -85,12 +86,12 @@ const CAPABILITIES: &[Capability] = &[
         config: "marlin:\n  oauth2:\n    # This API's public address. Register <base-url>/auth/oauth2/<provider>/callback as the\n    # redirect URI at each provider.\n    base-url: ${OAUTH2_BASE_URL:http://localhost:8080}\n    # Where browsers land after signing in: a path on this site or a full address.\n    redirect-to: ${OAUTH2_REDIRECT_TO:/}\n    # Other addresses a sign-in may ask to land on (return_to), comma-separated, such as\n    # https://app.example.com/ or com.example.app:/oauth for a mobile app.\n    allowed-redirects: ${OAUTH2_ALLOWED_REDIRECTS:}\n    providers:\n      # A provider is on when its client-id is set. Also: microsoft (tenant: common), gitlab,\n      # and any OIDC provider by issuer-uri.\n      google:\n        client-id: ${GOOGLE_CLIENT_ID:}\n        client-secret: ${GOOGLE_CLIENT_SECRET:}\n      github:\n        client-id: ${GITHUB_CLIENT_ID:}\n        client-secret: ${GITHUB_CLIENT_SECRET:}\n",
         test_config: "",
         env: "# This API's public address; providers send users back to <it>/auth/oauth2/<provider>/callback.\nOAUTH2_BASE_URL=http://localhost:8080\n# Where browsers land after signing in, and other allowed return addresses.\nOAUTH2_REDIRECT_TO=/\nOAUTH2_ALLOWED_REDIRECTS=\n# From each provider's developer console; a provider is on when its client id is set.\nGOOGLE_CLIENT_ID=\nGOOGLE_CLIENT_SECRET=\nGITHUB_CLIENT_ID=\nGITHUB_CLIENT_SECRET=\n",
-        note: "accounts/OAuth2Controller serves GET /auth/oauth2/{provider} (link a sign-in button to it), the provider's callback, \
+        note: "oauth2/OAuth2Module and OAuth2Controller (in the layout's controller folder) serve GET /auth/oauth2/{provider} (link a sign-in button to it), the provider's callback, \
                POST /auth/oauth2/token for apps that ask for ?mode=code, and /auth/me/identities to link and unlink providers. \
                Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or GitHub's) in .env, and register \
                http://localhost:8080/auth/oauth2/google/callback as the redirect URI. The first sign-in creates an account \
                without a password; an existing account with that email is never linked by email alone: the user signs in \
-               with the password and links the provider. accounts/OAuth2ControllerTest signs in through StubOidcProvider.",
+               with the password and links the provider. OAuth2ControllerTest signs in through StubOidcProvider.",
     },
     Capability {
         name: "redis",
@@ -649,42 +650,44 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
         writes.push((migrations.join(format!("V{version}__marlin_sessions.sql")), crate::templates::SESSIONS_MIGRATION.to_string()));
     }
 
-    let package = project.base_package.replace('.', "/");
-    let base = project.java_main().join(&package);
-    let module = base.join("accounts/AccountsModule.java");
-    if module.exists() {
-        return Ok(writes);
-    }
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
     let values = [("basePkg", project.base_package.as_str())];
-    let (db_module, db_import) = database_module(project, &mut writes);
-    let source = crate::templates::fill(crate::templates::ACCOUNTS_MODULE, &values)
-        .replace("{{dbModuleImport}}\n", &db_import)
-        .replace("{{dbModule}}", &db_module);
-    writes.push((module, source));
-    let controller = base.join("accounts/AccountsController.java");
-    if !controller.exists() {
-        writes.push((controller, crate::templates::fill(crate::templates::ACCOUNTS_CONTROLLER, &values)));
-    }
-    let mfa = base.join("accounts/MfaController.java");
-    if !mfa.exists() {
-        writes.push((mfa, crate::templates::fill(crate::templates::MFA_CONTROLLER, &values)));
-    }
-    let test = project.java_test().join(&package).join("accounts/AccountsControllerTest.java");
-    if !test.exists() {
-        writes.push((test, crate::templates::fill(crate::templates::ACCOUNTS_TEST, &values)));
-    }
+    let module_fqn = match find_class(project, "AccountsModule") {
+        Some(existing) => class_fqn(&existing, "AccountsModule"),
+        None => {
+            // The controllers go where the layout puts controllers: accounts/controller in layer,
+            // accounts/adapter/web in hexagonal, accounts/internal in modular, accounts in feature.
+            let (dir, pkg) = placed(project, "accounts", Role::Controller);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let mut source = crate::templates::fill(crate::templates::ACCOUNTS_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            let module_pkg = format!("{}.accounts", project.base_package);
+            for (class, template) in [("AccountsController", crate::templates::ACCOUNTS_CONTROLLER), ("MfaController", crate::templates::MFA_CONTROLLER)] {
+                if pkg != module_pkg {
+                    source = crate::generate::add_import(&source, &format!("{pkg}.{class}"));
+                }
+                if find_class(project, class).is_none() {
+                    writes.push((dir.join(format!("{class}.java")), crate::templates::fill(template, &values).replace("{{pkg}}", &pkg)));
+                }
+            }
+            if find_test(project, "AccountsControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("AccountsControllerTest.java"),
+                    crate::templates::fill(crate::templates::ACCOUNTS_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("accounts/AccountsModule.java"), source));
+            format!("{module_pkg}.AccountsModule")
+        }
+    };
     let app_module = base.join("AppModule.java");
     if let Ok(text) = std::fs::read_to_string(&app_module) {
-        let fqn = format!("{}.accounts.AccountsModule", project.base_package);
-        if let Some(updated) = crate::generate::register(&text, "imports", "AccountsModule", &fqn, &project.base_package)? {
+        if let Some(updated) = crate::generate::register(&text, "imports", "AccountsModule", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
     Ok(writes)
 }
 
-/// The marlin_external_identities migration, `accounts/OAuth2Module` with its controller and test,
-/// registered in AppModule's imports. Files that exist are kept, so reruns keep edits.
 fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let mut writes = Vec::new();
     let migrations = project.resources().join("db/migration");
@@ -695,37 +698,89 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
         let version = crate::generate::next_migration_version(&migrations);
         writes.push((migrations.join(format!("V{version}__marlin_oauth2.sql")), crate::templates::OAUTH2_MIGRATION.to_string()));
     }
-    let package = project.base_package.replace('.', "/");
-    let base = project.java_main().join(&package);
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
     let values = [("basePkg", project.base_package.as_str())];
-    let module = base.join("accounts/OAuth2Module.java");
-    if !module.exists() {
-        let (db_module, db_import) = database_module(project, &mut writes);
-        let source = crate::templates::fill(crate::templates::OAUTH2_MODULE, &values)
-            .replace("{{dbModuleImport}}\n", &db_import)
-            .replace("{{dbModule}}", &db_module);
-        writes.push((module, source));
-    }
-    for (file, template) in [("accounts/OAuth2Controller.java", crate::templates::OAUTH2_CONTROLLER)] {
-        if !base.join(file).exists() {
-            writes.push((base.join(file), crate::templates::fill(template, &values)));
+    // Apps from before layouts applied to `marlin add` have it in accounts/; leave it there.
+    let module_fqn = match find_class(project, "OAuth2Module") {
+        Some(existing) => class_fqn(&existing, "OAuth2Module"),
+        None => {
+            let (dir, pkg) = placed(project, "oauth2", Role::Controller);
+            let module_pkg = format!("{}.oauth2", project.base_package);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let accounts = find_class(project, "AccountsModule")
+                .map(|p| class_fqn(&p, "AccountsModule"))
+                .unwrap_or_else(|| format!("{}.accounts.AccountsModule", project.base_package));
+            let mut source = crate::templates::fill(crate::templates::OAUTH2_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            source = crate::generate::add_import(&source, &accounts);
+            if pkg != module_pkg {
+                source = crate::generate::add_import(&source, &format!("{pkg}.OAuth2Controller"));
+            }
+            if find_class(project, "OAuth2Controller").is_none() {
+                writes.push((dir.join("OAuth2Controller.java"),
+                    crate::templates::fill(crate::templates::OAUTH2_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+            }
+            if find_test(project, "OAuth2ControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("OAuth2ControllerTest.java"),
+                    crate::templates::fill(crate::templates::OAUTH2_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("oauth2/OAuth2Module.java"), source));
+            format!("{module_pkg}.OAuth2Module")
         }
-    }
-    let test = project.java_test().join(&package).join("accounts/OAuth2ControllerTest.java");
-    if !test.exists() {
-        writes.push((test, crate::templates::fill(crate::templates::OAUTH2_TEST, &values)));
-    }
+    };
     let app_module = base.join("AppModule.java");
     if let Ok(text) = std::fs::read_to_string(&app_module) {
-        let fqn = format!("{}.accounts.OAuth2Module", project.base_package);
-        if let Some(updated) = crate::generate::register(&text, "imports", "OAuth2Module", &fqn, &project.base_package)? {
+        if let Some(updated) = crate::generate::register(&text, "imports", "OAuth2Module", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
     Ok(writes)
 }
 
-/// Files to write: path and contents.
+/// Where a class with `role` goes in a capability's `feature` folder, by the project's layout:
+/// the folder, and its package.
+fn placed(project: &Project, feature: &str, role: Role) -> (std::path::PathBuf, String) {
+    let dir = project.architecture.place(&project.java_main().join(project.base_package.replace('.', "/")).join(feature), role);
+    let rel = dir.strip_prefix(project.java_main()).map(|r| r.to_string_lossy().replace(['/', '\\'], ".")).unwrap_or_default();
+    (dir, rel)
+}
+
+/// A class's file anywhere under src/main/java, so a rerun, or an app laid out before, isn't
+/// given a second copy.
+fn find_class(project: &Project, class: &str) -> Option<std::path::PathBuf> {
+    find_file(project.java_main(), &format!("{class}.java"))
+}
+
+fn find_test(project: &Project, class: &str) -> Option<std::path::PathBuf> {
+    find_file(project.java_test(), &format!("{class}.java"))
+}
+
+fn find_file(root: std::path::PathBuf, name: &str) -> Option<std::path::PathBuf> {
+    let mut stack = vec![root];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|f| f == name) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// `com.acme.shop.accounts.AccountsModule` from the file's package line.
+fn class_fqn(path: &std::path::Path, class: &str) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    match text.lines().find_map(|l| l.trim().strip_prefix("package ").map(|p| p.trim_end_matches(';').trim().to_string())) {
+        Some(pkg) => format!("{pkg}.{class}"),
+        None => class.to_string(),
+    }
+}
+
 type Writes = Vec<(std::path::PathBuf, String)>;
 
 /// A module whose provider is backed by Redis or Postgres, whichever the app has, such as the
@@ -998,15 +1053,13 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             project.relative(&redis)
         ));
     }
-    let accounts = project.java_main().join(project.base_package.replace('.', "/")).join("accounts/AccountsModule.java");
-    if name == "accounts" && accounts.exists() {
+    if let Some(accounts) = find_class(project, "AccountsModule").filter(|_| name == "accounts") {
         text.push_str(&format!(
-            "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
+            "Next: delete {} (and AccountsController and MfaController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
             project.relative(&accounts)
         ));
     }
-    let oauth2 = project.java_main().join(project.base_package.replace('.', "/")).join("accounts/OAuth2Module.java");
-    if name == "oauth2" && oauth2.exists() {
+    if let Some(oauth2) = find_class(project, "OAuth2Module").filter(|_| name == "oauth2") {
         text.push_str(&format!(
             "Next: delete {} (and OAuth2Controller) and OAuth2Module from AppModule's imports. The marlin_external_identities \
              table stays; accounts created through a provider have no password until they set one.\n",
@@ -1099,14 +1152,76 @@ fn strip_markers(text: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     fn app(tag: &str) -> crate::project::Project {
+        app_in(tag, None, "")
+    }
+
+    fn app_in(tag: &str, arch: Option<&str>, deps: &str) -> crate::project::Project {
         let root = std::env::temp_dir().join(format!("marlin-cap-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src/main/resources")).unwrap();
-        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
-        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n    // marlin:dependencies-end\n}\n").unwrap();
+        let arch = arch.map(|a| format!("architecture: {a}\n")).unwrap_or_default();
+        std::fs::write(root.join("marlin.yml"), format!("name: shop\nbase-package: com.acme.shop\n{arch}")).unwrap();
+        std::fs::write(root.join("build.gradle.kts"), format!("dependencies {{\n{deps}    // marlin:dependencies-end\n}}\n")).unwrap();
+        let main = root.join("src/main/java/com/acme/shop");
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::write(main.join("AppModule.java"), "package com.acme.shop;\n\nimport dev.blackmarlin.annotations.Module;\n\n@Module(imports = {})\npublic final class AppModule {\n}\n").unwrap();
         std::fs::write(root.join("src/main/resources/application.yml"), "marlin:\n  server:\n    port: 8080\n").unwrap();
         std::fs::write(root.join("src/main/resources/application-test.yml"), "marlin:\n  server:\n    port: 0\n").unwrap();
         crate::project::Project::load(&root).unwrap()
+    }
+
+    const ACCOUNTS_DEPS: &str = "    implementation(\"x\") // marlin:postgres\n    implementation(\"y\") // marlin:security\n";
+
+    fn read(project: &crate::project::Project, rel: &str) -> String {
+        std::fs::read_to_string(project.root.join(rel)).unwrap_or_else(|_| panic!("{rel} wasn't written"))
+    }
+
+    #[test]
+    fn accounts_and_oauth2_follow_the_layout() {
+        for (arch, folder) in [("layer", "/controller"), ("hexagonal", "/adapter/web"), ("modular", "/internal"), ("feature", "")] {
+            let project = app_in(&format!("accounts-{arch}"), Some(arch), ACCOUNTS_DEPS);
+            super::add(&project, "accounts", false).unwrap();
+            super::add(&project, "oauth2", false).unwrap();
+
+            let main = "src/main/java/com/acme/shop";
+            let pkg = |feature: &str| format!("com.acme.shop.{feature}{}", folder.replace('/', "."));
+            for (feature, class) in [("accounts", "AccountsController"), ("accounts", "MfaController"), ("oauth2", "OAuth2Controller")] {
+                let source = read(&project, &format!("{main}/{feature}{folder}/{class}.java"));
+                assert!(source.starts_with(&format!("package {};", pkg(feature))), "{arch}: {source}");
+            }
+            for (feature, class) in [("accounts", "AccountsControllerTest"), ("oauth2", "OAuth2ControllerTest")] {
+                let source = read(&project, &format!("src/test/java/com/acme/shop/{feature}{folder}/{class}.java"));
+                assert!(source.starts_with(&format!("package {};", pkg(feature))), "{arch}: {source}");
+            }
+            let accounts = read(&project, &format!("{main}/accounts/AccountsModule.java"));
+            let oauth2 = read(&project, &format!("{main}/oauth2/OAuth2Module.java"));
+            assert!(oauth2.contains("import com.acme.shop.accounts.AccountsModule;"), "{oauth2}");
+            if folder.is_empty() {
+                assert!(!accounts.contains("import com.acme.shop.accounts."), "{accounts}");
+            } else {
+                assert!(accounts.contains(&format!("import {}.AccountsController;", pkg("accounts"))), "{accounts}");
+                assert!(oauth2.contains(&format!("import {}.OAuth2Controller;", pkg("oauth2"))), "{oauth2}");
+            }
+            let app = read(&project, &format!("{main}/AppModule.java"));
+            assert!(app.contains("import com.acme.shop.oauth2.OAuth2Module;") && app.contains("AccountsModule.class"), "{app}");
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_app_with_the_old_flat_files_gets_no_second_copy() {
+        let project = app_in("accounts-old", Some("layer"), ACCOUNTS_DEPS);
+        let old = project.root.join("src/main/java/com/acme/shop/accounts");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("AccountsModule.java"), "package com.acme.shop.accounts;\n@Module\npublic final class AccountsModule {}\n").unwrap();
+        std::fs::write(old.join("OAuth2Module.java"), "package com.acme.shop.accounts;\n@Module\npublic final class OAuth2Module {}\n").unwrap();
+        super::add(&project, "accounts", false).unwrap();
+        super::add(&project, "oauth2", false).unwrap();
+        assert!(!project.root.join("src/main/java/com/acme/shop/accounts/controller").exists());
+        assert!(!project.root.join("src/main/java/com/acme/shop/oauth2").exists());
+        let app = read(&project, "src/main/java/com/acme/shop/AppModule.java");
+        assert!(app.contains("import com.acme.shop.accounts.OAuth2Module;"), "{app}");
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]

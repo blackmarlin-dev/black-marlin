@@ -358,7 +358,8 @@ routes but no authenticator, it doesn't start, and the error says which route ne
 When the app keeps its own users instead of using an identity provider, `marlin add accounts`
 (after `marlin add postgres` and `marlin add security`) adds `marlin-accounts`, a migration with
 the `marlin_accounts`, `marlin_refresh_tokens`, `marlin_api_keys` and `marlin_sessions` tables,
-and an `accounts/AccountsController`:
+and an `AccountsModule` in `accounts/` with an `AccountsController` where the project's
+[layout](cli.md#project-layouts) puts controllers (`accounts/controller/` in the default layer layout):
 
 | Route | Does |
 | --- | --- |

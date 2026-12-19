@@ -1,4 +1,4 @@
-package {{basePkg}}.accounts;
+package {{basePkg}}.oauth2;
 
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.accounts.DatabaseOneTimeCodeStore;
