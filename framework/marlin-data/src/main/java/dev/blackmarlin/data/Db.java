@@ -43,7 +43,7 @@ import java.util.function.Function;
  * transaction belongs to the thread that opened it: work handed to {@code async(...)} runs in
  * its own transactions.
  */
-public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthCheck {
+public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthCheck, dev.blackmarlin.core.metrics.MetricsSource {
 
     private final String url;
     // Swapped when the credentials rotate; connections opened before keep working until returned.
@@ -57,6 +57,8 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     private final ScopedValue<ConnectionTx> current = ScopedValue.newInstance();
     // The keys of @Encrypt columns; swapped when marlin.data.encryption changes.
     private volatile Encryption encryption;
+    // How long callers waited for a connection; set when the app registers metrics.
+    private volatile dev.blackmarlin.core.metrics.Timer acquireTimer;
 
     private Db(Builder b) {
         this.url = b.url;
@@ -229,8 +231,14 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     }
 
     private Connection acquire() {
+        dev.blackmarlin.core.metrics.Timer waited = acquireTimer;
+        long asked = waited == null ? 0 : System.nanoTime();
         try {
-            if (!permits.tryAcquire(acquireTimeoutMs, TimeUnit.MILLISECONDS)) {
+            boolean got = permits.tryAcquire(acquireTimeoutMs, TimeUnit.MILLISECONDS);
+            if (waited != null) {
+                waited.recordNanos(System.nanoTime() - asked);
+            }
+            if (!got) {
                 throw new DataException("No database connection free after " + acquireTimeoutMs
                     + " ms. Raise db.pool-size or shorten transactions.", null);
             }
@@ -278,6 +286,33 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         } catch (SQLException ignored) {
             // The original failure is what matters.
         }
+    }
+
+    @Override
+    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        String pool = poolName(url);
+        metrics.gauge("db.pool.size", "The most connections the pool opens (db.pool-size)", "", () -> poolSize, "pool", pool);
+        metrics.gauge("db.pool.active", "Connections in use", "", () -> poolSize - permits.availablePermits(), "pool", pool);
+        metrics.gauge("db.pool.idle", "Open connections waiting to be used", "", idle::size, "pool", pool);
+        metrics.gauge("db.pool.pending", "Callers waiting for a connection", "", permits::getQueueLength, "pool", pool);
+        acquireTimer = metrics.timer("db.pool.wait", "Time spent waiting for a connection", "pool", pool);
+    }
+
+    /** The database's name from the JDBC URL, without host, credentials or parameters. */
+    static String poolName(String url) {
+        String rest = url.startsWith("jdbc:") ? url.substring(5) : url;
+        int cut = rest.length();
+        for (char c : new char[] {'?', ';'}) {
+            int i = rest.indexOf(c);
+            if (i >= 0 && i < cut) {
+                cut = i;
+            }
+        }
+        rest = rest.substring(0, cut);
+        int slash = rest.lastIndexOf('/');
+        int colon = rest.lastIndexOf(':');
+        String name = rest.substring(Math.max(slash, colon) + 1);
+        return name.isBlank() ? "default" : name;
     }
 
     /** How long after its last use a pooled connection is handed out without checking it. */

@@ -36,7 +36,7 @@ import tools.jackson.core.type.TypeReference;
  * {@code enabled}, and the same per cache under {@code marlin.caches.<name>}. They're read again
  * when config reloads.
  */
-public final class Caches implements Broadcast.Subscriber {
+public final class Caches implements Broadcast.Subscriber, dev.blackmarlin.core.metrics.MetricsSource {
 
     /** A cache's hits and misses since the app started. */
     public record Stats(String name, String source, String store, Duration ttl, long hits, long misses, long bypasses,
@@ -146,6 +146,16 @@ public final class Caches implements Broadcast.Subscriber {
     /** Empties every cache, such as between tests. */
     public void clearAll() {
         caches.keySet().forEach(this::clear);
+    }
+
+    @Override
+    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        for (Cache<?> c : new java.util.TreeMap<>(caches).values()) {
+            metrics.counter("cache.gets", "Cache lookups, by result", c.hits::sum, "cache", c.name(), "result", "hit");
+            metrics.counter("cache.gets", "Cache lookups, by result", c.misses::sum, "cache", c.name(), "result", "miss");
+            metrics.counter("cache.gets", "Cache lookups, by result", c.bypasses::sum, "cache", c.name(), "result", "bypass");
+            metrics.counter("cache.evictions", "Entries evicted, or whole caches cleared", c.evictions::sum, "cache", c.name());
+        }
     }
 
     /** Each cache's hits, misses and evictions since the app started. */

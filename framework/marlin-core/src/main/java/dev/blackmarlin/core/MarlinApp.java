@@ -43,6 +43,7 @@ public final class MarlinApp {
     private final long createdAt = System.nanoTime();
     private final Config config;
     private final Container container = new Container();
+    private final dev.blackmarlin.core.metrics.Metrics metrics;
     private final List<Route> declared = new ArrayList<>();
     private final List<Middleware> middlewares = new ArrayList<>();
     private final List<dev.blackmarlin.core.http.Interceptor> interceptors = new ArrayList<>();
@@ -90,6 +91,8 @@ public final class MarlinApp {
         container.register(Config.class, config);
         container.register(MarlinApp.class, this);
         container.register(Container.class, container);
+        this.metrics = new dev.blackmarlin.core.metrics.Metrics(config.getInt("marlin.metrics.max-series", 1000));
+        container.register(dev.blackmarlin.core.metrics.Metrics.class, metrics);
         // Reloads config while the app runs; a Lifecycle (watches ./config), a HealthCheck and a Broadcast subscriber.
         container.register(dev.blackmarlin.core.config.ConfigReloader.class,
             new dev.blackmarlin.core.config.ConfigReloader(config, container));
@@ -212,6 +215,16 @@ public final class MarlinApp {
      */
     public dev.blackmarlin.core.audit.Audit audit() {
         return audit;
+    }
+
+    /**
+     * The app's counters, gauges and timers (ADR 0029). Features register theirs from
+     * {@code install}; providers that implement {@code MetricsSource} are registered at startup.
+     *
+     * @return the metrics, the same object apps inject
+     */
+    public dev.blackmarlin.core.metrics.Metrics metrics() {
+        return metrics;
     }
 
     public MarlinApp onError(ErrorHandler handler) {
@@ -494,6 +507,7 @@ public final class MarlinApp {
         pipeline.audit(audit);
         pipeline.views(renderers.isEmpty() ? null : renderers.getFirst(), distinct(dev.blackmarlin.core.spi.ViewGlobals.class));
         requestObservers.forEach(pipeline::observe);
+        registerMetrics(pipeline);
         RunningServer server;
         try {
             server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);
@@ -590,6 +604,37 @@ public final class MarlinApp {
         return distinct(HealthCheck.class).stream()
             .filter(c -> !(c instanceof dev.blackmarlin.core.config.ConfigReloader r) || r.version() > 1)
             .toList();
+    }
+
+    /** The JVM's and the server's metrics, and those of every provider that has its own. */
+    private void registerMetrics(HttpPipeline pipeline) {
+        dev.blackmarlin.core.metrics.JvmMetrics.register(metrics);
+        pipeline.metrics(metrics);
+        metrics.gauge("http.server.active_requests", "Requests being handled now", "", pipeline::inFlight);
+        pipeline.observe(this::recordRequest);
+        for (dev.blackmarlin.core.metrics.MetricsSource source : distinct(dev.blackmarlin.core.metrics.MetricsSource.class)) {
+            source.registerMetrics(metrics);
+        }
+    }
+
+    /** Times the app's own requests; health probes, the Dev UI and metric scrapes aren't counted. */
+    private void recordRequest(dev.blackmarlin.core.http.CompletedRequest request) {
+        if (request.internal()) {
+            return;
+        }
+        String method = isKnownMethod(request.method()) ? request.method() : "other";
+        int status = request.status();
+        String statusClass = status >= 100 && status < 600 ? (status / 100) + "xx" : "other";
+        metrics.timer("http.server.requests", "Requests handled, by route and status class",
+            "method", method, "route", request.route() == null ? "unmatched" : request.route(), "status", statusClass)
+            .record(request.time());
+    }
+
+    private static boolean isKnownMethod(String method) {
+        return switch (method) {
+            case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" -> true;
+            default -> false;
+        };
     }
 
     /** Providers of a type, each once even when registered under several types. */

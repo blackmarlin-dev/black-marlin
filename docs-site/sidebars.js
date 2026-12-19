@@ -16,6 +16,7 @@ module.exports = {
         'guides/interceptors',
         'guides/logging',
         'guides/health-and-shutdown',
+        'guides/ops',
         'guides/servers',
         'guides/styles',
         'guides/configuration',

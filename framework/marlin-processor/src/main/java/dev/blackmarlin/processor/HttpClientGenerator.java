@@ -296,13 +296,17 @@ final class HttpClientGenerator {
             .append(", through marlin-client's Http. Settings: marlin.clients.").append(name).append(".*.\n");
         s.append(" * Don't edit this file: change ").append(type.getSimpleName()).append(" and rebuild.\n */\n");
         s.append("@Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n");
-        s.append("public final class ").append(implSimple).append(" implements ").append(type.getQualifiedName()).append(" {\n\n");
+        s.append("public final class ").append(implSimple).append(" implements ").append(type.getQualifiedName())
+            .append(", dev.blackmarlin.core.metrics.MetricsSource {\n\n");
         s.append("    private final ").append(HTTP).append(" http;\n\n");
         s.append("    /** Calls through {@code http}, for tests or a client built by hand. */\n");
         s.append("    public ").append(implSimple).append("(").append(HTTP).append(" http) {\n        this.http = http;\n    }\n\n");
         s.append("    /** Calls the service at marlin.clients.").append(name).append(".url. */\n");
         s.append("    public ").append(implSimple).append("(").append(CONFIG).append(" config) {\n        this(").append(HTTP)
-            .append(".fromConfig(config, ").append(RepositoryGenerator.q(name)).append("));\n    }\n");
+            .append(".fromConfig(config, ").append(RepositoryGenerator.q(name)).append("));\n    }\n\n");
+        s.append("    /** Times this client's calls in http.client.requests. */\n");
+        s.append("    @Override\n    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {\n")
+            .append("        http.registerMetrics(metrics);\n    }\n");
         for (String method : methods) {
             s.append('\n').append(method);
         }
