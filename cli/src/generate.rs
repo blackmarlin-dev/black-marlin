@@ -30,7 +30,7 @@ use crate::templates::{self as t, fill};
 pub struct GenerateArgs {
     /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res),
-    /// client (cl), event (ev), consumer (cons), or test: `marlin g test c|s|res <Class>`.
+    /// client (cl), event (ev), consumer (cons), grpc, or test: `marlin g test c|s|res <Class>`.
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
@@ -92,6 +92,7 @@ pub enum Kind {
     Client,
     Event,
     Consumer,
+    Grpc,
 }
 
 impl Kind {
@@ -114,10 +115,11 @@ impl Kind {
             "client" | "cl" => Kind::Client,
             "event" | "ev" => Kind::Event,
             "consumer" | "cons" => Kind::Consumer,
+            "grpc" => Kind::Grpc,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), resource (res), client (cl), event (ev), consumer (cons) or test."
+                 migration (mig), resource (res), client (cl), event (ev), consumer (cons), grpc or test."
             ),
         })
     }
@@ -135,6 +137,7 @@ impl Kind {
             Kind::Validator => "Validator",
             Kind::Client => "Client",
             Kind::Consumer => "Consumer",
+            Kind::Grpc => "GrpcService",
             _ => "",
         }
     }
@@ -162,6 +165,8 @@ impl Kind {
             Kind::Client => Role::Client,
             Kind::Event => Role::Event,
             Kind::Consumer => Role::Consumer,
+            // A gRPC service answers calls from outside, like a controller, and sits with them.
+            Kind::Grpc => Role::Controller,
         }
     }
 }
@@ -365,6 +370,9 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     if kind == Kind::Consumer {
         return plan_consumer(project, args, plan, &dir, &pkg, &simple);
     }
+    if kind == Kind::Grpc {
+        return plan_grpc(project, plan, &dir, &pkg, &simple);
+    }
     let template = match kind {
         Kind::Module => t::MODULE,
         Kind::Controller => t::CONTROLLER,
@@ -379,7 +387,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
         Kind::Client => t::CLIENT,
-        Kind::Migration | Kind::Resource | Kind::Event | Kind::Consumer => unreachable!(),
+        Kind::Migration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc => unreachable!(),
     };
     let secured = has_security(project);
     plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(template, &values), secured)));
@@ -481,6 +489,48 @@ fn plan_consumer(project: &Project, args: &GenerateArgs, mut plan: Plan, dir: &P
         plan.notes.push("run `marlin add kafka` so there's a broker to consume from".into());
     }
     Ok(plan)
+}
+
+/// A gRPC service (ADR 0037): its .proto file in src/main/proto, under the package's folders; the
+/// @GrpcService class, listed in the nearest module's controllers; and a test that calls it.
+fn plan_grpc(project: &Project, mut plan: Plan, dir: &Path, pkg: &str, simple: &str) -> Result<Plan> {
+    // The proto package names the service on the wire (`com.acme.shop.greeter.Greeter/Hello`), so it
+    // follows the base package and the name, not the layout's folders such as controller/.
+    let proto_pkg = format!("{}.{}", project.base_package, names::snake(simple));
+    let proto = project.root.join("src/main/proto").join(proto_pkg.replace('.', "/")).join(format!("{}.proto", names::snake(simple)));
+    let proto_name = project.relative(&proto);
+    let class = format!("{simple}GrpcService");
+    let secured = has_security(project);
+    let values = [("pkg", pkg), ("protoPkg", proto_pkg.as_str()), ("basePkg", project.base_package.as_str()), ("Name", simple),
+        ("proto", proto_name.as_str())];
+    plan.files.push((proto, fill(t::GRPC_PROTO, &values)));
+    plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(t::GRPC_SERVICE, &values), secured)));
+    // TestApp.grpc calls aren't signed in; @WithUser covers the HTTP client only.
+    let (stub, user_import) = if secured {
+        (format!("app.grpcAs(TestUser.of(\"ada\"), {simple}Grpc::newBlockingStub)"), "import dev.blackmarlin.testing.TestUser;\n")
+    } else {
+        (format!("app.grpc({simple}Grpc::newBlockingStub)"), "")
+    };
+    let test = fill(t::GRPC_TEST, &values).replace("{{stub}}", &stub).replace("{{testUserImport}}", user_import);
+    plan.files.push((project.test_dir_for(dir).join(format!("{class}Test.java")), test));
+    match nearest_module(project, dir) {
+        Some(module) => plan.registrations.push(Registration {
+            module_file: module,
+            key: "controllers",
+            class_simple: class.clone(),
+            class_fqn: format!("{pkg}.{class}"),
+        }),
+        None => plan.notes.push(format!("no module found above {}; add {class} to a module's controllers by hand", project.relative(dir))),
+    }
+    if !uses_grpc(project) {
+        plan.notes.push("run `marlin add grpc` so protoc turns the .proto file into Java and the app serves it".into());
+    }
+    Ok(plan)
+}
+
+/// Whether `marlin add grpc` has run.
+fn uses_grpc(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-grpc"))
 }
 
 /// The file of the @Event record or sealed interface named `event`, and its source.
@@ -1314,6 +1364,32 @@ mod tests {
             .find(|(p, _)| project.relative(p) == rel)
             .map(|(_, c)| c.as_str())
             .unwrap_or_else(|| panic!("{rel} not planned; got {:?}", plan.files.iter().map(|(p, _)| project.relative(p)).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn grpc_services_get_a_proto_file_a_class_and_a_test() {
+        let p = project_in("feature", "-grpc");
+        let planned = super::plan(&p, Kind::Grpc, &args("greeter", None)).unwrap();
+        let proto = planned.files.iter().find(|(path, _)| path.ends_with("src/main/proto/com/acme/shop/greeter/greeter.proto")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(proto.contains("package com.acme.shop.greeter;") && proto.contains("option java_package = \"com.acme.shop.greeter.proto\";"), "{proto}");
+        assert!(proto.contains("service Greeter {\n  rpc Hello (HelloRequest) returns (HelloReply);"), "{proto}");
+        let source = file(&planned, &p, "greeter/GreeterGrpcService.java");
+        assert!(source.contains("@GrpcService(GreeterGrpc.class)\npublic class GreeterGrpcService"), "{source}");
+        assert!(source.contains("@Public") && source.contains("import com.acme.shop.greeter.proto.GreeterGrpc;"), "{source}");
+        assert!(source.contains("from src/main/proto/com/acme/shop/greeter/greeter.proto"), "{source}");
+        let test = planned.files.iter().find(|(path, _)| path.ends_with("GreeterGrpcServiceTest.java")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(test.contains("var stub = app.grpc(GreeterGrpc::newBlockingStub);") && !test.contains("{{"), "{test}");
+        assert_eq!(planned.registrations[0].key, "controllers");
+        assert_eq!(planned.registrations[0].class_fqn, "com.acme.shop.greeter.GreeterGrpcService");
+        assert!(planned.notes.iter().any(|n| n.contains("marlin add grpc")));
+
+        // In the layer layout the class sits in controller/, but the service keeps its wire name.
+        let layer = project_in("layer", "-grpc");
+        let planned = super::plan(&layer, Kind::Grpc, &args("greeter", None)).unwrap();
+        let source = file(&planned, &layer, "greeter/controller/GreeterGrpcService.java");
+        assert!(source.contains("package com.acme.shop.greeter.controller;") && source.contains("import com.acme.shop.greeter.proto.GreeterGrpc;"), "{source}");
+        let proto = planned.files.iter().find(|(path, _)| path.ends_with("src/main/proto/com/acme/shop/greeter/greeter.proto")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(proto.contains("package com.acme.shop.greeter;"), "{proto}");
     }
 
     #[test]

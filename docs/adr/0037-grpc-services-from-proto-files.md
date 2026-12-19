@@ -1,6 +1,6 @@
 # 0037. gRPC: services from `.proto` files, checked at build time, on the Helidon engine
 
-**Status:** proposed · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
+**Status:** accepted; G1 built · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
 
 ## Context
 ADR 0013 left protocols to the engines and the programming model to Marlin, with gRPC last in
@@ -234,3 +234,43 @@ static BillingGrpc.BillingBlockingStub billing(GrpcChannel channel) {
 - Not now: gRPC-Web and JSON transcoding (both belong to a gateway), protovalidate rules, TLS on
   the engines (its own step), automatic retries and hedging, Java-first messages, and gRPC on the
   JDK engine.
+
+## As built (G1)
+- **Versions.** grpc-java 1.73.0, protobuf-java and `protoc` 4.36.0, and the protobuf Gradle
+  plugin 0.10.1, in the version catalog. grpc-java's plugin runs with `@generated=omit`, because
+  Java 25 has no `javax.annotation.Generated`. Guava is pinned to 33.5.0-jre: the 33.3 that
+  grpc-java brings uses `sun.misc.Unsafe`, and Java 25 warns about it on every run.
+- **Core.** Core gained a `Protocol` SPI, passed to the engine in `ServerOptions.protocols`, and
+  `MarlinApp.call(exchange, work)`, which runs work in the request scope with the audit, metrics
+  and query log an HTTP request gets. marlin-server-helidon has `HelidonProtocol`, which adds its
+  routing to the server's config. The JDK engine refuses any protocol, naming the fix.
+- **Wiring is in the module's `_Wiring`,** not a `Greeter_Grpc` class: one
+  `GrpcServices.of(container).service(GreeterGrpc.SERVICE_NAME, ...)` call per service, with one
+  `GrpcCalls.unary(...)` (or `serverStreaming`, `clientStreaming`, `bidiStreaming`) per rpc. Each
+  takes the descriptor, the access middleware (null for `@Public`) and a lambda that calls the
+  method. `GrpcFeature` turns the registry into Helidon's `GrpcRouting`.
+- **Calls** use grpc-java's `ServerCall` API directly. Each call runs on a virtual thread of its
+  own, inside `MarlinApp.call`. Unary calls read one message; streaming ones ask for the next
+  message as the method reads. The deadline comes from the `grpc-timeout` header.
+- **A service no module lists gets a warning,** as a controller does, not an error.
+- **More build checks:** two public methods with one name, a class that's both a `@Controller`
+  and a `@GrpcService`, a `@Permission` rule on an rpc that streams its requests (there is no one
+  message to read), and `@Idempotent`, `@RateLimit`, `@UseGuards`, `@UseInterceptors` or
+  `@QueryBudget`, which are HTTP-only.
+- **`GrpcContext.caller()`** is empty on `@Public` rpcs, which don't authenticate.
+- **Errors.** Every 409 maps to `ABORTED`; a unique-key 409 isn't told apart as
+  `ALREADY_EXISTS` yet. An unknown method answers Helidon's `NOT_FOUND`, not `UNIMPLEMENTED`.
+- **No size limit yet.** `marlin.grpc.max-message-size` isn't read in G1.
+- **Tests** use `app.grpc(GreeterGrpc::newBlockingStub)` and `app.grpcAs(user, ...)`, not
+  `.as(user)`. The channel uses grpc-java's OkHttp transport: Helidon's gRPC client drops the
+  status description and the trailers, so tests couldn't see error messages. G2's clients will
+  use the same transport.
+- **`tests/engines` has no HTTP/2 run yet.** Routes over HTTP/2 are Helidon's own module; the
+  contract suite still runs over HTTP/1.1.
+- **CLI.** `marlin routes` lists rpcs as `GRPC` rows, and `marlin security lock` records them as
+  `GRPC <service>/<rpc>`. `marlin add grpc` doesn't edit the engine line: marlin-grpc brings the
+  Helidon engine, which outranks the JDK one, and the command says to remove `marlin-server-jdk`.
+  `marlin g grpc greeter` names the class `GreeterGrpcService`, so it doesn't clash with
+  `GreeterGrpc` or a `GreeterService`. The `.proto` package is `<base package>.<name>` whatever
+  the layout, so moving Java folders doesn't rename the service on the wire; messages go in
+  `<base package>.<name>.proto`.

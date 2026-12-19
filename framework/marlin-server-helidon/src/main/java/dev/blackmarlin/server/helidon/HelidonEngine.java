@@ -1,10 +1,12 @@
 package dev.blackmarlin.server.helidon;
 
 import dev.blackmarlin.core.spi.Engine;
+import dev.blackmarlin.core.spi.Protocol;
 import dev.blackmarlin.core.spi.RequestDispatcher;
 import dev.blackmarlin.core.spi.RunningServer;
 import dev.blackmarlin.core.spi.ServerOptions;
 import io.helidon.webserver.WebServer;
+import io.helidon.webserver.WebServerConfig;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
@@ -30,13 +32,19 @@ public final class HelidonEngine implements Engine {
     @Override
     public RunningServer start(ServerOptions options, RequestDispatcher dispatcher) throws IOException {
         // Helidon fixes the grace period when the server is built, so it comes from the options.
-        WebServer server = WebServer.builder()
+        WebServerConfig.Builder builder = WebServer.builder()
             .host(options.host())
             .port(options.port())
             .shutdownHook(false)
             .shutdownGracePeriod(options.shutdownGrace())
-            .routing(routing -> routing.any((req, res) -> dispatcher.dispatch(new HelidonExchange(req, res))))
-            .build();
+            .routing(routing -> routing.any((req, res) -> dispatcher.dispatch(new HelidonExchange(req, res))));
+        for (Protocol protocol : options.protocols()) {
+            if (!(protocol instanceof HelidonProtocol helidon)) {
+                throw new IllegalStateException("The Helidon engine can't serve " + protocol.name() + ". " + protocol.needs());
+            }
+            helidon.configure(builder);
+        }
+        WebServer server = builder.build();
         try {
             server.start();
         } catch (UncheckedIOException e) {

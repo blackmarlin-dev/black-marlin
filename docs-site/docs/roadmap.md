@@ -29,7 +29,9 @@ changes within a major version.
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars,
   email, Kafka events (typed `@Event` records, `@Consumer` methods checked at build time, retries,
   dead-letter topics, an outbox in Postgres for events published inside transactions, an AsyncAPI
-  document, `marlin topics`, and event checks in `marlin contract check`), and service names (clients that call a service by name, resolved by config,
+  document, `marlin topics`, and event checks in `marlin contract check`), gRPC services from
+  `.proto` files (checked at build time, with the same access rules as routes, on the Helidon
+  engine's port), and service names (clients that call a service by name, resolved by config,
   Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
 - **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
@@ -42,7 +44,8 @@ changes within a major version.
 
 ## Next
 
-- **gRPC**, with its own architecture decision record first.
+- **More [gRPC](guides/grpc.md):** clients by service name with deadlines that carry on, then
+  the health and reflection services, the Dev UI and `.proto` checks in `marlin contract check`.
 - **Readable schedules** for the [scheduler](guides/scheduler.md): intervals such as every three
   months on a given day and time, and a `Repeat` enum for common ones, checked at build time and
   turned into the cron expressions the scheduler already runs.
@@ -56,7 +59,7 @@ changes within a major version.
 - MySQL, behind the same data API.
 - The Express style: `app.get(...)` routes in one file, on the same core.
 - Agent tools generated from annotations.
-- Server-sent events, WebSockets, HTTP/2 and gRPC on the Helidon engine.
+- Server-sent events and WebSockets on the Helidon engine.
 - Live reload inside the JVM, and Dev Services (databases started for `marlin dev`).
 - Native images with GraalVM.
 - Email: transports for providers' HTTP APIs, CSS inlining, and template previews with sample
@@ -78,6 +81,8 @@ changes within a major version.
 - Postgres is the only database the data layer supports.
 - Queued jobs reach other instances by polling, once a second by default.
 - Multipart forms need the CSRF token in the `X-CSRF-Token` header, not a form field.
+- gRPC: a method the app doesn't serve answers `NOT_FOUND` rather than `UNIMPLEMENTED`, and
+  messages have no size limit of Marlin's own yet.
 - There are no published performance numbers yet. The benchmarks in the repository run on a
   laptop, and claims wait until they run on dedicated hardware with the method published.
 

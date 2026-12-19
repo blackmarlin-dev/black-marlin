@@ -185,6 +185,25 @@ const CAPABILITIES: &[Capability] = &[
                profiles create missing topics; elsewhere, create them first. Tests start Kafka in Docker, or use TestEvents.",
     },
     Capability {
+        name: "grpc",
+        plugins: &["id(\"com.google.protobuf\") version \"0.10.1\""],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-grpc\")"],
+        build_block: "// gRPC: protoc turns the .proto files in src/main/proto into Java at build time: the messages and a\n\
+                      // <Service>Grpc class that @GrpcService names, so the build checks your services against the .proto.\n\
+                      protobuf {\n    protoc {\n        artifact = \"com.google.protobuf:protoc:4.36.0\"\n    }\n    plugins {\n        \
+                      create(\"grpc\") {\n            artifact = \"io.grpc:protoc-gen-grpc-java:1.73.0\"\n        }\n    }\n    \
+                      generateProtoTasks {\n        all().configureEach {\n            plugins {\n                \
+                      // Java 25 has no javax.annotation.Generated, so leave it off the generated classes.\n                \
+                      create(\"grpc\") {\n                    option(\"@generated=omit\")\n                }\n            }\n        }\n    }\n}\n",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Write a service with `marlin g grpc greeter`: a .proto file in src/main/proto, and a @GrpcService class with a plain \
+               method per rpc that the build checks against it. List the class in a module's controllers, like a controller; \
+               rpcs are denied until marked @Public, @Authenticated, @Roles or @Permission. gRPC is served on the app's port next \
+               to HTTP; set marlin.grpc.port for a port of its own. Tests call rpcs with app.grpc(GreeterGrpc::newBlockingStub).",
+    },
+    Capability {
         name: "storage",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-storage\")"],
@@ -501,6 +520,10 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if let Some(note) = ops_token.as_ref().and_then(OpsDevToken::note) {
         text.push_str(&format!("{note}\n"));
+    }
+    if name == "grpc" && build.contains("marlin-server-jdk") {
+        text.push_str("marlin-grpc brings the Helidon engine, which serves gRPC and now serves the app's HTTP routes too. Remove \
+                       marlin-server-jdk from build.gradle.kts, and marlin.server.engine: jdk from the configuration if it's set.\n");
     }
     if let Some(hint) = crate::deploy::hint_after_capability(project, name) {
         text.push_str(&format!("{hint}\n"));

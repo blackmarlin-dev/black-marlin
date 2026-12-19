@@ -152,6 +152,45 @@ public final class HttpPipeline implements RequestDispatcher {
         }
     }
 
+    /**
+     * Runs {@code work} as a request over {@code exchange}, for protocols other than HTTP such as
+     * gRPC: {@link Context#current()}, the access check, audit, metrics and the query log work as
+     * they do for a route, and the call counts as in flight for graceful shutdown. Nothing is sent
+     * through the exchange; the caller answers in its own protocol.
+     */
+    public <T> T call(Exchange exchange, java.util.concurrent.Callable<T> work) throws Exception {
+        inFlight.incrementAndGet();
+        DefaultContext ctx = new DefaultContext(exchange, config, proxies);
+        try {
+            ctx.views = views;
+            ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
+            if (metrics != null) {
+                ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);
+            }
+            dev.blackmarlin.core.query.QueryLog queries = dev.blackmarlin.core.query.QueryLog.create();
+            return ScopedValue.where(RequestScope.CURRENT, ctx).call(() -> {
+                Object[] result = new Object[1];
+                Exception[] failure = new Exception[1];
+                dev.blackmarlin.core.query.QueryLog.run(queries, () -> {
+                    try {
+                        result[0] = work.call();
+                    } catch (Exception e) {
+                        failure[0] = e;
+                    }
+                });
+                if (failure[0] != null) {
+                    throw failure[0];
+                }
+                @SuppressWarnings("unchecked")
+                T value = (T) result[0];
+                return value;
+            });
+        } finally {
+            ctx.cleanup();
+            inFlight.decrementAndGet();
+        }
+    }
+
     private void process(DefaultContext ctx) {
         try {
             runChain(ctx, global, 0, this::route);

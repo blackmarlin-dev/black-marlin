@@ -26,6 +26,11 @@ public final class JdkEngine implements Engine {
 
     @Override
     public RunningServer start(ServerOptions options, RequestDispatcher dispatcher) throws IOException {
+        if (!options.protocols().isEmpty()) {
+            var protocol = options.protocols().getFirst();
+            throw new IllegalStateException("The JDK engine serves HTTP/1.1 only, so it can't serve " + protocol.name() + ". "
+                + protocol.needs());
+        }
         HttpServer server = HttpServer.create(new InetSocketAddress(options.host(), options.port()), 0);
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
