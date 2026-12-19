@@ -189,7 +189,8 @@ fn encrypt(value: &str, recipients: &[age::x25519::Recipient]) -> Result<String>
     let mut writer = encryptor.wrap_output(armored)?;
     writer.write_all(value.as_bytes())?;
     writer.finish()?.finish()?;
-    Ok(String::from_utf8(out).expect("armored output is ASCII"))
+    // The armor writer uses the platform's line ending; files are LF everywhere, so they diff alike.
+    Ok(String::from_utf8(out).expect("armored output is ASCII").replace("\r\n", "\n"))
 }
 
 fn decrypt(armored: &str, identities: &[age::x25519::Identity]) -> Result<String> {

@@ -91,7 +91,9 @@ impl Project {
         }
     }
 
+    /// The path from the project root, with `/` on every OS: it's shown to people and agents, and
+    /// Windows accepts `/` too.
     pub fn relative(&self, path: &Path) -> String {
-        path.strip_prefix(&self.root).unwrap_or(path).display().to_string()
+        path.strip_prefix(&self.root).unwrap_or(path).display().to_string().replace('\\', "/")
     }
 }
