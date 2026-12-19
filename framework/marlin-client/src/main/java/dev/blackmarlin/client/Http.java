@@ -472,6 +472,7 @@ public final class Http implements AutoCloseable {
          *   <li>{@code retries} (2): see {@link Retry};
          *   <li>{@code token}: sent as {@code Authorization: Bearer <token>}; or {@code username}
          *       and {@code password} for Basic;
+         *   <li>{@code oauth2.*}: tokens from the client credentials grant, see {@link OAuth2Tokens};
          *   <li>{@code headers.<Name>}: sent with every call, such as {@code headers.X-Api-Key};
          *   <li>{@code forward-authorization} (false): send the caller's own {@code Authorization}
          *       header along. Only for services you run, that accept the same tokens.
@@ -488,6 +489,14 @@ public final class Http implements AutoCloseable {
             int retries = config.getInt(p + "retries", retry.retries());
             retry = retries == retry.retries() ? retry : Retry.of(retries);
             config.get(p + "token").ifPresent(this::bearer);
+            java.util.Optional<OAuth2Tokens> oauth2 = OAuth2Tokens.fromConfig(config, name);
+            if (oauth2.isPresent()) {
+                if (config.get(p + "token").isPresent() || config.get(p + "username").isPresent()) {
+                    throw new ConfigException("The " + name + " client has both " + p + "oauth2 and a fixed token or username."
+                        + " Keep one: oauth2 fetches tokens itself.");
+                }
+                intercept(oauth2.get().interceptor());
+            }
             config.get(p + "username").ifPresent(user -> basic(user, config.getString(p + "password", "")));
             forwardAuthorization = config.getBoolean(p + "forward-authorization", forwardAuthorization);
             String headerPrefix = p + "headers.";

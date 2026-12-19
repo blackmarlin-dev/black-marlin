@@ -198,6 +198,15 @@ public interface Context {
     /** Sends 204 No Content. */
     void noContent();
 
+    /**
+     * Sends the client to {@code location} with a 302. Only pass addresses the app chose or
+     * checked against a list, so the route can't send users to any site.
+     */
+    default void redirect(String location) {
+        status(302).header("Location", location).header("Cache-Control", "no-store");
+        bytes(new byte[0], "text/plain; charset=utf-8");
+    }
+
     boolean responded();
 
     // ------------------------------------------------------------ request-scoped data

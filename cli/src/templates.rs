@@ -57,6 +57,9 @@ templates! {
     ACCOUNTS_CONTROLLER => "accounts/AccountsController.java",
     MFA_CONTROLLER => "accounts/MfaController.java",
     ACCOUNTS_TEST => "accounts/AccountsControllerTest.java",
+    OAUTH2_MODULE => "oauth2/OAuth2Module.java",
+    OAUTH2_CONTROLLER => "oauth2/OAuth2Controller.java",
+    OAUTH2_TEST => "oauth2/OAuth2ControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",
     SCHEDULER_DATABASE_MODULE => "scheduler/DatabaseSchedulerModule.java",
@@ -102,6 +105,9 @@ pub const ACCOUNTS_MIGRATION: &str = include_str!("../../framework/marlin-accoun
 
 /// The marlin_sessions table for DatabaseSessionStore; its own migration so apps that added accounts earlier get it on rerun.
 pub const SESSIONS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_sessions.sql");
+
+/// The marlin_external_identities table for DatabaseExternalIdentityStore; the framework's copy, so the two agree.
+pub const OAUTH2_MIGRATION: &str = include_str!("../../framework/marlin-oauth2/src/main/resources/dev/blackmarlin/oauth2/marlin_oauth2.sql");
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
 pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");

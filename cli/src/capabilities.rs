@@ -78,6 +78,21 @@ const CAPABILITIES: &[Capability] = &[
                run `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).",
     },
     Capability {
+        name: "oauth2",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-oauth2\")"],
+        build_block: "",
+        config: "marlin:\n  oauth2:\n    # This API's public address. Register <base-url>/auth/oauth2/<provider>/callback as the\n    # redirect URI at each provider.\n    base-url: ${OAUTH2_BASE_URL:http://localhost:8080}\n    # Where browsers land after signing in: a path on this site or a full address.\n    redirect-to: ${OAUTH2_REDIRECT_TO:/}\n    # Other addresses a sign-in may ask to land on (return_to), comma-separated, such as\n    # https://app.example.com/ or com.example.app:/oauth for a mobile app.\n    allowed-redirects: ${OAUTH2_ALLOWED_REDIRECTS:}\n    providers:\n      # A provider is on when its client-id is set. Also: microsoft (tenant: common), gitlab,\n      # and any OIDC provider by issuer-uri.\n      google:\n        client-id: ${GOOGLE_CLIENT_ID:}\n        client-secret: ${GOOGLE_CLIENT_SECRET:}\n      github:\n        client-id: ${GITHUB_CLIENT_ID:}\n        client-secret: ${GITHUB_CLIENT_SECRET:}\n",
+        test_config: "",
+        env: "# This API's public address; providers send users back to <it>/auth/oauth2/<provider>/callback.\nOAUTH2_BASE_URL=http://localhost:8080\n# Where browsers land after signing in, and other allowed return addresses.\nOAUTH2_REDIRECT_TO=/\nOAUTH2_ALLOWED_REDIRECTS=\n# From each provider's developer console; a provider is on when its client id is set.\nGOOGLE_CLIENT_ID=\nGOOGLE_CLIENT_SECRET=\nGITHUB_CLIENT_ID=\nGITHUB_CLIENT_SECRET=\n",
+        note: "accounts/OAuth2Controller serves GET /auth/oauth2/{provider} (link a sign-in button to it), the provider's callback, \
+               POST /auth/oauth2/token for apps that ask for ?mode=code, and /auth/me/identities to link and unlink providers. \
+               Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or GitHub's) in .env, and register \
+               http://localhost:8080/auth/oauth2/google/callback as the redirect URI. The first sign-in creates an account \
+               without a password; an existing account with that email is never linked by email alone: the user signs in \
+               with the password and links the provider. accounts/OAuth2ControllerTest signs in through StubOidcProvider.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -290,6 +305,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
                 if other == "template" { "jte" } else { "Handlebars" });
         }
     }
+    if name == "oauth2" && !build.contains("// marlin:accounts") {
+        bail!("oauth2 signs users in to marlin-accounts accounts. Run `marlin add accounts` first, then `marlin add oauth2`.");
+    }
     if name == "accounts" && !build.contains("// marlin:security") {
         bail!("accounts sign callers in with tokens that marlin-security checks. Run `marlin add security` first, then `marlin add accounts`.");
     }
@@ -342,6 +360,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "accounts" {
         writes.extend(accounts_files(project)?);
+    }
+    if name == "oauth2" {
+        writes.extend(oauth2_files(project)?);
     }
     let mut lock_note = None;
     if name == "scheduler" || name == "queue" {
@@ -564,6 +585,48 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         let fqn = format!("{}.accounts.AccountsModule", project.base_package);
         if let Some(updated) = crate::generate::register(&text, "imports", "AccountsModule", &fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// The marlin_external_identities migration, `accounts/OAuth2Module` with its controller and test,
+/// registered in AppModule's imports. Files that exist are kept, so reruns keep edits.
+fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_oauth2.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_oauth2.sql")), crate::templates::OAUTH2_MIGRATION.to_string()));
+    }
+    let package = project.base_package.replace('.', "/");
+    let base = project.java_main().join(&package);
+    let values = [("basePkg", project.base_package.as_str())];
+    let module = base.join("accounts/OAuth2Module.java");
+    if !module.exists() {
+        let (db_module, db_import) = database_module(project, &mut writes);
+        let source = crate::templates::fill(crate::templates::OAUTH2_MODULE, &values)
+            .replace("{{dbModuleImport}}\n", &db_import)
+            .replace("{{dbModule}}", &db_module);
+        writes.push((module, source));
+    }
+    for (file, template) in [("accounts/OAuth2Controller.java", crate::templates::OAUTH2_CONTROLLER)] {
+        if !base.join(file).exists() {
+            writes.push((base.join(file), crate::templates::fill(template, &values)));
+        }
+    }
+    let test = project.java_test().join(&package).join("accounts/OAuth2ControllerTest.java");
+    if !test.exists() {
+        writes.push((test, crate::templates::fill(crate::templates::OAUTH2_TEST, &values)));
+    }
+    let app_module = base.join("AppModule.java");
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        let fqn = format!("{}.accounts.OAuth2Module", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "OAuth2Module", &fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -848,6 +911,14 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: delete {} (and AccountsController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
             project.relative(&accounts)
+        ));
+    }
+    let oauth2 = project.java_main().join(project.base_package.replace('.', "/")).join("accounts/OAuth2Module.java");
+    if name == "oauth2" && oauth2.exists() {
+        text.push_str(&format!(
+            "Next: delete {} (and OAuth2Controller) and OAuth2Module from AppModule's imports. The marlin_external_identities \
+             table stays; accounts created through a provider have no password until they set one.\n",
+            project.relative(&oauth2)
         ));
     }
     let templates = project.java_main().join(project.base_package.replace('.', "/")).join("template/TemplateModule.java");

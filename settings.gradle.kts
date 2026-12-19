@@ -28,6 +28,7 @@ include(
     "framework:marlin-security",
     "framework:marlin-access",
     "framework:marlin-accounts",
+    "framework:marlin-oauth2",
     "framework:marlin-redis",
     "framework:marlin-client",
     "framework:marlin-scheduler",

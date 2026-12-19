@@ -106,6 +106,37 @@ accept the same tokens.
 
 A missing `url` stops startup with the key to set.
 
+### Tokens from an identity provider
+
+For a service that wants an OAuth2 access token, give the client `oauth2` settings instead of
+`token`. It fetches tokens with the client credentials grant from Keycloak, Auth0, Entra ID,
+Cognito, Okta or any OAuth2 server, and sends them as `Authorization: Bearer`:
+
+```yaml
+marlin:
+  clients:
+    billing:
+      url: https://billing.internal
+      oauth2:
+        token-uri: https://id.acme.dev/oauth/token   # or issuer-uri, to discover it
+        client-id: orders-api
+        client-secret: ${BILLING_CLIENT_SECRET}
+        scope: invoices:write
+        audience: billing-api                        # for providers that want one, such as Auth0
+```
+
+A token is reused until a minute before it expires (halfway, for tokens that last under two
+minutes), and one call fetches it while the others wait. When the service answers 401 anyway,
+the client fetches a new token and tries once more.
+
+The client proves who it is with `client_secret_basic` (the default), `client_secret_post`, or
+`private_key_jwt` for providers that disallow shared secrets: set `private-key` to a PKCS#8 PEM,
+RSA or EC P-256, and the client signs a short-lived assertion with it. Set `auth-method` to
+choose. A `client-secret` rotated through a config reload is used from the next fetch.
+
+`oauth2` can't be combined with `token` or `username`; startup says to keep one. For other
+calls, such as a gRPC channel, build `OAuth2Tokens` yourself and call `tokens.token()`.
+
 ## Calls by hand
 
 `Http` is the same client without an interface: build one per service and share it.

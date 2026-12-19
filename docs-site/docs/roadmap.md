@@ -16,7 +16,8 @@ changes within a major version.
   shutdown.
 - **Security:** deny-by-default access, JWT and OIDC, API keys, accounts with Argon2id and cookie
   sessions, second factors (authenticator apps, recovery codes, email and SMS codes) with step-up
-  for sensitive routes, one-time codes, CORS, rate limits, security headers, values masked in
+  for sensitive routes, one-time codes, sign-in with Google, Microsoft, GitLab, GitHub or any
+  OIDC provider, OAuth2 tokens for calls between services, CORS, rate limits, security headers, values masked in
   responses.
 - **Data:** the compile-time data layer on Postgres (repositories, query checks against the
   schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns
@@ -37,7 +38,6 @@ The order may change. Each item gets an architecture decision record before it's
 
 | Feature | What it adds |
 | --- | --- |
-| OAuth2 | Sign-in with external providers, and tokens for calls between services |
 | `@Cached` | Method results cached in memory or Redis, from generated code, with invalidation shared by every instance |
 | Ops view | A production view of memory, CPU, threads, request latency, pools and queues; on-demand CPU profiles with Java Flight Recorder; pinned virtual threads; Prometheus and OpenTelemetry export |
 | Service names | Clients that call services by name, resolved by config, Kubernetes DNS or Consul; `marlin contract check` to catch a breaking change between services at build time |
@@ -55,6 +55,7 @@ The order may change. Each item gets an architecture decision record before it's
   data.
 - Queues: flows, per-queue rate limits, progress events and pausing.
 - Passkeys.
+- Sign in with Apple, and OAuth2 token exchange (RFC 8693) and introspection (RFC 7662).
 
 ## Known limitations
 
