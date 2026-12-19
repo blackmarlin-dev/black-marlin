@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
  * On shutdown it stops starting runs and waits up to {@code marlin.server.shutdown-grace} for
  * running ones, then interrupts them.
  */
-public final class Scheduler implements Lifecycle {
+public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.MetricsSource {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.scheduler");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]+)(?::([^}]*))?}");
@@ -229,6 +229,17 @@ public final class Scheduler implements Lifecycle {
             }
         }
         return Optional.empty();
+    }
+
+    @Override
+    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        for (Entry e : entries) {
+            String job = e.job.name();
+            metrics.counter("scheduler.runs", "Scheduled job runs, failed ones included", e.runs::get, "job", job);
+            metrics.counter("scheduler.failures", "Runs that threw, or whose lock couldn't be claimed", e.failures::get, "job", job);
+            metrics.counter("scheduler.skipped", "Runs not started because the last one hadn't finished", e.skipped::get, "job", job);
+            metrics.counter("scheduler.elsewhere", "Runs another instance claimed", e.elsewhere::get, "job", job);
+        }
     }
 
     /** Every job, its schedule and its last run, for the Dev UI. */

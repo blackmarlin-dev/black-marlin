@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
  * {@code smtp.*} (see {@link SmtpTransport}), {@code queue} ({@code mail}), {@code redirect-to},
  * {@code max-queued-size} (10MB) and {@code memory.keep} (100).
  */
-public final class Mailer {
+public final class Mailer implements dev.blackmarlin.core.metrics.MetricsSource {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.mail");
 
@@ -66,6 +66,15 @@ public final class Mailer {
     }
 
     // ---------------------------------------------------------------- sending
+
+    private final java.util.concurrent.atomic.LongAdder sent = new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder failedSends = new java.util.concurrent.atomic.LongAdder();
+
+    @Override
+    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        metrics.counter("mail.sends", "Emails handed to the mail server, by result", sent::sum, "result", "sent");
+        metrics.counter("mail.sends", "Emails handed to the mail server, by result", failedSends::sum, "result", "failed");
+    }
 
     /**
      * Renders and sends an email now, waiting for the mail server.
@@ -118,7 +127,13 @@ public final class Mailer {
      */
     public void deliver(MailMessage message) {
         MailMessage out = redirectTo.isEmpty() ? message : redirected(message);
-        transport.send(out);
+        try {
+            transport.send(out);
+        } catch (RuntimeException e) {
+            failedSends.increment();
+            throw e;
+        }
+        sent.increment();
         LOG.log(System.Logger.Level.DEBUG, () -> "Sent email \"" + out.subject() + "\" (" + out.id() + ") via " + transport.describe());
     }
 

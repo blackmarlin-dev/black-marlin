@@ -54,7 +54,7 @@ import javax.net.ssl.SSLContext;
  * to repeat are retried ({@link Retry}); statuses outside 2xx are thrown as
  * {@link HttpCallException.Status}.
  */
-public final class Http implements AutoCloseable {
+public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.MetricsSource {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.client");
     private static final Set<String> IDEMPOTENT = Set.of("GET", "HEAD", "OPTIONS", "PUT", "DELETE");
@@ -63,6 +63,8 @@ public final class Http implements AutoCloseable {
     private static final int ERROR_BODY = 64 * 1024;
 
     private final String name;
+    // Set when the app registers metrics; calls made before that aren't timed.
+    private volatile dev.blackmarlin.core.metrics.Metrics metrics;
     private final URI base;
     private final Map<String, List<String>> headers;
     private final Supplier<String> authorization;
@@ -161,6 +163,23 @@ public final class Http implements AutoCloseable {
         client.close();
     }
 
+    @Override
+    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        this.metrics = metrics;
+    }
+
+    /** Times a finished call under the client's name (or its host), by status class; -1 is no answer. */
+    private void timeCall(long nanos, int status) {
+        dev.blackmarlin.core.metrics.Metrics m = metrics;
+        if (m == null) {
+            return;
+        }
+        String client = name != null ? name : base != null && base.getHost() != null ? base.getHost() : "unnamed";
+        String outcome = status < 0 ? "error" : status >= 100 && status < 600 ? (status / 100) + "xx" : "other";
+        m.timer("http.client.requests", "Calls to other services, by client and status class; error is no answer",
+            "client", client, "status", outcome).recordNanos(nanos);
+    }
+
     // ---------------------------------------------------------------- sending
 
     Response execute(Call call, boolean streaming) {
@@ -197,9 +216,11 @@ public final class Http implements AutoCloseable {
                     continue;
                 }
                 QueryLog.recordCall(method, target, System.nanoTime() - began, -1);
+                timeCall(System.nanoTime() - began, -1);
                 throw e;
             } catch (RuntimeException e) {
                 QueryLog.recordCall(method, target, System.nanoTime() - began, -1);
+                timeCall(System.nanoTime() - began, -1);
                 throw e;
             }
             response.method = method;
@@ -217,6 +238,7 @@ public final class Http implements AutoCloseable {
             }
             long took = System.nanoTime() - began;
             QueryLog.recordCall(method, target, took, response.status());
+            timeCall(took, response.status());
             if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
                 LOG.log(System.Logger.Level.DEBUG, method + " " + target + " -> " + response.status() + " in " + show(Duration.ofNanos(took)));
             }

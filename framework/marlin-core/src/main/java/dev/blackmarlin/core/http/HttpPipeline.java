@@ -74,6 +74,20 @@ public final class HttpPipeline implements RequestDispatcher {
         return this;
     }
 
+    private volatile dev.blackmarlin.core.metrics.Metrics metrics;
+
+    /**
+     * Sets the metrics requests can record to, under {@link dev.blackmarlin.core.metrics.Metrics#ATTRIBUTE};
+     * MarlinApp sets the app's.
+     *
+     * @param metrics the app's metrics
+     * @return this pipeline
+     */
+    public HttpPipeline metrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        this.metrics = metrics;
+        return this;
+    }
+
     /**
      * Adds code that sees each request once its response is ready, with the SQL it ran. The Dev UI
      * uses it; it runs on the request's thread, so it must be quick and must not throw.
@@ -106,6 +120,9 @@ public final class HttpPipeline implements RequestDispatcher {
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
             ctx.views = views;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
+            if (metrics != null) {
+                ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);
+            }
             dev.blackmarlin.core.query.QueryLog queries = dev.blackmarlin.core.query.QueryLog.create();
             ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> dev.blackmarlin.core.query.QueryLog.run(queries, () -> {
                 process(ctx);

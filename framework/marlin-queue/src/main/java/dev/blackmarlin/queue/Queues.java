@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
  * ({@code exponential 1s}), {@code concurrency} (the {@code @Worker}'s), {@code lease} (30s),
  * {@code poll-interval} (1s), {@code keep-completed} (100) and {@code keep-failed} (1000).
  */
-public final class Queues implements Lifecycle {
+public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.MetricsSource {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.queue");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
@@ -140,6 +140,50 @@ public final class Queues implements Lifecycle {
     /** The queues this app adds to or works on, by name. */
     public List<String> names() {
         return List.copyOf(new TreeSet<>(types.keySet()));
+    }
+
+    // Set when the app registers metrics.
+    private volatile dev.blackmarlin.core.metrics.Metrics metrics;
+    // Counts read for metrics, per queue, so a scrape asks the store once per queue at most every few seconds.
+    private final Map<String, CountsRead> countsRead = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record CountsRead(long at, Map<State, Long> counts) {
+    }
+
+    @Override
+    public void registerMetrics(dev.blackmarlin.core.metrics.Metrics metrics) {
+        this.metrics = metrics;
+        for (String name : names()) {
+            for (State state : State.values()) {
+                metrics.gauge("queue.jobs", "Jobs in the queue, by state", "", () -> countsForMetrics(name).getOrDefault(state, 0L),
+                    "queue", name, "state", state.key());
+            }
+        }
+    }
+
+    private Map<State, Long> countsForMetrics(String name) {
+        long now = System.nanoTime();
+        CountsRead read = countsRead.get(name);
+        if (read == null || now - read.at() > 5_000_000_000L) {
+            Map<State, Long> counts;
+            try {
+                counts = counts(name);
+            } catch (RuntimeException e) {
+                counts = Map.of();
+            }
+            read = new CountsRead(now, counts);
+            countsRead.put(name, read);
+        }
+        return read.counts();
+    }
+
+    /** Counts a finished run and times it. */
+    private void ran(String queue, String outcome, long startedNanos) {
+        dev.blackmarlin.core.metrics.Metrics m = metrics;
+        if (m != null) {
+            m.timer("queue.job.runs", "Job runs, by queue and outcome (completed, retried, failed)", "queue", queue, "outcome", outcome)
+                .recordNanos(System.nanoTime() - startedNanos);
+        }
     }
 
     /** How many jobs of queue {@code name} are in each state. */
@@ -360,14 +404,20 @@ public final class Queues implements Lifecycle {
                     + error + ". It isn't retried; fix the payload type and retry it from the failed list.");
                 return;
             }
+            long started = System.nanoTime();
             try {
                 worker.handler().handle(payload, new QueueJob(job.queue(), job.id(), job.attempt(), job.maxAttempts(), job.addedAt()));
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (Throwable failure) {
+                boolean retried = !(failure instanceof PermanentFailure) && job.attempt() < job.maxAttempts();
+                if (!stopping) {
+                    ran(job.queue(), retried ? "retried" : "failed", started);
+                }
                 failed(job, failure);
                 return;
             }
+            ran(job.queue(), "completed", started);
             record(job, "mark it complete", () -> {
                 if (!store.complete(job.queue(), job.id(), owner, clock.instant())) {
                     LOG.log(System.Logger.Level.WARNING, "Job " + job.id() + " of queue " + job.queue() + " finished after this"

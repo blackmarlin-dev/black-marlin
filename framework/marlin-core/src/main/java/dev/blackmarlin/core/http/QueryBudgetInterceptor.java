@@ -45,6 +45,11 @@ public final class QueryBudgetInterceptor implements Interceptor {
         if (log == null || log.count() - before <= budget) {
             return result;
         }
+        if (invocation.context().attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE)
+            instanceof dev.blackmarlin.core.metrics.Metrics metrics) {
+            metrics.counter("db.query.budget.exceeded", "Requests that ran more SQL statements than their @QueryBudget",
+                "route", route).increment();
+        }
         String message = message(log.count() - before, log);
         switch (onExceeded(invocation.context())) {
             case FAIL -> throw new HttpStatusException(500, message);
