@@ -57,6 +57,9 @@ architecture decision record before it's built.
 - Queues: flows, per-queue rate limits, progress events and pausing.
 - Passkeys.
 - Sign in with Apple, and OAuth2 token exchange (RFC 8693) and introspection (RFC 7662).
+- An app-wide access default (ADR 0034, proposed): `@Authenticated` on the root module covers
+  routes that declare no rule, so controllers only state `@Public`, `@Roles` or `@Permission`
+  where they differ. Opt-in, and shown as "(app default)" wherever access is listed.
 - Moving a NestJS project to Marlin: `marlin migrate .` reads the NestJS project at the given
   folder and writes a Marlin project with the same modules, controllers, providers, DTOs with
   their validation, and guards, then lists what it couldn't carry over. `--dir` names the folder
