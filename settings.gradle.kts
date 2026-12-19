@@ -36,6 +36,7 @@ include(
     "framework:marlin-consul",
     "framework:marlin-scheduler",
     "framework:marlin-queue",
+    "framework:marlin-kafka",
     "framework:marlin-aws",
     "framework:marlin-storage",
     "framework:marlin-template",

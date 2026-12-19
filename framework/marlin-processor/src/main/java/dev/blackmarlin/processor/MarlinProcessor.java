@@ -54,7 +54,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.data.Stored", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
-    "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List"})
+    "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
+    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -292,6 +293,35 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
     private final Set<String> wiredWorkerOwners = new HashSet<>();
     private final Map<String, String> workerQueues = new HashMap<>();
+    private KafkaEvents kafka;
+    private final Map<Element, KafkaEvents.Method> consumerMethods = new HashMap<>();
+    private final Map<String, Element> seenConsumerOwners = new LinkedHashMap<>();
+    private final Set<String> wiredConsumerOwners = new HashSet<>();
+    private final Map<String, String> consumerGroups = new HashMap<>();
+
+    private KafkaEvents kafka() {
+        if (kafka == null) {
+            kafka = new KafkaEvents(processingEnv, validation());
+        }
+        return kafka;
+    }
+
+    /** The checked @Consumer methods of {@code type}, reporting each method's errors once. */
+    private List<KafkaEvents.Method> consumersOf(TypeElement type) {
+        List<KafkaEvents.Method> out = new ArrayList<>();
+        for (Element member : processingEnv.getElementUtils().getAllMembers(type)) {
+            if (member.getKind() == ElementKind.METHOD && KafkaEvents.isConsumer(member)) {
+                if (!consumerMethods.containsKey(member)) {
+                    consumerMethods.put(member, kafka().check((ExecutableElement) member, type, this::error));
+                }
+                KafkaEvents.Method m = consumerMethods.get(member);
+                if (m != null) {
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
 
     /** The checked @Worker methods of {@code type}, reporting each method's errors once. */
     private List<QueueWorkers.Method> workersOf(TypeElement type) {
@@ -442,6 +472,24 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+        // Kafka events get their _Event class whether or not this app consumes them, for Events.publish.
+        TypeElement eventAnnotation = processingEnv.getElementUtils().getTypeElement(KafkaEvents.EVENT);
+        if (eventAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(eventAnnotation)) {
+                if (element instanceof TypeElement type) {
+                    kafka().ensure(type, this::error);
+                }
+            }
+        }
+        TypeElement consumerAnnotation = processingEnv.getElementUtils().getTypeElement(KafkaEvents.CONSUMER);
+        if (consumerAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(consumerAnnotation)) {
+                if (element.getEnclosingElement() instanceof TypeElement owner) {
+                    seenConsumerOwners.putIfAbsent(qualified(owner), element);
+                    consumersOf(owner);
+                }
+            }
+        }
         // Workers too.
         TypeElement workerAnnotation = processingEnv.getElementUtils().getTypeElement(QueueWorkers.WORKER);
         if (workerAnnotation != null) {
@@ -555,6 +603,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Worker methods but no @Module lists it in providers,"
                             + " so their jobs never run. Add it to a module's providers.", element);
+                }
+            });
+            seenConsumerOwners.forEach((name, element) -> {
+                if (sawModule && !wiredConsumerOwners.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getEnclosingElement().getSimpleName() + " has @Consumer methods but no @Module lists it in providers,"
+                            + " so they never consume. Add it to a module's providers.", element);
                 }
             });
             seenClients.forEach((name, element) -> {
@@ -898,6 +953,23 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     wiredWorkerOwners.add(qualified(worker.method().getEnclosingElement()));
                     jobCode.add(QueueWorkers.line(containerVar, node.var(), type, worker));
+                }
+                for (KafkaEvents.Method consumer : consumersOf(type)) {
+                    if (controller) {
+                        fail(consumer.method(), "@Consumer goes on a provider, not a controller. Move "
+                            + consumer.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
+                        continue;
+                    }
+                    String source = type.getQualifiedName() + "#" + consumer.method().getSimpleName();
+                    String key = consumer.event().topic() + " in " + (consumer.group().isEmpty() ? "the app's group" : "group " + consumer.group());
+                    String other = consumerGroups.putIfAbsent(key, source);
+                    if (other != null && !other.equals(source)) {
+                        fail(consumer.method(), other + " and " + source + " both consume " + key + ", so each would get only some"
+                            + " of the events. Give one its own group = \"...\".");
+                        continue;
+                    }
+                    wiredConsumerOwners.add(qualified(consumer.method().getEnclosingElement()));
+                    jobCode.add(kafka().line(containerVar, node.var(), type, consumer));
                 }
             }
             if (!ok) {
@@ -2210,6 +2282,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     // ------------------------------------------------------------------ resources
 
     private void writeResources() {
+        writeEventTypes();
         if (wirings.isEmpty()) {
             return;
         }
@@ -2223,6 +2296,9 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             if (clients != null) {
                 clients.schemaTypes().forEach(this::collectSchema);
+            }
+            if (kafka != null) {
+                kafka.infos().forEach(info -> collectSchema(info.type().asType()));
             }
             StringBuilder schemas = new StringBuilder("{");
             boolean first = true;
@@ -2249,10 +2325,29 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"enums\": " + jsonObject(enumJson) + ",\n"
                     + "  \"unions\": " + jsonObject(unionJson) + ",\n"
                     + "  \"services\": " + jsonObject(serviceJson) + ",\n"
-                    + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "]\n}\n");
+                    + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "],\n"
+                    + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "]\n}\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());
+        }
+    }
+
+    /** Registers the generated {@code _Event} classes, so Events.publish finds them with ServiceLoader. */
+    private void writeEventTypes() {
+        if (kafka == null || kafka.generated().isEmpty()) {
+            return;
+        }
+        try {
+            FileObject services = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "",
+                "META-INF/services/dev.blackmarlin.kafka.EventType");
+            try (Writer w = services.openWriter()) {
+                for (String type : kafka.generated()) {
+                    w.write(type + "\n");
+                }
+            }
+        } catch (IOException e) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot register the Kafka event types: " + e.getMessage());
         }
     }
 

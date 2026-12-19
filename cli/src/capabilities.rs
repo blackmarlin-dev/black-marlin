@@ -169,6 +169,22 @@ const CAPABILITIES: &[Capability] = &[
                backoff and concurrency per queue. The Dev UI lists queues and failed jobs.",
     },
     Capability {
+        name: "kafka",
+        plugins: &[],
+        dependencies: &[
+            "implementation(\"dev.blackmarlin:marlin-kafka\")",
+            "testImplementation(\"dev.blackmarlin:marlin-testcontainers\")",
+        ],
+        build_block: "",
+        config: "marlin:\n  kafka:\n    # The brokers, host:port separated by commas.\n    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}\n    # Settings for the Kafka clients, passed as they are, such as SASL and TLS:\n    # properties:\n    #   security.protocol: SASL_SSL\n",
+        test_config: "",
+        env: "# The Kafka brokers, host:port separated by commas.\nKAFKA_BOOTSTRAP_SERVERS=localhost:9092\n",
+        note: "kafka/KafkaModule provides Events. Write an event with `marlin g event order-placed` (an @Event record that names its \
+               topic) and publish it with events.publish(new OrderPlaced(...)); consume it with `marlin g consumer billing --event \
+               OrderPlaced`, a @Consumer method the build checks. Failing events retry, then go to <topic>.dlt. The dev and test \
+               profiles create missing topics; elsewhere, create them first. Tests start Kafka in Docker, or use TestEvents.",
+    },
+    Capability {
         name: "storage",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-storage\")"],
@@ -312,7 +328,7 @@ const CAPABILITIES: &[Capability] = &[
     },
 ];
 
-const PLANNED: &[&str] = &["kafka", "rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
+const PLANNED: &[&str] = &["rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
 
 fn find(name: &str) -> Result<&'static Capability> {
     if let Some(c) = CAPABILITIES.iter().find(|c| c.name == name) {
@@ -412,6 +428,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "redis" {
         writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
+    }
+    if name == "kafka" {
+        writes.extend(module_file(project, "kafka/KafkaModule.java", crate::templates::KAFKA_MODULE, "KafkaModule", "kafka")?);
     }
     if name == "template" || name == "handlebars" {
         writes.extend(module_file(project, "template/TemplateModule.java", crate::templates::TEMPLATE_MODULE, "TemplateModule", "template")?);
@@ -1100,6 +1119,13 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str(&format!(
             "Next: delete {} and RedisModule from AppModule's imports, and any RedisSessionStore you use.\n",
             project.relative(&redis)
+        ));
+    }
+    if let Some(kafka) = find_class(project, "KafkaModule").filter(|_| name == "kafka") {
+        text.push_str(&format!(
+            "Next: delete {} and KafkaModule from AppModule's imports, and the @Event records, @Consumer methods and \
+             events.publish calls, which won't compile without marlin-kafka.\n",
+            project.relative(&kafka)
         ));
     }
     if let Some(accounts) = find_class(project, "AccountsModule").filter(|_| name == "accounts") {

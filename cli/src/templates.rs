@@ -29,6 +29,9 @@ templates! {
     MIGRATION_DRAFT => "java/migration-draft.sql",
     CLIENT => "java/client.java",
     CLIENT_TEST => "java/client-test.java",
+    EVENT => "java/event.java",
+    CONSUMER => "java/consumer.java",
+    CONSUMER_TEST => "java/consumer-test.java",
 
     RES_MODULE => "resource/Module.java",
     RES_ENTITY => "resource/Entity.java",
@@ -61,6 +64,7 @@ templates! {
     OAUTH2_CONTROLLER => "oauth2/OAuth2Controller.java",
     OAUTH2_TEST => "oauth2/OAuth2ControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
+    KAFKA_MODULE => "kafka/KafkaModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",
     SCHEDULER_DATABASE_MODULE => "scheduler/DatabaseSchedulerModule.java",
     QUEUE_REDIS_MODULE => "queue/RedisQueueModule.java",

@@ -1,0 +1,7 @@
+app:
+  name: kafka-tests
+marlin:
+  kafka:
+    bootstrap-servers: localhost:9092
+    retry-backoff: 100ms
+    retry-backoff-max: 200ms

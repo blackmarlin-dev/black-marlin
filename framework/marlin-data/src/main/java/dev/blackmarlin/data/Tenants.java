@@ -101,6 +101,15 @@ public final class Tenants implements dev.blackmarlin.core.spi.DataScope {
         return known() ? "tenant:" + current() : null;
     }
 
+    /** Runs work for the tenant in a {@code tenant:<id>} scope; other scopes run it as it is. */
+    @Override
+    public <T> T runIn(String scope, Callable<T> work) throws Exception {
+        if (scope != null && scope.startsWith("tenant:") && scope.length() > "tenant:".length()) {
+            return runAs(scope.substring("tenant:".length()), work);
+        }
+        return work.call();
+    }
+
     /** Whether a tenant is known now, without failing. */
     public boolean known() {
         return AS.isBound() || ACROSS.isBound() || RequestScope.find().flatMap(resolver).isPresent();

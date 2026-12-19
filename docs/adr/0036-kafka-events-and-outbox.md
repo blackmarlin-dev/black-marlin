@@ -1,6 +1,6 @@
 # 0036. Kafka: typed events, consumers checked at build time, and an outbox
 
-**Status:** proposed · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
+**Status:** accepted; K1 built · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
 
 ## Context
 ADR 0016 put Kafka after the data layer, with an outbox, and sketched `@Consumer` methods, a
@@ -145,6 +145,39 @@ and the outbox in the module. `marlin g event <Name> --topic t` writes an `@Even
   the health check and metrics.
 - **K3:** AsyncAPI, the Dev UI Events section, `marlin topics`, event contracts in
   `marlin contract check`, and Kafka in the deployment files.
+
+## As built (K1)
+- `marlin-kafka` uses kafka-clients 4.4.0. Tests use `apache/kafka-native:4.4.0` through
+  Testcontainers' Kafka module, in `KafkaTestResource` in marlin-testcontainers.
+- **`TestEvents` is in marlin-kafka, not marlin-testing,** so marlin-testing doesn't depend on
+  Kafka. A test puts it in place of Kafka with `override(Events.class, events)`. `deliver()` runs
+  the app's consumers on the test's thread, and `assertPublished` checks what was published.
+- **Tenants.** Core's `DataScope` gained `runIn(scope, work)`, and marlin-data's `Tenants`
+  implements it with `runAs`. Consumers restore the tenant through it, so marlin-kafka depends only
+  on core.
+- **No `traceparent` yet.** The framework doesn't carry a trace context anywhere; its OTLP export
+  is metrics only. Events will carry one when tracing exists.
+- **Topics.** At startup the app checks the topics its consumers read, and their `.dlt` topics.
+  Under `create-topics` (on in `dev` and `test`), a topic is also created before its first publish.
+  Elsewhere, publishing to a missing topic fails after `send-timeout` with a message that says to
+  check the brokers and the topic.
+- **`@Key`** takes a String, UUID, Long, Integer, Short, BigInteger, a primitive number or an enum.
+  Nullability isn't checked; a null key is sent as no key.
+- **Generated `<Type>_Event`** classes have a `TYPE` constant for wiring and a public constructor
+  for `ServiceLoader`. They're listed in `META-INF/services/dev.blackmarlin.kafka.EventType` even
+  in builds without modules, so a library of shared events works. An event type from the class
+  path whose library wasn't built with the processor gets its `_Event` class in the app that
+  consumes it.
+- **Two consumers of one topic in one group** fail the build, and again at startup, which covers
+  consumers in other jars.
+- **The metadata** gains `events`: topic, type, records, keys and consumers, with each event's
+  schema in `schemas`. `marlin explain <module>` lists what the module's consumers read. The
+  OpenAPI builder is unchanged, since events aren't HTTP routes.
+- **`marlin g event <name> [--topic t]`** writes the record into the layout's event folder:
+  `event/` (layer), `domain/` (hexagonal), `api/` (modular), or the module folder (feature).
+  **`marlin g consumer <name> --event <Event>`** writes the consumer into `consumer/` (layer),
+  `adapter/messaging/` (hexagonal) or `internal/` (modular). It registers the consumer and writes
+  a `TestEvents` test, filling the event's components with sample values.
 
 ## Consequences
 - A topic's payload type lives in one record, and the build checks every consumer against it.

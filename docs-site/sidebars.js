@@ -33,6 +33,7 @@ module.exports = {
         'guides/frontend-client',
         'guides/scheduler',
         'guides/queue',
+        'guides/kafka',
         'guides/agentic',
       ],
     },
