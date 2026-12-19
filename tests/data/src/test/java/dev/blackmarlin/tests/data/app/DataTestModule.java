@@ -6,12 +6,12 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Tenants;
 
-@Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Memos.class, Customers.class},
+@Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Memos.class, Customers.class, Tickets.class},
     controllers = {NotesController.class, BooksController.class, MemosController.class, CustomersController.class})
 public final class DataTestModule {
 
     private static final String SCHEMA = """
-        drop table if exists orders, events, notes, chapters, covers, book_notes, books, authors, memos, customers;
+        drop table if exists orders, events, notes, chapters, covers, book_notes, books, authors, memos, customers, tickets;
         create table orders (
             id uuid primary key,
             reference text not null constraint orders_reference_key unique,
@@ -68,6 +68,11 @@ public final class DataTestModule {
             scan bytea,
             bank bytea,
             tax_id_plain text);
+        create table tickets (
+            id uuid primary key,
+            title text not null,
+            state text not null check (state in ('O', 'W', 'C')),
+            priority smallint not null check (priority in (1, 2, 3)));
         create index customers_tax_id_index on customers (tax_id_index);
         """;
 

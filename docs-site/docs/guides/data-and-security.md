@@ -29,6 +29,10 @@ db.inTransaction(tx -> {
 });
 ```
 
+`Db` sends an enum parameter by its constant's name. For an enum with `@Stored` codes, pass
+`OrderStatus_Stored.code(status)` and read with `OrderStatus_Stored.read(row, column)`; see
+[enums stored as codes](data.md#enums-stored-as-codes).
+
 Inside a transaction, every call on the `Db` joins it. Usually you'll mark a service method
 `@Transactional` rather than call `inTransaction` yourself; see
 [transactions](interceptors.md#transactions).
