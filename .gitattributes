@@ -1,0 +1,11 @@
+# Text files are LF in every checkout, so the CLI embeds the same templates on every OS and
+# generated apps get the same files whoever built the CLI. Windows scripts keep CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.jar binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
