@@ -29,6 +29,7 @@ Nothing to set up: these are recorded from startup.
 | `jvm.memory.used`, `committed`, `max`, `used_after_gc` | gauges, bytes | `area` (`heap`, `nonheap`) |
 | `jvm.gc.collections`, `jvm.gc.time` | counter, gauge | `collector` |
 | `jvm.threads.live`, `daemon`, `peak`, `jvm.classes.loaded` | gauges | |
+| `jvm.threads.virtual.pinned` (marlin-ops) | counter | |
 | `process.cpu.usage`, `system.cpu.usage`, `process.cpu.time`, `process.uptime` | gauges | |
 | `process.files.open`, `process.files.max` | gauges | |
 
@@ -80,8 +81,10 @@ With marlin-ops on (see [below](#prometheus)), `/_marlin/ops` shows what one ins
   every 5 seconds. The instance keeps these in memory, so the page opens with them.
 - **Routes:** each route template's rate, 5xx count, percentiles and share of the time spent,
   over the last 5 minutes. Sort by any column.
-- **What it waits on:** database pools, calls to other services, queues and caches.
+- **What it waits on:** database pools, calls to other services, queues, caches and
+  [pinned virtual threads](#pinned-virtual-threads).
 - **Health** as `/health/ready` reports it, and scheduled jobs' runs.
+- **Diagnose:** [profiles and thread dumps](#profiles-and-thread-dumps).
 
 It updates every 5 seconds; Pause stops that while you read. If the app can't be reached, the
 page keeps the last numbers and says how old they are.
@@ -91,6 +94,51 @@ it in that tab only and sends it only to the app. The page loads nothing from ot
 
 Each instance shows its own numbers. To see every instance together, or keep history longer than
 15 minutes, scrape the metrics with Prometheus.
+
+## Profiles and thread dumps
+
+Both use what ships with the JDK, and both need the ops token or the `ops:act` permission
+(`ops:view` only reads).
+
+**A profile** records the instance with JDK Flight Recorder for 10 seconds to 2 minutes, using
+JFR's `profile` settings. When it ends, the view shows the hottest methods (CPU samples in the
+method itself, and with what it calls) and where memory was allocated, with the first frame in
+your code or a library rather than the JDK. **Download .jfr** gives you the recording for JDK
+Mission Control. One profile runs at a time on an instance. The last 3 are kept in a temporary
+folder and deleted when the app stops.
+
+The recording leaves out JFR's events that can hold secrets: environment variables, system
+properties (including `-D` values), the JVM's command line and other processes.
+
+**A thread dump** lists every thread, virtual threads included, grouped by state and stack, most
+common first, with **Download JSON** for the JDK's full dump.
+
+Scripts can call the same routes with the token:
+
+```bash
+curl -X POST -H "Authorization: Bearer $MARLIN_OPS_TOKEN" "https://shop.example.com/_marlin/ops/api/profile?seconds=30"
+curl -H "Authorization: Bearer $MARLIN_OPS_TOKEN" https://shop.example.com/_marlin/ops/api/profiles
+curl -H "Authorization: Bearer $MARLIN_OPS_TOKEN" -o profile.jfr "https://shop.example.com/_marlin/ops/api/profile/file?id=1"
+curl -X POST -H "Authorization: Bearer $MARLIN_OPS_TOKEN" https://shop.example.com/_marlin/ops/api/thread-dump
+```
+
+Each profile and thread dump is an [audit event](security.md), `ops.profile` or
+`ops.thread-dump`. In the browser, the view's buttons send the token you pasted, or your sign-in.
+If you signed in with a session cookie, the app's CSRF check applies to these actions. The page
+doesn't hold the CSRF token, so use the ops token or a bearer sign-in there.
+
+### Pinned virtual threads
+
+A virtual thread that blocks while pinned holds its carrier thread, and too many of those leave
+other virtual threads waiting. Since JDK 24 `synchronized` no longer pins; native code and
+blocking inside a class initializer still do. While ops is on, a JFR stream counts each time a
+virtual thread stays pinned for over 20 ms. The view lists the stacks it happened in, and the
+count is the metric `jvm.threads.virtual.pinned`. Turn it off with
+`marlin.ops.jfr.pinned: false`.
+
+A runtime without the `jdk.jfr` module (a jlink image that leaves it out), or a native image built
+without `--enable-monitoring=jfr`, can't profile or watch pinning. The view says so; the rest
+works.
 
 ## Prometheus
 
@@ -131,7 +179,7 @@ one of these (the page itself holds no data):
   be at least 24 characters. Keep it in a [secret store](configuration.md#secrets), for example
   with `marlin secrets set marlin.ops.token --generate`. A config reload rotates it.
 - **A signed-in user with the `ops:view` permission**, through the app's own sign-in and
-  [access rules](security.md).
+  [access rules](security.md). Profiles and thread dumps need `ops:act`.
 
 If ops is on and the app has neither a token nor an authenticator, it doesn't start, and says
 which to add. Responses are sent with `Cache-Control: no-store`. They contain route templates,
@@ -144,3 +192,4 @@ counts and timings only: no request bodies, parameters, SQL values or user ids.
 | `marlin.metrics.max-series` | `1000` | Series per metric before new tag values count as `other` |
 | `marlin.ops.enabled` | `false` | Serves the ops view, its data and the metrics |
 | `marlin.ops.token` | | The bearer token for Prometheus and scripts |
+| `marlin.ops.jfr.pinned` | `true` | Watches for pinned virtual threads with a JFR stream |
