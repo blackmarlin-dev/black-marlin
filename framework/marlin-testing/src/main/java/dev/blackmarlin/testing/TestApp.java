@@ -41,10 +41,14 @@ public final class TestApp implements AutoCloseable {
     private final RunningApp running;
     private final TestClient client;
     private final MarlinApp app;
+    private final TestAuthenticator users;
+    /** Created on the first TestApp.grpc call, so apps without gRPC never load its types. */
+    private Object grpc;
 
     private TestApp(MarlinApp app) {
         this.app = app;
         TestAuthenticator users = new TestAuthenticator();
+        this.users = users;
         app.container().register(TestAuthenticator.class, users);
         // Loopback only: on 0.0.0.0 the OS may pick a port another local program holds on
         // 127.0.0.1, and the client would reach that program instead of the app.
@@ -82,6 +86,32 @@ public final class TestApp implements AutoCloseable {
     }
 
     /**
+     * A gRPC stub connected to the app's port (ADR 0037), not signed in:
+     * {@code app.grpc(GreeterGrpc::newBlockingStub)}. Needs marlin-grpc.
+     *
+     * @param stubs makes the stub from a channel, such as {@code GreeterGrpc::newBlockingStub}
+     * @return the stub
+     */
+    public <S> S grpc(java.util.function.Function<io.grpc.Channel, S> stubs) {
+        return stubs.apply(grpc().channel(null, null));
+    }
+
+    /**
+     * A gRPC stub whose calls come from {@code user}, signed in without a real token, as
+     * {@code client().as(user)} does for HTTP.
+     */
+    public <S> S grpcAs(TestUser user, java.util.function.Function<io.grpc.Channel, S> stubs) {
+        return stubs.apply(grpc().channel(TestAuthenticator.HEADER, users.header(user)));
+    }
+
+    private synchronized TestGrpc grpc() {
+        if (grpc == null) {
+            grpc = new TestGrpc(running.port());
+        }
+        return (TestGrpc) grpc;
+    }
+
+    /**
      * The provider registered for {@code type}: the class listed in providers, or an interface
      * when exactly one provider implements it.
      */
@@ -106,6 +136,9 @@ public final class TestApp implements AutoCloseable {
 
     @Override
     public void close() {
+        if (grpc != null) {
+            ((TestGrpc) grpc).close();
+        }
         running.stop();
     }
 

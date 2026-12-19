@@ -9,8 +9,8 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | Command | What it does |
 | --- | --- |
 | `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile |
-| `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)); `marlin g event <name> [--topic t]` an `@Event` record and `marlin g consumer <name> --event <Event>` a `@Consumer` and its test ([Kafka events](kafka.md)) |
-| `marlin add <capability>` / `remove` | postgres, redis, [kafka](kafka.md), [consul](http-client.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
+| `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)); `marlin g event <name> [--topic t]` an `@Event` record and `marlin g consumer <name> --event <Event>` a `@Consumer` and its test ([Kafka events](kafka.md)); `marlin g grpc <name>` a `.proto` file, its `@GrpcService` class and a test ([gRPC](grpc.md)) |
+| `marlin add <capability>` / `remove` | postgres, redis, [kafka](kafka.md), [grpc](grpc.md), [consul](http-client.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
 | `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)). In a folder of services, runs them all ([several services](http-client.md#several-services-on-one-machine)) |
@@ -18,13 +18,13 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
 | `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
 | `marlin defaults [set\|unset <key>]` | Choices saved on this machine for `marlin new`, such as `package-prefix` |
-| `marlin routes` | Every route, who may call it, handler and guards |
+| `marlin routes` | Every route, who may call it, handler and guards; gRPC rpcs as `GRPC` rows ([gRPC](grpc.md#seeing-it)) |
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json`, which the build checks entities and queries against |
 | `marlin ts-client [--out DIR] [--check]` | Write a typed TypeScript client for the routes into a frontend; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
 | `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |
 | `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, and the Kafka events it consumes with the services that publish them; exits 1 when a call or an event would break ([contracts between services](http-client.md#contracts-between-services), [events](kafka.md#seeing-it)) |
 | `marlin topics` | The Kafka topics, with each one's event, key and consumers; in a folder of services, every topic with who declares and who consumes it ([Kafka](kafka.md#seeing-it)) |
-| `marlin security lock` / `diff [--against <ref>]` | Record route access in `access.lock.json`; fail when a route became more open |
+| `marlin security lock` / `diff [--against <ref>]` | Record route and gRPC rpc access in `access.lock.json`; fail when one became more open |
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
 | `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |

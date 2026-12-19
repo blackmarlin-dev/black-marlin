@@ -66,6 +66,8 @@ public final class MarlinApp {
     private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
     private volatile dev.blackmarlin.core.access.AccessSource accessSource = dev.blackmarlin.core.access.AccessSource.TOKEN;
     private RunningApp running;
+    private volatile HttpPipeline pipeline;
+    private final List<dev.blackmarlin.core.spi.Protocol> protocols = new ArrayList<>();
     private volatile HealthRoutes healthRoutes;
 
     /** Where the app is in its life; {@code /health/ready} is up only when READY. */
@@ -334,6 +336,37 @@ public final class MarlinApp {
     }
 
     /**
+     * Serves {@code protocol} beside HTTP, such as gRPC (ADR 0037). Features call this from
+     * {@code install}; the engine refuses to start if it can't serve it.
+     *
+     * @param protocol what the engine is handed
+     * @return this app
+     */
+    public MarlinApp protocol(dev.blackmarlin.core.spi.Protocol protocol) {
+        assertNotStarted();
+        protocols.add(protocol);
+        return this;
+    }
+
+    /**
+     * Runs {@code work} as a request over {@code exchange}, for protocols served beside HTTP: the
+     * access check, {@link dev.blackmarlin.core.http.Context#current()}, audit and metrics work as
+     * for a route. Only once the app has started.
+     *
+     * @param exchange the call, seen as a request: its method, path and headers
+     * @param work     what to run
+     * @return what {@code work} returns
+     * @throws Exception what {@code work} throws
+     */
+    public <T> T call(dev.blackmarlin.core.spi.Exchange exchange, java.util.concurrent.Callable<T> work) throws Exception {
+        HttpPipeline p = pipeline;
+        if (p == null) {
+            throw new IllegalStateException("The app hasn't started yet, so it can't take calls. Call it after start().");
+        }
+        return p.call(exchange, work);
+    }
+
+    /**
      * Runs {@code task} once the app is ready: the server listens and every {@code onStart} has
      * run. Registries use it to announce the app with the port it got. One that throws stops the
      * app, so its message should name the fix.
@@ -553,9 +586,10 @@ public final class MarlinApp {
         pipeline.views(renderers.isEmpty() ? null : renderers.getFirst(), distinct(dev.blackmarlin.core.spi.ViewGlobals.class));
         requestObservers.forEach(pipeline::observe);
         registerMetrics(pipeline);
+        this.pipeline = pipeline;
         RunningServer server;
         try {
-            server = engine.start(new ServerOptions(bindHost, bindPort, grace), pipeline);
+            server = engine.start(new ServerOptions(bindHost, bindPort, grace, protocols), pipeline);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot listen on " + bindHost + ":" + bindPort
                 + ". Is another process using the port? Change marlin.server.port or set MARLIN_SERVER_PORT.", e);

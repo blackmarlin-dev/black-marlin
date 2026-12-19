@@ -69,7 +69,7 @@ enum Command {
     #[command(alias = "g")]
     Generate(generate::GenerateArgs),
 
-    /// Add a capability (postgres, redis, kafka, consul, cache, security, access, accounts, oauth2, mail, storage, cors,
+    /// Add a capability (postgres, redis, kafka, grpc, consul, cache, security, access, accounts, oauth2, mail, storage, cors,
     /// openapi, ai, dev-ui, native, format...) or deployment files (docker, kubernetes,
     /// github-actions, gitlab-ci).
     Add {

@@ -10,6 +10,7 @@ dependencies {
     testImplementation(project(":framework:marlin-queue"))
     testImplementation(project(":framework:marlin-cache"))
     testImplementation(project(":framework:marlin-kafka"))
+    testImplementation(project(":framework:marlin-grpc"))
     // Runs compiled test apps over HTTP, such as @Form uploads.
     testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(platform(libs.junit.bom))

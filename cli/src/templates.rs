@@ -32,6 +32,9 @@ templates! {
     EVENT => "java/event.java",
     CONSUMER => "java/consumer.java",
     CONSUMER_TEST => "java/consumer-test.java",
+    GRPC_PROTO => "java/grpc.proto",
+    GRPC_SERVICE => "java/grpc.java",
+    GRPC_TEST => "java/grpc-test.java",
 
     RES_MODULE => "resource/Module.java",
     RES_ENTITY => "resource/Entity.java",

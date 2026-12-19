@@ -5,6 +5,9 @@ dependencies {
     // @MarlinTest is a JUnit 5 extension; apps bring JUnit themselves.
     compileOnly(platform(libs.junit.bom))
     compileOnly(libs.junit.jupiter)
+    // TestApp.grpc (ADR 0037); apps with gRPC have these through marlin-grpc.
+    compileOnly(libs.grpc.okhttp)
+    compileOnly(libs.grpc.stub)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

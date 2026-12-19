@@ -1,5 +1,5 @@
-//! `marlin security lock` and `marlin security diff`: who may call each route, recorded in
-//! `access.lock.json` and compared in review, so a route that becomes more open fails CI.
+//! `marlin security lock` and `marlin security diff`: who may call each route and gRPC rpc,
+//! recorded in `access.lock.json` and compared in review, so a route that becomes more open fails CI.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
@@ -172,7 +172,9 @@ fn current(project: &Project) -> Result<BTreeMap<String, Value>> {
         bail!("sources changed since the last build, so the access map is out of date. Run `./gradlew classes` first.");
     }
     let mut routes = BTreeMap::new();
-    for r in m.value["routes"].as_array().cloned().unwrap_or_default() {
+    // gRPC rpcs (ADR 0037) are keyed "GRPC shop.Greeter/SayHello", next to the HTTP routes.
+    let all = m.value["routes"].as_array().cloned().unwrap_or_default().into_iter().chain(metadata::grpc_rpcs(&m.value));
+    for r in all {
         let key = format!("{} {}", r["method"].as_str().unwrap_or_default(), r["path"].as_str().unwrap_or_default());
         let access = &r["access"];
         if !access.is_object() {

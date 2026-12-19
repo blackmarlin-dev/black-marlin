@@ -274,6 +274,42 @@ pub fn events(value: &Value) -> Vec<EventTopic> {
         .unwrap_or_default()
 }
 
+/// The rpcs of the app's gRPC services (ADR 0037), shaped like routes: `method` is `GRPC`,
+/// `path` the full method name (`shop.Greeter/SayHello`), plus `kind`, `request`, `response`,
+/// `handler`, `access` and `service`. Empty for apps without marlin-grpc.
+pub fn grpc_rpcs(value: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    for service in value["grpc"]["services"].as_array().cloned().unwrap_or_default() {
+        for rpc in service["rpcs"].as_array().cloned().unwrap_or_default() {
+            out.push(json!({
+                "method": "GRPC",
+                "path": rpc["method"],
+                "service": service["service"],
+                "kind": rpc["kind"],
+                "request": rpc["request"],
+                "response": rpc["response"],
+                "handler": rpc["handler"],
+                "access": rpc["access"],
+            }));
+        }
+    }
+    out
+}
+
+/// What an rpc reads and writes: `HelloRequest -> HelloReply`, with `stream` on a streaming side.
+fn rpc_body(rpc: &Value) -> String {
+    let kind = rpc["kind"].as_str().unwrap_or_default();
+    let side = |key: &str, streams: bool| {
+        let name = simple(rpc[key].as_str().unwrap_or_default()).to_string();
+        if streams { format!("stream {name}") } else { name }
+    };
+    format!(
+        "{} -> {}",
+        side("request", matches!(kind, "CLIENT_STREAMING" | "BIDI_STREAMING")),
+        side("response", matches!(kind, "SERVER_STREAMING" | "BIDI_STREAMING"))
+    )
+}
+
 /// Columns padded to their widest cell, headers first.
 fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let widths: Vec<usize> =
@@ -409,10 +445,23 @@ pub fn routes(project: &Project) -> Result<Output> {
         entry["path"] = json!(path);
         out.push(entry);
     }
+    // gRPC rpcs aren't under the HTTP prefix: clients call them by their full method name.
+    let rpcs = grpc_rpcs(&m.value);
+    for r in &rpcs {
+        rows.push(vec![
+            "GRPC".to_string(),
+            r["path"].as_str().unwrap_or_default().to_string(),
+            access_summary(r),
+            simple_handler(r["handler"].as_str().unwrap_or_default()),
+            String::new(),
+            String::new(),
+            rpc_body(r),
+        ]);
+    }
     if rows.is_empty() {
         let mut text = "No routes. Add a @Controller to a module's controllers.\n".to_string();
         text.push_str(stale_note(&m));
-        return Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text));
+        return Ok(Output::new(json!({ "routes": out, "rpcs": rpcs, "globalPrefix": prefix, "stale": m.stale }), text));
     }
     // The interceptors and body columns only appear when some route has them.
     let mut columns: Vec<(usize, &str)> = vec![(0, "METHOD"), (1, "PATH"), (2, "ACCESS"), (3, "HANDLER"), (4, "GUARDS")];
@@ -435,7 +484,7 @@ pub fn routes(project: &Project) -> Result<Output> {
         text.push_str(&line(columns.iter().map(|(i, _)| row[*i].as_str()).collect()));
     }
     text.push_str(stale_note(&m));
-    Ok(Output::new(json!({ "routes": out, "globalPrefix": prefix, "stale": m.stale }), text))
+    Ok(Output::new(json!({ "routes": out, "rpcs": rpcs, "globalPrefix": prefix, "stale": m.stale }), text))
 }
 
 /// What a route reads from the request body: `JSON CreateOrder`, `form SignIn` or
@@ -724,5 +773,26 @@ mod tests {
         assert_eq!(access_summary(&json!({})), "-");
         assert!(route_interceptors(&json!({ "idempotent": null, "interceptors": [] })).is_empty());
         assert!(route_interceptors(&json!({ "rateLimit": null, "idempotent": null })).is_empty());
+    }
+
+    #[test]
+    fn grpc_rpcs_read_like_routes() {
+        let value = json!({ "grpc": { "services": [{
+            "service": "shop.Greeter", "class": "shop.Greeter", "grpc": "shop.GreeterGrpc", "module": "shop.AppModule",
+            "rpcs": [
+                { "name": "SayHello", "method": "shop.Greeter/SayHello", "kind": "UNARY", "request": "shop.proto.HelloRequest",
+                  "response": "shop.proto.HelloReply", "handler": "shop.Greeter#sayHello", "access": { "public": true, "summary": "public" } },
+                { "name": "Chat", "method": "shop.Greeter/Chat", "kind": "BIDI_STREAMING", "request": "shop.proto.HelloRequest",
+                  "response": "shop.proto.HelloReply", "handler": "shop.Greeter#chat", "access": { "summary": "signed in" } }
+            ]
+        }]}});
+        let rpcs = grpc_rpcs(&value);
+        assert_eq!(rpcs.len(), 2);
+        assert_eq!(rpcs[0]["method"], "GRPC");
+        assert_eq!(rpcs[0]["path"], "shop.Greeter/SayHello");
+        assert_eq!(access_summary(&rpcs[0]), "PUBLIC");
+        assert_eq!(rpc_body(&rpcs[0]), "HelloRequest -> HelloReply");
+        assert_eq!(rpc_body(&rpcs[1]), "stream HelloRequest -> stream HelloReply");
+        assert!(grpc_rpcs(&json!({ "routes": [] })).is_empty());
     }
 }

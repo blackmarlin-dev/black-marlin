@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package marlin.test;
+
+option java_package = "dev.blackmarlin.grpc.app.proto";
+option java_multiple_files = true;
+
+// Every kind of rpc, for marlin-grpc's tests.
+service Greeter {
+  rpc SayHello (HelloRequest) returns (HelloReply);
+  rpc ListGreetings (HelloRequest) returns (stream HelloReply);
+  rpc Record (stream HelloRequest) returns (Summary);
+  rpc Chat (stream HelloRequest) returns (stream HelloReply);
+  rpc Secret (HelloRequest) returns (HelloReply);
+  rpc Mine (HelloRequest) returns (HelloReply);
+  rpc Fail (HelloRequest) returns (HelloReply);
+  rpc Slow (HelloRequest) returns (HelloReply);
+}
+
+message HelloRequest {
+  string name = 1;
+  int32 count = 2;
+}
+
+message HelloReply {
+  string message = 1;
+}
+
+message Summary {
+  int32 count = 1;
+  string names = 2;
+}

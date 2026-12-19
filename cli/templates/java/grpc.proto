@@ -1,0 +1,21 @@
+// The {{Name}} gRPC service. protoc turns this file into Java when the app builds: the messages
+// and {{Name}}Grpc, which {{Name}}GrpcService serves. Add an rpc here, then its method there; the
+// build checks that they match. Other teams can generate clients from this file in any language.
+syntax = "proto3";
+
+package {{protoPkg}};
+
+option java_package = "{{protoPkg}}.proto";
+option java_multiple_files = true;
+
+service {{Name}} {
+  rpc Hello (HelloRequest) returns (HelloReply);
+}
+
+message HelloRequest {
+  string name = 1;
+}
+
+message HelloReply {
+  string message = 1;
+}

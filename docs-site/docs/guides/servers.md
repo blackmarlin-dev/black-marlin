@@ -59,12 +59,13 @@ engines that are available and the dependency to add.
 | Streamed request and response bodies, Range requests | Yes | Yes |
 | TLS and mTLS | Planned | Planned |
 | Server-sent events | Planned | Planned |
-| WebSockets, HTTP/2, gRPC | No | Planned |
+| [gRPC](grpc.md), and HTTP/2 for routes | No | Yes, with marlin-grpc |
+| WebSockets | No | Planned |
 
 Marlin builds the APIs for these features (`@Sse`, WebSocket gateways, `@GrpcService`), and each
-engine serves the protocols it supports. If an app uses a feature its engine can't serve, the build
-will fail and tell you to switch to `marlin-server-helidon`. See ADR 0013 in the repository for
-the plan.
+engine serves the protocols it supports. If an app uses a feature its engine can't serve, it
+doesn't start, and the error tells you to switch to `marlin-server-helidon`. See ADR 0013 in the
+repository for the plan.
 
 ## Costs
 

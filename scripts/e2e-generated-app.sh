@@ -1273,4 +1273,34 @@ cd "$work"
     || { echo "error: marlin add docker didn't run Kafka in compose.yaml" >&2; exit 1; }
 )
 
+step "marlin add grpc and g grpc: a signed-in test calls the generated service over HTTP/2 on the app's port; marlin routes and the access lock list its rpc"
+cd "$work"
+"$marlin" new greet-api >/dev/null
+(
+  cd greet-api
+  "$marlin" add security >/dev/null
+  "$marlin" add grpc >/dev/null
+  grep -q 'id("com.google.protobuf")' build.gradle.kts && grep -q '"@generated=omit"' build.gradle.kts \
+    || { echo "error: marlin add grpc didn't set up the protobuf plugin" >&2; exit 1; }
+  git add -A && git commit --quiet -m "gRPC"
+  "$marlin" g grpc greeter
+  # New apps use the layer layout: the service sits in controller/, the .proto file by its name.
+  grpc_dir=src/main/java/com/example/greetapi/greeter/controller
+  [ -f src/main/proto/com/example/greetapi/greeter/greeter.proto ] && [ -f "$grpc_dir/GreeterGrpcService.java" ] \
+    && [ -f src/test/java/com/example/greetapi/greeter/controller/GreeterGrpcServiceTest.java ] \
+    || { echo "error: marlin g grpc didn't write greeter.proto, GreeterGrpcService and its test" >&2; exit 1; }
+  grep -q "@Authenticated" "$grpc_dir/GreeterGrpcService.java" \
+    || { echo "error: GreeterGrpcService in an app with security isn't @Authenticated" >&2; exit 1; }
+  grep -rq "GreeterGrpcService.class" src/main/java \
+    || { echo "error: marlin g grpc didn't list GreeterGrpcService in a module's controllers" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'tests="[1-9][0-9]*" skipped="0" failures="0" errors="0"' build/test-results/test/*GreeterGrpcServiceTest.xml \
+    || { echo "error: greet-api's GreeterGrpcServiceTest failed" >&2; exit 1; }
+  "$marlin" routes | grep -Eq "^GRPC +com\.example\.greetapi\.greeter\.Greeter/Hello +signed in +GreeterGrpcService\.hello" \
+    || { echo "error: marlin routes doesn't list the Hello rpc" >&2; "$marlin" routes >&2; exit 1; }
+  "$marlin" security lock >/dev/null
+  grep -q '"GRPC com.example.greetapi.greeter.Greeter/Hello"' access.lock.json \
+    || { echo "error: marlin security lock didn't record the Hello rpc" >&2; exit 1; }
+)
+
 step "OK: generated apps build and pass their tests ($work)"

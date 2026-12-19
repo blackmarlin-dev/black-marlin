@@ -34,6 +34,7 @@ module.exports = {
         'guides/scheduler',
         'guides/queue',
         'guides/kafka',
+        'guides/grpc',
         'guides/agentic',
       ],
     },

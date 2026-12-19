@@ -55,7 +55,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
-    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer"})
+    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.grpc.GrpcService"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -261,6 +261,11 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, String> serviceJson = new TreeMap<>();
     private final Set<String> listedControllers = new HashSet<>();
     private final Map<String, Element> seenControllers = new LinkedHashMap<>();
+    /** gRPC services (ADR 0037): checked once each, and their metadata. */
+    private GrpcServices grpc;
+    private final Map<String, GrpcServices.Service> grpcChecked = new HashMap<>();
+    private final Set<String> grpcFailed = new HashSet<>();
+    private final Map<String, String> grpcJson = new LinkedHashMap<>();
     private final Set<String> transactionalProviders = new HashSet<>();
     private final Map<String, Element> seenTransactional = new LinkedHashMap<>();
     // Names from @RoleCatalog and @PermissionCatalog classes; checked only once a catalog exists.
@@ -298,6 +303,27 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenConsumerOwners = new LinkedHashMap<>();
     private final Set<String> wiredConsumerOwners = new HashSet<>();
     private final Map<String, String> consumerGroups = new HashMap<>();
+
+    /** A {@code @GrpcService} class, checked once; null after reporting what's wrong. */
+    private GrpcServices.Service grpcService(TypeElement type) {
+        String name = type.getQualifiedName().toString();
+        if (grpcFailed.contains(name)) {
+            return null;
+        }
+        GrpcServices.Service service = grpcChecked.get(name);
+        if (service == null) {
+            if (grpc == null) {
+                grpc = new GrpcServices(processingEnv);
+            }
+            service = grpc.check(type, this::error);
+            if (service == null) {
+                grpcFailed.add(name);
+            } else {
+                grpcChecked.put(name, service);
+            }
+        }
+        return service;
+    }
 
     private KafkaEvents kafka() {
         if (kafka == null) {
@@ -530,6 +556,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenControllers.put(qualified(element), element);
             }
         }
+        TypeElement grpcAnnotation = processingEnv.getElementUtils().getTypeElement(GrpcServices.SERVICE);
+        if (grpcAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(grpcAnnotation)) {
+                seenControllers.put(qualified(element), element);
+                if (element instanceof TypeElement type) {
+                    grpcService(type);
+                }
+            }
+        }
         TypeElement idempotentAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Idempotent");
         if (idempotentAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(idempotentAnnotation)) {
@@ -632,8 +667,9 @@ public final class MarlinProcessor extends AbstractProcessor {
             seenControllers.forEach((name, element) -> {
                 if (!listedControllers.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
-                        element.getSimpleName() + " is a @Controller but no @Module lists it in controllers, so its"
-                            + " routes won't be served.", element);
+                        element.getSimpleName() + (GrpcServices.isService(element)
+                            ? " is a @GrpcService but no @Module lists it in controllers, so its rpcs won't be served."
+                            : " is a @Controller but no @Module lists it in controllers, so its routes won't be served."), element);
                 }
             });
         }
@@ -857,9 +893,14 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             Map<String, Node> controllerNodes = new LinkedHashMap<>();
             for (TypeElement controller : controllers) {
-                if (annotation(controller, A + "Controller") == null) {
+                boolean isGrpc = GrpcServices.isService(controller);
+                if (annotation(controller, A + "Controller") == null && !isGrpc) {
                     fail(module, controller.getSimpleName() + " is listed in controllers but has no @Controller annotation. Add"
                         + " @Controller(\"/path\") to it, or move it to providers.");
+                }
+                if (annotation(controller, A + "Controller") != null && isGrpc) {
+                    fail(controller, controller.getSimpleName() + " is both a @Controller and a @GrpcService. Serve HTTP routes"
+                        + " and rpcs from separate classes that share a service.");
                 }
                 Node node = classNode(controller, usedVars, "controllers");
                 if (node != null) {
@@ -916,6 +957,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
             List<String> jobCode = new ArrayList<>();
+            for (TypeElement controller : controllers) {
+                Node node = controllerNodes.get(controller.getQualifiedName().toString());
+                if (node != null && GrpcServices.isService(controller)) {
+                    String code = grpcCode(controller, node, provided, external);
+                    if (code != null) {
+                        jobCode.add(code);
+                    }
+                }
+            }
             for (Node node : ordered) {
                 TypeElement type = processingEnv.getElementUtils().getTypeElement(node.type());
                 if (type == null) {
@@ -1577,6 +1627,104 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
                     + "}");
             }
+        }
+
+        /**
+         * The wiring that registers a {@code @GrpcService} class's rpcs with marlin-grpc (ADR 0037),
+         * with each rpc's access rule; null after reporting what's wrong.
+         */
+        private String grpcCode(TypeElement controller, Node node, Map<String, Node> provided, Set<String> external) {
+            GrpcServices.Service service = grpcService(controller);
+            if (service == null) {
+                return null;
+            }
+            for (String httpOnly : List.of("Idempotent", "RateLimit", "UseGuards", "UseInterceptors", "QueryBudget")) {
+                if (annotation(controller, A + httpOnly) != null) {
+                    fail(controller, "@" + httpOnly + " on " + controller.getSimpleName() + " is for HTTP routes; gRPC services"
+                        + " don't run it. Remove it, or do the same work in the service.");
+                    return null;
+                }
+                for (GrpcServices.Rpc rpc : service.rpcs()) {
+                    if (annotation(rpc.method(), A + httpOnly) != null) {
+                        fail(rpc.method(), "@" + httpOnly + " on " + controller.getSimpleName() + "." + rpc.method().getSimpleName()
+                            + " is for HTTP routes; gRPC services don't run it. Remove it, or do the same work in the method.");
+                        return null;
+                    }
+                }
+            }
+            String grpcClass = service.grpcClass().getQualifiedName().toString();
+            String source = controller.getQualifiedName().toString();
+            List<String> calls = new ArrayList<>();
+            List<String> rpcJson = new ArrayList<>();
+            boolean fine = true;
+            for (GrpcServices.Rpc rpc : service.rpcs()) {
+                ExecutableElement method = rpc.method();
+                Access access = access(controller, method, "rpc " + rpc.fullName());
+                if (access == null) {
+                    fine = false;
+                    continue;
+                }
+                Set<String> taken = new HashSet<>(usedVars);
+                taken.addAll(packageRoots);
+                taken.addAll(fieldNames);
+                String request = freeLocal(rpc.kind().streamsIn() ? "requests" : "request", taken);
+                String replies = freeLocal("replies", taken);
+                String grpcVar = freeLocal("grpc", taken);
+                List<String> locals = new ArrayList<>();
+                List<String> args = new ArrayList<>();
+                locals.add(request);
+                args.add(request);
+                if (rpc.kind().streamsOut()) {
+                    locals.add(replies);
+                    args.add(replies);
+                }
+                if (rpc.takesContext()) {
+                    locals.add(grpcVar);
+                    args.add(grpcVar);
+                }
+                String ruleCheck = null;
+                if (!access.rules().isEmpty()) {
+                    if (rpc.kind().streamsIn()) {
+                        fail(method, "@Permission(rule = ...) on " + controller.getSimpleName() + "." + method.getSimpleName()
+                            + " needs a request to read, but rpc " + rpc.name() + " streams its requests. Check the caller inside"
+                            + " the method instead, or use roles or permissions.");
+                        fine = false;
+                        continue;
+                    }
+                    ruleCheck = ruleCheck(controller, method, access, locals, provided, external, taken);
+                    if (ruleCheck == null) {
+                        fine = false;
+                        continue;
+                    }
+                }
+                String params = "(" + ctxVar + ", " + request + (rpc.kind().streamsOut() ? ", " + replies : "") + ", " + grpcVar + ")";
+                String invoke = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", args) + ")";
+                boolean returns = !rpc.kind().streamsOut();
+                String body;
+                if (ruleCheck == null) {
+                    body = params + " -> " + (returns ? invoke : "{\n                    " + invoke + ";\n                }");
+                } else {
+                    body = params + " -> {\n" + ruleCheck.replace("\n            ", "\n                    ")
+                        .replaceFirst("^            ", "                    ")
+                        + "                    " + (returns ? "return " : "") + invoke + ";\n                }";
+                }
+                String handler = source + "#" + method.getSimpleName();
+                calls.add("            dev.blackmarlin.grpc.GrpcCalls." + rpc.kind().factory + "(" + grpcClass + "." + rpc.accessor() + "(), "
+                    + (access.isPublic() ? "null" : appVar + ".access(" + access.ruleExpression() + ")") + ",\n                "
+                    + body + ", " + q(handler) + ")");
+                rpcJson.add("{\"name\":" + q(rpc.name()) + ",\"method\":" + q(rpc.fullName())
+                    + ",\"kind\":" + q(rpc.kind().name())
+                    + ",\"request\":" + q(rpc.request().toString()) + ",\"response\":" + q(rpc.response().toString())
+                    + ",\"handler\":" + q(handler) + ",\"access\":" + access.json() + "}");
+            }
+            if (!fine) {
+                return null;
+            }
+            grpcJson.put(service.serviceName(), "{\"service\":" + q(service.serviceName()) + ",\"class\":" + q(source)
+                + ",\"grpc\":" + q(grpcClass) + ",\"module\":" + q(module.getQualifiedName().toString())
+                + ",\"rpcs\":[" + String.join(",", rpcJson) + "]}");
+            return "        dev.blackmarlin.grpc.GrpcServices.of(" + containerVar + ").service(" + grpcClass + ".SERVICE_NAME, " + q(source)
+                + (calls.isEmpty() ? "" : ",\n" + String.join(",\n", calls)) + ");";
         }
 
         /**
@@ -2329,7 +2477,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"unions\": " + jsonObject(unionJson) + ",\n"
                     + "  \"services\": " + jsonObject(serviceJson) + ",\n"
                     + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "],\n"
-                    + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "]\n}\n");
+                    + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "],\n"
+                    + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "]}\n}\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());
