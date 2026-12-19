@@ -25,7 +25,7 @@ import java.util.function.Function;
  * Outside requests, such as in jobs, name it with {@link #runAs}. Reading or changing every
  * tenant's rows takes {@link #acrossTenants}, which is audited.
  */
-public final class Tenants {
+public final class Tenants implements dev.blackmarlin.core.spi.DataScope {
 
     private static final ScopedValue<String> AS = ScopedValue.newInstance();
     /** Bound while work runs across tenants; holds the reason. */
@@ -87,6 +87,18 @@ public final class Tenants {
         }
         return resolver.apply(ctx.get()).orElseThrow(() -> new HttpStatusException(403,
             "This request has no tenant, so tenant-scoped data can't be used. The tenant comes from " + description + "."));
+    }
+
+    /**
+     * The tenant for caches: {@code tenant:<id>}, {@code across-tenants} inside
+     * {@link #acrossTenants}, or null when no tenant is known.
+     */
+    @Override
+    public String dataScope() {
+        if (ACROSS.isBound()) {
+            return "across-tenants";
+        }
+        return known() ? "tenant:" + current() : null;
     }
 
     /** Whether a tenant is known now, without failing. */

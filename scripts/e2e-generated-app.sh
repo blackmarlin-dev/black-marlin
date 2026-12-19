@@ -807,6 +807,102 @@ step "marlin add redis: shared stores, tested against Redis in Docker"
     || { echo "error: the redis app's tests didn't start Redis" >&2; exit 1; }
 )
 
+step "marlin add cache: @Cached results kept in Redis, evicted after a transaction commits"
+(
+  cd agent-api
+  "$marlin" add cache >/dev/null
+  grep -q 'implementation("dev.blackmarlin:marlin-cache")' build.gradle.kts \
+    || { echo "error: marlin add cache didn't add marlin-cache" >&2; exit 1; }
+  sed -i.bak 's/^    store: memory$/    store: redis/' src/main/resources/application.yml && rm src/main/resources/application.yml.bak
+  grep -q "^    store: redis$" src/main/resources/application.yml \
+    || { echo "error: couldn't set marlin.cache.store to redis" >&2; exit 1; }
+  "$marlin" g module prices --force >/dev/null
+  [ -f src/main/java/com/example/agentapi/prices/PricesModule.java ] \
+    || { echo "error: marlin g module prices didn't write prices/PricesModule.java" >&2; exit 1; }
+  mkdir -p src/test/java/com/example/agentapi/prices
+  cat > src/main/java/com/example/agentapi/prices/Price.java <<'JAVA'
+package com.example.agentapi.prices;
+
+public record Price(String sku, long cents) {
+}
+JAVA
+  cat > src/main/java/com/example/agentapi/prices/Prices.java <<'JAVA'
+package com.example.agentapi.prices;
+
+import dev.blackmarlin.annotations.Transactional;
+import dev.blackmarlin.cache.CacheEvict;
+import dev.blackmarlin.cache.Cached;
+import dev.blackmarlin.data.Db;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class Prices {
+
+    public final AtomicInteger loads = new AtomicInteger();
+    private final Db db;
+
+    public Prices(Db db) {
+        this.db = db;
+    }
+
+    @Cached(value = "prices", ttl = "PT5M")
+    public Price price(String sku) {
+        loads.incrementAndGet();
+        return new Price(sku, db.queryOne("select 1250", rs -> rs.getLong(1)).orElseThrow());
+    }
+
+    @Transactional
+    @CacheEvict(value = "prices", key = "sku")
+    public void change(String sku, long cents) {
+        db.queryOne("select 1", rs -> rs.getInt(1));
+    }
+}
+JAVA
+  cat > src/test/java/com/example/agentapi/prices/PricesTest.java <<'JAVA'
+package com.example.agentapi.prices;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.cache.Caches;
+import dev.blackmarlin.testing.MarlinTest;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class PricesTest {
+
+    @Test
+    void aPriceIsReadOnceUntilItChanges(Prices prices, Caches caches) {
+        caches.clear("prices");
+        assertEquals(new Price("tea", 1250), prices.price("tea"));
+        assertEquals(new Price("tea", 1250), prices.price("tea"));
+        assertEquals(1, prices.loads.get());
+        prices.change("tea", 1300);
+        prices.price("tea");
+        assertEquals(2, prices.loads.get());
+        Caches.Stats stats = caches.stats().stream().filter(s -> s.name().equals("prices")).findFirst().orElseThrow();
+        assertEquals("redis", stats.store());
+    }
+}
+JAVA
+  cat > src/main/java/com/example/agentapi/prices/PricesModule.java <<'JAVA'
+package com.example.agentapi.prices;
+
+import com.example.agentapi.database.DatabaseModule;
+import dev.blackmarlin.annotations.Module;
+
+@Module(imports = DatabaseModule.class, providers = Prices.class)
+public final class PricesModule {
+}
+JAVA
+  grep -q "PricesModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: marlin g module prices didn't add PricesModule to AppModule" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="aPriceIsReadOnceUntilItChanges' build/test-results/test/*PricesTest*.xml \
+    || { echo "error: PricesTest didn't run" >&2; exit 1; }
+  grep -rq "class Prices_Cached extends" build/generated \
+    || { echo "error: the processor didn't generate Prices_Cached" >&2; exit 1; }
+)
+
 step "marlin add docker, kubernetes and github-actions: deployment files from the app's services"
 (
   cd agent-api

@@ -30,6 +30,7 @@ include(
     "framework:marlin-accounts",
     "framework:marlin-oauth2",
     "framework:marlin-redis",
+    "framework:marlin-cache",
     "framework:marlin-client",
     "framework:marlin-scheduler",
     "framework:marlin-queue",

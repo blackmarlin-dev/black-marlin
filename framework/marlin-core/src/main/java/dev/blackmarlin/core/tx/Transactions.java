@@ -36,6 +36,16 @@ public interface Transactions {
     }
 
     /**
+     * Whether a transaction is open on this thread, such as inside a {@code @Transactional}
+     * method. Caches use it to leave uncommitted data alone.
+     *
+     * @return true inside a transaction
+     */
+    default boolean active() {
+        return false;
+    }
+
+    /**
      * Work to run in a transaction.
      *
      * @param <T> the result type

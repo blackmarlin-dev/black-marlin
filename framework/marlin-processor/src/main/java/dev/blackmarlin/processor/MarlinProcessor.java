@@ -52,7 +52,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
-    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker"})
+    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
+    "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -232,7 +233,9 @@ public final class MarlinProcessor extends AbstractProcessor {
         "dev.blackmarlin.core.config.Config",
         "dev.blackmarlin.core.config.ConfigReloader",
         "dev.blackmarlin.core.MarlinApp",
-        "dev.blackmarlin.core.inject.Container");
+        "dev.blackmarlin.core.inject.Container",
+        // Created on first use from the container, like the app's jobs; generated subclasses of @Cached classes take it.
+        TransactionalSubclass.CACHES);
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();
 
     static {
@@ -265,6 +268,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private Validation validation;
     private ConfigRecordGenerator configRecords;
     private TransactionalSubclass transactional;
+    private CacheChecks cacheChecks;
 
     private RepositoryGenerator repositories;
     private final Set<String> listedRepositories = new HashSet<>();
@@ -501,13 +505,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
-        TypeElement transactionalAnnotation = processingEnv.getElementUtils().getTypeElement(TransactionalSubclass.ANNOTATION);
-        if (transactionalAnnotation != null) {
-            for (Element element : round.getElementsAnnotatedWith(transactionalAnnotation)) {
-                Element owner = element instanceof TypeElement ? element : element.getEnclosingElement();
-                seenTransactional.putIfAbsent(qualified(owner), owner);
+        for (String wrapping : List.of(TransactionalSubclass.ANNOTATION, TransactionalSubclass.CACHED, TransactionalSubclass.EVICT,
+                TransactionalSubclass.EVICT_LIST)) {
+            TypeElement annotationType = processingEnv.getElementUtils().getTypeElement(wrapping);
+            if (annotationType != null) {
+                for (Element element : round.getElementsAnnotatedWith(annotationType)) {
+                    Element owner = element instanceof TypeElement ? element : element.getEnclosingElement();
+                    seenTransactional.putIfAbsent(qualified(owner), owner);
+                }
             }
         }
+        if (cacheChecks == null) {
+            cacheChecks = new CacheChecks(processingEnv);
+        }
+        cacheChecks.collect(round, this::error);
         if (round.processingOver()) {
             // Checked last so every module has been seen. Apps without modules create repositories themselves.
             seenRepositories.forEach((name, element) -> {
@@ -540,11 +551,14 @@ public final class MarlinProcessor extends AbstractProcessor {
             });
             seenTransactional.forEach((name, element) -> {
                 if (!transactionalProviders.contains(name)) {
+                    boolean caching = element instanceof TypeElement t && t.getEnclosedElements().stream().anyMatch(TransactionalSubclass::caches);
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
-                        element.getSimpleName() + " uses @Transactional but no @Module lists it in providers or"
-                            + " controllers, so its methods run without a transaction.", element);
+                        element.getSimpleName() + " uses " + (caching ? "@Cached or @CacheEvict" : "@Transactional")
+                            + " but no @Module lists it in providers or controllers, so "
+                            + (caching ? "nothing is cached or evicted." : "its methods run without a transaction."), element);
                 }
             });
+            cacheChecks.finish(this::error);
             seenControllers.forEach((name, element) -> {
                 if (!listedControllers.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
@@ -1068,9 +1082,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                 // Empty after an error (reported through fail) or when there's no method to wrap.
                 var subclass = transactional().ensure(type, constructors.getFirst(), this::fail);
                 if (subclass.isPresent()) {
-                    created = subclass.get();
-                    deps.add(TransactionalSubclass.TRANSACTIONS);
-                    placeholders.add("%" + TransactionalSubclass.TRANSACTIONS + "%");
+                    created = subclass.get().name();
+                    if (subclass.get().transactions()) {
+                        deps.add(TransactionalSubclass.TRANSACTIONS);
+                        placeholders.add("%" + TransactionalSubclass.TRANSACTIONS + "%");
+                    }
+                    if (subclass.get().caches()) {
+                        deps.add(TransactionalSubclass.CACHES);
+                        placeholders.add("%" + TransactionalSubclass.CACHES + "%");
+                    }
                 }
             }
             return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
@@ -1091,9 +1111,10 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (processingEnv.getTypeUtils().asElement(method.getReturnType()) instanceof TypeElement returned
                 && returned.getKind() == ElementKind.CLASS && TransactionalSubclass.applies(returned)) {
                 transactionalProviders.add(type);
-                fail(method, returned.getSimpleName() + " uses @Transactional, but @Provides method " + method.getSimpleName()
-                    + " creates it, so Black Marlin can't add transactions to it. List " + returned.getSimpleName()
-                    + " in providers instead.");
+                boolean caching = returned.getEnclosedElements().stream().anyMatch(TransactionalSubclass::caches);
+                fail(method, returned.getSimpleName() + " uses " + (caching ? "@Cached" : "@Transactional") + ", but @Provides method "
+                    + method.getSimpleName() + " creates it, so Black Marlin can't add " + (caching ? "caching" : "transactions")
+                    + " to it. List " + returned.getSimpleName() + " in providers instead.");
                 return null;
             }
             List<String> deps = new ArrayList<>();
@@ -1828,7 +1849,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String[] parts = m.group(1).split("@");
                 String dep = parts[0];
                 Node local = provided.get(dep);
-                String value = local != null ? local.var() : containerVar + ".get(" + dep + ".class)";
+                String value = local != null ? local.var() : dep.equals(TransactionalSubclass.CACHES)
+                    ? TransactionalSubclass.CACHES + ".of(" + containerVar + ")" : containerVar + ".get(" + dep + ".class)";
                 TypeElement depType = local == null ? processingEnv.getElementUtils().getTypeElement(dep) : null;
                 if (depType != null && ConfigRecordGenerator.applies(depType)) {
                     value = "dev.blackmarlin.core.config.ConfigRecords.bind(" + containerVar + ", " + dep + ".class, "

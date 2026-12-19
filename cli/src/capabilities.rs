@@ -108,6 +108,18 @@ const CAPABILITIES: &[Capability] = &[
                build Sessions with new RedisSessionStore(redis) in AccountsModule. Tests start Redis in Docker.",
     },
     Capability {
+        name: "cache",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-cache\")"],
+        build_block: "",
+        config: "marlin:\n  cache:\n    # memory keeps entries in each instance; redis shares them (run `marlin add redis`).\n    store: memory\n    # How long an entry lives when @Cached doesn't say.\n    ttl: PT10M\n    # Per cache, in each instance's memory; the least recently read go first.\n    max-entries: 10000\n",
+        test_config: "",
+        env: "",
+        note: "Put @Cached(\"products\") on a public method of a provider to keep its result, and @CacheEvict(value = \"products\", key = \"id\") \
+               on the methods that change it; evictions wait for the transaction to commit and reach every instance. Keys are the \
+               method's parameters and the current tenant. Tune one cache under marlin.caches.<name> (ttl, store, enabled).",
+    },
+    Capability {
         name: "http-client",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-client\")"],
