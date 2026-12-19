@@ -408,6 +408,47 @@ step "marlin add oauth2: sign-in with providers, tested against a stub OIDC prov
     || { echo "error: marlin routes doesn't list the provider callback" >&2; exit 1; }
 )
 
+step "marlin ts-client with accounts: tokens, a session, second factors and step-up, against the app on Postgres"
+(
+  cd agent-api
+  "$marlin" ts-client --out ../agent-web/api >/dev/null
+  grep -q "export function tokens" ../agent-web/api/auth.ts && grep -q "export function session" ../agent-web/api/auth.ts \
+    || { echo "error: marlin ts-client didn't find the accounts routes for tokens() and session()" >&2; exit 1; }
+  grep -q "export type TokenSignIn = Tokens | SecondFactorRequired;" ../agent-web/api/schemas.ts \
+    || { echo "error: the sign-in result isn't typed from its sealed interface" >&2; exit 1; }
+  cp "$repo/scripts/e2e/ts-client/auth-check.ts" ../agent-web/auth-check.ts
+  ../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
+    --module commonjs --outDir ../agent-web/dist ../agent-web/auth-check.ts
+  ./gradlew --quiet installDist
+  # A throwaway Postgres; the label lets the leftover check find it.
+  db="marlin-db-sync-tsauth-$$"
+  docker run -d --rm --name "$db" --label dev.blackmarlin.db-sync=true -e POSTGRES_PASSWORD=postgres \
+    -e POSTGRES_DB=agentapi -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
+  trap 'kill "${app_pid:-}" 2>/dev/null || true; docker rm -f "$db" >/dev/null 2>&1 || true' EXIT
+  for _ in $(seq 1 60); do
+    docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
+    sleep 1
+  done
+  db_port="$(docker port "$db" 5432/tcp | head -1 | sed 's/.*://')"
+  port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  # Random secrets for this run only: the token signing key, and the key for @Encrypt columns (TOTP secrets).
+  jwt="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+  data_key="$(python3 -c 'import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+  DB_URL="jdbc:postgresql://127.0.0.1:$db_port/agentapi" DB_USER=postgres DB_PASSWORD=postgres JWT_SECRET="$jwt" \
+    build/install/agent-api/bin/agent-api --marlin.server.port="$port" --marlin.data.encryption.keys.k1="$data_key" > app.log 2>&1 &
+  app_pid=$!
+  for _ in $(seq 1 90); do
+    curl -fsS "http://127.0.0.1:$port/health/ready" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  node ../agent-web/dist/auth-check.js "http://127.0.0.1:$port" > ts-auth.txt 2>&1 || true
+  cat ts-auth.txt
+  kill "$app_pid"; wait "$app_pid" 2>/dev/null || true
+  docker rm -f "$db" >/dev/null
+  trap - EXIT
+  grep -q "^ts-client auth OK" ts-auth.txt || { tail -50 app.log; echo "error: the TypeScript client's sign-in helpers failed" >&2; exit 1; }
+)
+
 step "marlin add scheduler: stacked schedules on one job, claimed once per run in Postgres"
 (
   cd agent-api

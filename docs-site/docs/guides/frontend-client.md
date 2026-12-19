@@ -37,6 +37,7 @@ every call the change broke.
 | `client.ts` | `createClient` and the `Api` type: a group per controller, a method per route |
 | `schemas.ts` | A type per record and enum, and a validator per record with constraints |
 | `routes.ts` | The route table: method, path, parameters, body, idempotency, result |
+| `auth.ts` | `tokens()` and `session()`, when the app has marlin-accounts' sign-in routes |
 | `runtime.ts` | Requests, errors, retries and forms, the same in every client |
 | `index.ts` | What you import |
 
@@ -156,7 +157,99 @@ A route that reads a [`@Form` record](files.md#uploads-and-forms) is sent the wa
 it, multipart or URL-encoded. Upload fields take a `File` or `Blob` in browsers, or
 `{ uri, name, type }` in React Native.
 
-## Credentials
+## Signing in
+
+When the app has the sign-in routes of
+[`marlin add accounts`](security.md#accounts-and-passwords), `auth.ts` has two helpers. They
+find the routes by what they take and return, so moving or renaming the routes doesn't break
+them.
+
+### Tokens, for apps and mobile
+
+```ts
+import { createClient, tokens } from "./api";
+
+const auth = tokens({
+  store: localStorage,                     // or sessionStorage, AsyncStorage; default: memory
+  onSignedOut: () => router.push("/sign-in"),
+});
+const api = createClient({ baseUrl, auth });
+
+await api.accounts.signIn({ body: { email, password } });   // the tokens are kept
+await api.accounts.me();                                     // sent as Authorization: Bearer
+await auth.signOut();                                        // ends the refresh token, forgets both
+```
+
+- Any call that returns tokens keeps them: sign-in, a second factor, refresh, step-up, or an
+  OAuth2 exchange.
+- An access token is refreshed shortly before it expires, and after a 401. Calls made at the same
+  time wait for one refresh. In browsers with Web Locks, other tabs wait for it too, because a
+  refresh token works only once.
+- When the server refuses the refresh token, the client forgets the tokens and calls
+  `onSignedOut`.
+
+### A session cookie, for browsers
+
+```ts
+import { createClient, session } from "./api";
+
+const auth = session({ onSignedOut: () => router.push("/sign-in") });
+const api = createClient({ baseUrl, auth });
+
+await api.accounts.startSession({ body: { email, password } });
+await api.orders.create({ body: order });    // the cookie, and X-CSRF-Token
+await auth.signOut();                        // ends the session
+```
+
+The cookie is `HttpOnly`, out of JavaScript's reach. The CSRF token from the session routes goes
+with each request that changes things. After a page reload it's read again from the session
+route. On another site than the API, also set `marlin.cors.credentials` and the cookie's
+`same-site: none`.
+
+### Second factors
+
+An account with a second factor gets a challenge instead of tokens or a session.
+`"challenge" in result` tells them apart:
+
+```ts
+const result = await api.accounts.signIn({ body: { email, password } });
+if ("challenge" in result) {
+  const code = await askForCode(result.methods);            // totp, email, sms or recovery
+  await api.accounts.completeSignIn({ body: { challenge: result.challenge!, method: "totp", code } });
+}
+```
+
+### Step-up
+
+A route with `@SecondFactor(within = ...)` answers 401 when the last second factor is too old.
+Give `onStepUp` to either helper. When it resolves with a code, the client confirms the code and
+sends the call again. After a wrong code it's asked again, with the `error`. Resolve with `null`
+to give up, and the call fails with its 401.
+
+```ts
+const auth = tokens({
+  store: localStorage,
+  onStepUp: async ({ error }) => {
+    const code = await openCodeDialog({ error: error?.fields.code ?? error?.detail });
+    return code ? { method: "totp", code } : null;
+  },
+});
+```
+
+### Sign-in with a provider
+
+Every call has `url(args, query)`, the route's address, for a link the browser opens. With
+[`marlin add oauth2`](security.md#sign-in-with-google-github-and-others):
+
+```ts
+<a href={api.oAuth2.start.url({ provider: "google" })}>Sign in with Google</a>
+```
+
+An app on another origin, or a mobile app, adds `mode: "code"` and its `return_to` address.
+It then trades the one-time code it gets back for tokens: `api.oAuth2.exchange({ body: { code } })`.
+`tokens()` keeps them.
+
+### Other credentials
 
 ```ts
 import { bearer, createClient } from "./api";
@@ -164,8 +257,9 @@ import { bearer, createClient } from "./api";
 const api = createClient({ baseUrl, auth: bearer(() => localStorage.getItem("token")) });
 ```
 
-`auth` takes any `{ apply(headers, method) }`. It can also give `credentials: "include"` for
-cookies, and `recover(response, problem)` to refresh a token after a 401 and send the call again.
+`auth` takes any `{ apply(headers, method) }`. It can also set `credentials: "include"` for
+cookies. `recover(response, problem, request)` can renew credentials after a 401 or 403 and send
+the call again. `received(data, route)` sees what each call returned.
 
 ## Caching libraries
 

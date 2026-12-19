@@ -26,22 +26,22 @@ changes within a major version.
   with key rotation) and Flyway migrations.
 - **Services:** generated HTTP clients, Redis, `@Cached` method results (in memory or Redis,
   evicted after commit on every instance), scheduled jobs, background job queues, streamed
-  downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars, and
-  email.
+  downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars,
+  email, and service names (clients that call a service by name, resolved by config,
+  Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
 - **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
   files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
   downtime, and `marlin config check --strict` before a deploy.
 - **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, log, cache and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
-  server for AI coding agents), `marlin-ai`, and Docker, Kubernetes and CI files.
+  server for AI coding agents), `marlin-ai`, Docker, Kubernetes and CI files, and
+  `marlin ts-client`, a typed TypeScript client for frontends, with sign-in by tokens or a
+  session cookie, second factors and step-up.
 
 ## Next
 
-The order may change. Each item gets an architecture decision record before it's built.
-
-| Feature | What it adds |
-| --- | --- |
-| Service names | Clients that call services by name, resolved by config, Kubernetes DNS or Consul; `marlin contract check` to catch a breaking change between services at build time |
+Nothing is scheduled right now. The next items will come from the list below, and each gets an
+architecture decision record before it's built.
 
 ## Later
 
@@ -57,6 +57,11 @@ The order may change. Each item gets an architecture decision record before it's
 - Queues: flows, per-queue rate limits, progress events and pausing.
 - Passkeys.
 - Sign in with Apple, and OAuth2 token exchange (RFC 8693) and introspection (RFC 7662).
+- Moving a NestJS project to Marlin: `marlin migrate .` reads the NestJS project at the given
+  folder and writes a Marlin project with the same modules, controllers, providers, DTOs with
+  their validation, and guards, then lists what it couldn't carry over. `--dir` names the folder
+  to write, and `--name` gives the project another name (by default it keeps the NestJS
+  project's name).
 
 ## Known limitations
 

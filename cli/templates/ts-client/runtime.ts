@@ -52,6 +52,10 @@ export interface CallOptions {
   retries?: number;
   headers?: Record<string, string>;
   validate?: boolean;
+  /** false: don't add the client's credentials, such as when refreshing them. Default true. */
+  auth?: boolean;
+  /** false: a refused call fails at once, without the auth refreshing or stepping up. Default true. */
+  recover?: boolean;
 }
 
 /** Credentials for requests, such as `bearer(token)` or the generated `tokens()` and `session()`. */
@@ -61,12 +65,16 @@ export interface Auth {
   /** Whether requests carry cookies. */
   credentials?: RequestCredentials;
   /**
-   * Called with a refused response (401 or 403). Return true to send the request again, such as
-   * after refreshing a token.
+   * Called with a refused response (401 or 403) and the request that got it. Return true to send
+   * the request again, such as after refreshing a token.
    */
-  recover?(response: Response, problem: Problem): Promise<boolean>;
-  /** Sees every response, such as to keep a CSRF token. */
+  recover?(response: Response, problem: Problem, request: Request): Promise<boolean>;
+  /** Sees every response. */
   observe?(response: Response): void;
+  /** Sees what each call that succeeded returned, such as tokens or a CSRF token to keep. */
+  received?(data: unknown, route: RouteDef): void | Promise<void>;
+  /** Called once with the client that uses it, for calls of its own such as refreshing. */
+  attach?(client: Client): void;
 }
 
 /** Sends `Authorization: Bearer <token>`, with a fixed token or one read on each request. */
@@ -178,6 +186,7 @@ export class Client {
     }
     this.options = options;
     this.base = options.baseUrl.replace(/\/+$/, "");
+    options.auth?.attach?.(this);
   }
 
   call(route: RouteDef, args: Record<string, unknown> | undefined, options: CallOptions = {}): Pending<unknown> {
@@ -224,6 +233,13 @@ export class Client {
     }
   }
 
+  /** The address of a route with these arguments, plus `query`, such as for a link to open. */
+  href(route: RouteDef, args?: Record<string, unknown>, query?: Record<string, string>): string {
+    const url = this.url(route, args ?? {});
+    const extra = new URLSearchParams(query ?? {}).toString();
+    return extra ? url + (url.includes("?") ? "&" : "?") + extra : url;
+  }
+
   private url(route: RouteDef, values: Record<string, unknown>): string {
     let path = route.path;
     const query = new URLSearchParams();
@@ -244,14 +260,15 @@ export class Client {
 
   private async send(route: RouteDef, url: string, headers: Headers, body: BodyInit | undefined,
                      options: CallOptions, retries: number): Promise<{ data: unknown; response: Response }> {
-    let recovered = false;
+    const auth = options.auth === false ? undefined : this.options.auth;
+    let recoveries = 0;
     for (let attemptNo = 0; ; attemptNo++) {
       const h = new Headers(headers);
       const shared = typeof this.options.headers === "function" ? await this.options.headers() : this.options.headers;
       for (const [k, v] of Object.entries(shared ?? {})) if (!h.has(k)) h.set(k, v);
       for (const [k, v] of Object.entries(options.headers ?? {})) h.set(k, v);
       if (!h.has("Accept")) h.set("Accept", "application/json, application/problem+json");
-      await this.options.auth?.apply(h, route.method);
+      await auth?.apply(h, route.method);
 
       const timeout = options.timeout ?? this.options.timeout ?? 30_000;
       const controller = new AbortController();
@@ -290,16 +307,21 @@ export class Client {
       this.options.auth?.observe?.(response);
       await this.options.onResponse?.(response, request);
 
-      if (response.ok) return { data: await read(route, response), response };
+      if (response.ok) {
+        const data = await read(route, response);
+        await this.options.auth?.received?.(data, route);
+        return { data, response };
+      }
       if (route.returns === "optional" && response.status === 404) return { data: null, response };
       if (RETRIED.has(response.status) && attemptNo < retries) {
         await sleep(response.status === 429 ? retryAfter(response) ?? backoff(attemptNo) : backoff(attemptNo));
         continue;
       }
       const problem = await readProblem(response);
-      if ((response.status === 401 || response.status === 403) && !recovered && this.options.auth?.recover) {
-        recovered = true;
-        if (await this.options.auth.recover(response, problem)) {
+      // Twice at most: a refresh, then a step-up.
+      if ((response.status === 401 || response.status === 403) && recoveries < 2 && options.recover !== false && auth?.recover) {
+        recoveries++;
+        if (await auth.recover(response, problem, request)) {
           attemptNo--;
           continue;
         }
@@ -307,6 +329,278 @@ export class Client {
       throw new ApiError(response.status, problem, response);
     }
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Signing in: tokens() and session() in auth.ts call these with the app's routes.
+
+/** Where tokens are kept: localStorage, sessionStorage, AsyncStorage, or memory (the default). */
+export interface TokenStore {
+  getItem(key: string): string | null | Promise<string | null>;
+  setItem(key: string, value: string): void | Promise<void>;
+  removeItem(key: string): void | Promise<void>;
+}
+
+/** Keeps tokens in memory only: signed out when the page or app reloads. */
+export function memoryStore(): TokenStore {
+  const items = new Map<string, string>();
+  return {
+    getItem: (k) => items.get(k) ?? null,
+    setItem: (k, v) => void items.set(k, v),
+    removeItem: (k) => void items.delete(k),
+  };
+}
+
+/**
+ * Asked for a code when a route needs a recent second factor. Resolve with the method and the code
+ * the user typed, or null to give up (the call then fails with its 401). After a wrong code it's
+ * asked again with `error`.
+ */
+export type StepUp = (challenge: {
+  problem: Problem;
+  /** Seconds since the last second factor that the route accepts, from WWW-Authenticate. */
+  maxAge?: number;
+  /** Why the last code didn't work. */
+  error?: ApiError;
+}) => Promise<{ method: string; code: string } | null | undefined>;
+
+export interface TokensOptions {
+  /** Where to keep the tokens. Default: memory. */
+  store?: TokenStore;
+  /** The key in the store. Default "marlin.tokens". */
+  key?: string;
+  /** Called when the client signs out: by signOut(), or because the refresh token stopped working. */
+  onSignedOut?: () => void;
+  /** Called for a code when a route needs a recent second factor. */
+  onStepUp?: StepUp;
+}
+
+export interface SessionOptions {
+  /** Called when the session ends: by signOut(), or a 401 after being signed in. */
+  onSignedOut?: () => void;
+  /** Called for a code when a route needs a recent second factor. */
+  onStepUp?: StepUp;
+}
+
+export interface TokenAuth extends Auth {
+  /** Whether tokens are kept. */
+  signedIn(): Promise<boolean>;
+  /** Ends the refresh token on the server, then forgets the tokens. */
+  signOut(): Promise<void>;
+}
+
+export interface SessionAuth extends Auth {
+  /** Ends the session on the server, which deletes the cookie. */
+  signOut(): Promise<void>;
+}
+
+/** The app's sign-in routes, found in its metadata. */
+export interface AuthRoutes {
+  refresh?: RouteDef;
+  signOut?: RouteDef;
+  stepUp?: RouteDef;
+  csrf?: RouteDef;
+  endSession?: RouteDef;
+}
+
+interface Kept {
+  accessToken: string;
+  refreshToken: string;
+  /** Milliseconds since 1970 when the access token expires. */
+  expiresAt: number;
+}
+
+/** Refreshed this long before the access token expires, so a call doesn't race the expiry. */
+const EARLY = 30_000;
+
+/**
+ * Bearer tokens from any call that returns them (sign-in, a second factor, refresh, step-up, an
+ * OAuth2 exchange), refreshed before they expire and after a 401. Concurrent calls wait for one
+ * refresh; in browsers, so do other tabs (Web Locks), because refresh tokens are single-use.
+ */
+export function tokenAuth(routes: AuthRoutes, options: TokensOptions = {}): TokenAuth {
+  const store = options.store ?? memoryStore();
+  const key = options.key ?? "marlin.tokens";
+  let client: Client | undefined;
+  let refreshing: Promise<boolean> | null = null;
+
+  // Read from the store each time: another tab may have refreshed.
+  const load = async (): Promise<Kept | null> => {
+    const text = await store.getItem(key);
+    if (!text) return null;
+    try {
+      return JSON.parse(text) as Kept;
+    } catch {
+      return null;
+    }
+  };
+  const forget = async () => {
+    await store.removeItem(key);
+    options.onSignedOut?.();
+  };
+  const fresh = (t: Kept) => t.expiresAt - EARLY > Date.now();
+
+  const refresh = (stale: string | undefined): Promise<boolean> => {
+    refreshing ??= locked(key, async () => {
+      const now = await load();
+      if (!now) return false;
+      if (now.accessToken !== stale && fresh(now)) return true;   // refreshed meanwhile
+      if (!routes.refresh || !client) return false;
+      try {
+        // received() keeps the new tokens.
+        await client.call(routes.refresh, { body: { refreshToken: now.refreshToken } }, { auth: false, retries: 0 });
+        return true;
+      } catch (e) {
+        // Refused: the refresh token expired, was used already, or the account was signed out.
+        if (ApiError.is(e) && e.status >= 400 && e.status < 500) await forget();
+        return false;
+      }
+    }).finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  };
+
+  return {
+    attach(c) {
+      client = c;
+    },
+    async apply(headers) {
+      let t = await load();
+      if (t && !fresh(t)) {
+        await refresh(t.accessToken);
+        t = await load();
+      }
+      if (t) headers.set("Authorization", `Bearer ${t.accessToken}`);
+    },
+    async received(data, route) {
+      if (isTokens(data)) {
+        const kept: Kept = { accessToken: data.accessToken, refreshToken: data.refreshToken, expiresAt: Date.now() + data.expiresIn * 1000 };
+        await store.setItem(key, JSON.stringify(kept));
+      } else if (route === routes.signOut) {
+        await store.removeItem(key);
+      }
+    },
+    async recover(response, problem, request) {
+      if (response.status !== 401) return false;
+      if (stepUpNeeded(response)) return stepUp(client, routes, options.onStepUp, response, problem);
+      const sent = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      return sent ? refresh(sent) : false;
+    },
+    async signedIn() {
+      return (await load()) !== null;
+    },
+    async signOut() {
+      const t = await load();
+      if (t && routes.signOut && client) {
+        await client.call(routes.signOut, { body: { refreshToken: t.refreshToken } }, { auth: false, retries: 0 }).result();
+      }
+      await forget();
+    },
+  };
+}
+
+/**
+ * A session cookie, for a browser on the API's site (or with CORS credentials): cookies are sent,
+ * and the CSRF token from the session routes goes with each request that changes things. After a
+ * reload it's read again from the session route.
+ */
+export function sessionAuth(routes: AuthRoutes, options: SessionOptions = {}): SessionAuth {
+  let client: Client | undefined;
+  let csrf: string | null = null;
+  let signedIn = false;
+  let fetching: Promise<string | null> | null = null;
+
+  const load = (): Promise<string | null> => {
+    if (!routes.csrf || !client) return Promise.resolve(null);
+    // received() keeps the token; not signed in leaves it null.
+    fetching ??= client.call(routes.csrf, {}, { recover: false, retries: 0 }).result()
+      .then(() => csrf)
+      .finally(() => {
+        fetching = null;
+      });
+    return fetching;
+  };
+
+  return {
+    credentials: "include",
+    attach(c) {
+      client = c;
+    },
+    async apply(headers, method) {
+      if (method === "GET" || method === "HEAD") return;
+      if (csrf === null) await load();
+      if (csrf) headers.set("X-CSRF-Token", csrf);
+    },
+    received(data, route) {
+      if (data !== null && typeof data === "object" && typeof (data as { csrfToken?: unknown }).csrfToken === "string") {
+        csrf = (data as { csrfToken: string }).csrfToken;
+        signedIn = true;
+      } else if (route === routes.endSession) {
+        csrf = null;
+        signedIn = false;
+      }
+    },
+    async recover(response, problem, request) {
+      if (response.status === 401) {
+        if (stepUpNeeded(response)) return stepUp(client, routes, options.onStepUp, response, problem);
+        if (signedIn) {
+          csrf = null;
+          signedIn = false;
+          options.onSignedOut?.();
+        }
+        return false;
+      }
+      // A 403 on a change may be a CSRF token that went stale: read it again, and repeat if it changed.
+      if (response.status === 403 && request.method !== "GET" && request.method !== "HEAD") {
+        const sent = request.headers.get("X-CSRF-Token");
+        csrf = null;
+        const now = await load();
+        return now !== null && now !== sent;
+      }
+      return false;
+    },
+    async signOut() {
+      if (routes.endSession && client) await client.call(routes.endSession, {}, { recover: false }).result();
+      csrf = null;
+      signedIn = false;
+      options.onSignedOut?.();
+    },
+  };
+}
+
+function isTokens(data: unknown): data is { accessToken: string; refreshToken: string; expiresIn: number } {
+  if (data === null || typeof data !== "object") return false;
+  const d = data as Record<string, unknown>;
+  return typeof d.accessToken === "string" && typeof d.refreshToken === "string" && typeof d.expiresIn === "number";
+}
+
+/** RFC 9470: the route needs a more recent second factor, not other credentials. */
+function stepUpNeeded(response: Response): boolean {
+  return (response.headers.get("WWW-Authenticate") ?? "").includes("insufficient_user_authentication");
+}
+
+/** Asks the app for a code and posts it to the step-up route; the next sign-in comes back through received(). */
+async function stepUp(client: Client | undefined, routes: AuthRoutes, ask: StepUp | undefined,
+                      response: Response, problem: Problem): Promise<boolean> {
+  if (!client || !routes.stepUp || !ask) return false;
+  const age = /max_age=(\d+)/.exec(response.headers.get("WWW-Authenticate") ?? "")?.[1];
+  let error: ApiError | undefined;
+  for (let tries = 0; tries < 5; tries++) {
+    const answer = await ask({ problem, maxAge: age === undefined ? undefined : Number(age), error });
+    if (!answer) return false;
+    const done = await client.call(routes.stepUp, { body: answer }, { recover: false, retries: 0 }).result();
+    if (done.ok) return true;
+    if (done.error.status !== 400 && done.error.status !== 401) throw done.error;
+    error = done.error;
+  }
+  return false;
+}
+
+/** Runs `task` alone across this page's tabs when the browser has Web Locks, else alone in this client. */
+function locked<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const locks = (globalThis as { navigator?: { locks?: { request(name: string, task: () => Promise<T>): Promise<T> } } }).navigator?.locks;
+  return locks ? locks.request(name, task) : task();
 }
 
 function isSafe(route: RouteDef): boolean {

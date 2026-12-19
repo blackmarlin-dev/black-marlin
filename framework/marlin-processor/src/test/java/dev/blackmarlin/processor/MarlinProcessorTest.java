@@ -81,6 +81,8 @@ class MarlinProcessorTest {
                 """,
             "Role", "public enum Role { MEMBER, OWNER }",
             "User", "public record User(String id, String name) {}",
+            "Invite", "public sealed interface Invite permits Invite.Sent, Invite.Waitlisted {"
+                + " record Sent(String email) implements Invite {} record Waitlisted(int position) implements Invite {} }",
             "UsersController", """
                 @dev.blackmarlin.annotations.Public
                 @Controller("/users")
@@ -89,6 +91,9 @@ class MarlinProcessorTest {
 
                     @Get("/{id}")
                     public User findOne(@Param String id) { return new User(id, "Ada"); }
+
+                    @Post("/{id}/invite")
+                    public Invite invite(@Param String id) { return new Invite.Sent(id); }
 
                     @Get
                     public List<User> search(@Query("name") String name) { return List.of(); }
@@ -131,6 +136,8 @@ class MarlinProcessorTest {
                 + "\"type\":\"java.lang.String\"},{\"name\":\"role\",\"type\":\"app.Role\"}],\"returns\":\"app.User\"}]"), metadata);
             assertTrue(metadata.contains("\"app.UsersRepository\":[]"), metadata);
             assertTrue(metadata.contains("\"enums\": {\"app.Role\":[\"MEMBER\",\"OWNER\"]}"), metadata);
+            assertTrue(metadata.contains("\"unions\": {\"app.Invite\":[\"app.Invite.Sent\",\"app.Invite.Waitlisted\"]}"), metadata);
+            assertTrue(metadata.contains("\"app.Invite.Waitlisted\":[{\"name\":\"position\",\"type\":\"int\""), metadata);
             assertTrue(!metadata.contains("\"app.UsersController\":["), "controllers aren't services: " + metadata);
         }
 

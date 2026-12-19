@@ -34,6 +34,10 @@ final class SpecBuilder {
                     // Enums are sent by constant name, so a field of one refers to a string schema listing them.
                     ((Map<String, Object>) metadata.getOrDefault("enums", Map.of())).forEach((type, constants) ->
                         schemas.put(simple(type), Map.of("type", "string", "enum", constants)));
+                    // A sealed interface is sent as whichever record it is, so it's one of their schemas.
+                    ((Map<String, Object>) metadata.getOrDefault("unions", Map.of())).forEach((type, permitted) ->
+                        schemas.put(simple(type), Map.of("oneOf", ((List<String>) permitted).stream()
+                            .map(p -> Map.of("$ref", "#/components/schemas/" + simple(p))).toList())));
                 }
             }
         } catch (IOException e) {
