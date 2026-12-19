@@ -1084,7 +1084,7 @@ mod tests {
 
     #[test]
     fn single_items_go_to_the_layout_folder_once() {
-        let p = project("layer");
+        let p = project_in("layer", "-paths");
         for path in [Some("payments"), Some("payments.service")] {
             let planned = super::plan(&p, Kind::Service, &args("refunds", path)).unwrap();
             file(&planned, &p, "payments/service/RefundsService.java");
