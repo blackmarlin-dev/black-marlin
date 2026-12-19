@@ -2,6 +2,7 @@ package dev.blackmarlin.kafka;
 
 import dev.blackmarlin.core.Lifecycle;
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.config.ConfigChange;
 import dev.blackmarlin.core.config.ConfigException;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.core.metrics.Counter;
@@ -22,11 +23,13 @@ import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.UnaryOperator;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -64,7 +67,10 @@ import org.apache.kafka.common.serialization.StringSerializer;
  * {@code client-id} and {@code group-id} (both default to {@code app.name}), {@code send-timeout}
  * (30s), {@code retry-backoff} (1s, doubling up to {@code retry-backoff-max}, 30s),
  * {@code create-topics} (true under the dev and test profiles), and {@code properties.*}, passed
- * to the Kafka clients as they are, for SASL and TLS.
+ * to the Kafka clients as they are, for SASL and TLS. A config reload can change
+ * {@code properties.*}, such as rotated SASL credentials: Kafka is asked to accept them first, then
+ * publishing moves to a new producer and each consumer reconnects. A change to
+ * {@code bootstrap-servers} needs a restart.
  */
 public final class Kafka implements Events, Lifecycle, MetricsSource {
 
@@ -84,7 +90,9 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.kafka");
 
-    private final Map<String, Object> clientProperties;
+    private volatile Map<String, Object> clientProperties;
+    /** Puts the client properties together from {@code marlin.kafka.properties.*}, for reloads. */
+    private final UnaryOperator<Map<String, Object>> assemble;
     private final String groupId;
     private final Duration sendTimeout;
     private final Duration backoff;
@@ -98,7 +106,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     private List<Consumers.Definition<?>> definitions = List.of();
     private List<Transactions> transactions = List.of();
     private DataScope scope;
-    private final List<ConsumerLoop<?>> loops = new ArrayList<>();
+    private final List<ConsumerLoop<?>> loops = new CopyOnWriteArrayList<>();
     private volatile boolean stopping;
     private final Semaphore wake = new Semaphore(0);
     private Thread relay;
@@ -109,7 +117,8 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     private volatile Metrics metrics;
 
     private Kafka(Builder b) {
-        this.clientProperties = Map.copyOf(b.properties);
+        this.assemble = b::assemble;
+        this.clientProperties = Map.copyOf(b.assemble(b.configured));
         this.groupId = b.groupId;
         this.sendTimeout = b.sendTimeout;
         this.backoff = b.backoff;
@@ -177,7 +186,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     void send(ProducerRecord<String, byte[]> record) {
         ensureTopic(record.topic());
         try {
-            producer().send(record).get(sendTimeout.toMillis() + 5_000, TimeUnit.MILLISECONDS);
+            sendAsync(record).get(sendTimeout.toMillis() + 5_000, TimeUnit.MILLISECONDS);
             count(published);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -190,6 +199,19 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
                 + "s: " + cause.getMessage() + ". Check that marlin.kafka.bootstrap-servers ("
                 + clientProperties.get(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG) + ") reaches a broker and that the topic exists.",
                 cause);
+        }
+    }
+
+    /** Hands the record to the producer; one swapped out by a config reload passes it to the new one. */
+    private Future<RecordMetadata> sendAsync(ProducerRecord<String, byte[]> record) {
+        KafkaProducer<String, byte[]> p = producer();
+        try {
+            return p.send(record);
+        } catch (IllegalStateException closed) {
+            if (p == producer) {
+                throw closed;
+            }
+            return producer().send(record);
         }
     }
 
@@ -365,7 +387,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
             ProducerRecord<String, byte[]> record = new ProducerRecord<>(entry.topic(), entry.key(), entry.payload());
             entry.headers().forEach((k, v) -> record.headers().add(new RecordHeader(k, v.getBytes(StandardCharsets.UTF_8))));
             try {
-                acks.add(producer().send(record));
+                acks.add(sendAsync(record));
             } catch (RuntimeException e) {
                 acks.add(java.util.concurrent.CompletableFuture.failedFuture(e));
             }
@@ -498,6 +520,78 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         return stopping;
     }
 
+    /**
+     * Takes new {@code marlin.kafka.properties.*}: a reload first connects with them and fails
+     * without changing anything if Kafka refuses. Then publishing uses a new producer (the old one
+     * finishes what it was sending) and each consumer reconnects, going on from its last committed
+     * offset.
+     */
+    private ConfigChange rotation() {
+        return new ConfigChange() {
+            @Override
+            public void check(Config fresh) {
+                Map<String, Object> next = next(fresh);
+                if (next.equals(clientProperties)) {
+                    return;
+                }
+                Map<String, Object> props = new HashMap<>(next);
+                int timeout = (int) Math.min(10_000, sendTimeout.toMillis());
+                props.put("request.timeout.ms", timeout);
+                props.put("default.api.timeout.ms", timeout);
+                Admin admin;
+                try {
+                    admin = Admin.create(props);
+                } catch (RuntimeException e) {
+                    throw new ConfigException("they aren't settings the Kafka client takes (" + message(e) + "). Fix"
+                        + " marlin.kafka.properties; the app keeps the old ones.");
+                }
+                try {
+                    admin.describeCluster().nodes().get(timeout + 1_000L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ConfigException("interrupted while trying them on Kafka.");
+                } catch (ExecutionException | TimeoutException e) {
+                    throw new ConfigException("Kafka at " + next.get(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG)
+                        + (e instanceof ExecutionException ? " refused them (" + message(e.getCause()) + ")"
+                            : " didn't answer within " + timeout / 1000 + "s")
+                        + ". Give the Kafka user the new credentials first (for SCRAM, kafka-configs --alter --add-config),"
+                        + " then change marlin.kafka.properties.");
+                } finally {
+                    admin.close(Duration.ofSeconds(2));
+                }
+            }
+
+            @Override
+            public void apply(Config fresh) {
+                Map<String, Object> next = next(fresh);
+                if (next.equals(clientProperties)) {
+                    return;
+                }
+                KafkaProducer<String, byte[]> old;
+                synchronized (Kafka.this) {
+                    clientProperties = next;
+                    old = producer;
+                    producer = null;
+                }
+                if (old != null) {
+                    Thread.ofVirtual().name("marlin-kafka-producer-close").start(() -> old.close(Duration.ofSeconds(30)));
+                }
+                loops.forEach(ConsumerLoop::reconnect);
+                LOG.log(System.Logger.Level.INFO, "Kafka settings changed: publishing uses a new producer and "
+                    + loops.size() + " consumer(s) reconnect with them.");
+            }
+
+            private Map<String, Object> next(Config fresh) {
+                return Map.copyOf(assemble.apply(Builder.configured(fresh)));
+            }
+        };
+    }
+
+    private static String message(Throwable e) {
+        String m = e.getMessage();
+        return m == null ? e.getClass().getSimpleName() : m.replaceAll("\\.+$", "");
+    }
+
     Map<String, Object> clientProperties() {
         return clientProperties;
     }
@@ -539,11 +633,27 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         return types;
     }
 
+    /** The outbox, or null. */
+    Outbox outbox() {
+        return outbox;
+    }
+
+    /** The app's consumer methods. */
+    List<Consumers.Definition<?>> definitions() {
+        return definitions;
+    }
+
     // ---------------------------------------------------------------- builder
 
     public static final class Builder {
 
-        private final Map<String, Object> properties = new LinkedHashMap<>();
+        /** The properties from {@code marlin.kafka.properties.*}. */
+        private Map<String, Object> configured = new LinkedHashMap<>();
+        /** The ones set with {@link #property}, which win. */
+        private final Map<String, Object> code = new LinkedHashMap<>();
+        private String servers;
+        private String clientId;
+        private Config config;
         private String groupId;
         private Duration sendTimeout = Duration.ofSeconds(30);
         private Duration backoff = Duration.ofSeconds(1);
@@ -560,15 +670,11 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
             String servers = config.get("marlin.kafka.bootstrap-servers").map(String::strip).filter(s -> !s.isEmpty())
                 .orElseThrow(() -> new ConfigException("marlin.kafka.bootstrap-servers isn't set. Set it to the brokers, such as"
                     + " ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092} in application.yml."));
-            String prefix = "marlin.kafka.properties.";
-            for (String key : config.keys()) {
-                if (key.startsWith(prefix)) {
-                    config.get(key).ifPresent(v -> properties.put(key.substring(prefix.length()), v));
-                }
-            }
-            properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, servers);
+            this.config = config;
+            this.configured = configured(config);
+            this.servers = servers;
             Optional<String> app = config.get("app.name").map(String::strip).filter(s -> !s.isEmpty());
-            config.get("marlin.kafka.client-id").or(() -> app).ifPresent(id -> properties.putIfAbsent("client.id", id));
+            this.clientId = config.get("marlin.kafka.client-id").or(() -> app).orElse(null);
             this.groupId = config.get("marlin.kafka.group-id").map(String::strip).filter(s -> !s.isEmpty()).or(() -> app).orElse(null);
             this.sendTimeout = config.getDuration("marlin.kafka.send-timeout", sendTimeout);
             this.backoff = config.getDuration("marlin.kafka.retry-backoff", backoff);
@@ -579,8 +685,33 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
         /** Sets a Kafka client property, such as {@code security.protocol}. */
         public Builder property(String key, Object value) {
-            properties.put(key, value);
+            code.put(key, value);
             return this;
+        }
+
+        /** {@code marlin.kafka.properties.*}, without the prefix. */
+        static Map<String, Object> configured(Config config) {
+            String prefix = "marlin.kafka.properties.";
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (String key : config.keys()) {
+                if (key.startsWith(prefix)) {
+                    config.get(key).ifPresent(v -> out.put(key.substring(prefix.length()), v));
+                }
+            }
+            return out;
+        }
+
+        /** The client properties: the configured ones, the brokers and client id, then those set in code. */
+        private Map<String, Object> assemble(Map<String, Object> configured) {
+            Map<String, Object> out = new LinkedHashMap<>(configured);
+            if (servers != null) {
+                out.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, servers);
+            }
+            if (clientId != null) {
+                out.putIfAbsent("client.id", clientId);
+            }
+            out.putAll(code);
+            return out;
         }
 
         public Builder groupId(String groupId) {
@@ -609,11 +740,15 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         }
 
         public Kafka build() {
-            if (!properties.containsKey(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG)) {
+            if (!assemble(configured).containsKey(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG)) {
                 throw new ConfigException("Kafka needs bootstrap servers: call fromConfig(config) with marlin.kafka.bootstrap-servers"
                     + " set, or property(\"bootstrap.servers\", \"localhost:9092\").");
             }
-            return new Kafka(this);
+            Kafka kafka = new Kafka(this);
+            if (config != null) {
+                config.watch(List.of("marlin.kafka.properties.*"), kafka.rotation());
+            }
+            return kafka;
         }
     }
 
@@ -635,6 +770,13 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
                 }
             }
             return new EventTypes(map);
+        }
+
+        /** Each event type once, by topic. */
+        List<EventType<?>> all() {
+            Map<String, EventType<?>> byTopic = new java.util.TreeMap<>();
+            byClass.values().forEach(t -> byTopic.putIfAbsent(t.topic(), t));
+            return List.copyOf(byTopic.values());
         }
 
         @SuppressWarnings("unchecked")

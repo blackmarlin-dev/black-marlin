@@ -1,5 +1,7 @@
 package com.example.eventsapi.orders.consumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.example.eventsapi.AppModule;
@@ -17,7 +19,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Copied in by scripts/e2e-generated-app.sh: an event published through Events inside a
  * transaction goes through the outbox in Postgres and reaches the generated BillingConsumer on
- * Kafka in Docker, seen as the app's group committing past it.
+ * Kafka in Docker, seen as the app's group committing past it. The AsyncAPI document lists the
+ * topic and its consumer.
  */
 class DeliveryTest {
 
@@ -48,6 +51,18 @@ class DeliveryTest {
                 }
             }
             fail("BillingConsumer didn't consume order.placed within 30 s.");
+        }
+    }
+
+    @Test
+    void theAsyncApiDocumentListsTheTopicAndItsConsumer() {
+        try (TestApp app = TestApp.builder(AppModule.class).property("marlin.openapi.enabled", "true").start()) {
+            var response = app.client().get("/asyncapi.json");
+            assertEquals(200, response.status(), response.body());
+            assertTrue(response.body().contains("\"asyncapi\":\"3.0.0\""), response.body());
+            assertTrue(response.body().contains("\"address\":\"order.placed\""), response.body());
+            assertTrue(response.body().contains("\"address\":\"order.placed.dlt\""), response.body());
+            assertTrue(response.body().contains("receiveOrderPlaced_BillingConsumer_on"), response.body());
         }
     }
 }

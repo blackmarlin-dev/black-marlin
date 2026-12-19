@@ -2206,6 +2206,9 @@ public final class MarlinProcessor extends AbstractProcessor {
             collectSchema(argument);
         }
         Element element = declared.asElement();
+        if (element instanceof TypeElement t && t.getQualifiedName().contentEquals("dev.blackmarlin.kafka.EventContext")) {
+            return;   // a consumer's context, not part of any API
+        }
         if (element.getKind() == ElementKind.ENUM) {
             List<String> constants = element.getEnclosedElements().stream()
                 .filter(e -> e.getKind() == ElementKind.ENUM_CONSTANT).map(e -> e.getSimpleName().toString()).toList();

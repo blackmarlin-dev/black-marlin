@@ -30,7 +30,8 @@ import org.apache.kafka.common.serialization.StringDeserializer;
  * {@link KafkaConsumer}. Records of a partition are handled in order; the offset is committed
  * once the method returns. A failure seeks back to the record and pauses its partition for the
  * backoff, so polling goes on and the group keeps this consumer; after the last attempt the
- * record goes to the dead-letter topic.
+ * record goes to the dead-letter topic. After a config reload changes the client settings, it
+ * closes its consumer and opens a new one, which goes on from the last committed offset.
  */
 final class ConsumerLoop<T> {
 
@@ -41,25 +42,33 @@ final class ConsumerLoop<T> {
     private final Consumers.Definition<T> definition;
     private final String group;
     private final String name;
-    private final KafkaConsumer<String, byte[]> consumer;
+    private final int index;
+    private volatile KafkaConsumer<String, byte[]> consumer;
     /** Tries so far of the record a partition is retrying: partition → (offset, attempts). */
     private final Map<TopicPartition, long[]> tries = new HashMap<>();
     private final Map<TopicPartition, Long> resumeAt = new HashMap<>();
     private volatile Thread thread;
     private volatile boolean running = true;
+    private volatile boolean reconnect;
 
     ConsumerLoop(Kafka kafka, Consumers.Definition<T> definition, String group, int index) {
         this.kafka = kafka;
         this.definition = definition;
         this.group = group;
+        this.index = index;
         this.name = "marlin-kafka-" + definition.type().topic() + "-" + index;
+        this.consumer = open();
+    }
+
+    /** A consumer with the current client settings. */
+    private KafkaConsumer<String, byte[]> open() {
         Map<String, Object> props = new HashMap<>(kafka.clientProperties());
         props.put(ConsumerConfig.GROUP_ID_CONFIG, group);
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         props.putIfAbsent(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         Object clientId = props.get(ConsumerConfig.CLIENT_ID_CONFIG);
         props.put(ConsumerConfig.CLIENT_ID_CONFIG, (clientId == null ? "marlin" : clientId) + "-" + definition.type().topic() + "-" + index);
-        this.consumer = new KafkaConsumer<>(props, new StringDeserializer(), new ByteArrayDeserializer());
+        return new KafkaConsumer<>(props, new StringDeserializer(), new ByteArrayDeserializer());
     }
 
     void start() {
@@ -68,7 +77,21 @@ final class ConsumerLoop<T> {
 
     void stop() {
         running = false;
-        consumer.wakeup();
+        wakeup();
+    }
+
+    /** Closes the consumer and opens a new one with the current client settings. */
+    void reconnect() {
+        reconnect = true;
+        wakeup();
+    }
+
+    private void wakeup() {
+        try {
+            consumer.wakeup();
+        } catch (RuntimeException closed) {
+            // Between consumers; the loop sees the flag before it polls again.
+        }
     }
 
     void join(Duration timeout) {
@@ -87,6 +110,21 @@ final class ConsumerLoop<T> {
     }
 
     private void run() {
+        KafkaConsumer<String, byte[]> current = consumer;
+        while (consume(current)) {
+            reconnect = false;
+            try {
+                current = open();
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, name + " stopped: it couldn't connect with the new Kafka settings: " + e.getMessage(), e);
+                return;
+            }
+            consumer = current;
+        }
+    }
+
+    /** Polls and handles records until stopped; true when it should reconnect. */
+    private boolean consume(KafkaConsumer<String, byte[]> consumer) {
         try (consumer) {
             consumer.subscribe(List.of(definition.type().topic()), new ConsumerRebalanceListener() {
                 @Override
@@ -101,8 +139,8 @@ final class ConsumerLoop<T> {
                 public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
                 }
             });
-            while (running) {
-                resumeDue();
+            while (running && !reconnect) {
+                resumeDue(consumer);
                 ConsumerRecords<String, byte[]> records = consumer.poll(POLL);
                 Map<TopicPartition, OffsetAndMetadata> done = new LinkedHashMap<>();
                 Set<TopicPartition> held = new HashSet<>();
@@ -122,17 +160,23 @@ final class ConsumerLoop<T> {
                 }
             }
         } catch (WakeupException e) {
-            if (running) {
-                throw e;
+            if (running && !reconnect) {
+                LOG.log(System.Logger.Level.ERROR, name + " stopped: woken up while running.", e);
+                return false;
             }
         } catch (RuntimeException e) {
             if (running && !kafka.stopping()) {
                 LOG.log(System.Logger.Level.ERROR, name + " stopped: " + e.getMessage(), e);
             }
+            return false;
+        } finally {
+            tries.clear();
+            resumeAt.clear();
         }
+        return running && reconnect && !kafka.stopping();
     }
 
-    private void resumeDue() {
+    private void resumeDue(KafkaConsumer<String, byte[]> consumer) {
         if (resumeAt.isEmpty()) {
             return;
         }

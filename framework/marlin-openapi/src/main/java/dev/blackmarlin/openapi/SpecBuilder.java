@@ -191,7 +191,7 @@ final class SpecBuilder {
         return Json.write(spec);
     }
 
-    private static Map<String, Object> objectSchema(List<Map<String, Object>> fields) {
+    static Map<String, Object> objectSchema(List<Map<String, Object>> fields) {
         Map<String, Object> properties = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         for (Map<String, Object> field : fields) {
@@ -249,7 +249,7 @@ final class SpecBuilder {
         };
     }
 
-    private static String simple(String qualified) {
+    static String simple(String qualified) {
         return qualified.substring(qualified.lastIndexOf('.') + 1);
     }
 

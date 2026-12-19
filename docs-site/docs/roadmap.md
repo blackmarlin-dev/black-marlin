@@ -28,27 +28,31 @@ changes within a major version.
   evicted after commit on every instance), scheduled jobs, background job queues, streamed
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars,
   email, Kafka events (typed `@Event` records, `@Consumer` methods checked at build time, retries,
-  dead-letter topics, and an outbox in Postgres for events published inside transactions), and service names (clients that call a service by name, resolved by config,
+  dead-letter topics, an outbox in Postgres for events published inside transactions, an AsyncAPI
+  document, `marlin topics`, and event checks in `marlin contract check`), and service names (clients that call a service by name, resolved by config,
   Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
 - **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
   files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
   downtime, and `marlin config check --strict` before a deploy.
-- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, log, cache and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
+- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, log, cache, queue, Kafka and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
   server for AI coding agents), `marlin-ai`, Docker, Kubernetes and CI files, and
   `marlin ts-client`, a typed TypeScript client for frontends, with sign-in by tokens or a
   session cookie, second factors and step-up.
 
 ## Next
 
-- **Kafka, phase K3** ([ADR 0036](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0036-kafka-events-and-outbox.md)):
-  an AsyncAPI document, a Dev UI Events section with the outbox's backlog and parked events,
-  `marlin topics`, event checks in `marlin contract check`, and Kafka in the Docker and Kubernetes
-  files.
 - **gRPC**, with its own architecture decision record first.
+- **Readable schedules** for the [scheduler](guides/scheduler.md): intervals such as every three
+  months on a given day and time, and a `Repeat` enum for common ones, checked at build time and
+  turned into the cron expressions the scheduler already runs.
 
 ## Later
 
+- `marlin-gateway`: a gateway on the same core that routes HTTP/1.1, HTTP/2 and gRPC traffic to
+  services by name.
+- In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
+  frontend can tell users the backend is down before a request fails.
 - MySQL, behind the same data API.
 - The Express style: `app.get(...)` routes in one file, on the same core.
 - Agent tools generated from annotations.

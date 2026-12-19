@@ -212,6 +212,21 @@ and names the missing ones, because partition counts and retention are decisions
 Values can come from [secrets](configuration.md#secrets), such as a SASL password in
 `marlin.kafka.properties.sasl.jaas.config`.
 
+### Rotating credentials
+
+A [config reload](configuration.md#rotating-credentials) can change `marlin.kafka.properties.*`, such as a new SASL
+password, without a restart:
+
+1. The reload connects to Kafka with the new settings first. If Kafka refuses them, the reload is
+   rejected, nothing changes, and the rejection says what Kafka answered. So give the Kafka user
+   the new credentials before you change them in the app (for SCRAM, `kafka-configs --alter
+   --add-config`).
+2. Then publishing moves to a new producer. The old one finishes what it was sending.
+3. Each consumer closes and reconnects with the new settings. It goes on from its last committed
+   offset, so an event that was halfway through its retries starts them again.
+
+A change to `marlin.kafka.bootstrap-servers` needs a restart, since it may name another cluster.
+
 ## Testing
 
 Tests start Kafka in Docker (`apache/kafka-native`), once for the whole run, and point
@@ -238,6 +253,37 @@ commits, and drops it if the transaction rolls back.
 
 ## Seeing it
 
+- **The Dev UI** (`/_marlin`, in `dev`) has an Events section:
+  - each topic with its event type, its records, and each consumer's group, concurrency,
+    attempts and lag (how many events wait for that group);
+  - the outbox: events waiting, the age of the oldest, and the parked ones, each with **Retry**
+    and **Remove**;
+  - a topic's dead letters, newest first, with the error, the consumer, the attempts and the
+    payload.
+
+  It refreshes every two seconds while the outbox has events waiting or a consumer lags.
+- **AsyncAPI.** With [OpenAPI](dev-mode.md) on (it is in `dev`), the app also serves an AsyncAPI 3
+  document at `/asyncapi.json` (`marlin.asyncapi.path` moves it). It has a channel for each topic
+  and its `.dlt` topic, the payload schemas, the `marlin-tenant`, `marlin-type` and dead-letter
+  headers, the Kafka key, and an operation for each publish and each consumer, with its group.
+- **`marlin topics`** lists the topics with their event, key and consumers. Run it in a folder of
+  services instead, and it lists every topic with the services that declare and consume it:
+
+  ```text
+  $ marlin topics
+  TOPIC         EVENT        KEY  CONSUMERS
+  order.placed  OrderPlaced  id   BillingConsumer.on
+  ```
+- **`marlin contract check`** also compares events between services. For each topic a service
+  consumes, it checks the publisher's records against the consumer's. These are errors:
+  - a field the consumer needs that the publisher doesn't send;
+  - a different type on each side;
+  - an enum constant the consumer's enum doesn't have;
+  - a record of a sealed event the consumer doesn't permit.
+
+  Each of these sends events to the dead-letter topic. Warnings cover fields that will always be
+  null. It compares with the services `marlin.yml` links to and with the other Marlin services
+  in the same folder that declare events.
 - `marlin explain <module>` lists the topics the module's consumers read.
 - `marlin-metadata.json` lists each topic with its event type, key and consumers.
 - `/health` has an `outbox` check that reports the waiting events, the age of the oldest, and
@@ -250,5 +296,19 @@ commits, and drops it if the transaction rolls back.
   - `kafka.outbox.waiting`, `kafka.outbox.oldest` (seconds) and `kafka.outbox.parked` show the
     outbox. Alert on `oldest` growing.
 
-An AsyncAPI document, a Dev UI section, `marlin topics` and event checks in `marlin contract
-check` come in phase K3.
+## Deploying
+
+`marlin add docker` and `marlin add kubernetes` include Kafka when the app uses marlin-kafka:
+
+- **compose.yaml** runs one broker (`apache/kafka-native`) that is its own controller. The app
+  reaches it at `kafka:29092`, and your machine at `localhost:9092` (`KAFKA_PORT` in `.env`
+  moves it). `docker compose up -d kafka` gives `marlin dev` a broker. The broker keeps nothing on
+  disk, so topics and events go with the container.
+- **k8s/overlays/dev** runs the same broker as `kafka:9092`, and puts that address in the
+  overlay's secrets.
+- In both, the app starts with `--marlin.kafka.create-topics=true`, because the `prod` profile
+  they run expects topics to exist.
+- **k8s/overlays/prod** runs no broker. Put your cluster's address in `KAFKA_BOOTSTRAP_SERVERS`
+  in its `secrets.env`, and its SASL or TLS settings under `marlin.kafka.properties`. Create the
+  topics and their `.dlt` topics with the partitions and retention you need before the first
+  deploy.

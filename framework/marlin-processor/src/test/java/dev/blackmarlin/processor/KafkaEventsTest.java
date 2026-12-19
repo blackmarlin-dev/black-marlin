@@ -86,6 +86,19 @@ class KafkaEventsTest {
     }
 
     @Test
+    void aProviderInTwoModulesIsOneConsumerInTheMetadata() {
+        Compilation c = compile("OrderPlaced", PLACED,
+            "Billing", "public class Billing {\n@Consumer public void on(OrderPlaced event, EventContext context) {}\n}",
+            "AppModule", "@Module(providers = Billing.class)\npublic final class AppModule {}",
+            "OtherModule", "@Module(providers = Billing.class)\npublic final class OtherModule {}");
+        c.assertSucceeded();
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        String consumer = "{\"source\":\"shop.Billing#on\",\"group\":null,\"concurrency\":1,\"attempts\":3}";
+        assertEquals(metadata.indexOf(consumer), metadata.lastIndexOf(consumer), metadata);
+        assertTrue(!metadata.contains("\"dev.blackmarlin.kafka.EventContext\":"), "EventContext isn't an API schema: " + metadata);
+    }
+
+    @Test
     void aSealedInterfacePutsSeveralRecordsOnOneTopic() {
         Compilation c = compile("OrderEvent", """
             @Event("orders")

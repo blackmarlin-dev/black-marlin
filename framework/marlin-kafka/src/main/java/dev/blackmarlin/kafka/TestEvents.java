@@ -142,6 +142,14 @@ public final class TestEvents implements Events {
         }
     }
 
+    Kafka.EventTypes types() {
+        return types;
+    }
+
+    synchronized List<Consumers.Definition<?>> consumers() {
+        return consumers;
+    }
+
     synchronized void attach(List<Consumers.Definition<?>> consumers, List<Transactions> transactions, DataScope scope) {
         this.consumers = List.copyOf(consumers);
         this.transactions = List.copyOf(transactions);

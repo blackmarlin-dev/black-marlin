@@ -28,7 +28,8 @@ In the `dev` profile:
 | --- | --- |
 | `/docs` | Swagger UI, bundled (no CDN), generated from compile-time route metadata |
 | `/openapi.json` | The OpenAPI 3.1 spec |
-| `/_marlin` | Dev UI: totals, the SQL recent requests ran, logs, caches, health, modules, routes, effective config with sources |
+| `/asyncapi.json` | The AsyncAPI 3 document, when the app has [Kafka events](kafka.md#seeing-it) |
+| `/_marlin` | Dev UI: totals, the SQL recent requests ran, logs, caches, queues, [Kafka events](kafka.md#seeing-it), health, modules, routes, effective config with sources |
 | `/health`, `/health/live`, `/health/ready` | Always on; see [health](health-and-shutdown.md) |
 
 The Dev UI shows one section at a time, picked from the sidebar, and the address names it
