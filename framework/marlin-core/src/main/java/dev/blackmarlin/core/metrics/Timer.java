@@ -91,6 +91,25 @@ public final class Timer {
             return new Snapshot(Math.max(0, count - earlier.count), Math.max(0, sumSeconds - earlier.sumSeconds), diff);
         }
 
+        /** A snapshot with no events. */
+        public static Snapshot empty() {
+            return new Snapshot(0, 0, new long[BOUNDS.length + 1]);
+        }
+
+        /**
+         * This snapshot and {@code other} together, such as every route's requests as one.
+         *
+         * @param other a snapshot of a timer with the same buckets
+         * @return the sum
+         */
+        public Snapshot plus(Snapshot other) {
+            long[] sum = new long[buckets.length];
+            for (int i = 0; i < sum.length; i++) {
+                sum[i] = buckets[i] + other.buckets[i];
+            }
+            return new Snapshot(count + other.count, sumSeconds + other.sumSeconds, sum);
+        }
+
         /** The mean time in seconds, or 0 with no events. */
         public double meanSeconds() {
             return count == 0 ? 0 : sumSeconds / count;

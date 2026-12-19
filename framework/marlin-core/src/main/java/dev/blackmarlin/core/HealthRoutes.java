@@ -64,6 +64,14 @@ final class HealthRoutes {
 
     private void ready(Context ctx) {
         ctx.attribute(Context.QUIET, true);
+        Map<String, Object> body = report();
+        boolean up = "UP".equals(body.get("status"));
+        ctx.status(up ? 200 : 503).header("Cache-Control", "no-store");
+        ctx.json(body);
+    }
+
+    /** What /health/ready answers: UP only when the app is ready and every check is up. */
+    Map<String, Object> report() {
         Map<String, Object> results = run();
         MarlinApp.State now = state.get();
         boolean up = now == MarlinApp.State.READY
@@ -76,8 +84,7 @@ final class HealthRoutes {
         if (!results.isEmpty()) {
             body.put("checks", results);
         }
-        ctx.status(up ? 200 : 503).header("Cache-Control", "no-store");
-        ctx.json(body);
+        return body;
     }
 
     /** Runs every check on its own virtual thread; a check over the timeout is down. */

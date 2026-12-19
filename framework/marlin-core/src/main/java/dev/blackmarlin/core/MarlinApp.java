@@ -64,6 +64,7 @@ public final class MarlinApp {
     private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
     private volatile dev.blackmarlin.core.access.AccessSource accessSource = dev.blackmarlin.core.access.AccessSource.TOKEN;
     private RunningApp running;
+    private volatile HealthRoutes healthRoutes;
 
     /** Where the app is in its life; {@code /health/ready} is up only when READY. */
     enum State {
@@ -215,6 +216,17 @@ public final class MarlinApp {
      */
     public dev.blackmarlin.core.audit.Audit audit() {
         return audit;
+    }
+
+    /**
+     * Runs the health checks now and answers as {@code /health/ready} does: {@code status} (UP or
+     * DOWN), and {@code checks} with each check's result.
+     *
+     * @return the report; {@code STARTING} before the app listens
+     */
+    public Map<String, Object> health() {
+        HealthRoutes routes = healthRoutes;
+        return routes == null ? Map.of("status", "STARTING") : routes.report();
     }
 
     /**
@@ -409,8 +421,9 @@ public final class MarlinApp {
             feature.install(this);
         }
         boolean devOrTest = config.hasProfile("dev") || config.hasProfile("test");
-        new HealthRoutes(() -> state, this::healthChecks, config.getDuration("marlin.health.timeout", Duration.ofSeconds(5)),
-            config.getBoolean("marlin.health.details", devOrTest)).register(this);
+        healthRoutes = new HealthRoutes(() -> state, this::healthChecks, config.getDuration("marlin.health.timeout", Duration.ofSeconds(5)),
+            config.getBoolean("marlin.health.details", devOrTest));
+        healthRoutes.register(this);
         for (Map.Entry<String, StartupTask> task : beforeListen.entrySet()) {
             try {
                 task.getValue().run();
