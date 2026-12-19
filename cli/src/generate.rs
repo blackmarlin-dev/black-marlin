@@ -29,11 +29,15 @@ use crate::templates::{self as t, fill};
 #[derive(clap::Args, Clone)]
 pub struct GenerateArgs {
     /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
-    /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res).
+    /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res),
+    /// client (cl), or test: `marlin g test c|s|res <Class>`.
     pub kind: String,
 
-    /// Name, e.g. `payments`, `user-service`, `create-payment`.
+    /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
     pub name: String,
+
+    /// For `test`: the class to write tests for, after its kind (`marlin g test c OrdersController`).
+    pub target: Option<String>,
 
     /// Target package: `user.service` (exact) or `user` (nearest folder with that name).
     #[arg(short = 'p', long)]
@@ -96,7 +100,7 @@ impl Kind {
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), resource (res) or client (cl)."
+                 migration (mig), resource (res), client (cl) or test."
             ),
         })
     }
@@ -159,6 +163,17 @@ struct Plan {
 }
 
 pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
+    // Tests only add test code and never change a method that exists, so they don't need a clean tree.
+    if matches!(args.kind.to_lowercase().as_str(), "test" | "tests") {
+        let (kind, name) = match &args.target {
+            Some(class) => (Some(args.name.as_str()), class.as_str()),
+            None => (None, args.name.as_str()),
+        };
+        return crate::testgen::run(project, kind, name, args.dry_run);
+    }
+    if let Some(extra) = &args.target {
+        bail!("unexpected '{extra}': `marlin g {}` takes one name", args.kind);
+    }
     let kind = Kind::parse(&args.kind)?;
     if names::words(&args.name).is_empty() {
         bail!("give the item a name, for example `marlin g {} payments`", args.kind);
@@ -996,7 +1011,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {

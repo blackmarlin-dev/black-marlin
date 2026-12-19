@@ -51,9 +51,18 @@ for arch in layer feature hexagonal modular; do
   grep -q 'url: ${GITHUB_URL:http://localhost:8081}' src/main/resources/application.yml \
     || { echo "error: marlin g client didn't add marlin.clients.github to shop-$arch's application.yml" >&2; exit 1; }
   "$marlin" doctor
+  # Tests for the resource from the compiled metadata, added to the test classes marlin g wrote;
+  # a second run finds nothing missing.
+  "$marlin" g test res PaymentsModule
+  "$marlin" g test res PaymentsModule | grep -q "PaymentsControllerTest.java already has every test" \
+    || { echo "error: a second marlin g test in shop-$arch added tests again" >&2; exit 1; }
 
   step "Building and testing shop-$arch"
   ./gradlew --quiet build
+  grep -q 'testcase name="createRejectsAnEmptyName(TestClient)"' build/test-results/test/*PaymentsControllerTest.xml \
+    || { echo "error: the tests marlin g test wrote for shop-$arch didn't run" >&2; exit 1; }
+  grep -q 'failures="0" errors="0"' build/test-results/test/*PaymentsControllerTest.xml \
+    || { echo "error: the tests marlin g test wrote for shop-$arch failed" >&2; exit 1; }
   "$marlin" routes | tee routes.txt
   for route in "GET /payments" "POST /payments" "DELETE /payments/{id}"; do
     read -r method path <<<"$route"
@@ -212,7 +221,11 @@ grep -q "format: json" agent-api/src/main/resources/application.yml \
   || { echo "error: --log-format json wasn't written to application.yml" >&2; exit 1; }
 # Its tests start Postgres in Docker (marlin-testcontainers) and Flyway runs the resource's
 # migration there, so this needs Docker.
-(cd agent-api && "$marlin" g res orders >/dev/null && ./gradlew --quiet build)
+# marlin g test adds signed-in success, 400 and 401 tests that run against the migrated table.
+(cd agent-api && "$marlin" g res orders >/dev/null && "$marlin" g test c OrdersController >/dev/null && ./gradlew --quiet build)
+grep -q 'testcase name="createAnswers401WithoutCredentials(TestClient)"' agent-api/build/test-results/test/*OrdersControllerTest.xml \
+  && grep -q 'failures="0" errors="0"' agent-api/build/test-results/test/*OrdersControllerTest.xml \
+  || { echo "error: the tests marlin g test wrote for the secured app didn't run or failed" >&2; exit 1; }
 # With security, AuthModule provides a JwtAuthenticator, the generated controller is
 # @Authenticated and its test signs in with @WithUser.
 [ -f agent-api/src/main/java/com/example/agentapi/auth/AuthModule.java ] \

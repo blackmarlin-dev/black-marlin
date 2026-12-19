@@ -23,6 +23,7 @@ mod run;
 mod secrets;
 mod security;
 mod templates;
+mod testgen;
 mod yaml;
 
 use std::path::PathBuf;
@@ -58,7 +59,8 @@ enum Command {
     New(new_project::NewArgs),
 
     /// Generate code: module, controller, service, guard, interceptor, middleware, repository,
-    /// entity, enum, dto, exception, validator, migration or resource.
+    /// entity, enum, dto, exception, validator, migration, resource, client, or tests
+    /// (`marlin g test c|s|res <Class>`).
     #[command(alias = "g")]
     Generate(generate::GenerateArgs),
 

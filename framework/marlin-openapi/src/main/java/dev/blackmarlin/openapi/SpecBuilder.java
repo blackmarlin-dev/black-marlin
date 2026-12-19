@@ -31,6 +31,9 @@ final class SpecBuilder {
                     routes.addAll((List<Map<String, Object>>) metadata.getOrDefault("routes", List.of()));
                     ((Map<String, Object>) metadata.getOrDefault("schemas", Map.of())).forEach((type, fields) ->
                         schemas.put(simple(type), objectSchema((List<Map<String, Object>>) fields)));
+                    // Enums are sent by constant name, so a field of one refers to a string schema listing them.
+                    ((Map<String, Object>) metadata.getOrDefault("enums", Map.of())).forEach((type, constants) ->
+                        schemas.put(simple(type), Map.of("type", "string", "enum", constants)));
                 }
             }
         } catch (IOException e) {

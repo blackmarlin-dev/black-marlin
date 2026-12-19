@@ -31,6 +31,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 import javax.tools.Diagnostic;
 import javax.tools.FileObject;
 import javax.tools.StandardLocation;
@@ -252,6 +253,9 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final List<String> moduleJson = new ArrayList<>();
     private final List<String> routeJson = new ArrayList<>();
     private final Map<String, String> schemaJson = new TreeMap<>();
+    // Enum constants by enum, and public methods by provider class: for `marlin g test` and OpenAPI.
+    private final Map<String, String> enumJson = new TreeMap<>();
+    private final Map<String, String> serviceJson = new TreeMap<>();
     private final Set<String> listedControllers = new HashSet<>();
     private final Map<String, Element> seenControllers = new LinkedHashMap<>();
     private final Set<String> transactionalProviders = new HashSet<>();
@@ -900,6 +904,9 @@ public final class MarlinProcessor extends AbstractProcessor {
 
             writeWiring(imports, ordered, provided, routeCode, jobCode);
             wirings.add(pkg.isEmpty() ? wiringName : pkg + "." + wiringName);
+            for (TypeElement provider : providers) {
+                collectService(provider);
+            }
             moduleJson.add("{\"name\":" + q(module.getSimpleName().toString())
                 + ",\"type\":" + q(module.getQualifiedName().toString())
                 + ",\"wiring\":" + q((pkg.isEmpty() ? "" : pkg + ".") + wiringName)
@@ -1287,6 +1294,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                         expr = ctxVar + "." + getter + "(" + q(bound) + ", " + literal + ")";
                         String schema = v.schemaJson(type, constraints);
                         boolean required = param != null || type.getKind().isPrimitive() || Validation.requires(constraints);
+                        collectSchema(type);
                         paramJson.add("{\"name\":" + q(bound) + ",\"in\":" + q(in) + ",\"type\":" + q(erasureOrPrimitive(type))
                             + ",\"required\":" + required + (schema == null ? "" : ",\"constraints\":" + schema) + "}");
                         if (!constraints.isEmpty() && v.check(parameter, in + " parameter '" + bound + "'", type, constraints, this::fail)) {
@@ -2124,6 +2132,12 @@ public final class MarlinProcessor extends AbstractProcessor {
             collectSchema(argument);
         }
         Element element = declared.asElement();
+        if (element.getKind() == ElementKind.ENUM) {
+            List<String> constants = element.getEnclosedElements().stream()
+                .filter(e -> e.getKind() == ElementKind.ENUM_CONSTANT).map(e -> e.getSimpleName().toString()).toList();
+            enumJson.putIfAbsent(((TypeElement) element).getQualifiedName().toString(), qList(constants));
+            return;
+        }
         if (element.getKind() != ElementKind.RECORD) {
             return;
         }
@@ -2142,6 +2156,40 @@ public final class MarlinProcessor extends AbstractProcessor {
             collectSchema(component.asType());
         }
         schemaJson.put(name, "[" + String.join(",", fields) + "]");
+    }
+
+    /**
+     * A provider class's public instance methods, with the schemas of their parameters, so
+     * {@code marlin g test s} can call them. Interfaces (repositories, clients) and annotation-only
+     * providers are left out.
+     */
+    private void collectService(TypeElement provider) {
+        String name = provider.getQualifiedName().toString();
+        if (provider.getKind() != ElementKind.CLASS || serviceJson.containsKey(name)
+            || annotation(provider, A + "Controller") != null) {
+            return;
+        }
+        List<String> methods = new ArrayList<>();
+        for (ExecutableElement method : ElementFilter.methodsIn(provider.getEnclosedElements())) {
+            Set<Modifier> modifiers = method.getModifiers();
+            if (!modifiers.contains(Modifier.PUBLIC) || modifiers.contains(Modifier.STATIC)) {
+                continue;
+            }
+            List<String> params = new ArrayList<>();
+            for (VariableElement parameter : method.getParameters()) {
+                params.add("{\"name\":" + q(parameter.getSimpleName().toString()) + ",\"type\":" + q(parameter.asType().toString()) + "}");
+                collectSchema(parameter.asType());
+            }
+            methods.add("{\"name\":" + q(method.getSimpleName().toString()) + ",\"params\":[" + String.join(",", params)
+                + "],\"returns\":" + q(method.getReturnType().toString()) + "}");
+        }
+        serviceJson.put(name, "[" + String.join(",", methods) + "]");
+    }
+
+    private static String jsonObject(Map<String, String> entries) {
+        List<String> parts = new ArrayList<>();
+        entries.forEach((k, v) -> parts.add(q(k) + ":" + v));
+        return "{" + String.join(",", parts) + "}";
     }
 
     // ------------------------------------------------------------------ resources
@@ -2179,7 +2227,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"groups\": [" + String.join(",", java.util.stream.Stream.concat(roleGroups.values().stream(),
                         permissionGroups.values().stream()).map(Group::json).toList()) + "],\n"
                     + "  \"config\": [" + String.join(",", configRecords == null ? List.of() : configRecords.metadata()) + "],\n"
-                    + "  \"schemas\": " + schemas + "\n}\n");
+                    + "  \"schemas\": " + schemas + ",\n"
+                    + "  \"enums\": " + jsonObject(enumJson) + ",\n"
+                    + "  \"services\": " + jsonObject(serviceJson) + "\n}\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());
