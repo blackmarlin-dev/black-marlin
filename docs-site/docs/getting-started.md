@@ -14,7 +14,7 @@ title: Getting started
 
 ```bash
 # macOS and Linux
-brew install black-marlin/tap/marlin
+brew install blackmarlin-dev/tap/marlin
 # or, without Homebrew: downloads the release for your machine and checks its checksum
 curl -fsSL https://blackmarlin.dev/install.sh | sh
 # or, with Rust installed
@@ -22,7 +22,7 @@ cargo install marlin-cli
 ```
 
 On Windows, download `marlin-x86_64-pc-windows-msvc.zip` from
-[the releases](https://github.com/black-marlin/black-marlin/releases) and put `marlin.exe` on
+[the releases](https://github.com/blackmarlin-dev/black-marlin/releases) and put `marlin.exe` on
 your `PATH`. Check it with `marlin --version`. Apps get the framework from Maven Central.
 
 ## Create an app

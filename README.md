@@ -24,7 +24,7 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 ## Install
 
 ```bash
-brew install black-marlin/tap/marlin                 # macOS and Linux
+brew install blackmarlin-dev/tap/marlin                 # macOS and Linux
 curl -fsSL https://blackmarlin.dev/install.sh | sh  # or this, which checks the download's checksum
 marlin new payment-service && cd payment-service && marlin dev
 ```

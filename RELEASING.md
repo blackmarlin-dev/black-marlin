@@ -10,7 +10,7 @@ and crates.io, all at the same version. Pushing a `v*` tag runs `.github/workflo
 | The `dev.blackmarlin` namespace, verified with a DNS TXT record on blackmarlin.dev | [central.sonatype.com](https://central.sonatype.com) → Namespaces |
 | A Central Portal user token | central.sonatype.com → Account → Generate User Token |
 | A GPG key for signing, published to `keys.openpgp.org` | `gpg --full-generate-key`, then `gpg --keyserver keys.openpgp.org --send-keys KEYID` |
-| The `black-marlin/homebrew-tap` repository, empty, public | GitHub |
+| The `blackmarlin-dev/homebrew-tap` repository, empty, public | GitHub |
 | A fine-grained token that can write to `homebrew-tap` (Contents: read and write) | GitHub → Settings → Developer settings |
 | A crates.io token scoped to publishing `marlin-cli` | crates.io → Account Settings → API Tokens |
 | GitHub Pages from Actions, custom domain `blackmarlin.dev`, HTTPS enforced | Repository → Settings → Pages |

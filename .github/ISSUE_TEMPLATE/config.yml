@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security problem
-    url: https://github.com/black-marlin/black-marlin/security/advisories/new
+    url: https://github.com/blackmarlin-dev/black-marlin/security/advisories/new
     about: Report it privately, not in an issue.
   - name: Question
-    url: https://github.com/black-marlin/black-marlin/discussions
+    url: https://github.com/blackmarlin-dev/black-marlin/discussions
     about: Ask how to do something.

@@ -106,13 +106,13 @@ subprojects {
                         }
                     }
                     scm {
-                        url.set("https://github.com/black-marlin/black-marlin")
-                        connection.set("scm:git:https://github.com/black-marlin/black-marlin.git")
-                        developerConnection.set("scm:git:ssh://git@github.com/black-marlin/black-marlin.git")
+                        url.set("https://github.com/blackmarlin-dev/black-marlin")
+                        connection.set("scm:git:https://github.com/blackmarlin-dev/black-marlin.git")
+                        developerConnection.set("scm:git:ssh://git@github.com/blackmarlin-dev/black-marlin.git")
                     }
                     issueManagement {
                         system.set("GitHub")
-                        url.set("https://github.com/black-marlin/black-marlin/issues")
+                        url.set("https://github.com/blackmarlin-dev/black-marlin/issues")
                     }
                 }
             }

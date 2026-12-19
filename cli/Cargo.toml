@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "The Black Marlin command-line tool: create, generate, run and explain Black Marlin apps."
 license = "Apache-2.0"
-repository = "https://github.com/black-marlin/black-marlin"
+repository = "https://github.com/blackmarlin-dev/black-marlin"
 rust-version = "1.80"
 
 [[bin]]

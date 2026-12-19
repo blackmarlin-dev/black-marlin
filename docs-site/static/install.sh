@@ -7,7 +7,7 @@
 #   MARLIN_INSTALL_DIR=DIR   where marlin goes (default: ~/.local/bin)
 set -eu
 
-repo="black-marlin/black-marlin"
+repo="blackmarlin-dev/black-marlin"
 dir="${MARLIN_INSTALL_DIR:-$HOME/.local/bin}"
 
 fail() { echo "error: $*" >&2; exit 1; }
