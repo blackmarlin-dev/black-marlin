@@ -17,7 +17,6 @@ import dev.blackmarlin.core.access.CurrentUser;
 import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.oauth2.OAuth2SignIn;
-import dev.blackmarlin.validation.NotBlank;
 import java.util.List;
 
 /**
@@ -39,16 +38,6 @@ import java.util.List;
  */
 @Controller("/auth")
 public class OAuth2Controller {
-
-    public record Providers(List<String> providers) {
-    }
-
-    public record ExchangeRequest(@NotBlank String code) {
-    }
-
-    /** Open url in the browser within five minutes to link the provider. */
-    public record LinkStart(String url) {
-    }
 
     private final OAuth2SignIn signIn;
 

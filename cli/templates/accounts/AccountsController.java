@@ -1,6 +1,5 @@
 package {{pkg}};
 
-import dev.blackmarlin.accounts.Account;
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.annotations.Authenticated;
 import dev.blackmarlin.annotations.Body;
@@ -18,10 +17,6 @@ import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.security.Session;
 import dev.blackmarlin.security.Sessions;
-import dev.blackmarlin.validation.NotBlank;
-import dev.blackmarlin.validation.Size;
-import java.time.Instant;
-import java.util.Set;
 
 /**
  * Register and sign in. Two ways to stay signed in; keep the one your clients use and delete the other:
@@ -42,48 +37,6 @@ import java.util.Set;
  */
 @Controller("/auth")
 public class AccountsController {
-
-    /** Accounts checks the email and the password length, so both errors come back together. */
-    public record RegisterRequest(@NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 256) String password) {
-    }
-
-    public record SignInRequest(@NotBlank String email, @NotBlank String password) {
-    }
-
-    public record RefreshRequest(@NotBlank String refreshToken) {
-    }
-
-    public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
-    }
-
-    /** method is totp, email, sms or recovery, from the sign-in's methods. */
-    public record SecondFactorRequest(@NotBlank String challenge, @NotBlank String method, @NotBlank String code) {
-    }
-
-    /** method is email or sms. */
-    public record SendCodeRequest(@NotBlank String challenge, @NotBlank String method) {
-    }
-
-    public record StepUpRequest(@NotBlank String method, @NotBlank String code) {
-    }
-
-    public record StepUpCodeRequest(@NotBlank String method) {
-    }
-
-    public record CodeSent(Instant expiresAt) {
-    }
-
-    /** What callers see of an account: never the password hash. */
-    public record AccountView(String id, String email, Set<String> roles, Instant createdAt) {
-
-        static AccountView of(Account account) {
-            return new AccountView(account.id(), account.email(), account.roles(), account.createdAt());
-        }
-    }
-
-    /** The session's CSRF token; the cookie itself is HttpOnly, out of JavaScript's reach. */
-    public record SessionView(String csrfToken, Instant expiresAt) {
-    }
 
     private final Accounts accounts;
     private final Sessions sessions;

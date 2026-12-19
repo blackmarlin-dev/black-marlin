@@ -157,3 +157,29 @@ mod tests {
         assert!(super::P_BUILD.contains("{{mavenLocal}}    mavenCentral()"));
     }
 }
+
+/// `marlin add accounts`' request and response records, by class name. Each goes in the layout's dto folder.
+pub const ACCOUNTS_DTOS: &[(&str, &str)] = &[
+    ("AccountView", include_str!("../templates/accounts/dto/AccountView.java")),
+    ("ChangePasswordRequest", include_str!("../templates/accounts/dto/ChangePasswordRequest.java")),
+    ("CodeSent", include_str!("../templates/accounts/dto/CodeSent.java")),
+    ("ConfirmPhoneRequest", include_str!("../templates/accounts/dto/ConfirmPhoneRequest.java")),
+    ("ConfirmRequest", include_str!("../templates/accounts/dto/ConfirmRequest.java")),
+    ("PhoneRequest", include_str!("../templates/accounts/dto/PhoneRequest.java")),
+    ("RecoveryCodes", include_str!("../templates/accounts/dto/RecoveryCodes.java")),
+    ("RefreshRequest", include_str!("../templates/accounts/dto/RefreshRequest.java")),
+    ("RegisterRequest", include_str!("../templates/accounts/dto/RegisterRequest.java")),
+    ("SecondFactorRequest", include_str!("../templates/accounts/dto/SecondFactorRequest.java")),
+    ("SendCodeRequest", include_str!("../templates/accounts/dto/SendCodeRequest.java")),
+    ("SessionView", include_str!("../templates/accounts/dto/SessionView.java")),
+    ("SignInRequest", include_str!("../templates/accounts/dto/SignInRequest.java")),
+    ("StepUpCodeRequest", include_str!("../templates/accounts/dto/StepUpCodeRequest.java")),
+    ("StepUpRequest", include_str!("../templates/accounts/dto/StepUpRequest.java")),
+];
+
+/// `marlin add oauth2`'s request and response records, by class name. Each goes in the layout's dto folder.
+pub const OAUTH2_DTOS: &[(&str, &str)] = &[
+    ("ExchangeRequest", include_str!("../templates/oauth2/dto/ExchangeRequest.java")),
+    ("LinkStart", include_str!("../templates/oauth2/dto/LinkStart.java")),
+    ("Providers", include_str!("../templates/oauth2/dto/Providers.java")),
+];

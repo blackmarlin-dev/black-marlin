@@ -37,12 +37,14 @@ fi
 for arch in layer feature hexagonal modular; do
   server=helidon
   [ "$arch" = modular ] && server=jdk
-  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds, enum payment-status, client github"
+  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds --log, enum payment-status, client github"
   cd "$work"
   "$marlin" new "shop-$arch" --arch "$arch" --server "$server" >/dev/null
   cd "shop-$arch"
   "$marlin" g res payments
-  "$marlin" g s refunds -p payments --force
+  "$marlin" g s refunds -p payments --force --log
+  grep -rq "private static final Logger log = LoggerFactory.getLogger(RefundsService.class);" src/main/java \
+    || { echo "error: marlin g s --log didn't give shop-$arch's RefundsService a logger" >&2; exit 1; }
   "$marlin" g enum payment-status -p payments --force
   # Adds marlin-client to the build, marlin.clients.github to application.yml and a StubServer test.
   "$marlin" g client github -p payments --force
@@ -360,6 +362,10 @@ step "marlin add accounts: tokens, cookie sessions and second factors on Postgre
   [ -f src/main/java/com/example/agentapi/accounts/controller/AccountsController.java ] \
     && [ -f src/test/java/com/example/agentapi/accounts/controller/AccountsControllerTest.java ] \
     || { echo "error: marlin add accounts didn't put its controllers in the layer layout's controller folder" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/accounts/dto/SignInRequest.java ] \
+    && grep -q "^import com.example.agentapi.accounts.dto.SignInRequest;" src/main/java/com/example/agentapi/accounts/controller/AccountsController.java \
+    && ! grep -q "record " src/main/java/com/example/agentapi/accounts/controller/AccountsController.java \
+    || { echo "error: marlin add accounts didn't put its request and response records in accounts/dto" >&2; exit 1; }
   ./gradlew --quiet build
   grep -q "Applied 4 migrations" build/test-results/test/*.xml \
     || { echo "error: the marlin-accounts and marlin-sessions migrations didn't run on the test database" >&2; exit 1; }

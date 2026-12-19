@@ -58,6 +58,11 @@ pub struct GenerateArgs {
     /// For a migration: write an empty one, without drafting SQL from the @Table records.
     #[arg(long)]
     pub empty: bool,
+
+    /// Give each class that does work (controller, service, repository, guard, interceptor,
+    /// middleware, validator) an SLF4J logger, `log`.
+    #[arg(long)]
+    pub log: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -185,7 +190,15 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     if kind == Kind::Client && !uses_client(project) {
         added = Some(crate::capabilities::add(project, "http-client", args.dry_run)?);
     }
-    let plan = plan(project, kind, args)?;
+    let mut plan = plan(project, kind, args)?;
+    if args.log {
+        let main = project.java_main();
+        for (_, content) in plan.files.iter_mut().filter(|(p, _)| p.starts_with(&main)) {
+            if let Some(logged) = with_logger(content) {
+                *content = logged;
+            }
+        }
+    }
 
     for (path, _) in &plan.files {
         if path.exists() {
@@ -886,6 +899,43 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
     haystack.match_indices(needle).any(|(i, _)| i == 0 || !is_ident(haystack.as_bytes()[i - 1]))
 }
 
+/// `source` with `private static final Logger log` at the top of its class, for `--log`. None for
+/// what doesn't do work (records, enums, interfaces, modules, exceptions) or already has a logger.
+fn with_logger(source: &str) -> Option<String> {
+    if source.contains("LoggerFactory") || source.lines().any(|l| l.trim_start().starts_with("@Module")) {
+        return None;
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    let (at, name) = lines.iter().enumerate().find_map(|(i, l)| {
+        let rest = l.strip_prefix("public ").unwrap_or(l);
+        let rest = rest.strip_prefix("final ").unwrap_or(rest);
+        let rest = rest.strip_prefix("abstract ").unwrap_or(rest);
+        let name: String = rest.strip_prefix("class ")?.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        (!name.is_empty()).then_some((i, name))
+    })?;
+    if name.ends_with("Exception") || lines[at].contains("Exception ") {
+        return None;
+    }
+    let open = (at..lines.len()).find(|&i| lines[i].trim_end().ends_with('{'))?;
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    let field = format!("    private static final Logger log = LoggerFactory.getLogger({name}.class);");
+    let empty_body = lines.get(open + 1).is_some_and(|l| l.trim() == "}");
+    if empty_body {
+        out.insert(open + 1, field);
+    } else if lines.get(open + 1).is_some_and(|l| l.trim().is_empty()) {
+        out.insert(open + 1, String::new());
+        out.insert(open + 2, field);
+    } else {
+        out.insert(open + 1, field);
+        out.insert(open + 2, String::new());
+    }
+    let mut joined = out.join("\n");
+    if source.ends_with('\n') {
+        joined.push('\n');
+    }
+    Some(add_import(&add_import(&joined, "org.slf4j.Logger"), "org.slf4j.LoggerFactory"))
+}
+
 pub fn add_import(source: &str, fqn: &str) -> String {
     let line = format!("import {fqn};");
     let lines: Vec<&str> = source.lines().collect();
@@ -1010,8 +1060,21 @@ mod tests {
         Project::load(&root).unwrap()
     }
 
+    #[test]
+    fn log_gives_classes_that_do_work_a_logger() {
+        let service = "package a;\n\nimport dev.blackmarlin.annotations.Injectable;\n\n@Injectable\npublic class PaymentsService {\n\n    public void pay() {\n    }\n}\n";
+        let logged = with_logger(service).unwrap();
+        assert!(logged.contains("import dev.blackmarlin.annotations.Injectable;\nimport org.slf4j.Logger;\nimport org.slf4j.LoggerFactory;\n"), "{logged}");
+        assert!(logged.contains("public class PaymentsService {\n\n    private static final Logger log = LoggerFactory.getLogger(PaymentsService.class);\n\n    public void pay()"), "{logged}");
+        assert!(with_logger(&logged).is_none(), "a second --log adds nothing");
+        assert!(with_logger("package a;\n\npublic record Payment(String id) {\n}\n").is_none());
+        assert!(with_logger("package a;\n\npublic interface Payments {\n}\n").is_none());
+        assert!(with_logger("package a;\n\n@Module(providers = X.class)\npublic final class PaymentsModule {\n}\n").is_none());
+        assert!(with_logger("package a;\n\npublic class PaymentNotFoundException extends HttpStatusException {\n}\n").is_none());
+    }
+
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, log: false }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {

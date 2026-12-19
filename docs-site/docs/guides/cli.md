@@ -136,6 +136,8 @@ Paths are packages counted from the base package in `marlin.yml`. Dots and slash
 - The project's layout then adds its folder for the kind, unless the path already ends in it:
   `-p payments` and `-p payments.service` both write `payments/service/RefundsService.java`.
 - `--flat` writes exactly where `-p` (or the current package) points, with no new folders.
+- `--log` gives each class that does work (controller, service, repository, guard, interceptor,
+  middleware, validator) an SLF4J logger, `log`. See [writing logs](logging.md#writing-logs).
 - The item is registered in the nearest module up the folder tree, else `AppModule`.
 - Names follow Java conventions: `user-service` becomes the package `userservice` and the class
   `UserServiceModule`.

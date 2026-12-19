@@ -13,9 +13,6 @@ import dev.blackmarlin.annotations.SecondFactor;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.access.CurrentUser;
 import dev.blackmarlin.core.access.Principal;
-import dev.blackmarlin.validation.NotBlank;
-import java.time.Instant;
-import java.util.List;
 
 /**
  * The signed-in account's second factors: an authenticator app, codes by email or SMS, and
@@ -34,22 +31,6 @@ import java.util.List;
 @Controller("/auth/me/mfa")
 @Authenticated
 public class MfaController {
-
-    public record ConfirmRequest(@NotBlank String code) {
-    }
-
-    public record PhoneRequest(@NotBlank String phone) {
-    }
-
-    public record ConfirmPhoneRequest(@NotBlank String phone, @NotBlank String code) {
-    }
-
-    /** New recovery codes to show once, or empty when the account keeps its existing ones. */
-    public record RecoveryCodes(List<String> recoveryCodes) {
-    }
-
-    public record CodeSent(Instant expiresAt) {
-    }
 
     private final Mfa mfa;
 

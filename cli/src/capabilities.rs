@@ -675,14 +675,16 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
                 .replace("{{dbModuleImport}}\n", &db_import)
                 .replace("{{dbModule}}", &db_module);
             let module_pkg = format!("{}.accounts", project.base_package);
+            let mut controllers = Vec::new();
             for (class, template) in [("AccountsController", crate::templates::ACCOUNTS_CONTROLLER), ("MfaController", crate::templates::MFA_CONTROLLER)] {
                 if pkg != module_pkg {
                     source = crate::generate::add_import(&source, &format!("{pkg}.{class}"));
                 }
                 if find_class(project, class).is_none() {
-                    writes.push((dir.join(format!("{class}.java")), crate::templates::fill(template, &values).replace("{{pkg}}", &pkg)));
+                    controllers.push((dir.join(format!("{class}.java")), crate::templates::fill(template, &values).replace("{{pkg}}", &pkg)));
                 }
             }
+            with_dtos(project, "accounts", &pkg, crate::templates::ACCOUNTS_DTOS, controllers, &mut writes);
             if find_test(project, "AccountsControllerTest").is_none() {
                 writes.push((project.test_dir_for(&dir).join("AccountsControllerTest.java"),
                     crate::templates::fill(crate::templates::ACCOUNTS_TEST, &values).replace("{{pkg}}", &pkg)));
@@ -730,8 +732,8 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
                 source = crate::generate::add_import(&source, &format!("{pkg}.OAuth2Controller"));
             }
             if find_class(project, "OAuth2Controller").is_none() {
-                writes.push((dir.join("OAuth2Controller.java"),
-                    crate::templates::fill(crate::templates::OAUTH2_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+                let controller = crate::templates::fill(crate::templates::OAUTH2_CONTROLLER, &values).replace("{{pkg}}", &pkg);
+                with_dtos(project, "oauth2", &pkg, crate::templates::OAUTH2_DTOS, vec![(dir.join("OAuth2Controller.java"), controller)], &mut writes);
             }
             if find_test(project, "OAuth2ControllerTest").is_none() {
                 writes.push((project.test_dir_for(&dir).join("OAuth2ControllerTest.java"),
@@ -748,6 +750,41 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
         }
     }
     Ok(writes)
+}
+
+/// Writes `controllers` with the request and response records they use, each in its own file in
+/// the layout's dto folder (`accounts/dto` in layer, beside the controllers in feature), imported
+/// when that's another package. A record whose file is there already is kept.
+fn with_dtos(project: &Project, feature: &str, controller_pkg: &str, dtos: &[(&str, &str)],
+             controllers: Vec<(std::path::PathBuf, String)>, writes: &mut Writes) {
+    let (dto_dir, dto_pkg) = placed(project, feature, Role::Dto);
+    let mut used = std::collections::BTreeSet::new();
+    for (path, mut source) in controllers {
+        for (name, _) in dtos {
+            if mentions(&source, name) {
+                used.insert(*name);
+                if dto_pkg != controller_pkg {
+                    source = crate::generate::add_import(&source, &format!("{dto_pkg}.{name}"));
+                }
+            }
+        }
+        writes.push((path, source));
+    }
+    for (name, template) in dtos.iter().filter(|(n, _)| used.contains(n)) {
+        let path = dto_dir.join(format!("{name}.java"));
+        if !path.exists() {
+            writes.push((path, template.replace("{{pkg}}", &dto_pkg)));
+        }
+    }
+}
+
+/// Whether `source` names the class `name`, not just a longer name containing it.
+fn mentions(source: &str, name: &str) -> bool {
+    source.match_indices(name).any(|(i, _)| {
+        let before = source[..i].chars().next_back();
+        let after = source[i + name.len()..].chars().next();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// Where a class with `role` goes in a capability's `feature` folder, by the project's layout:

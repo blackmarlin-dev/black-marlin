@@ -96,7 +96,7 @@ fn tools() -> Value {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
               "target": { "type": "string", "description": "For kind test: the controller, service or module to write tests for." },
-              "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" },
+              "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" }, "log": { "type": "boolean", "description": "Give each class that does work an SLF4J logger, log" },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
               "project": project },
             "required": ["kind", "name"] } }
@@ -139,6 +139,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 // Agents work in trees with pending edits; their changes are reviewed as a whole.
                 force: true,
                 empty: args["empty"].as_bool().unwrap_or(false),
+                log: args["log"].as_bool().unwrap_or(false),
             })
         }
         other => bail!("unknown tool {other}"),
