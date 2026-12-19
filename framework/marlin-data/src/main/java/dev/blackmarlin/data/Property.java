@@ -22,6 +22,7 @@ public class Property<E, T> {
     private final String sqlType;
     private final Function<E, T> getter;
     private final Function<String, T> parser;
+    private final Function<? super T, ?> binder;
 
     /**
      * @param name    the record component, such as {@code createdAt}
@@ -31,11 +32,25 @@ public class Property<E, T> {
      * @param parser  reads the value back from its text, for keyset cursors
      */
     public Property(String name, String column, String sqlType, Function<E, T> getter, Function<String, T> parser) {
+        this(name, column, sqlType, getter, parser, Function.identity());
+    }
+
+    /**
+     * @param name    the record component, such as {@code status}
+     * @param column  the column, such as {@code status}
+     * @param sqlType the column type for arrays, such as {@code text}
+     * @param getter  reads the value from a row
+     * @param parser  reads the value back from its text, for keyset cursors
+     * @param binder  what is sent for a value, such as a {@link Stored} enum's code
+     */
+    public Property(String name, String column, String sqlType, Function<E, T> getter, Function<String, T> parser,
+                    Function<? super T, ?> binder) {
         this.name = name;
         this.column = column;
         this.sqlType = sqlType;
         this.getter = getter;
         this.parser = parser;
+        this.binder = binder;
     }
 
     public String name() {
@@ -60,46 +75,61 @@ public class Property<E, T> {
         return parser.apply(text);
     }
 
+    /** What is sent to the database for {@code value}: the value, or a {@link Stored} enum's code. */
+    public Object bind(T value) {
+        return value == null ? null : binder.apply(value);
+    }
+
+    /** The parameter for the value whose text {@link #text} wrote, for keyset cursors. */
+    Object bindText(String text) {
+        return bind(parse(text));
+    }
+
     /** The value as text: enums by name. */
     public static String text(Object value) {
         return value instanceof Enum<?> e ? e.name() : value.toString();
     }
 
     public Condition<E> eq(T value) {
-        return compare("=", value);
+        return compare("=", bind(value));
     }
 
     public Condition<E> ne(T value) {
-        return compare("<>", value);
+        return compare("<>", bind(value));
     }
 
     public Condition<E> gt(T value) {
-        return compare(">", value);
+        return compare(">", bind(value));
     }
 
     public Condition<E> ge(T value) {
-        return compare(">=", value);
+        return compare(">=", bind(value));
     }
 
     public Condition<E> lt(T value) {
-        return compare("<", value);
+        return compare("<", bind(value));
     }
 
     public Condition<E> le(T value) {
-        return compare("<=", value);
+        return compare("<=", bind(value));
     }
 
     public Condition<E> between(T low, T high) {
-        return new Condition<>(column + " between ? and ?", List.of(required(low), required(high)));
+        return new Condition<>(column + " between ? and ?", List.of(required(bind(low)), required(bind(high))));
     }
 
     /** One of {@code values}; none matches no rows. */
     public Condition<E> in(Collection<? extends T> values) {
-        return new Condition<>(column + " = any(?)", List.of(Sql.array(sqlType, List.copyOf(values))));
+        return new Condition<>(column + " = any(?)", List.of(Sql.array(sqlType, bound(values))));
     }
 
     public Condition<E> notIn(Collection<? extends T> values) {
-        return new Condition<>("not (" + column + " = any(?))", List.of(Sql.array(sqlType, List.copyOf(values))));
+        return new Condition<>("not (" + column + " = any(?))", List.of(Sql.array(sqlType, bound(values))));
+    }
+
+    private List<Object> bound(Collection<? extends T> values) {
+        return values.stream().<Object>map(v -> bind(Objects.requireNonNull(v, () -> name + ".in(...) got a null;"
+            + " use isNull() for that."))).toList();
     }
 
     public Condition<E> isNull() {

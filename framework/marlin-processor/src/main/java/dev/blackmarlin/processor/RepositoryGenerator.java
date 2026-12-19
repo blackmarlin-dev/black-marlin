@@ -52,7 +52,11 @@ final class RepositoryGenerator {
     }
 
     /** How one Java type is read from and written to a column. */
-    private record Codec(String read, String write, String sqlType) {
+    private record Codec(String read, String write, String sqlType, String list) {
+
+        Codec(String read, String write, String sqlType) {
+            this(read, write, sqlType, "java.util.List.copyOf(%v)");
+        }
 
         String read(String column) {
             return read.replace("%c", column);
@@ -60,6 +64,11 @@ final class RepositoryGenerator {
 
         String write(String value) {
             return write.replace("%v", value);
+        }
+
+        /** A collection's values as sent in an array, for {@code = any(?)}. */
+        String list(String values) {
+            return list.replace("%v", values);
         }
     }
 
@@ -115,12 +124,19 @@ final class RepositoryGenerator {
     /** Entities checked so far, by name: each is checked and reported once, however many repositories use it. */
     private final Map<String, Optional<Entity>> entities = new HashMap<>();
     private final SchemaCheck schema;
+    private final StoredEnums storedEnums;
     /** Every @Query as the generated code runs it, for {@code marlin db sync} to describe. */
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
 
     RepositoryGenerator(ProcessingEnvironment env) {
         this.env = env;
         this.schema = SchemaCheck.load(env);
+        this.storedEnums = new StoredEnums(env);
+    }
+
+    /** Enums with {@code @Stored} values, whose mappings this writes. */
+    StoredEnums storedEnums() {
+        return storedEnums;
     }
 
     List<SchemaCheck.Query> queries() {
@@ -473,6 +489,10 @@ final class RepositoryGenerator {
                 + ". Wrap the list or map in a record.");
             return null;
         }
+        Optional<StoredEnums.Info> stored = StoredEnums.info(env, type);
+        if (stored.isPresent() && !storedEnums.ensure(stored.get(), element, fail)) {
+            return null;
+        }
         Codec codec = plainCodec(type);
         if (codec == null) {
             fail.accept(element, where + " is a " + type + ", which marlin-data can't map to a column. Use a String, UUID,"
@@ -517,6 +537,11 @@ final class RepositoryGenerator {
         TypeElement element = (TypeElement) declared.asElement();
         String name = element.getQualifiedName().toString();
         if (element.getKind() == ElementKind.ENUM) {
+            Optional<StoredEnums.Info> stored = StoredEnums.info(element);
+            if (stored.isPresent()) {
+                String mapping = stored.get().mapping();
+                return new Codec(mapping + ".read(row, %c)", mapping + ".code(%v)", stored.get().sqlType(), mapping + ".codes(%v)");
+            }
             return new Codec("dev.blackmarlin.data.Columns.enumValue(row, %c, " + name + "::valueOf)", "%v", "text");
         }
         if (name.equals("java.util.List") && declared.getTypeArguments().size() == 1) {
@@ -1659,8 +1684,7 @@ final class RepositoryGenerator {
                             fail.accept(param, name + " can't use In on " + prop.name() + ": its type can't be sent as an array.");
                             return false;
                         }
-                        bound.add("dev.blackmarlin.data.Sql.array(" + q(prop.codec().sqlType()) + ", java.util.List.copyOf("
-                            + value + "))");
+                        bound.add("dev.blackmarlin.data.Sql.array(" + q(prop.codec().sqlType()) + ", " + prop.codec().list(value) + ")");
                     } else {
                         if (!assignable(param.asType(), prop.type())) {
                             fail.accept(param, name + " compares " + prop.name() + " (" + MarlinProcessor.simple(prop.type().toString())
@@ -1889,6 +1913,11 @@ final class RepositoryGenerator {
                 if (p == null) {
                     fail.accept(m, "@Query on " + name + " uses :" + n + ", but " + name + " has no parameter " + n + "."
                         + " Parameters: " + (byName.isEmpty() ? "none" : String.join(", ", byName.keySet())) + ".");
+                    return false;
+                }
+                TypeMirror storedType = collectionItem(p.asType()) != null ? collectionItem(p.asType()) : p.asType();
+                Optional<StoredEnums.Info> stored = StoredEnums.info(env, storedType);
+                if (stored.isPresent() && !storedEnums.ensure(stored.get(), p, fail)) {
                     return false;
                 }
                 args.add(bindParam(p));
@@ -2120,7 +2149,7 @@ final class RepositoryGenerator {
             }
             TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
             if (element.getKind() == ElementKind.ENUM) {
-                return "character varying";
+                return StoredEnums.info(element).filter(StoredEnums.Info::numeric).isPresent() ? "integer" : "character varying";
             }
             return switch (element.getQualifiedName().toString()) {
                 case "java.lang.String" -> "character varying";
@@ -2146,8 +2175,12 @@ final class RepositoryGenerator {
             if (item != null) {
                 Codec codec = plainCodec(item);
                 if (codec != null && codec.sqlType() != null) {
-                    return "dev.blackmarlin.data.Sql.array(" + q(codec.sqlType()) + ", java.util.List.copyOf(" + p.getSimpleName() + "))";
+                    return "dev.blackmarlin.data.Sql.array(" + q(codec.sqlType()) + ", " + codec.list(p.getSimpleName().toString()) + ")";
                 }
+            }
+            Optional<StoredEnums.Info> stored = StoredEnums.info(env, type);
+            if (stored.isPresent()) {
+                return stored.get().mapping() + ".code(" + p.getSimpleName() + ")";
             }
             return p.getSimpleName().toString();
         }
@@ -2287,7 +2320,9 @@ final class RepositoryGenerator {
                 s.append("    public static final dev.blackmarlin.data.Property<").append(e.qualified()).append(", ").append(type)
                     .append("> ").append(p.name()).append(" =\n        new dev.blackmarlin.data.Property<>(").append(q(p.name()))
                     .append(", ").append(q(p.column())).append(", ").append(q(p.codec().sqlType())).append(", ")
-                    .append(getter).append(", ").append(parser(p.type())).append(");\n");
+                    .append(getter).append(", ").append(parser(p.type()));
+                StoredEnums.info(env, p.type()).ifPresent(info -> s.append(", ").append(info.mapping()).append("::code"));
+                s.append(");\n");
             }
             names.add(p.name());
         }

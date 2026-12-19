@@ -521,6 +521,28 @@ class SchemaCheckTest {
     }
 
     @Test
+    void aDraftChecksStoredValues() {
+        String coded = DRAFT_ORDER.replace("public enum Status { NEW, PAID }", "public enum Status { @Stored(\"N\") NEW, @Stored(\"P\") PAID }");
+        assertContains(draft(project(), coded), "    status text not null check (status in ('N', 'P')),");
+        String numbered = DRAFT_ORDER.replace("public enum Status { NEW, PAID }", "public enum Status { @Stored(\"1\") NEW, @Stored(\"2\") PAID }");
+        assertContains(draft(project(), numbered), "    status smallint not null check (status in (1, 2)),");
+    }
+
+    @Test
+    void storedNumbersNeedANumericColumn() {
+        String numbered = ORDER.replace("public enum Status { NEW, PAID }", "public enum Status { @Stored(\"1\") NEW, @Stored(\"2\") PAID }");
+        compile(project(table("orders", ORDERS_COLUMNS, "id")), numbered)
+            .assertError("Order.status is a Status, whose @Stored values are numbers (1, 2), but orders.status is text.",
+                "Change the column to smallint in a new migration, or store text values");
+        List<String> numeric = with(ORDERS_COLUMNS, "status", column("status", "smallint", false, null));
+        compile(project(table("orders", numeric, "id")), numbered).assertSucceeded();
+        String coded = ORDER.replace("public enum Status { NEW, PAID }", "public enum Status { @Stored(\"N\") NEW, @Stored(\"P\") PAID }");
+        compile(project(table("orders", numeric, "id")), coded)
+            .assertError("Order.status is a Status, whose @Stored values are text ('N', 'P'), but orders.status is smallint.",
+                "Store numbers, such as @Stored(\"1\"), or change the column to text");
+    }
+
+    @Test
     void aDraftAddsMissingColumnsWithValuesForExistingRows() {
         List<String> columns = with(with(with(ORDERS_COLUMNS, "note", null), "total", null), "status", null);
         assertContains(draft(project(table("orders", columns, "id")), DRAFT_ORDER),

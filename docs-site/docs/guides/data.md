@@ -43,8 +43,90 @@ public record Order(
 
 Column types: `String`, `UUID`, numbers and their boxes, `boolean`, `BigDecimal`, `Instant`,
 `OffsetDateTime`, `LocalDate`, `LocalDateTime`, `LocalTime`, `byte[]`, enums (stored by name as
-text), and `List` of `String`, `UUID`, `Integer` or `Long` (Postgres arrays). Anything else fails
-the build and suggests `@Json`.
+text, or [as codes](#enums-stored-as-codes)), and `List` of `String`, `UUID`, `Integer` or `Long`
+(Postgres arrays). Anything else fails the build and suggests `@Json`.
+
+### Enums stored as codes
+
+An enum is stored by its constant's name unless its constants carry `@Stored`. Then every table,
+query and migration stores the value you give instead:
+
+```java
+public enum OrderStatus {
+    @Stored("P") PENDING("Waiting for payment"),
+    @Stored("S") SHIPPED("In transit"),
+    @Stored("D") DELIVERED("Completed");
+
+    private final String description;
+
+    OrderStatus(String description) {
+        this.description = description;
+    }
+}
+
+@Table("orders")
+public record Order(@Id UUID id, OrderStatus status, String customerEmail) {
+}
+```
+
+The entity doesn't change: the mapping belongs to the enum, so every column of that type stores
+`P`, `S` and `D`. Values that are all whole numbers (`@Stored("1")`, `@Stored("2")`) are stored as
+numbers in an integer column (`smallint` in a draft); anything else is text. There's no
+position-based storage, so adding a constant never changes what existing rows mean, and renaming
+one never means rewriting rows.
+
+The build writes `OrderStatus_Stored` next to the enum (`Order_Status_Stored` for an enum nested in
+`Order`), and the generated repository uses it everywhere it reads or sends the column:
+
+```java
+orders.insert(new Order(null, OrderStatus.PENDING, "ada@example.com"));   // status = 'P'
+orders.findByStatus(OrderStatus.SHIPPED);                                 // where status = 'S'
+orders.findByStatusIn(List.of(OrderStatus.PENDING, OrderStatus.SHIPPED)); // status = any(?), sent as {P,S}
+orders.select().where(Order_.status.eq(OrderStatus.DELIVERED)).list();   // where status = 'D'
+
+@Query("status = :status and customer_email = :email")
+List<Order> mine(OrderStatus status, String email);                       // :status is sent as 'P'
+```
+
+Keyset cursors carry the code too, and a sort on the column orders by the stored value (`D`, `P`,
+`S`), not by the constants' order.
+
+The build fails, naming the fix, when only some constants have `@Stored`, when two share a value,
+or when a value is blank. A row holding a value the enum doesn't have fails the read with the
+column and the value: `Column status holds X, which no OrderStatus constant is stored as.`
+
+`@Stored` doesn't change JSON: responses still show `PENDING`. Use Jackson's `@JsonValue` if the
+API should show the code as well.
+
+**Hand-written SQL.** `Db` sends an enum parameter by its name, because it can't find the mapping
+without reflection. Pass the code and read the column through the generated class:
+
+```java
+List<OrderStatus> statuses = db.query(
+    "select status from orders where customer_email = ? and status <> ?",
+    row -> OrderStatus_Stored.read(row, 1),
+    email, OrderStatus_Stored.code(OrderStatus.DELIVERED));
+```
+
+`OrderStatus_Stored` also has `of(code)`, `codes(collection)` for an `any(?)` array, and `CODES`.
+
+**Moving a column from names to codes.** `marlin g migration` drafts the column and its check for
+new tables and columns. It can't convert a column that already holds names, because the schema
+snapshot doesn't record check constraints. Write that migration yourself; adapt the constraint name
+to yours (`\d orders` in `psql` shows it):
+
+```sql
+alter table orders drop constraint orders_status_check;
+update orders set status = case status
+    when 'PENDING' then 'P'
+    when 'SHIPPED' then 'S'
+    when 'DELIVERED' then 'D'
+end;
+alter table orders add constraint orders_status_check check (status in ('P', 'S', 'D'));
+```
+
+For numbers, convert the type in the same statement:
+`alter table orders alter column priority type smallint using case priority when 'LOW' then 1 ... end;`.
 
 ## Repositories
 
@@ -494,6 +576,7 @@ migration and run `marlin db sync`.
 | `@Version` | Its column allows null |
 | Generated columns | A component maps to a `generated always as` column, which inserts can't write |
 | Postgres enums | A column is a `create type ... as enum`; marlin-data stores enums as text, so use text with a check constraint |
+| Stored codes | An enum with numeric `@Stored` values maps to a text column, or one with text values maps to a number column |
 
 ### `@Query` SQL
 
@@ -548,7 +631,7 @@ into SQL, so the draft fixes exactly what the build would report:
 
 | The build would report | The draft writes |
 | --- | --- |
-| A table that doesn't exist | `create table`, with `primary key`, `not null`, defaults for `@Version` and timestamps, and a check listing an enum's values |
+| A table that doesn't exist | `create table`, with `primary key`, `not null`, defaults for `@Version` and timestamps, and a check listing an enum's values (its `@Stored` codes when it has them, in `smallint` when they're numbers) |
 | A missing column | `alter table ... add column`, with a value for rows that already exist (`0`, `''`, `false`, `now()`, an enum's first value), or a comment when there's no sensible one |
 | A column type that doesn't fit | `alter column ... type ... using` |
 | A Postgres enum column | a change to `text` with a check |

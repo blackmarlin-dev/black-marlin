@@ -50,7 +50,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
-    "dev.blackmarlin.data.Repository", "dev.blackmarlin.client.HttpClient",
+    "dev.blackmarlin.data.Repository", "dev.blackmarlin.data.Stored", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List"})
@@ -397,6 +397,15 @@ public final class MarlinProcessor extends AbstractProcessor {
         catalog(round, "PermissionCatalog", permissionCatalog, permissionCatalogClasses);
         groups(round, true);
         groups(round, false);
+        // Enums with @Stored values get their mapping even before an entity uses them, for Db queries.
+        TypeElement storedAnnotation = processingEnv.getElementUtils().getTypeElement(StoredEnums.STORED);
+        if (storedAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(storedAnnotation)) {
+                if (element.getEnclosingElement() instanceof TypeElement type) {
+                    StoredEnums.info(type).ifPresent(info -> repositories().storedEnums().ensure(info, null, this::error));
+                }
+            }
+        }
         // Repositories first: each gets its implementation whether or not a module lists it, so apps
         // without modules can create one with new Orders_Impl(db).
         TypeElement repositoryAnnotation = processingEnv.getElementUtils().getTypeElement(RepositoryGenerator.REPOSITORY);

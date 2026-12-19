@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
@@ -377,6 +378,20 @@ final class SchemaCheck {
                     + column.name() + " type " + to + " using " + column.name() + "::" + to + ";");
                 continue;
             }
+            Optional<StoredEnums.Info> stored = StoredEnums.info(env, m.type());
+            if (!accepted.contains(base) && stored.isPresent()) {
+                StoredEnums.Info info = stored.get();
+                String name = info.type().getSimpleName().toString();
+                fail.accept(m.element(), info.numeric()
+                    ? where + " is a " + name + ", whose @Stored values are numbers (" + String.join(", ", info.codes()) + "), but "
+                        + place + " is " + column.type() + ". Change the column to smallint in a new migration, or store text"
+                        + " values such as @Stored(\"P\")."
+                    : where + " is a " + name + ", whose @Stored values are text (" + String.join(", ", info.literals()) + "), but "
+                        + place + " is " + column.type() + ". Store numbers, such as @Stored(\"1\"), or change the column to"
+                        + " text in a new migration.");
+                ok = false;
+                continue;
+            }
             if (!accepted.contains(base)) {
                 fail.accept(m.element(), where + " (" + describe(m) + ") maps to " + place + ", which is " + column.type() + ". "
                     + suggestion(base) + ", or change the column to " + accepted.getFirst() + " in a new migration.");
@@ -687,7 +702,7 @@ final class SchemaCheck {
     private String existingRows(Mapped m) {
         List<String> values = enumValues(m);
         if (!values.isEmpty()) {
-            return "'" + values.getFirst() + "'";
+            return values.getFirst();
         }
         return switch (sqlType(m)) {
             case "text" -> "''";
@@ -702,16 +717,20 @@ final class SchemaCheck {
     /** {@code " check (status in ('NEW', 'PAID'))"} for an enum component, else empty. */
     private String enumCheck(Mapped m, String column) {
         List<String> values = enumValues(m);
-        return values.isEmpty() ? "" : " check (" + column + " in (" + String.join(", ", values.stream().map(v -> "'" + v + "'")
-            .toList()) + "))";
+        return values.isEmpty() ? "" : " check (" + column + " in (" + String.join(", ", values) + "))";
     }
 
+    /** The enum's stored values as SQL literals: its names, or its {@code @Stored} values. */
     private List<String> enumValues(Mapped m) {
         if (!(env.getTypeUtils().asElement(m.type()) instanceof TypeElement t) || t.getKind() != ElementKind.ENUM) {
             return List.of();
         }
+        Optional<StoredEnums.Info> stored = StoredEnums.info(t);
+        if (stored.isPresent()) {
+            return stored.get().literals();
+        }
         return t.getEnclosedElements().stream().filter(e -> e.getKind() == ElementKind.ENUM_CONSTANT)
-            .map(e -> e.getSimpleName().toString()).toList();
+            .map(e -> "'" + e.getSimpleName() + "'").toList();
     }
 
     static String quote(String text) {
@@ -779,7 +798,9 @@ final class SchemaCheck {
         DeclaredType declared = (DeclaredType) type;
         TypeElement element = (TypeElement) declared.asElement();
         if (element.getKind() == ElementKind.ENUM) {
-            return TEXT;
+            // A @Stored enum whose values are all numbers is stored as one (ADR 0030).
+            return StoredEnums.info(element).filter(StoredEnums.Info::numeric).isPresent()
+                ? List.of("smallint", "integer", "bigint") : TEXT;
         }
         String name = element.getQualifiedName().toString();
         if (name.equals("java.util.List") && declared.getTypeArguments().size() == 1) {

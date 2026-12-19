@@ -307,7 +307,7 @@ public final class Select<E> {
         List<Object> values = new ArrayList<>();
         for (int i = 0; i < keys.size(); i++) {
             try {
-                values.add(keys.get(i).property().parse(parts[i + 1]));
+                values.add(keys.get(i).property().bindText(parts[i + 1]));
             } catch (RuntimeException e) {
                 throw invalidCursor();
             }
