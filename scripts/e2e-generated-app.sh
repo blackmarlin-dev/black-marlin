@@ -20,6 +20,9 @@ step "Publishing the framework to Maven Local"
 (cd "$repo" && ./gradlew --quiet publishToMavenLocal)
 # New apps then read the framework from Maven Local before Maven Central.
 export MARLIN_MAVEN_LOCAL=1
+# The checks below expect com.example: keep this machine's `marlin defaults` out of it.
+export MARLIN_CONFIG_HOME="$work/.marlin-config"
+unset MARLIN_PACKAGE_PREFIX
 
 step "Building the CLI"
 (cd "$repo/cli" && cargo build --quiet --release)
@@ -37,7 +40,7 @@ fi
 for arch in layer feature hexagonal modular; do
   server=helidon
   [ "$arch" = modular ] && server=jdk
-  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds --log, enum payment-status, client github"
+  step "marlin new shop-$arch --arch $arch --server $server, then marlin g res payments, s refunds --log, enum payment-status, client github (and marlin package for hexagonal)"
   cd "$work"
   "$marlin" new "shop-$arch" --arch "$arch" --server "$server" >/dev/null
   cd "shop-$arch"
@@ -58,6 +61,18 @@ for arch in layer feature hexagonal modular; do
   "$marlin" g test res PaymentsModule
   "$marlin" g test res PaymentsModule | grep -q "PaymentsControllerTest.java already has every test" \
     || { echo "error: a second marlin g test in shop-$arch added tests again" >&2; exit 1; }
+
+  if [ "$arch" = hexagonal ]; then
+    step "marlin package: shop-hexagonal moves from com.example.shophexagonal to dev.acme.shop"
+    git add -A && git commit --quiet -m "Generated code"
+    "$marlin" package dev.acme.shop --no-build
+    [ -f src/main/java/dev/acme/shop/Main.java ] && [ ! -e src/main/java/com/example ] && [ ! -e src/test/java/com/example ] \
+      || { echo "error: marlin package didn't move shop-hexagonal's folders" >&2; exit 1; }
+    grep -q "^base-package: dev.acme.shop$" marlin.yml && grep -q '"dev.acme.shop.Main"' build.gradle.kts \
+      || { echo "error: marlin package didn't update marlin.yml or build.gradle.kts" >&2; exit 1; }
+    ! grep -rq "com.example.shophexagonal" src marlin.yml build.gradle.kts \
+      || { echo "error: marlin package left com.example.shophexagonal behind" >&2; exit 1; }
+  fi
 
   step "Building and testing shop-$arch"
   ./gradlew --quiet build

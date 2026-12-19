@@ -9,6 +9,7 @@ mod capabilities;
 mod config_cmd;
 mod contract;
 mod db;
+mod defaults;
 mod deploy;
 mod doctor;
 mod generate;
@@ -20,6 +21,7 @@ mod new_project;
 mod ops;
 mod output;
 mod project;
+mod rename_package;
 mod run;
 mod secrets;
 mod security;
@@ -160,6 +162,29 @@ enum Command {
         action: DbAction,
     },
 
+    /// Rename the base package: moves the folders, rewrites package and import lines, Gradle,
+    /// marlin.yml and config, then compiles to check (ADR 0035).
+    Package {
+        /// The new base package, such as com.acme.orders.
+        package: String,
+        /// List what would move and change, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Run even with uncommitted changes, or outside git (the rename can't then be undone by git).
+        #[arg(long)]
+        force: bool,
+        /// Don't compile afterwards.
+        #[arg(long)]
+        no_build: bool,
+    },
+
+    /// Choices saved on this machine for `marlin new`, such as package-prefix. `marlin defaults`
+    /// lists them.
+    Defaults {
+        #[command(subcommand)]
+        action: Option<DefaultsAction>,
+    },
+
     /// Show the module graph.
     Graph {
         /// text, mermaid or json.
@@ -196,6 +221,14 @@ enum Command {
 
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum DefaultsAction {
+    /// Save a default, e.g. `marlin defaults set package-prefix com.acme`.
+    Set { key: String, value: String },
+    /// Remove a saved default.
+    Unset { key: String },
 }
 
 #[derive(Subcommand)]
@@ -437,6 +470,16 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             metadata::explain(&project, &module).map(Some)
         }
+        Command::Package { package, dry_run, force, no_build } => {
+            let project = project::Project::find(dir.as_deref())?;
+            let args = rename_package::RenameArgs { new_package: &package, dry_run, force, build: !no_build };
+            rename_package::run(&project, &args).map(Some)
+        }
+        Command::Defaults { action } => match action {
+            None => defaults::list().map(Some),
+            Some(DefaultsAction::Set { key, value }) => defaults::set(&key, &value).map(Some),
+            Some(DefaultsAction::Unset { key }) => defaults::unset(&key).map(Some),
+        },
         Command::Doctor => {
             let project = project::Project::find(dir.as_deref())?;
             doctor::run(&project).map(Some)

@@ -408,7 +408,8 @@ loop shows up.
 
 ## Soft delete
 
-Give the entity a nullable `@DeletedAt` column, and deleting marks the row instead of removing it:
+Soft delete is switched on by the entity, not the repository. Give the entity a nullable
+`@DeletedAt` column, and the same `CrudRepository` marks rows instead of removing them:
 
 ```java
 @Table("memos")
@@ -416,9 +417,13 @@ public record Memo(@Id UUID id, String body, @DeletedAt Instant deletedAt) {
 }
 
 @Repository
-public interface Memos extends SoftDeleteRepository<Memo, UUID> {
+public interface Memos extends CrudRepository<Memo, UUID> {
 }
 ```
+
+Extend `SoftDeleteRepository<Memo, UUID>` instead only when you also want `restoreById` and
+`purgeById` (below). It's a separate interface so that calling them on a table without
+`@DeletedAt` is a compile error: the build fails when its entity has no `@DeletedAt`.
 
 - `deleteById`, `deleteBy...` methods and `select().where(...).delete()` set `deleted_at` to the
   database's `now()`. Each marks only live rows, so deleting twice returns `false` (or 0) the
@@ -427,7 +432,7 @@ public interface Memos extends SoftDeleteRepository<Memo, UUID> {
   by name, condition-only `@Query`, `select()`, and related rows in
   [result shapes](#related-rows). `update` of a deleted row is a 404.
 - `SoftDeleteRepository` adds `restoreById(id)`, which makes the row live again, and
-  `purgeById(id)`, which removes it from the table. `CrudRepository` works too, without those two.
+  `purgeById(id)`, which removes it from the table.
 - `upsert` with a deleted row's id makes it live again with the new values.
 - For a trash view, `select().withDeleted()` includes deleted rows; add
   `where(Memo_.deletedAt.isNotNull())` for only those.

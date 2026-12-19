@@ -18,7 +18,8 @@ pub struct NewArgs {
     /// Project name, e.g. `payment-service`. Omit it to start the wizard.
     pub name: Option<String>,
 
-    /// Base Java package. Default: com.example.<name>.
+    /// Base Java package. Default: <package-prefix>.<name>, where the prefix comes from
+    /// `marlin defaults set package-prefix` (com.example until you set one).
     #[arg(long)]
     pub package: Option<String>,
 
@@ -96,7 +97,9 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         bail!("unknown log format '{}'. Use text (readable console lines) or json (one JSON object per line).", args.log_format);
     }
     let server = parse_server(&args.server)?;
-    let package = args.package.clone().unwrap_or_else(|| format!("com.example.{}", names::package_segment(&name)));
+    let (prefix, placeholder) = crate::defaults::package_prefix();
+    let placeholder = placeholder && args.package.is_none();
+    let package = args.package.clone().unwrap_or_else(|| format!("{prefix}.{}", names::package_segment(&name)));
     validate_package(&package)?;
 
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from(&name));
@@ -184,8 +187,13 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ""
     };
 
+    let package_note = if placeholder {
+        "\n             (a placeholder: rename it with `marlin package com.yourcompany.<app>`, and set your own default\n             with `marlin defaults set package-prefix com.yourcompany`)"
+    } else {
+        ""
+    };
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
+        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
          Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
         dir.display(),
         arch.summary(),
@@ -231,7 +239,11 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
     }
     eprintln!("◆ Black Marlin: let's create your app.\n");
     let name = ask("Project name", Some("my-api"))?;
-    let default_pkg = format!("com.example.{}", names::package_segment(&name));
+    let (prefix, placeholder) = crate::defaults::package_prefix();
+    let default_pkg = format!("{prefix}.{}", names::package_segment(&name));
+    if placeholder {
+        eprintln!("Tip: `marlin defaults set package-prefix com.yourcompany` makes that the default instead of com.example.");
+    }
     let package = ask("Base package", Some(&default_pkg))?;
     eprintln!("Style: modules (NestJS style). The Express style is planned.");
     let arch = loop {
@@ -287,7 +299,7 @@ fn ask(question: &str, default: Option<&str>) -> Result<String> {
     Ok(if answer.is_empty() { default.unwrap_or_default().to_string() } else { answer.to_string() })
 }
 
-fn validate_package(package: &str) -> Result<()> {
+pub fn validate_package(package: &str) -> Result<()> {
     let ok = package.split('.').all(|part| {
         let mut chars = part.chars();
         chars.next().is_some_and(|c| c.is_ascii_lowercase() || c == '_')

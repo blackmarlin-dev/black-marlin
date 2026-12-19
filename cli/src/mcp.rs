@@ -91,6 +91,11 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
         { "name": "marlin_config_check", "description": "Check a profile's config against the app's @Config records: unknown keys and values that don't convert; with strict, also builds the app and starts it in check-only mode, reading secret stores and every @Config record as startup would.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "strict": { "type": "boolean" }, "project": project } } },
+        { "name": "marlin_package", "description": "Rename the project's base package: moves the folders under src/main/java and src/test/java, rewrites package and import lines, build.gradle.kts, marlin.yml and config, then compiles. Needs a clean git tree. Use dryRun first to list the files it would move and edit.",
+          "inputSchema": { "type": "object", "properties": {
+              "package": { "type": "string", "description": "The new base package, such as com.acme.orders." },
+              "dryRun": { "type": "boolean" }, "build": { "type": "boolean", "description": "Compile afterwards (default true)." } },
+            "required": ["package"] } },
         { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
@@ -125,6 +130,16 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
         "marlin_contract_check" => crate::contract::check(&project, args["service"].as_str()),
         "marlin_config" => crate::config_cmd::run(&project, args["profile"].as_str()),
         "marlin_config_check" => crate::config_cmd::check(&project, args["profile"].as_str(), args["strict"].as_bool().unwrap_or(false), None),
+        "marlin_package" => {
+            let Some(package) = args["package"].as_str() else { bail!("package is required") };
+            let args = crate::rename_package::RenameArgs {
+                new_package: package,
+                dry_run: args["dryRun"].as_bool().unwrap_or(false),
+                force: false,
+                build: args["build"].as_bool().unwrap_or(true),
+            };
+            crate::rename_package::run(&project, &args)
+        }
         "marlin_generate" => {
             let (Some(kind), Some(item)) = (args["kind"].as_str(), args["name"].as_str()) else {
                 bail!("kind and name are required");
