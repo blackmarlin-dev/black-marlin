@@ -27,11 +27,25 @@ final class DevUiPage {
               <title>Dev UI · Black Marlin</title>
               <style>
                 :root { --ink: #0A0F1A; --blue: #1D4ED8; --ground: #F5F7FA; --line: #DDE3EC; --muted: #4A5568; --red: #B91C1C; --amber: #92400E; }
-                body { margin: 0; font-family: system-ui, sans-serif; background: var(--ground); color: var(--ink); }
-                header { background: var(--ink); color: #fff; padding: 20px 32px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
-                header h1 { margin: 0; font-size: 22px; }
-                header span { color: #C7D2FE; font-size: 14px; }
-                main { max-width: 1100px; margin: 0 auto; padding: 24px 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+                body { margin: 0; font-family: system-ui, sans-serif; background: var(--ground); color: var(--ink);
+                       display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+                /* The sidebar stays put while a section scrolls; one section shows at a time. */
+                .side { position: sticky; top: 0; height: 100vh; box-sizing: border-box; overflow-y: auto; background: var(--ink); color: #fff;
+                        display: flex; flex-direction: column; gap: 20px; padding: 20px 12px; }
+                .side h1 { margin: 0 10px; font-size: 17px; line-height: 1.3; }
+                .side h1 span { color: #C7D2FE; font-weight: 400; }
+                #info { margin: 8px 10px 0; color: #C7D2FE; font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+                #info span { display: block; }
+                .navs { display: flex; flex-direction: column; gap: 16px; flex: 1; }
+                .side nav { display: flex; flex-direction: column; gap: 2px; }
+                .side nav a { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 6px; color: #C7D2FE; font-size: 14px; text-decoration: none; white-space: nowrap; }
+                .side nav a:hover { background: #172036; color: #fff; }
+                .side nav a[aria-current="page"] { background: #1E2A4A; color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 #60A5FA; }
+                .side nav.links { margin-top: auto; padding-top: 12px; border-top: 1px solid #222B3D; }
+                .side nav.links a { min-height: 32px; font-size: 13px; }
+                .side :focus-visible { outline-color: #fff; outline-offset: -2px; }
+                main { width: 100%; max-width: 1200px; box-sizing: border-box; padding: 24px 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; }
+                main > section.away { display: none; }
                 section { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; overflow-x: auto; }
                 h2 { margin: 0 0 12px; font-size: 18px; }
                 table { border-collapse: collapse; width: 100%; font-size: 14px; }
@@ -155,11 +169,6 @@ final class DevUiPage {
                 .mail-files, .mail-links { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
                 .mail-files li, .mail-links li { margin: 4px 0; overflow-wrap: anywhere; }
                 .mail-files .facts { color: var(--muted); }
-                header nav { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0 18px; font-size: 14px; }
-                header nav:empty { display: none; }
-                header nav a { color: #C7D2FE; text-decoration: none; line-height: 32px; }
-                header nav a:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
-                header :focus-visible { outline-color: #fff; }
                 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 12px 0 0; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
                 .figures div { background: #fff; padding: 12px 14px; }
                 .figures dt { color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -205,9 +214,22 @@ final class DevUiPage {
                 .details-list b { color: var(--muted); font-weight: 600; }
                 .names { display: flex; flex-wrap: wrap; gap: 2px 10px; }
                 .none { color: var(--muted); }
+                /* Narrow screens: the sidebar becomes a bar on top, its links one scrolling row. */
+                @media (max-width: 860px) {
+                  body { display: block; }
+                  .side { z-index: 10; height: auto; gap: 8px; padding: 12px 12px 8px; }
+                  .side h1 { font-size: 16px; }
+                  #info { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                  #info span { display: inline; }
+                  #info span + span::before { content: " · "; }
+                  .navs { flex-direction: row; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
+                  .side nav { flex-direction: row; }
+                  .side nav a { min-height: 40px; }
+                  .side nav a[aria-current="page"] { box-shadow: inset 0 -3px 0 #60A5FA; }
+                  .side nav.links { margin: 0; padding: 0 0 0 6px; border-top: 0; border-left: 1px solid #222B3D; }
+                }
                 @media (max-width: 720px) {
                   main { padding: 16px; }
-                  header { padding: 16px; }
                   .request summary { display: flex; flex-wrap: wrap; gap: 4px 12px; }
                   .request summary .path { order: 1; flex-basis: 100%; padding-left: 28px; }
                   .request summary .num { text-align: left; }
@@ -246,7 +268,16 @@ final class DevUiPage {
               </style>
             </head>
             <body>
-              <header><h1>Black Marlin Dev UI</h1><span id="info">Loading…</span><nav id="sections" aria-label="Sections"></nav></header>
+              <aside class="side">
+                <div>
+                  <h1>Black Marlin <span>Dev UI</span></h1>
+                  <p id="info">Loading…</p>
+                </div>
+                <div class="navs">
+                  <nav id="sections" aria-label="Sections"></nav>
+                  <nav class="links" aria-label="Elsewhere"><a href="/docs">API docs</a><a href="/openapi.json">OpenAPI spec</a><a href="/health">Health check</a></nav>
+                </div>
+              </aside>
               <main>
                 <section id="overview" aria-labelledby="overview-title" hidden>
                   <div class="head">
@@ -373,7 +404,6 @@ final class DevUiPage {
                   <table id="typed-config" hidden><thead><tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Value</th><th scope="col">Source</th></tr></thead></table>
                 </section>
                 <section id="config-section"><h2>Configuration</h2><table><thead><tr><th>Key</th><th>Value</th><th>Source</th></tr></thead><tbody id="config"></tbody></table></section>
-                <section><h2>Links</h2><p><a href="/docs">API docs (Swagger UI)</a> · <a href="/openapi.json">OpenAPI spec</a> · <a href="/health">Health</a></p></section>
               </main>
               <script>
                 const cell = (text, cls) => { const td = document.createElement("td"); const c = document.createElement("code"); c.textContent = text; if (cls) c.className = cls; td.append(c); return td; };
@@ -821,7 +851,6 @@ final class DevUiPage {
                       const ids = data.messages.map(m => m.id).join(" ");
                       if (ids !== mailView.ids) { mailView.ids = ids; showMailList(data.messages); loadMail(); }
                     }
-                    if (first && location.hash === "#mail") mailSection.scrollIntoView();
                     if (data.kept && !document.hidden) mailPoll = setTimeout(loadMailList, 4000);
                   }).catch(e => {
                     mailSection.hidden = false;
@@ -848,7 +877,8 @@ final class DevUiPage {
                 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadMailList(); });
                 loadMailList();
                 fetch("/_marlin/api/info").then(r => r.json()).then(i => {
-                  document.getElementById("info").textContent = `v${i.version} · profiles: ${i.profiles.join(", ") || "none"} · Java ${i.java} · up ${i.uptimeSeconds}s`;
+                  document.getElementById("info").replaceChildren(...[`v${i.version}`, `Profiles: ${i.profiles.join(", ") || "none"}`,
+                    `Java ${i.java}`, `Up ${span(i.uptimeSeconds)}`].map(text => el("span", {}, text)));
                 });
                 fetch("/_marlin/api/routes").then(r => r.json()).then(routes => {
                   const body = document.getElementById("routes");
@@ -917,10 +947,35 @@ final class DevUiPage {
         static final String SECTIONS = """
                 const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
+                // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
+                const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);
+                let navIds = null;
+                let shown = null;
                 function updateNav() {
-                  document.getElementById("sections").replaceChildren(...SECTIONS.filter(([id]) => !document.getElementById(id).hidden)
-                    .map(([id, label]) => el("a", { href: "#" + id, textContent: label })));
+                  const list = available();
+                  const ids = list.map(([id]) => id).join(" ");
+                  // Rebuilt only when sections come or go, so a focused link keeps its focus while sections refresh.
+                  if (ids !== navIds) {
+                    navIds = ids;
+                    document.getElementById("sections").replaceChildren(...list.map(([id, label]) => el("a", { href: "#" + id, textContent: label })));
+                  }
+                  route();
                 }
+                function route() {
+                  const list = available();
+                  const target = list.find(([id]) => "#" + id === location.hash) || list[0];
+                  const id = target ? target[0] : null;
+                  SECTIONS.forEach(([s]) => document.getElementById(s).classList.toggle("away", s !== id));
+                  document.querySelectorAll("#sections a").forEach(a => {
+                    if (a.hash === "#" + id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+                  });
+                  if (id === shown) return;
+                  shown = id;
+                  document.title = (target ? target[1] + " · " : "") + "Dev UI · Black Marlin";
+                  // On narrow screens the links scroll sideways: bring the current one into view.
+                  document.querySelector("#sections a[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                }
+                window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
                 new MutationObserver(updateNav).observe(document.querySelector("main"), { subtree: true, attributes: true, attributeFilter: ["hidden"] });
                 updateNav();
                 const num = n => n === null || n === undefined ? "–" : n.toLocaleString();
@@ -1019,7 +1074,7 @@ final class DevUiPage {
                 }
                 function logsFor(id) {
                   const b = el("button", { type: "button", className: "link", textContent: "Show its logs" });
-                  b.addEventListener("click", () => { filterByRequest(id); logs.scrollIntoView(); });
+                  b.addEventListener("click", () => { filterByRequest(id); location.hash = "#logs"; });
                   return b;
                 }
                 function logLine(e) {

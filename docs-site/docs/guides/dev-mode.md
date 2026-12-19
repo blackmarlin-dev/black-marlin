@@ -31,6 +31,10 @@ In the `dev` profile:
 | `/_marlin` | Dev UI: totals, the SQL recent requests ran, logs, caches, health, modules, routes, effective config with sources |
 | `/health`, `/health/live`, `/health/ready` | Always on; see [health](health-and-shutdown.md) |
 
+The Dev UI shows one section at a time, picked from the sidebar, and the address names it
+(`/_marlin#logs`), so a section can be bookmarked and the browser's back button returns to the last
+one. Sections for features the app doesn't use aren't listed.
+
 Error responses include the exception detail in `dev` and `test`, never in other profiles.
 
 Outside `dev`, enable OpenAPI explicitly:
