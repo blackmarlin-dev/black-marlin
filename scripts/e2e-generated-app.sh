@@ -981,6 +981,17 @@ JAVA
     || { echo "error: OpsMetricsTest didn't run" >&2; exit 1; }
 )
 
+step "marlin add consul: off until CONSUL_URL is set, and tests don't register"
+(
+  cd agent-api
+  "$marlin" add consul >/dev/null
+  grep -q 'implementation("dev.blackmarlin:marlin-consul")' build.gradle.kts \
+    || { echo "error: marlin add consul didn't add marlin-consul" >&2; exit 1; }
+  grep -q 'url: ${CONSUL_URL:}' src/main/resources/application.yml \
+    || { echo "error: marlin add consul didn't add marlin.consul.url" >&2; exit 1; }
+  ./gradlew --quiet build
+)
+
 step "marlin add docker, kubernetes and github-actions: deployment files from the app's services"
 (
   cd agent-api
@@ -989,6 +1000,8 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
   grep -q "image: postgres:17-alpine" compose.yaml && grep -q "image: redis:8-alpine" compose.yaml \
     && grep -q "DB_URL: jdbc:postgresql://postgres:5432/agent_api" compose.yaml \
     || { echo "error: compose.yaml doesn't run the app's Postgres and Redis" >&2; exit 1; }
+  grep -q "image: hashicorp/consul:1.22" compose.yaml && grep -q "CONSUL_URL: http://consul:8500" compose.yaml \
+    || { echo "error: compose.yaml doesn't run Consul for marlin-consul" >&2; exit 1; }
   # An edited file is kept; --force replaces it.
   echo "# mine" >> compose.yaml
   "$marlin" add docker | grep -q "Kept compose.yaml" || { echo "error: marlin add docker replaced an edited compose.yaml" >&2; exit 1; }

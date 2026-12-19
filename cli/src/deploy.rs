@@ -33,10 +33,12 @@ struct Service {
 const SERVICES: &[Service] = &[
     Service { name: "postgres", signs: &["// marlin:postgres", "org.postgresql:postgresql"], capability: "postgres" },
     Service { name: "redis", signs: &["// marlin:redis", "dev.blackmarlin:marlin-redis"], capability: "redis" },
+    Service { name: "consul", signs: &["// marlin:consul", "dev.blackmarlin:marlin-consul"], capability: "consul" },
 ];
 
 pub const POSTGRES_IMAGE: &str = "postgres:17-alpine";
 pub const REDIS_IMAGE: &str = "redis:8-alpine";
+pub const CONSUL_IMAGE: &str = "hashicorp/consul:1.22";
 
 /// The services the app uses, in a fixed order.
 fn services(project: &Project) -> Vec<&'static Service> {
@@ -52,6 +54,16 @@ fn has_ops(project: &Project) -> bool {
 
 fn uses(services: &[&Service], name: &str) -> bool {
     services.iter().any(|s| s.name == name)
+}
+
+/// The variables in .env that move the ports compose.yaml opens on your machine.
+fn ports(services: &[&Service]) -> String {
+    let mut names = vec!["APP_PORT".to_string()];
+    names.extend(services.iter().map(|s| format!("{}_PORT", s.name.to_uppercase())));
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.join(""),
+    }
 }
 
 pub fn is_target(name: &str) -> bool {
@@ -217,7 +229,7 @@ fn compose(project: &Project, found: &[&Service]) -> String {
     ));
     s.push_str("#   marlin build && docker compose up --build   # everything, as in production\n#\n");
     s.push_str("# Values come from .env when it has them; the ports on your machine can be moved with\n");
-    s.push_str("# APP_PORT, POSTGRES_PORT and REDIS_PORT there.\n");
+    s.push_str(&format!("# {} there.\n", ports(found)));
     s.push_str(&format!("name: {n}\n\nservices:\n"));
     s.push_str(&format!("  app:\n    build: .\n    image: {n}:latest\n    ports:\n      - \"${{APP_PORT:-8080}}:8080\"\n"));
     s.push_str("    env_file:\n      - path: .env\n        required: false\n");
@@ -228,6 +240,9 @@ fn compose(project: &Project, found: &[&Service]) -> String {
     }
     if uses(found, "redis") {
         s.push_str("      REDIS_URL: redis://redis:6379\n");
+    }
+    if uses(found, "consul") {
+        s.push_str("      CONSUL_URL: http://consul:8500\n");
     }
     s.push_str("    depends_on:\n");
     for service in found {
@@ -250,7 +265,17 @@ fn compose(project: &Project, found: &[&Service]) -> String {
              timeout: 5s\n      retries: 30\n"
         ));
     }
-    s.push_str("\nvolumes:\n");
+    if uses(found, "consul") {
+        s.push_str(&format!(
+            "\n  # One agent in dev mode, keeping nothing on disk; the UI is at http://localhost:8500.\n  \
+             consul:\n    image: {CONSUL_IMAGE}\n    command: agent -dev -client 0.0.0.0\n    ports:\n      \
+             - \"${{CONSUL_PORT:-8500}}:8500\"\n    healthcheck:\n      test: [\"CMD\", \"consul\", \"members\"]\n      \
+             interval: 2s\n      timeout: 5s\n      retries: 30\n"
+        ));
+    }
+    if uses(found, "postgres") || uses(found, "redis") {
+        s.push_str("\nvolumes:\n");
+    }
     if uses(found, "postgres") {
         s.push_str("  postgres-data:\n");
     }
@@ -308,7 +333,9 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
          # Settings come from secrets.env next to this file (git-ignored; secrets.env.example lists them).\n\
          apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n"
     );
-    for service in &found {
+    // Consul isn't run here: in Kubernetes, clients find services by their DNS names, and a
+    // cluster that uses Consul installs it with its Helm chart.
+    for service in found.iter().filter(|s| s.name != "consul") {
         dev.push_str(&format!("  - {}.yaml\n", service.name));
     }
     dev.push_str(&format!(
@@ -864,6 +891,26 @@ mod tests {
         std::fs::create_dir_all(root.join("k8s/base")).unwrap();
         std::fs::write(root.join("k8s/base/deployment.yaml"), "").unwrap();
         assert!(hint_after_capability(&project, "ops").unwrap().contains("marlin add kubernetes"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn compose_runs_consul_for_apps_with_marlin_consul() {
+        let root = std::env::temp_dir().join(format!("marlin-deploy-consul-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        std::fs::write(root.join("build.gradle.kts"),
+            "dependencies {\n    implementation(\"dev.blackmarlin:marlin-consul\") // marlin:consul\n}\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let found = services(&project);
+        let file = compose(&project, &found);
+        assert!(file.contains("      CONSUL_URL: http://consul:8500\n"), "{file}");
+        assert!(file.contains("  consul:\n    image: hashicorp/consul:1.22\n    command: agent -dev -client 0.0.0.0\n"), "{file}");
+        assert!(file.contains("# APP_PORT and CONSUL_PORT there."), "{file}");
+        assert!(!file.contains("volumes:"), "Consul keeps nothing: {file}");
+        let dev = kubernetes(&project).into_iter().find(|(f, _)| f.ends_with("overlays/dev/kustomization.yaml")).unwrap().1;
+        assert!(!dev.contains("consul.yaml"), "{dev}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

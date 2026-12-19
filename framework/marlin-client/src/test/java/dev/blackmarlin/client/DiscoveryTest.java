@@ -152,6 +152,18 @@ class DiscoveryTest {
     }
 
     @Test
+    void aResolverThatKnowsNoInstancesIsAskedAgainSoon() {
+        AtomicLong now = new AtomicLong(1);
+        List<List<URI>> answers = new ArrayList<>(List.of(List.of(), List.of(URI.create("http://a"))));
+        Instances instances = new Instances("payments", service -> answers.removeFirst(), Duration.ofSeconds(30),
+            Duration.ofSeconds(30), now::get);
+        IllegalStateException none = assertThrows(IllegalStateException.class, () -> instances.pick(List.of()));
+        assertTrue(none.getMessage().contains("Check that payments is running and registered"), none.getMessage());
+        now.addAndGet(Duration.ofMillis(1500).toNanos());
+        assertEquals(URI.create("http://a"), instances.pick(List.of()), "a service that just started is found within a second");
+    }
+
+    @Test
     void whenEveryInstanceFailedRecentlyOneIsStillTried() {
         AtomicLong now = new AtomicLong(1);
         Instances instances = new Instances("p", service -> List.of(URI.create("http://a"), URI.create("http://b")),

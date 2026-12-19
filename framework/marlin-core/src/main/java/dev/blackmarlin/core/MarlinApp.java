@@ -60,6 +60,8 @@ public final class MarlinApp {
     private String basePackage = "";
     private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
     private final Map<String, StartupTask> beforeListen = new java.util.LinkedHashMap<>();
+    private final Map<String, java.util.function.Consumer<RunningApp>> afterListen = new java.util.LinkedHashMap<>();
+    private final Map<String, Runnable> onShutdown = new java.util.LinkedHashMap<>();
     private volatile State state = State.STARTING;
     private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
     private volatile dev.blackmarlin.core.access.AccessSource accessSource = dev.blackmarlin.core.access.AccessSource.TOKEN;
@@ -332,6 +334,36 @@ public final class MarlinApp {
     }
 
     /**
+     * Runs {@code task} once the app is ready: the server listens and every {@code onStart} has
+     * run. Registries use it to announce the app with the port it got. One that throws stops the
+     * app, so its message should name the fix.
+     *
+     * @param name a short name for errors, such as {@code consul}
+     * @param task the work, given the running app
+     * @return this app
+     */
+    public MarlinApp afterListen(String name, java.util.function.Consumer<RunningApp> task) {
+        assertNotStarted();
+        afterListen.put(name, task);
+        return this;
+    }
+
+    /**
+     * Runs {@code task} as shutdown starts: once {@code /health/ready} answers 503 and before the
+     * drain delay, while requests are still served. Registries use it to remove the app so callers
+     * stop picking it. A task that throws is logged and the shutdown goes on.
+     *
+     * @param name a short name for logs, such as {@code consul}
+     * @param task the work
+     * @return this app
+     */
+    public MarlinApp onShutdown(String name, Runnable task) {
+        assertNotStarted();
+        onShutdown.put(name, task);
+        return this;
+    }
+
+    /**
      * Whether the app has started and isn't shutting down: what {@code /health/ready} reports
      * before it runs the health checks.
      *
@@ -530,7 +562,7 @@ public final class MarlinApp {
         }
 
         List<Lifecycle> lifecycles = distinct(Lifecycle.class);
-        RunningApp app = new RunningApp(server, engine.name(), bindHost, grace, drainDelay, () -> state = State.STOPPING,
+        RunningApp app = new RunningApp(server, engine.name(), bindHost, grace, drainDelay, this::shuttingDown,
             pipeline::inFlight, () -> stopAll(lifecycles));
         this.running = app;
         for (Lifecycle l : lifecycles) {
@@ -542,6 +574,14 @@ public final class MarlinApp {
             }
         }
         state = State.READY;
+        for (Map.Entry<String, java.util.function.Consumer<RunningApp>> task : afterListen.entrySet()) {
+            try {
+                task.getValue().accept(app);
+            } catch (RuntimeException e) {
+                app.stop();
+                throw e;
+            }
+        }
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("marlin-shutdown").unstarted(app::stop));
 
         if (LOG.isLoggable(System.Logger.Level.INFO)) {
@@ -684,6 +724,17 @@ public final class MarlinApp {
         }
         return new Route(r.method(), Route.normalize(globalPrefix, r.path()), r.middlewares(), r.interceptors(), r.handler(),
             r.source(), false);
+    }
+
+    private void shuttingDown() {
+        state = State.STOPPING;
+        for (Map.Entry<String, Runnable> task : onShutdown.entrySet()) {
+            try {
+                task.getValue().run();
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "Shutdown task '" + task.getKey() + "' failed", e);
+            }
+        }
     }
 
     private void stopAll(List<Lifecycle> lifecycles) {

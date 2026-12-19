@@ -10,7 +10,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | --- | --- |
 | `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile |
 | `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)) |
-| `marlin add <capability>` / `remove` | postgres, redis, [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
+| `marlin add <capability>` / `remove` | postgres, redis, [consul](http-client.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
 | `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)) |

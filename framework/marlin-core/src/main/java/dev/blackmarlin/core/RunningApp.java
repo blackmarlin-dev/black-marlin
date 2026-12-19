@@ -52,7 +52,8 @@ public final class RunningApp {
      * Stops gracefully, as on Ctrl+C or SIGTERM:
      *
      * <ol>
-     *   <li>{@code /health/ready} starts answering 503, so load balancers stop sending traffic.</li>
+     *   <li>{@code /health/ready} starts answering 503, so load balancers stop sending traffic, and
+     *       {@link MarlinApp#onShutdown} tasks run, such as leaving a service registry.</li>
      *   <li>After {@code marlin.server.drain-delay} (default 0), the server stops accepting
      *       connections.</li>
      *   <li>Requests in progress get up to {@code marlin.server.shutdown-grace} (default 10 s) to
