@@ -96,12 +96,14 @@ fn tools() -> Value {
               "package": { "type": "string", "description": "The new base package, such as com.acme.orders." },
               "dryRun": { "type": "boolean" }, "build": { "type": "boolean", "description": "Compile afterwards (default true)." } },
             "required": ["package"] } },
-        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
+        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, event (a Kafka @Event record; topic sets its topic), consumer (a @Consumer of event), test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
               "target": { "type": "string", "description": "For kind test: the controller, service or module to write tests for." },
               "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" }, "log": { "type": "boolean", "description": "Give each class that does work an SLF4J logger, log" },
+              "topic": { "type": "string", "description": "For an event: its Kafka topic, such as orders.placed." },
+              "event": { "type": "string", "description": "For a consumer: the @Event record it consumes, such as OrderPlaced." },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
               "project": project },
             "required": ["kind", "name"] } }
@@ -155,6 +157,8 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 force: true,
                 empty: args["empty"].as_bool().unwrap_or(false),
                 log: args["log"].as_bool().unwrap_or(false),
+                topic: args["topic"].as_str().map(str::to_string),
+                event: args["event"].as_str().map(str::to_string),
             })
         }
         other => bail!("unknown tool {other}"),

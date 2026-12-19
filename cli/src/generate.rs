@@ -30,7 +30,7 @@ use crate::templates::{self as t, fill};
 pub struct GenerateArgs {
     /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res),
-    /// client (cl), or test: `marlin g test c|s|res <Class>`.
+    /// client (cl), event (ev), consumer (cons), or test: `marlin g test c|s|res <Class>`.
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
@@ -63,6 +63,14 @@ pub struct GenerateArgs {
     /// middleware, validator) an SLF4J logger, `log`.
     #[arg(long)]
     pub log: bool,
+
+    /// For an event: its Kafka topic. Default: the name with dots, such as order.placed.
+    #[arg(long)]
+    pub topic: Option<String>,
+
+    /// For a consumer: the @Event record it consumes, such as OrderPlaced.
+    #[arg(long)]
+    pub event: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -82,6 +90,8 @@ pub enum Kind {
     Migration,
     Resource,
     Client,
+    Event,
+    Consumer,
 }
 
 impl Kind {
@@ -102,10 +112,12 @@ impl Kind {
             "migration" | "mig" => Kind::Migration,
             "resource" | "res" => Kind::Resource,
             "client" | "cl" => Kind::Client,
+            "event" | "ev" => Kind::Event,
+            "consumer" | "cons" => Kind::Consumer,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), resource (res), client (cl) or test."
+                 migration (mig), resource (res), client (cl), event (ev), consumer (cons) or test."
             ),
         })
     }
@@ -122,13 +134,14 @@ impl Kind {
             Kind::Exception => "Exception",
             Kind::Validator => "Validator",
             Kind::Client => "Client",
+            Kind::Consumer => "Consumer",
             _ => "",
         }
     }
 
     /// Kinds that don't get their own folder by default.
     fn is_part(self) -> bool {
-        matches!(self, Kind::Entity | Kind::Enum | Kind::Dto | Kind::Exception | Kind::Validator)
+        matches!(self, Kind::Entity | Kind::Enum | Kind::Dto | Kind::Exception | Kind::Validator | Kind::Event)
     }
 
     fn role(self) -> Role {
@@ -147,6 +160,8 @@ impl Kind {
             Kind::Exception => Role::Exception,
             Kind::Validator => Role::Validator,
             Kind::Client => Role::Client,
+            Kind::Event => Role::Event,
+            Kind::Consumer => Role::Consumer,
         }
     }
 }
@@ -333,6 +348,23 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         ("path", path.as_str()),
         ("status", status),
     ];
+    if kind == Kind::Event {
+        let topic = args.topic.clone().unwrap_or_else(|| names::kebab(&simple).replace('-', "."));
+        if !topic.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) || topic.is_empty() || topic.len() > 249 {
+            bail!("'{topic}' isn't a Kafka topic name. Use letters, digits, '.', '_' and '-', such as orders.placed.");
+        }
+        plan.files.push((dir.join(format!("{simple}.java")), fill(t::EVENT, &[("pkg", &pkg), ("Name", &simple), ("topic", &topic)])));
+        if !uses_kafka(project) {
+            plan.notes.push("run `marlin add kafka` to publish and consume it".into());
+        }
+        if args.path.is_none() {
+            plan.notes.push(format!("placed in {pkg}; use -p to put it next to its feature"));
+        }
+        return Ok(plan);
+    }
+    if kind == Kind::Consumer {
+        return plan_consumer(project, args, plan, &dir, &pkg, &simple);
+    }
     let template = match kind {
         Kind::Module => t::MODULE,
         Kind::Controller => t::CONTROLLER,
@@ -347,7 +379,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
         Kind::Client => t::CLIENT,
-        Kind::Migration | Kind::Resource => unreachable!(),
+        Kind::Migration | Kind::Resource | Kind::Event | Kind::Consumer => unreachable!(),
     };
     let secured = has_security(project);
     plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(template, &values), secured)));
@@ -397,6 +429,204 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         plan.notes.push(format!("placed in {pkg}; use -p to put it next to its feature"));
     }
     Ok(plan)
+}
+
+/// Whether `marlin add kafka` has run.
+fn uses_kafka(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-kafka"))
+}
+
+/// A provider with a @Consumer method for `--event`, registered in the nearest module, and a test
+/// that hands it an event through TestEvents.
+fn plan_consumer(project: &Project, args: &GenerateArgs, mut plan: Plan, dir: &Path, pkg: &str, simple: &str) -> Result<Plan> {
+    let Some(event) = args.event.as_deref() else {
+        bail!("name the event it consumes: `marlin g consumer {} --event OrderPlaced` (an @Event record; `marlin g event` writes one).", args.name);
+    };
+    let event = names::pascal(event);
+    let (event_file, event_source) = find_event(project, &event)?;
+    let event_pkg = project.package_of(event_file.parent().unwrap_or(dir));
+    let event_import = if event_pkg == pkg { String::new() } else { format!("import {event_pkg}.{event};\n") };
+    let class = format!("{simple}Consumer");
+    let values = [("pkg", pkg), ("Name", simple), ("Event", event.as_str()), ("eventImport", event_import.as_str())];
+    plan.files.push((dir.join(format!("{class}.java")), fill(t::CONSUMER, &values)));
+
+    match sample_event(&event, &event_source) {
+        Some(sample) => {
+            let test_dir = project.test_dir_for(dir);
+            let test_pkg = pkg.to_string();
+            let mut imports = String::new();
+            if project.base_package != test_pkg {
+                imports.push_str(&format!("import {}.AppModule;\n", project.base_package));
+            }
+            if event_pkg != test_pkg {
+                imports.push_str(&format!("import {event_pkg}.{event};\n"));
+            }
+            let event_simple = sample.split('(').next().unwrap_or(&event).rsplit('.').next().unwrap_or(&event).to_string();
+            let test = fill(t::CONSUMER_TEST, &[("pkg", pkg), ("Name", simple), ("imports", &imports), ("Sample", &sample),
+                ("EventSimple", &event_simple)]);
+            plan.files.push((test_dir.join(format!("{class}Test.java")), test));
+        }
+        None => plan.notes.push(format!("{event} isn't a record with components marlin can fill in, so there's no test; write one with TestEvents")),
+    }
+    match nearest_module(project, dir) {
+        Some(module) => plan.registrations.push(Registration {
+            module_file: module,
+            key: "providers",
+            class_simple: class.clone(),
+            class_fqn: format!("{pkg}.{class}"),
+        }),
+        None => plan.notes.push(format!("no module found above {}; add {class} to a module's providers by hand", project.relative(dir))),
+    }
+    if !uses_kafka(project) {
+        plan.notes.push("run `marlin add kafka` so there's a broker to consume from".into());
+    }
+    Ok(plan)
+}
+
+/// The file of the @Event record or sealed interface named `event`, and its source.
+fn find_event(project: &Project, event: &str) -> Result<(PathBuf, String)> {
+    let mut found = Vec::new();
+    let mut stack = vec![project.java_main()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|n| n.to_string_lossy() == format!("{event}.java")) {
+                let source = std::fs::read_to_string(&path).unwrap_or_default();
+                if source.contains("@Event(") {
+                    found.push((path, source));
+                }
+            }
+        }
+    }
+    match found.len() {
+        0 => bail!(
+            "no @Event record named {event} in src/main/java. Write one with `marlin g event {}`, or pass the name of an existing one.",
+            names::kebab(event)
+        ),
+        1 => Ok(found.remove(0)),
+        _ => bail!(
+            "{} @Event types are named {event}: {}. Rename one; consumers find an event by its type.",
+            found.len(),
+            found.iter().map(|(p, _)| project.relative(p)).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// `OrderPlaced(java.util.UUID.randomUUID(), "example", 1L)` for the event's record components, or
+/// for a sealed interface its first nested record (`OrderEvent.Placed(...)`); None when that can't be done.
+fn sample_event(event: &str, source: &str) -> Option<String> {
+    let (record, header) = if source.contains(&format!("sealed interface {event}")) {
+        let at = source.find("record ")?;
+        let rest = &source[at + "record ".len()..];
+        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        (format!("{event}.{name}"), &rest[name.len()..])
+    } else {
+        let at = source.find(&format!("record {event}("))?;
+        (event.to_string(), &source[at + "record ".len() + event.len()..])
+    };
+    let open = header.find('(')?;
+    let mut depth = 0;
+    let mut end = None;
+    for (i, c) in header[open..].char_indices() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' | '>' => {
+                depth -= 1;
+                if depth == 0 && c == ')' {
+                    end = Some(open + i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let inner = &header[open + 1..end?];
+    let mut parts = Vec::new();
+    let mut depth = 0;
+    let mut current = String::new();
+    for c in inner.chars() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut current));
+                continue;
+            }
+            _ => {}
+        }
+        current.push(c);
+    }
+    if !current.trim().is_empty() {
+        parts.push(current);
+    }
+    let values: Vec<String> = parts.iter().map(|p| sample_value(p.trim())).collect();
+    Some(format!("{record}({})", values.join(", ")))
+}
+
+/// A value for one record component such as `@Key UUID orderId` or `@Email String email`.
+fn sample_value(component: &str) -> String {
+    // Drop annotations, with their arguments: `@Size(max = 5) String name` becomes `String name`.
+    let mut annotations = String::new();
+    let mut rest = String::new();
+    let mut chars = component.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '@' {
+            rest.push(c);
+            continue;
+        }
+        let mut name = String::from("@");
+        while let Some(&n) = chars.peek() {
+            if n.is_alphanumeric() || n == '.' || n == '_' {
+                name.push(n);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if chars.peek() == Some(&'(') {
+            let mut depth = 0;
+            for n in chars.by_ref() {
+                match n {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        annotations.push_str(&name);
+        annotations.push(' ');
+    }
+    // The type is everything before the component's name.
+    let rest = rest.trim();
+    let ty = rest.rsplit_once(char::is_whitespace).map(|(t, _)| t.trim()).unwrap_or("");
+    let ty = ty.split('<').next().unwrap_or(ty);
+    let base = ty.rsplit('.').next().unwrap_or(ty);
+    match base {
+        "UUID" => "java.util.UUID.randomUUID()".into(),
+        "String" if annotations.contains("@Email") => "\"ada@example.com\"".into(),
+        "String" => "\"example\"".into(),
+        "long" | "Long" => "1L".into(),
+        "int" | "Integer" => "1".into(),
+        "short" | "Short" => "(short) 1".into(),
+        "double" | "Double" => "1.0".into(),
+        "float" | "Float" => "1.0f".into(),
+        "boolean" | "Boolean" => "true".into(),
+        "BigDecimal" => "java.math.BigDecimal.ONE".into(),
+        "Instant" => "java.time.Instant.now()".into(),
+        "LocalDate" => "java.time.LocalDate.now()".into(),
+        "List" => "java.util.List.of()".into(),
+        "Set" => "java.util.Set.of()".into(),
+        "Map" => "java.util.Map.of()".into(),
+        _ => "null".into(),
+    }
 }
 
 /// The eight classes of a CRUD resource, a controller test and a migration, laid out by the
@@ -1074,7 +1304,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, log: false }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, log: false, topic: None, event: None }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {
@@ -1176,6 +1406,51 @@ mod tests {
         flat.flat = true;
         let planned = super::plan(&p, Kind::Controller, &flat).unwrap();
         file(&planned, &p, "payments/web/RefundsController.java");
+    }
+
+    #[test]
+    fn events_and_consumers_follow_the_layout() {
+        let p = project_in("layer", "-events");
+        let base = p.root.join("src/main/java/com/acme/shop");
+        std::fs::create_dir_all(base.join("orders")).unwrap();
+        std::fs::write(base.join("orders/OrdersModule.java"), "package com.acme.shop.orders;\n\n@Module\npublic final class OrdersModule {}\n").unwrap();
+
+        let event = super::plan(&p, Kind::Event, &args("order-placed", Some("orders"))).unwrap();
+        let source = file(&event, &p, "orders/event/OrderPlaced.java");
+        assert!(source.contains("package com.acme.shop.orders.event;") && source.contains("@Event(\"order.placed\")"), "{source}");
+        assert!(source.contains("public record OrderPlaced(@Key UUID id)"), "{source}");
+        let mut topic = args("order-placed", Some("orders"));
+        topic.topic = Some("orders placed".into());
+        assert!(super::plan(&p, Kind::Event, &topic).err().unwrap().to_string().contains("isn't a Kafka topic name"));
+
+        // The consumer needs the event on disk.
+        std::fs::create_dir_all(base.join("orders/event")).unwrap();
+        std::fs::write(base.join("orders/event/OrderPlaced.java"),
+            "package com.acme.shop.orders.event;\n\n@Event(\"orders.placed\")\npublic record OrderPlaced(@Key UUID orderId, @Email String email, long cents, Status status) {}\n").unwrap();
+        let mut consumer = args("billing", Some("orders"));
+        consumer.event = Some("OrderPlaced".into());
+        let planned = super::plan(&p, Kind::Consumer, &consumer).unwrap();
+        let source = file(&planned, &p, "orders/consumer/BillingConsumer.java");
+        assert!(source.contains("import com.acme.shop.orders.event.OrderPlaced;") && source.contains("public void on(OrderPlaced event, EventContext context)"), "{source}");
+        let test = planned.files.iter().find(|(path, _)| path.ends_with("BillingConsumerTest.java")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(test.contains("events.publish(new OrderPlaced(java.util.UUID.randomUUID(), \"ada@example.com\", 1L, null));"), "{test}");
+        assert!(test.contains("import com.acme.shop.AppModule;") && test.contains("void handlesOrderPlaced()"), "{test}");
+        assert_eq!(planned.registrations[0].key, "providers");
+        assert!(planned.registrations[0].module_file.ends_with("orders/OrdersModule.java"));
+
+        let mut missing = args("billing", Some("orders"));
+        missing.event = Some("OrderShipped".into());
+        assert!(super::plan(&p, Kind::Consumer, &missing).err().unwrap().to_string().contains("no @Event record named OrderShipped"));
+        assert!(super::plan(&p, Kind::Consumer, &args("billing", Some("orders"))).err().unwrap().to_string().contains("--event OrderPlaced"));
+
+        let hex = project_in("hexagonal", "-events");
+        file(&super::plan(&hex, Kind::Event, &args("order-placed", Some("orders"))).unwrap(), &hex, "orders/domain/OrderPlaced.java");
+    }
+
+    #[test]
+    fn a_sealed_event_samples_its_first_record() {
+        let source = "@Event(\"orders\")\npublic sealed interface OrderEvent permits OrderEvent.Placed {\n    record Placed(@Key UUID orderId, List<Map<String, Integer>> lines) implements OrderEvent {}\n}\n";
+        assert_eq!(sample_event("OrderEvent", source).unwrap(), "OrderEvent.Placed(java.util.UUID.randomUUID(), java.util.List.of())");
     }
 
     #[test]

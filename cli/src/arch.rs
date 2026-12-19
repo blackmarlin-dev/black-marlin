@@ -38,6 +38,10 @@ pub enum Role {
     Validator,
     /// An @HttpClient interface for another service.
     Client,
+    /// An @Event record: the payload of a Kafka topic, shared with the apps that consume it.
+    Event,
+    /// A provider with @Consumer methods: Kafka's way in, like a controller for HTTP.
+    Consumer,
 }
 
 impl Arch {
@@ -92,19 +96,22 @@ impl Arch {
                 Middleware => "middleware",
                 Validator => "validator",
                 Client => "client",
+                Event => "event",
+                Consumer => "consumer",
             },
             Arch::Hexagonal => match role {
                 Module => "",
-                Entity | Enum | Repository => "domain",
+                Entity | Enum | Repository | Event => "domain",
                 Service | Exception | Validator => "application",
                 Controller | Dto | Guard | Interceptor | Middleware => "adapter/web",
                 RepositoryAdapter => "adapter/persistence",
                 Client => "adapter/http",
+                Consumer => "adapter/messaging",
             },
             Arch::Modular => match role {
                 Module => "",
-                Service | Dto | Entity | Enum | Exception => "api",
-                Controller | Repository | RepositoryAdapter | Guard | Interceptor | Middleware | Validator | Client => "internal",
+                Service | Dto | Entity | Enum | Exception | Event => "api",
+                Controller | Repository | RepositoryAdapter | Guard | Interceptor | Middleware | Validator | Client | Consumer => "internal",
             },
         }
     }
@@ -114,7 +121,7 @@ impl Arch {
         use Role::*;
         let mut all: Vec<&'static str> = [
             Controller, Service, Repository, RepositoryAdapter, Dto, Entity, Enum, Exception, Guard, Interceptor,
-            Middleware, Validator, Client,
+            Middleware, Validator, Client, Event, Consumer,
         ]
         .into_iter()
         .map(|r| self.folder(r))

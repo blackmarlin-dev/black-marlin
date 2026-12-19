@@ -1233,4 +1233,33 @@ JAVA
   rm build.log sync.txt draft.txt
 )
 
+step "marlin add kafka, g event and g consumer: an event published to Kafka in Docker reaches the consumer"
+cd "$work"
+"$marlin" new events-api >/dev/null
+(
+  cd events-api
+  "$marlin" add kafka >/dev/null
+  git add -A && git commit --quiet -m "Kafka"
+  "$marlin" g event order-placed -p orders
+  "$marlin" g consumer billing -p orders --event OrderPlaced --force
+  events_dir=src/main/java/com/example/eventsapi/orders
+  [ -f "$events_dir/event/OrderPlaced.java" ] && [ -f "$events_dir/consumer/BillingConsumer.java" ] \
+    && [ -f src/test/java/com/example/eventsapi/orders/consumer/BillingConsumerTest.java ] \
+    || { echo "error: marlin g event/consumer didn't write OrderPlaced, BillingConsumer and its test" >&2; exit 1; }
+  grep -q '@Event("order.placed")' "$events_dir/event/OrderPlaced.java" \
+    || { echo "error: OrderPlaced doesn't name its topic order.placed" >&2; exit 1; }
+  grep -rq "BillingConsumer.class" src/main/java \
+    || { echo "error: marlin g consumer didn't register BillingConsumer in a module" >&2; exit 1; }
+  cp "$repo/scripts/e2e/kafka/DeliveryTest.java" src/test/java/com/example/eventsapi/orders/consumer/
+  ./gradlew --quiet build
+  for test in BillingConsumerTest DeliveryTest; do
+    grep -q 'failures="0" errors="0"' build/test-results/test/*"$test".xml \
+      || { echo "error: events-api's $test failed" >&2; exit 1; }
+  done
+  grep -q '"topic":"order.placed"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
+    || { echo "error: the metadata doesn't list topic order.placed" >&2; exit 1; }
+  "$marlin" explain app | grep -q "order.placed (OrderPlaced) -> BillingConsumer.on, the app's group" \
+    || { echo "error: marlin explain doesn't show what BillingConsumer consumes" >&2; "$marlin" explain app >&2; exit 1; }
+)
+
 step "OK: generated apps build and pass their tests ($work)"

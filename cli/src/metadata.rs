@@ -224,6 +224,56 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
+/// A Kafka topic from `events` in the metadata (ADR 0036): its `@Event` type and the consumers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventTopic {
+    pub topic: String,
+    /// The `@Event` record or sealed interface.
+    pub event_type: String,
+    /// The records on the topic: the type itself, or each record a sealed interface permits.
+    pub records: Vec<String>,
+    pub consumers: Vec<EventConsumer>,
+}
+
+/// A `@Consumer` method: `source` is `com.acme.Billing#on`; `group` is None for the app's group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventConsumer {
+    pub source: String,
+    pub group: Option<String>,
+    pub concurrency: u64,
+    pub attempts: u64,
+}
+
+/// The `events` section; empty for apps without marlin-kafka or built before it existed.
+pub fn events(value: &Value) -> Vec<EventTopic> {
+    value["events"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|e| EventTopic {
+                    topic: e["topic"].as_str().unwrap_or_default().to_string(),
+                    event_type: e["type"].as_str().unwrap_or_default().to_string(),
+                    records: strings(&e["records"]),
+                    consumers: e["consumers"]
+                        .as_array()
+                        .map(|cs| {
+                            cs.iter()
+                                .map(|c| EventConsumer {
+                                    source: c["source"].as_str().unwrap_or_default().to_string(),
+                                    group: c["group"].as_str().map(str::to_string),
+                                    concurrency: c["concurrency"].as_u64().unwrap_or(1),
+                                    attempts: c["attempts"].as_u64().unwrap_or(3),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn routes(project: &Project) -> Result<Output> {
     let m = load(project)?;
     let prefix = global_prefix(project);
@@ -422,9 +472,30 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
             ));
         }
     }
+    // Topics this module's providers consume (marlin-kafka).
+    let providers = strings(&module["providers"]);
+    let mut consumes: Vec<Value> = Vec::new();
+    for topic in events(&m.value) {
+        for c in &topic.consumers {
+            let owner = c.source.split('#').next().unwrap_or_default();
+            if providers.iter().any(|p| p == owner) {
+                let group = c.group.clone().unwrap_or_else(|| "the app's group".into());
+                if consumes.is_empty() {
+                    text.push_str("  Consumes:\n");
+                }
+                text.push_str(&format!(
+                    "    {} ({}) -> {}, {group}\n",
+                    topic.topic,
+                    simple(&topic.event_type),
+                    simple_handler(&c.source)
+                ));
+                consumes.push(json!({ "topic": topic.topic, "event": topic.event_type, "consumer": c.source, "group": c.group }));
+            }
+        }
+    }
     text.push_str(stale_note(&m));
     Ok(Output::new(
-        json!({ "module": module, "importedBy": imported_by, "routes": routes, "stale": m.stale }),
+        json!({ "module": module, "importedBy": imported_by, "routes": routes, "consumes": consumes, "stale": m.stale }),
         text,
     ))
 }
@@ -436,6 +507,21 @@ pub fn metadata_path(project: &Project) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reads_kafka_events() {
+        let value = json!({ "events": [{
+            "topic": "orders.placed", "type": "shop.OrderPlaced", "records": ["shop.OrderPlaced"], "keys": ["shop.OrderPlaced.orderId"],
+            "consumers": [{ "source": "shop.Billing#on", "group": null, "concurrency": 1, "attempts": 3 },
+                          { "source": "shop.Audit#on", "group": "audit", "concurrency": 2, "attempts": 5 }]
+        }]});
+        let topics = events(&value);
+        assert_eq!(topics.len(), 1);
+        assert_eq!(topics[0].event_type, "shop.OrderPlaced");
+        assert_eq!(topics[0].consumers[0].group, None);
+        assert_eq!(topics[0].consumers[1], EventConsumer { source: "shop.Audit#on".into(), group: Some("audit".into()), concurrency: 2, attempts: 5 });
+        assert!(events(&json!({})).is_empty(), "metadata from before marlin-kafka has no events");
+    }
     use super::*;
 
     #[test]
