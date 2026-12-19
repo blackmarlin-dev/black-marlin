@@ -65,14 +65,17 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-accounts\")"],
         build_block: "",
-        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n  sessions:\n    # Browser sessions end after this long without requests, or this long after sign-in.\n    idle-timeout: PT30M\n    absolute-timeout: PT12H\n    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).\n    same-site: lax\n",
+        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n    # The name authenticator apps show next to the account (default: app.name).\n    # second-factor.issuer: Acme\n  # Codes sent by email or SMS: how long they work and how many wrong tries they allow.\n  one-time-codes:\n    ttl: PT10M\n    max-attempts: 5\n  sessions:\n    # Browser sessions end after this long without requests, or this long after sign-in.\n    idle-timeout: PT30M\n    absolute-timeout: PT12H\n    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).\n    same-site: lax\n",
         test_config: "",
         env: "",
         note: "accounts/AccountsController serves POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out), \
                cookie sessions for browsers (POST, GET and DELETE /auth/session) and GET /auth/me; delete the routes you don't use. \
                Access tokens are signed with JWT_SECRET, so set it in .env. Give accounts roles with Accounts.setRoles, \
                and issue API keys for services with IssuedApiKeys.issue. Sign-in and register are rate limited per client \
-               address; behind a proxy, set marlin.server.trusted-proxies.",
+               address; behind a proxy, set marlin.server.trusted-proxies. accounts/MfaController sets up second factors \
+               (authenticator apps, recovery codes; email and SMS codes once AccountsModule has a CodeSender), and \
+               @SecondFactor(within = \"PT10M\") asks for a recent one on sensitive routes. TOTP secrets are encrypted: \
+               run `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).",
     },
     Capability {
         name: "redis",
@@ -511,7 +514,7 @@ fn access_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
     Ok(writes)
 }
 
-/// The migration with the marlin-accounts tables, `accounts/AccountsModule`, its controller and
+/// The migration with the marlin-accounts tables, `accounts/AccountsModule`, its controllers and
 /// test, and `database/DatabaseModule` when no module provides a Db yet. AccountsModule is
 /// registered in AppModule's imports. Files that exist are kept, so reruns keep edits.
 fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
@@ -548,6 +551,10 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     let controller = base.join("accounts/AccountsController.java");
     if !controller.exists() {
         writes.push((controller, crate::templates::fill(crate::templates::ACCOUNTS_CONTROLLER, &values)));
+    }
+    let mfa = base.join("accounts/MfaController.java");
+    if !mfa.exists() {
+        writes.push((mfa, crate::templates::fill(crate::templates::MFA_CONTROLLER, &values)));
     }
     let test = project.java_test().join(&package).join("accounts/AccountsControllerTest.java");
     if !test.exists() {

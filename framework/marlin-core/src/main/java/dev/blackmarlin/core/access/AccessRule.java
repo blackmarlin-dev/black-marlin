@@ -1,5 +1,7 @@
 package dev.blackmarlin.core.access;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -17,8 +19,62 @@ import java.util.stream.Collectors;
  * <p>Every requirement must hold. Within one, {@code any} needs one of the names and {@code all}
  * needs every one. A caller is in a role group when they hold one of its roles, and has a
  * permission group when they hold all of its permissions. {@code @Public} routes have no rule.
+ *
+ * <p>{@code @SecondFactor} adds {@link #withSecondFactor(Duration)}: the caller signed in with a
+ * second factor, recently enough.
+ *
+ * @param secondFactor what {@code @SecondFactor} asks for, or null
  */
-public record AccessRule(List<Requirement> requirements) {
+public record AccessRule(List<Requirement> requirements, SecondFactor secondFactor) {
+
+    /**
+     * A second factor at sign-in: the {@code amr} claim includes {@code mfa} (RFC 8176), and when
+     * {@code within} is set, {@code auth_time} is no older than that.
+     *
+     * @param within how recent the sign-in must be, or null for any time
+     */
+    public record SecondFactor(Duration within) {
+
+        /** Whether the caller's claims show a second factor, recent enough at {@code now}. */
+        public boolean satisfiedBy(Principal caller, Instant now) {
+            Object amr = caller.claims().get("amr");
+            boolean used = amr instanceof Collection<?> methods ? methods.contains("mfa") : "mfa".equals(amr);
+            if (!used || within == null) {
+                return used;
+            }
+            Instant at = switch (caller.claims().get("auth_time")) {
+                case Number seconds -> Instant.ofEpochSecond(seconds.longValue());
+                case Instant instant -> instant;
+                case null, default -> null;
+            };
+            return at != null && !now.isAfter(at.plus(within));
+        }
+
+        /** "a second factor" or "a second factor in the last 10 minutes". */
+        public String describe() {
+            return within == null ? "a second factor" : "a second factor in the last " + words(within);
+        }
+
+        /** {@code 10 minutes}, {@code 1 hour}, {@code 90 seconds}. */
+        public static String words(Duration d) {
+            long seconds = d.toSeconds();
+            if (seconds % 86400 == 0) {
+                return plural(seconds / 86400, "day");
+            }
+            if (seconds % 3600 == 0) {
+                return plural(seconds / 3600, "hour");
+            }
+            return seconds % 60 == 0 ? plural(seconds / 60, "minute") : plural(seconds, "second");
+        }
+
+        private static String plural(long n, String unit) {
+            return n + " " + unit + (n == 1 ? "" : "s");
+        }
+    }
+
+    public AccessRule(List<Requirement> requirements) {
+        this(requirements, null);
+    }
 
     /**
      * Roles, permissions or groups the caller must hold.
@@ -164,12 +220,26 @@ public record AccessRule(List<Requirement> requirements) {
     private AccessRule and(Requirement requirement) {
         var all = new ArrayList<>(requirements);
         all.add(requirement);
-        return new AccessRule(all);
+        return new AccessRule(all, secondFactor);
+    }
+
+    /** The caller signed in with a second factor, at any time. */
+    public AccessRule withSecondFactor() {
+        return new AccessRule(requirements, new SecondFactor(null));
+    }
+
+    /** The caller signed in, or confirmed, with a second factor no longer ago than {@code within}. */
+    public AccessRule withSecondFactor(Duration within) {
+        if (within == null || within.isNegative() || within.isZero()) {
+            throw new IllegalArgumentException("A second factor's time must be positive, such as Duration.ofMinutes(10).");
+        }
+        return new AccessRule(requirements, new SecondFactor(within));
     }
 
     /** For people: "signed in", or "roles ADMIN or SUPPORT, and permission orders:refund". */
     public String describe() {
-        return requirements.isEmpty() ? "signed in"
+        String names = requirements.isEmpty() ? "signed in"
             : requirements.stream().map(Requirement::describe).collect(Collectors.joining(", and "));
+        return secondFactor == null ? names : names + ", and " + secondFactor.describe();
     }
 }

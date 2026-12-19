@@ -269,7 +269,7 @@ step "marlin add access: roles and groups in the database, migrated and tested o
     || { echo "error: the marlin-access migration didn't run on the test database" >&2; exit 1; }
 )
 
-step "marlin add accounts: tokens and cookie sessions on Postgres, then marlin add cors"
+step "marlin add accounts: tokens, cookie sessions and second factors on Postgres, then marlin add cors"
 (
   cd agent-api
   "$marlin" add accounts
@@ -284,6 +284,10 @@ step "marlin add accounts: tokens and cookie sessions on Postgres, then marlin a
     || { echo "error: the marlin-accounts and marlin-sessions migrations didn't run on the test database" >&2; exit 1; }
   grep -q 'testcase name="browsersUseASessionCookieAndTheCsrfToken' build/test-results/test/*AccountsControllerTest*.xml \
     || { echo "error: the generated AccountsControllerTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="anAuthenticatorAppBecomesASecondFactor' build/test-results/test/*AccountsControllerTest*.xml \
+    || { echo "error: the generated second-factor test didn't run" >&2; exit 1; }
+  grep -q 'answers 401 without a second factor in the last 10 minutes' build/test-results/test/*AccessTest*.xml \
+    || { echo "error: the generated AccessTest doesn't cover MfaController's @SecondFactor routes" >&2; exit 1; }
   grep -q '"logger":"dev.blackmarlin.audit"' build/test-results/test/*AccountsControllerTest*.xml \
     || { echo "error: the generated accounts tests didn't write audit events to the JSON log" >&2; exit 1; }
   grep -rq "RateLimitInterceptor(app::rateLimitStore, 10" build/generated \

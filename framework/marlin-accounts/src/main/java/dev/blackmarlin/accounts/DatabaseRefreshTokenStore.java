@@ -17,14 +17,15 @@ public final class DatabaseRefreshTokenStore implements RefreshTokenStore {
 
     @Override
     public void save(RefreshToken t) {
-        db.update("insert into marlin_refresh_tokens (hash, family, account_id, expires_at, used_at, revoked)"
-                + " values (?, ?, ?, ?, ?, ?)",
-            t.hash(), t.family(), t.accountId(), Times.of(t.expiresAt()), Times.of(t.usedAt()), t.revoked());
+        db.update("insert into marlin_refresh_tokens (hash, family, account_id, expires_at, used_at, revoked, amr, auth_time)"
+                + " values (?, ?, ?, ?, ?, ?, ?, ?)",
+            t.hash(), t.family(), t.accountId(), Times.of(t.expiresAt()), Times.of(t.usedAt()), t.revoked(),
+            String.join(" ", t.amr()), Times.of(t.authTime()));
     }
 
     @Override
     public Optional<RefreshToken> find(String hash) {
-        return db.queryOne("select hash, family, account_id, expires_at, used_at, revoked from marlin_refresh_tokens"
+        return db.queryOne("select hash, family, account_id, expires_at, used_at, revoked, amr, auth_time from marlin_refresh_tokens"
             + " where hash = ?", DatabaseRefreshTokenStore::token, hash);
     }
 
@@ -51,6 +52,8 @@ public final class DatabaseRefreshTokenStore implements RefreshTokenStore {
 
     private static RefreshToken token(ResultSet row) throws SQLException {
         return new RefreshToken(row.getString("hash"), row.getString("family"), row.getString("account_id"),
-            Times.read(row, "expires_at"), Times.read(row, "used_at"), row.getBoolean("revoked"));
+            Times.read(row, "expires_at"), Times.read(row, "used_at"), row.getBoolean("revoked"),
+            java.util.Arrays.stream(row.getString("amr").split(" ")).filter(m -> !m.isEmpty()).toList(),
+            Times.read(row, "auth_time"));
     }
 }

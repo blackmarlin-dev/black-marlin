@@ -124,10 +124,19 @@ final class SpecBuilder {
             if (access != null && !Boolean.TRUE.equals(access.get("public"))) {
                 Map<String, Object> problemContent = Map.of("application/problem+json",
                     Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")));
-                responses.put("401", Map.of("description", "Not signed in, or the credential is invalid", "content", problemContent));
                 String summary = (String) access.get("summary");
-                if (!"signed in".equals(summary)) {
-                    responses.put("403", Map.of("description", "Signed in, but without " + summary, "content", problemContent));
+                Object secondFactor = access.get("secondFactor");
+                // The summary ends with the second factor; roles and permissions are what a 403 is about.
+                int factorAt = summary.indexOf(", and a second factor");
+                String names = factorAt < 0 ? summary : summary.substring(0, factorAt);
+                responses.put("401", Map.of("description", secondFactor == null ? "Not signed in, or the credential is invalid"
+                    : "Not signed in, the credential is invalid, or the sign-in lacks " + summary.substring(factorAt + 6)
+                    + " (WWW-Authenticate: Bearer error=\"insufficient_user_authentication\")", "content", problemContent));
+                if (!"signed in".equals(names)) {
+                    responses.put("403", Map.of("description", "Signed in, but without " + names, "content", problemContent));
+                }
+                if (secondFactor != null) {
+                    operation.put("x-second-factor", secondFactor);
                 }
                 if (!security.isEmpty()) {
                     operation.put("security", security);

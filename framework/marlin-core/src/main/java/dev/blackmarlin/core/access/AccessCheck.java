@@ -40,6 +40,9 @@ public final class AccessCheck implements Middleware {
                 throw denied(requirement.describe());
             }
         }
+        if (rule.secondFactor() != null && !rule.secondFactor().satisfiedBy(principal, java.time.Instant.now())) {
+            throw secondFactorNeeded(ctx, rule.secondFactor());
+        }
         next.run();
     }
 
@@ -50,6 +53,19 @@ public final class AccessCheck implements Middleware {
     public static HttpStatusException denied(String what) {
         dev.blackmarlin.core.audit.Audit.denied("access.denied", null, java.util.Map.of("needs", what));
         return new HttpStatusException(403, "This route needs " + what + ".");
+    }
+
+    /**
+     * The 401 for a caller without a recent enough second factor (RFC 9470), with a
+     * {@code WWW-Authenticate} header clients can act on.
+     */
+    public static HttpStatusException secondFactorNeeded(Context ctx, AccessRule.SecondFactor needed) {
+        ctx.header("WWW-Authenticate", "Bearer error=\"insufficient_user_authentication\", error_description=\"A second factor"
+            + " is required\"" + (needed.within() == null ? "" : ", max_age=" + needed.within().toSeconds()));
+        dev.blackmarlin.core.audit.Audit.denied("access.second-factor-needed", null,
+            java.util.Map.of("needs", needed.describe()));
+        return HttpStatusException.unauthorized("This route needs " + needed.describe() + ". Confirm a code from your"
+            + " authenticator app (with marlin-accounts: POST /auth/step-up), then call it again.");
     }
 
     private Principal signedIn(Context ctx) throws Exception {

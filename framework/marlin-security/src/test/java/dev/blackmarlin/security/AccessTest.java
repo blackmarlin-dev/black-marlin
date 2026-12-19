@@ -57,7 +57,35 @@ class AccessTest {
             "POST /orders/{id}/audit answers 403 without roles ADMIN and AUDITOR, and permission orders:read",
             "GET /orders/{id}/invoice answers 401 without credentials",
             "POST /orders/{id}/cancel answers 401 without credentials",
-            "POST /orders/{id}/cancel answers 403 without permission orders:cancel"), names);
+            "POST /orders/{id}/cancel answers 403 without permission orders:cancel",
+            "POST /orders/{id}/payout answers 401 without credentials",
+            "POST /orders/{id}/payout answers 403 without permission orders:refund",
+            "POST /orders/{id}/payout answers 401 without a second factor in the last 10 minutes"), names);
+    }
+
+    @Test
+    void aSecondFactorRouteAsksForARecentOneWithAnRfc9470Challenge(TestClient client) {
+        long now = Instant.now().getEpochSecond();
+        Map<String, Object> permitted = Map.of("scope", "orders:refund");
+        TestResponse password = bearer(client, Map.of("scope", "orders:refund", "amr", List.of("pwd"), "auth_time", now))
+            .post("/orders/7/payout", null);
+        assertEquals(401, password.status(), password.body());
+        assertEquals("Bearer error=\"insufficient_user_authentication\", error_description=\"A second factor is required\","
+            + " max_age=600", password.header("WWW-Authenticate").orElse(""));
+        assertTrue(password.body().contains("This route needs a second factor in the last 10 minutes."), password.body());
+        assertEquals(401, bearer(client, permitted).post("/orders/7/payout", null).status());
+
+        assertEquals(204, bearer(client, Map.of("scope", "orders:refund", "amr", List.of("pwd", "mfa"), "auth_time", now))
+            .post("/orders/7/payout", null).status());
+        assertEquals(401, bearer(client, Map.of("scope", "orders:refund", "amr", List.of("pwd", "mfa"), "auth_time", now - 1200))
+            .post("/orders/7/payout", null).status());
+        // Without the permission, no second factor helps: 403 first.
+        assertEquals(403, bearer(client, Map.of("amr", List.of("pwd", "mfa"), "auth_time", now)).post("/orders/7/payout", null)
+            .status());
+
+        TestUser ada = TestUser.of("ada").permissions("orders:refund");
+        assertEquals(204, client.as(ada.secondFactor()).post("/orders/7/payout", null).status());
+        assertEquals(401, client.as(ada.secondFactorAt(Instant.now().minusSeconds(3600))).post("/orders/7/payout", null).status());
     }
 
     @Test

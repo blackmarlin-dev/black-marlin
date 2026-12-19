@@ -55,6 +55,7 @@ templates! {
     ACCESS_DATABASE_MODULE => "access/DatabaseModule.java",
     ACCOUNTS_MODULE => "accounts/AccountsModule.java",
     ACCOUNTS_CONTROLLER => "accounts/AccountsController.java",
+    MFA_CONTROLLER => "accounts/MfaController.java",
     ACCOUNTS_TEST => "accounts/AccountsControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",

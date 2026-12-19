@@ -2,6 +2,9 @@ package dev.blackmarlin.accounts.app;
 
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.accounts.DatabaseAccountStore;
+import dev.blackmarlin.accounts.DatabaseOneTimeCodeStore;
+import dev.blackmarlin.accounts.DatabaseSecondFactorStore;
+import dev.blackmarlin.security.OneTimeCodes;
 import dev.blackmarlin.accounts.DatabaseRefreshTokenStore;
 import dev.blackmarlin.accounts.DatabaseSessionStore;
 import dev.blackmarlin.accounts.IssuedApiKeys;
@@ -18,12 +21,13 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 
 /** What `marlin add accounts` generates, on an in-memory database, plus issued API keys. */
-@Module(controllers = {AccountsController.class, ApiKeysController.class})
+@Module(controllers = {AccountsController.class, MfaController.class, ApiKeysController.class})
 public final class AccountsTestModule {
 
     @Provides
     static Db db() {
-        Db db = Db.builder().url("jdbc:h2:mem:accounts-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1").build();
+        Db db = Db.builder().url("jdbc:h2:mem:accounts-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1")
+            .encryption(dev.blackmarlin.data.Encryption.random()).build();
         for (String file : new String[] {"marlin_accounts.sql", "marlin_sessions.sql"}) {
             try (InputStream in = Accounts.class.getResourceAsStream(file)) {
                 String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)^--.*$", "");
@@ -45,9 +49,18 @@ public final class AccountsTestModule {
     }
 
     @Provides
-    static Accounts accounts(Db db, Config config, Sessions sessions) {
+    static SentCodes sentCodes() {
+        return new SentCodes();
+    }
+
+    @Provides
+    static Accounts accounts(Db db, Config config, Sessions sessions, SentCodes sent) {
+        OneTimeCodes codes = OneTimeCodes.builder(new DatabaseOneTimeCodeStore(db)).fromConfig(config).build();
         return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config)
-            .sessions(sessions).build();
+            .sessions(sessions)
+            .secondFactors(new DatabaseSecondFactorStore(db), codes)
+            .codeSender(sent)
+            .build();
     }
 
     @Provides
