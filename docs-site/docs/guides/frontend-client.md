@@ -86,7 +86,7 @@ milliseconds, `headers`, `retries` and `validate`.
 A call that fails rejects with `ApiError`:
 
 ```ts
-import { ApiError, attempt } from "./api";
+import { ApiError } from "./api";
 
 try {
   await api.orders.create({ body: form });
@@ -96,7 +96,20 @@ try {
   else throw e;
 }
 
-const { data, error } = await attempt(api.orders.findOne({ id }));   // no exceptions
+```
+
+For code that would rather branch than catch, `.result()` on any call gives how it ended,
+without throwing:
+
+```ts
+const res = await api.orders.create({ body: form }).result();
+if (res.ok) {
+  goTo(`/orders/${res.data.id}`);
+} else {
+  setErrors(res.error.fields);
+}
+res.status;                                 // 201, or the error's status (0 when unreachable)
+res.response?.headers.get("Location");      // the response, when the server answered
 ```
 
 `status`, `title`, `detail` and `type` come from the server's
@@ -170,8 +183,16 @@ const api = createClient({
   headers: () => ({ "Accept-Language": i18n.language }),
   onRequest: (request) => request.headers.set("traceparent", currentTrace()),
   onResponse: (response, request) => log(request.method, request.url, response.status),
+  onError: (error, call) => {
+    if (error.status === 0) toast("You're offline");
+    report(`${call.method} ${call.path}`, error);
+  },
 });
 ```
+
+`onRequest` and `onResponse` see every attempt, retries included. `onError` sees each call that
+fails, once, after its retries, including bodies that failed their checks before sending. The
+call still fails with the same error, so the code that made it can handle it too.
 
 ## Without a bundler
 

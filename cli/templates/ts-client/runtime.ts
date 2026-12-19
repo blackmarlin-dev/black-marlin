@@ -37,6 +37,11 @@ export interface ClientOptions {
   onRequest?: (request: Request) => Request | void | Promise<Request | void>;
   /** Sees each response, for logging or metrics. */
   onResponse?: (response: Response, request: Request) => void | Promise<void>;
+  /**
+   * Sees each call that fails, once, after its retries: one place to show a message, sign out,
+   * or report errors. The call still fails with the same error.
+   */
+  onError?: (error: ApiError, call: { method: string; path: string }) => void | Promise<void>;
   /** The fetch to use. Default: the global one. */
   fetch?: typeof fetch;
 }
@@ -123,14 +128,32 @@ export class ApiError extends Error {
   }
 }
 
-/** `{ data }` when the call succeeds, `{ error }` when it fails, for code that prefers no exceptions. */
-export async function attempt<T>(call: Promise<T>): Promise<{ data: T; error: null } | { data: null; error: ApiError }> {
-  try {
-    return { data: await call, error: null };
-  } catch (e) {
-    if (e instanceof ApiError) return { data: null, error: e };
-    throw e;
-  }
+/** How a call ended, from `.result()`: `data` when `ok`, `error` when not. */
+export type Result<T> =
+  | { ok: true; data: T; error: null; status: number; response: Response }
+  | { ok: false; data: null; error: ApiError; status: number; response: Response | undefined };
+
+/**
+ * A call on its way: await it for the data, which throws an ApiError when the call fails, or
+ * await `.result()` for `{ ok, data, error, status, response }`, which doesn't throw.
+ */
+export interface Pending<T> extends Promise<T> {
+  result(): Promise<Result<T>>;
+}
+
+function pending<T>(exchange: Promise<{ data: T; response: Response | undefined }>): Pending<T> {
+  const data = exchange.then((r) => r.data);
+  // A call used only through result() shouldn't report its error as unhandled.
+  data.catch(() => {});
+  return Object.assign(data, {
+    result: (): Promise<Result<T>> => exchange.then(
+      (r) => ({ ok: true as const, data: r.data, error: null, status: r.response?.status ?? 200, response: r.response as Response }),
+      (e) => {
+        if (!(e instanceof ApiError)) throw e;
+        return { ok: false as const, data: null, error: e, status: e.status, response: e.response };
+      },
+    ),
+  });
 }
 
 /** A file for a form: a File or Blob in browsers, or `{ uri, name, type }` in React Native. */
@@ -157,7 +180,15 @@ export class Client {
     this.base = options.baseUrl.replace(/\/+$/, "");
   }
 
-  async call(route: RouteDef, args: Record<string, unknown> | undefined, options: CallOptions = {}): Promise<unknown> {
+  call(route: RouteDef, args: Record<string, unknown> | undefined, options: CallOptions = {}): Pending<unknown> {
+    return pending(this.exchange(route, args, options).catch(async (e) => {
+      if (e instanceof ApiError) await this.options.onError?.(e, { method: route.method, path: route.path });
+      throw e;
+    }));
+  }
+
+  private async exchange(route: RouteDef, args: Record<string, unknown> | undefined,
+                         options: CallOptions): Promise<{ data: unknown; response: Response | undefined }> {
     const values = args ?? {};
     const url = this.url(route, values);
     const headers = new Headers();
@@ -212,7 +243,7 @@ export class Client {
   }
 
   private async send(route: RouteDef, url: string, headers: Headers, body: BodyInit | undefined,
-                     options: CallOptions, retries: number): Promise<unknown> {
+                     options: CallOptions, retries: number): Promise<{ data: unknown; response: Response }> {
     let recovered = false;
     for (let attemptNo = 0; ; attemptNo++) {
       const h = new Headers(headers);
@@ -259,8 +290,8 @@ export class Client {
       this.options.auth?.observe?.(response);
       await this.options.onResponse?.(response, request);
 
-      if (response.ok) return read(route, response);
-      if (route.returns === "optional" && response.status === 404) return null;
+      if (response.ok) return { data: await read(route, response), response };
+      if (route.returns === "optional" && response.status === 404) return { data: null, response };
       if (RETRIED.has(response.status) && attemptNo < retries) {
         await sleep(response.status === 429 ? retryAfter(response) ?? backoff(attemptNo) : backoff(attemptNo));
         continue;
