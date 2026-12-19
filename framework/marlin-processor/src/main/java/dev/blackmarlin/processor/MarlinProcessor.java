@@ -2206,6 +2206,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                     w.write(wiring + "\n");
                 }
             }
+            if (clients != null) {
+                clients.schemaTypes().forEach(this::collectSchema);
+            }
             StringBuilder schemas = new StringBuilder("{");
             boolean first = true;
             for (Map.Entry<String, String> e : schemaJson.entrySet()) {
@@ -2229,7 +2232,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"config\": [" + String.join(",", configRecords == null ? List.of() : configRecords.metadata()) + "],\n"
                     + "  \"schemas\": " + schemas + ",\n"
                     + "  \"enums\": " + jsonObject(enumJson) + ",\n"
-                    + "  \"services\": " + jsonObject(serviceJson) + "\n}\n");
+                    + "  \"services\": " + jsonObject(serviceJson) + ",\n"
+                    + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "]\n}\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());

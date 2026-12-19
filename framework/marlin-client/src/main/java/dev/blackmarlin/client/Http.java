@@ -59,6 +59,8 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.client");
     private static final Set<String> IDEMPOTENT = Set.of("GET", "HEAD", "OPTIONS", "PUT", "DELETE");
     private static final Set<Integer> RETRIED = Set.of(429, 502, 503, 504);
+    /** Answers that say an instance, not the request, is the problem: it's skipped for a while. */
+    private static final Set<Integer> GATEWAY = Set.of(502, 503, 504);
     /** How much of a streamed error body is read for the exception. */
     private static final int ERROR_BODY = 64 * 1024;
 
@@ -66,6 +68,8 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     // Set when the app registers metrics; calls made before that aren't timed.
     private volatile dev.blackmarlin.core.metrics.Metrics metrics;
     private final URI base;
+    // Set for marlin.clients.<name>.service or .urls: each attempt picks one of these instead of base.
+    private final Instances instances;
     private final Map<String, List<String>> headers;
     private final Supplier<String> authorization;
     private final Duration timeout;
@@ -81,6 +85,7 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     private Http(Builder b) {
         this.name = b.name;
         this.base = b.base;
+        this.instances = b.instances;
         this.headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         this.headers.putAll(b.headers);
         this.authorization = b.authorization;
@@ -153,9 +158,14 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
         return name;
     }
 
-    /** The base URL, or null. */
+    /** The base URL, or null, also when calls are spread over a service's instances. */
     public URI baseUrl() {
         return base;
+    }
+
+    /** The service whose instances this client calls, or null when it calls one base URL. */
+    public String service() {
+        return instances == null ? null : instances.service();
     }
 
     @Override
@@ -183,7 +193,6 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     // ---------------------------------------------------------------- sending
 
     Response execute(Call call, boolean streaming) {
-        URI uri = call.uri();
         String method = call.method();
         Map<String, List<String>> sent = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         sent.putAll(headers);
@@ -203,13 +212,33 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
         Duration wait = call.timeout() != null ? call.timeout() : timeout;
         boolean safe = IDEMPOTENT.contains(method) || sent.containsKey("Idempotency-Key");
         long began = System.nanoTime();
-        String target = target(uri);
+        String pathAndQuery = call.pathAndQuery();
+        boolean spread = instances != null && !absolute(pathAndQuery);
+        List<URI> tried = new ArrayList<>();
+        URI uri = spread ? null : call.uri();
+        String target = spread ? instances.service() + pathAndQuery : target(uri);
         for (int attempt = 0; ; attempt++) {
+            URI instance = null;
+            if (spread) {
+                try {
+                    instance = instances.pick(tried);
+                } catch (IllegalStateException e) {
+                    QueryLog.recordCall(method, target, System.nanoTime() - began, -1);
+                    timeCall(System.nanoTime() - began, -1);
+                    throw new HttpCallException.Unreachable(method, target, name, e);
+                }
+                tried.add(instance);
+                uri = resolve(instance, pathAndQuery);
+                target = target(uri);
+            }
             OutgoingRequest request = new OutgoingRequest(method, uri, sent, call.body(), attempt);
             Response response;
             try {
                 response = proceed(0, request, wait, streaming);
             } catch (HttpCallException.Timeout | HttpCallException.Unreachable e) {
+                if (instance != null) {
+                    instances.eject(instance);
+                }
                 boolean neverSent = e.getCause() instanceof ConnectException || e.getCause() instanceof HttpConnectTimeoutException;
                 if (attempt < retries.retries() && (safe || neverSent)) {
                     pause(retries.backoff(attempt + 1), method, target, e.getMessage(), attempt + 1, retries);
@@ -226,6 +255,9 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
             response.method = method;
             response.target = target;
             response.client = name;
+            if (instance != null && GATEWAY.contains(response.status())) {
+                instances.eject(instance);
+            }
             if (!response.ok() && safe && RETRIED.contains(response.status()) && attempt < retries.retries()) {
                 Optional<Duration> after = Response.retryAfter(response.headers());
                 if (after.isEmpty() || after.get().compareTo(retries.maxDelay()) <= 0) {
@@ -333,15 +365,27 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
 
     // ---------------------------------------------------------------- URLs
 
+    private static boolean absolute(String pathAndQuery) {
+        return pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://");
+    }
+
     URI resolve(String pathAndQuery) {
-        if (pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) {
+        if (absolute(pathAndQuery)) {
             return URI.create(pathAndQuery);
+        }
+        if (base == null && instances != null) {
+            return resolve(instances.list().isEmpty() ? URI.create("http://" + instances.service()) : instances.list().getFirst(),
+                pathAndQuery);
         }
         if (base == null) {
             throw new IllegalStateException("The call to " + pathAndQuery + " has no host: pass a full URL such as"
                 + " https://api.example.com" + (pathAndQuery.startsWith("/") ? "" : "/") + pathAndQuery
                 + ", or give the client one with Http.builder().baseUrl(...).");
         }
+        return resolve(base, pathAndQuery);
+    }
+
+    private static URI resolve(URI base, String pathAndQuery) {
         String root = base.toString();
         if (root.endsWith("/")) {
             root = root.substring(0, root.length() - 1);
@@ -373,7 +417,8 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     }
 
     private String describe() {
-        return name != null ? "the " + name + " client" : base != null ? "the client for " + base : "this client";
+        return name != null ? "the " + name + " client" : base != null ? "the client for " + base
+            : instances != null ? "the client for " + instances.service() : "this client";
     }
 
     static String show(Duration d) {
@@ -471,6 +516,7 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
 
         private String name;
         private URI base;
+        private Instances instances;
         private final Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         private Supplier<String> authorization;
         private Duration timeout = Duration.ofSeconds(10);
@@ -503,9 +549,28 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
         public Builder fromConfig(Config config, String name) {
             this.name = name;
             String p = "marlin.clients." + name + ".";
-            String url = config.get(p + "url").orElseThrow(() -> new ConfigException("The " + name + " client has no URL. Set "
-                + p + "url in application.yml, such as `url: ${" + env(p + "url") + ":https://api.example.com}`."));
-            baseUrl(url, p + "url");
+            java.util.Optional<String> url = config.get(p + "url");
+            java.util.Optional<String> service = config.get(p + "service");
+            List<String> urls = config.getList(p + "urls");
+            int given = (url.isPresent() ? 1 : 0) + (service.isPresent() ? 1 : 0) + (urls.isEmpty() ? 0 : 1);
+            if (given == 0) {
+                throw new ConfigException("The " + name + " client has no address. Set " + p + "url in application.yml, such as"
+                    + " `url: ${" + env(p + "url") + ":https://api.example.com}`, or " + p + "service to call a service by name.");
+            }
+            if (given > 1) {
+                throw new ConfigException("The " + name + " client has more than one of " + p + "url, " + p + "service and " + p
+                    + "urls. Keep one: url for one address, urls for instances you list, service for a name looked up.");
+            }
+            Duration ejectFor = config.getDuration("marlin.discovery.eject-for", Instances.EJECT_FOR);
+            if (url.isPresent()) {
+                baseUrl(url.get(), p + "url");
+            } else if (service.isPresent()) {
+                instances = Instances.fromConfig(config, name, service.get().strip(), System.getenv());
+                base = null;
+            } else {
+                instances = Instances.fixed(name, Instances.urls(urls, p + "urls"), ejectFor);
+                base = null;
+            }
             timeout = config.getDuration(p + "timeout", timeout);
             connectTimeout = config.getDuration(p + "connect-timeout", connectTimeout);
             int retries = config.getInt(p + "retries", retry.retries());
@@ -528,6 +593,23 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
                     config.get(key).ifPresent(value -> header(header, value));
                 }
             }
+            return this;
+        }
+
+        /**
+         * Spreads calls over {@code urls}, round-robin, skipping one that refused, timed out or
+         * answered 502-504 for {@code marlin.discovery.eject-for} (30s).
+         */
+        public Builder urls(String service, List<String> urls) {
+            this.instances = Instances.fixed(service, Instances.urls(urls, "the client's urls"), Instances.EJECT_FOR);
+            this.base = null;
+            return this;
+        }
+
+        /** Calls the instances {@code resolver} gives for {@code service}, asked again every 30s. */
+        public Builder service(String service, ServiceResolver resolver) {
+            this.instances = new Instances(service, resolver, Instances.REFRESH, Instances.EJECT_FOR, System::nanoTime);
+            this.base = null;
             return this;
         }
 
@@ -558,6 +640,7 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
                     + " with .query(name, value), or to every call with an interceptor.");
             }
             this.base = uri;
+            this.instances = null;
             return this;
         }
 

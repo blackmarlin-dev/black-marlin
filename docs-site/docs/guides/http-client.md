@@ -104,7 +104,44 @@ marlin:
 sends the caller's own `Authorization` header along. Turn it on only for services you run that
 accept the same tokens.
 
-A missing `url` stops startup with the key to set.
+A client with no address stops startup with the keys to set.
+
+### Calling a service by name
+
+For services you run, a client can name the service instead of giving its URL, or list its
+instances:
+
+```yaml
+marlin:
+  clients:
+    payments:
+      service: payments                # looked up, see below
+    ledger:
+      urls: [http://10.0.0.5:8080, http://10.0.0.6:8080]
+```
+
+A client has one of `url`, `urls` and `service`. A `service` name is looked up in this order:
+
+1. `marlin.discovery.services.<name>`, a list of addresses in config:
+   `services: { payments: [http://localhost:8081] }`. Handy in development and tests.
+2. A discovery module on the classpath, such as marlin-consul, which asks a registry.
+3. Kubernetes, when the app runs in a cluster: the name is the Service's address,
+   `http://payments`, the Service `marlin add kubernetes` writes for each app. Set
+   `marlin.discovery.kubernetes.namespace` for a service in another namespace, and `.port` when
+   it doesn't listen on 80. The cluster balances between pods.
+
+If none of these applies, startup fails and names all three.
+
+With several instances, calls go to each in turn. An instance that refuses the connection, times
+out, or answers 502, 503 or 504 is skipped for `marlin.discovery.eject-for` (30s), and a retry goes
+to another instance. When every instance failed recently, the client still tries the one that's
+been skipped longest, so a recovered service is found again. A looked-up list is refreshed every
+`marlin.discovery.refresh` (30s); when the registry can't be reached, the client keeps the last
+list it had and logs one warning. Metrics count calls by client, as before; errors and the Dev UI's
+call timeline show the instance each call went to.
+
+`Http.builder().urls("ledger", List.of(...))` and `.service("payments", resolver)` do the same for
+a client built by hand; a `ServiceResolver` is any function from a name to a list of URLs.
 
 ### Tokens from an identity provider
 
@@ -213,7 +250,7 @@ The wait between attempts doubles each time, with jitter, up to 5 seconds. A `Re
 is honoured when it asks for no more than that; a longer one ends the retries, and `retryAfter()`
 on the exception says how long the service asked for.
 
-Set `retries` to change how many retries a client makes; `Retry.none()` turns them off for one call.
+With several instances, each retry goes to an instance not yet tried. Set `retries` to change how many retries a client makes; `Retry.none()` turns them off for one call.
 
 ## Inside a request
 

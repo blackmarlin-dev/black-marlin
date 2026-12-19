@@ -99,6 +99,18 @@ class HttpClientsTest {
         }
 
         @Test
+        void theCallsAreInTheMetadata() {
+            String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
+            assertTrue(metadata.contains("\"clients\": [{\"name\":\"github\",\"interface\":\"shop.GitHub\",\"calls\":["), metadata);
+            assertTrue(metadata.contains("{\"name\":\"repo\",\"method\":\"GET\",\"path\":\"/repos/{owner}/{repo}\",\"params\":["
+                + "{\"name\":\"owner\",\"in\":\"path\",\"type\":\"java.lang.String\"},{\"name\":\"repo\",\"in\":\"path\","
+                + "\"type\":\"java.lang.String\"}],\"body\":null,\"returns\":\"shop.Repo\"}"), metadata);
+            assertTrue(metadata.contains("{\"name\":\"Idempotency-Key\",\"in\":\"header\""), metadata);
+            assertTrue(metadata.contains("\"body\":\"java.util.Map<java.lang.String,java.lang.Object>\""), metadata);
+            assertTrue(metadata.contains("\"shop.Repo\":[{\"name\":\"name\""), "the records they read are in schemas: " + metadata);
+        }
+
+        @Test
         void theWiringBuildsItFromConfig() {
             String wiring = compilation.generatedSource("shop.AppModule_Wiring");
             assertTrue(wiring.contains("new shop.GitHub_Client(c.get(dev.blackmarlin.core.config.Config.class))"), wiring);
