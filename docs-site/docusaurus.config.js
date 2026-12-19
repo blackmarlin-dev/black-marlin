@@ -6,8 +6,9 @@ const config = {
   title: 'Black Marlin',
   tagline: 'Express-simple to start, structured when you grow. Wiring you can read. A CLI that knows your app.',
   favicon: 'img/marlin-badge.svg',
-  url: 'https://blackmarlin.dev',
-  baseUrl: '/',
+  // The docs workflow sets these; until blackmarlin.dev is live the site is served from GitHub Pages.
+  url: process.env.DOCS_URL || 'https://blackmarlin.dev',
+  baseUrl: process.env.DOCS_BASE_URL || '/',
   organizationName: 'blackmarlin-dev',
   projectName: 'black-marlin',
   onBrokenLinks: 'throw',

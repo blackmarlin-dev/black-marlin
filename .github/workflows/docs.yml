@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Build and deploy blackmarlin.dev
+    name: Build and deploy the docs site
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -34,6 +34,11 @@ jobs:
           cache-dependency-path: docs-site/package-lock.json
       - run: npm ci
       - run: npm run build
+        env:
+          # GitHub Pages' address until the domain is set up. Then set the repository variables
+          # DOCS_URL=https://blackmarlin.dev and DOCS_BASE_URL=/, and the custom domain in Pages.
+          DOCS_URL: ${{ vars.DOCS_URL || 'https://blackmarlin-dev.github.io' }}
+          DOCS_BASE_URL: ${{ vars.DOCS_BASE_URL || '/black-marlin/' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs-site/build
