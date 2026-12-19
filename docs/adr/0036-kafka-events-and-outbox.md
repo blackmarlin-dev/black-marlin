@@ -215,6 +215,53 @@ and the outbox in the module. `marlin g event <Name> --topic t` writes an `@Even
 - **`TestEvents`** also follows transactions: an event published inside one is recorded after the
   commit and dropped on rollback.
 
+## As built (K3)
+- **Metadata.** A consumer whose provider is listed in two modules is recorded once.
+  `EventContext` no longer gets a schema of its own.
+- **AsyncAPI 3.** marlin-openapi's `AsyncApiBuilder` reads the `events` section of
+  `marlin-metadata.json`, with the same schema code as OpenAPI. Whenever OpenAPI is on and the app
+  has events, the app serves the result at `marlin.asyncapi.path` (`/asyncapi.json`). It contains:
+  - a channel per topic, with its address, and a `<topic>.dlt` channel for consumed topics;
+  - one message per event type, with the `marlin-tenant` header, `marlin-type` as an enum of a
+    sealed event's records, the dead-letter headers on the `.dlt` message, and a Kafka key
+    binding;
+  - a `send` operation per topic, and a `receive` operation per consumer, with its group and
+    concurrency;
+  - servers from `marlin.kafka.bootstrap-servers`.
+- **Dev UI.** marlin-kafka registers these when `marlin.dev.enabled` is on:
+  - `/_marlin/api/events` lists the topics with each consumer's lag (one Admin call per refresh,
+    3 s timeout) and the outbox's figures.
+  - `parked`, `retry` and `remove` act on the outbox; the actions need the `X-Marlin-Dev`
+    header.
+  - `dead-letters?topic=` reads the newest records of `<topic>.dlt` without joining a group.
+
+  `TestEvents` apps show their types and consumers in a `test` mode. marlin-dev's page has an
+  Events section between Queues and Health.
+- **CLI.**
+  - `marlin topics` lists a project's topics from its metadata. In a services folder it lists
+    every topic with the services that declare and consume it.
+  - `marlin contract check` compares the records of each topic a project consumes with every
+    linked or sibling Marlin project that declares the topic. It reuses the HTTP checks' type
+    comparison, adding sealed records the consumer doesn't permit.
+  - MCP has `marlin_topics`.
+- **Deployment files.**
+  - `compose.yaml` runs `apache/kafka-native:4.4.0` as a single KRaft node. It has an internal
+    listener for the app (`kafka:29092`) and one for the host (`localhost:${KAFKA_PORT:-9092}`),
+    and no volume.
+  - The Kubernetes dev overlay has a `kafka.yaml` with `enableServiceLinks: false`, because the
+    image turns every `KAFKA_*` variable into a broker setting.
+  - Both start the app with `--marlin.kafka.create-topics=true`, since they run the `prod`
+    profile against an empty broker.
+- **Rotation (ADR 0024 C4).** `Kafka.builder().fromConfig(config)` watches
+  `marlin.kafka.properties.*`:
+  - `check` calls `describeCluster` through an Admin client built with the new properties, with
+    a timeout of at most 10 s. A refusal or timeout rejects the reload.
+  - `apply` swaps the properties and the producer. The old producer closes in the background, and
+    a send that races the swap moves to the new one. Then each consumer loop wakes, closes its
+    consumer and opens a new one, going on from its committed offset.
+  - `bootstrap-servers` stays restart-required.
+- **Deferred.** The `traceparent` header waits until the framework has tracing.
+
 ## Consequences
 - A topic's payload type lives in one record, and the build checks every consumer against it.
   Services that share events share or copy the record. `marlin contract check` catches copies

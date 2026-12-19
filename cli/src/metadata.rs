@@ -274,6 +274,120 @@ pub fn events(value: &Value) -> Vec<EventTopic> {
         .unwrap_or_default()
 }
 
+/// Columns padded to their widest cell, headers first.
+fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let widths: Vec<usize> =
+        (0..headers.len()).map(|i| rows.iter().map(|r| r[i].len()).chain([headers[i].len()]).max().unwrap_or(0)).collect();
+    let line = |cells: Vec<&str>| {
+        let padded: Vec<String> = cells.iter().zip(&widths).map(|(c, w)| format!("{c:w$}")).collect();
+        format!("{}\n", padded.join("  ").trim_end())
+    };
+    let mut text = line(headers.to_vec());
+    for row in rows {
+        text.push_str(&line(row.iter().map(String::as_str).collect()));
+    }
+    text
+}
+
+/// A consumer as `Billing.on`, with its group when it has its own.
+fn consumer_label(c: &EventConsumer) -> String {
+    let label = simple_handler(&c.source);
+    match &c.group {
+        Some(g) => format!("{label} (group {g})"),
+        None => label,
+    }
+}
+
+/// The `@Key` components of a topic's records, as `orderId`; "none" without one.
+fn topic_keys(value: &Value, topic: &str) -> String {
+    let keys: Vec<String> = value["events"]
+        .as_array()
+        .and_then(|events| events.iter().find(|e| e["topic"] == topic))
+        .map(|e| strings(&e["keys"]).iter().map(|k| simple(k).to_string()).collect())
+        .unwrap_or_default();
+    let mut unique: Vec<String> = Vec::new();
+    for k in keys {
+        if !unique.contains(&k) {
+            unique.push(k);
+        }
+    }
+    if unique.is_empty() { "none".into() } else { unique.join(", ") }
+}
+
+/// `marlin topics`: the app's Kafka topics, their event types and keys, and its consumers.
+pub fn topics(project: &Project) -> Result<Output> {
+    let value = compiled(project, "list", "marlin topics")?;
+    let events = events(&value);
+    if events.is_empty() {
+        return Ok(Output::new(json!({ "topics": [] }),
+            "No topics. Write an event with `marlin g event order-placed` (after `marlin add kafka`).\n"));
+    }
+    let rows: Vec<Vec<String>> = events
+        .iter()
+        .map(|e| {
+            let records = if e.records.len() > 1 {
+                format!("{} ({})", simple(&e.event_type), e.records.iter().map(|r| simple(r)).collect::<Vec<_>>().join(", "))
+            } else {
+                simple(&e.event_type).to_string()
+            };
+            let consumers = if e.consumers.is_empty() { "-".to_string() } else { e.consumers.iter().map(consumer_label).collect::<Vec<_>>().join(", ") };
+            vec![e.topic.clone(), records, topic_keys(&value, &e.topic), consumers]
+        })
+        .collect();
+    let mut text = table(&["TOPIC", "EVENT", "KEY", "CONSUMERS"], &rows);
+    if events.iter().any(|e| !e.consumers.is_empty()) {
+        text.push_str("Consumers without a group of their own read in the app's group (marlin.kafka.group-id, else app.name).\n");
+    }
+    let json = events
+        .iter()
+        .map(|e| json!({
+            "topic": e.topic, "type": e.event_type, "records": e.records,
+            "consumers": e.consumers.iter().map(|c| json!({ "source": c.source, "group": c.group, "concurrency": c.concurrency,
+                "attempts": c.attempts })).collect::<Vec<_>>(),
+        }))
+        .collect::<Vec<_>>();
+    Ok(Output::new(json!({ "topics": json }), text))
+}
+
+/// `marlin topics` in a folder of services: each topic with the services that declare it and those that consume it.
+pub fn topics_in(folder: &Path) -> Result<Output> {
+    let mut by_topic: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> = std::collections::BTreeMap::new();
+    let mut unbuilt = Vec::new();
+    for dir in crate::services::projects_in(folder) {
+        let Ok(project) = Project::load(&dir) else { continue };
+        let Ok(m) = load(&project) else {
+            unbuilt.push(project.name.clone());
+            continue;
+        };
+        for e in events(&m.value) {
+            let entry = by_topic.entry(e.topic.clone()).or_default();
+            entry.0.push(format!("{} ({})", project.name, simple(&e.event_type)));
+            for c in &e.consumers {
+                entry.1.push(format!("{}: {}", project.name, consumer_label(c)));
+            }
+        }
+    }
+    let mut text = if by_topic.is_empty() {
+        "No topics in these services.\n".to_string()
+    } else {
+        let rows: Vec<Vec<String>> = by_topic
+            .iter()
+            .map(|(t, (declared, consumed))| {
+                vec![t.clone(), declared.join(", "), if consumed.is_empty() { "-".into() } else { consumed.join(", ") }]
+            })
+            .collect();
+        table(&["TOPIC", "DECLARED IN", "CONSUMED BY"], &rows)
+    };
+    if !unbuilt.is_empty() {
+        text.push_str(&format!("Not built yet, so not listed: {}. Run `marlin build` in each.\n", unbuilt.join(", ")));
+    }
+    let json = by_topic
+        .iter()
+        .map(|(t, (declared, consumed))| json!({ "topic": t, "declaredIn": declared, "consumedBy": consumed }))
+        .collect::<Vec<_>>();
+    Ok(Output::new(json!({ "topics": json, "unbuilt": unbuilt }), text))
+}
+
 pub fn routes(project: &Project) -> Result<Output> {
     let m = load(project)?;
     let prefix = global_prefix(project);
@@ -507,6 +621,32 @@ pub fn metadata_path(project: &Project) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn topics_in_a_folder_say_who_declares_and_who_consumes() {
+        let root = std::env::temp_dir().join(format!("marlin-topics-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |name: &str, events: Value| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(dir.join("build/classes/java/main/META-INF/marlin")).unwrap();
+            std::fs::write(dir.join("marlin.yml"), format!("name: {name}\nbase-package: com.acme.{name}\n")).unwrap();
+            std::fs::write(dir.join(CANDIDATES[0]), json!({ "events": events }).to_string()).unwrap();
+        };
+        write("orders", json!([{ "topic": "orders.placed", "type": "com.acme.orders.OrderPlaced",
+            "records": ["com.acme.orders.OrderPlaced"], "keys": ["com.acme.orders.OrderPlaced.orderId"], "consumers": [] }]));
+        write("billing", json!([{ "topic": "orders.placed", "type": "com.acme.billing.OrderPlaced",
+            "records": ["com.acme.billing.OrderPlaced"], "keys": [],
+            "consumers": [{ "source": "com.acme.billing.Billing#on", "group": "audit", "concurrency": 1, "attempts": 3 }] }]));
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::create_dir_all(root.join("search")).unwrap();
+        std::fs::write(root.join("search/marlin.yml"), "name: search\nbase-package: com.acme.search\n").unwrap();
+
+        let out = topics_in(&root).unwrap();
+        assert!(out.text.contains("orders.placed  billing (OrderPlaced), orders (OrderPlaced)  billing: Billing.on (group audit)"), "{}", out.text);
+        assert!(out.text.contains("Not built yet, so not listed: search."), "{}", out.text);
+        assert_eq!(out.json["topics"][0]["consumedBy"][0], "billing: Billing.on (group audit)");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn reads_kafka_events() {

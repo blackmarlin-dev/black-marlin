@@ -14,6 +14,11 @@
 //! Errors are calls that would fail: a route that isn't served, a required parameter or field the
 //! client doesn't send, a type or enum constant the other side can't read. Warnings are fields the
 //! client reads that never arrive. Errors make the command exit 1.
+//!
+//! Kafka events (ADR 0036) are checked too: for each topic this app shares with another Marlin
+//! project (one in marlin.yml, or a sibling in the same services folder that declares `@Event`s),
+//! the records the side with `@Consumer`s reads are compared with the records the other side
+//! publishes.
 
 use std::path::{Path, PathBuf};
 
@@ -497,6 +502,151 @@ fn compare(calls: &[Call], routes: &[Route], service: &str, consumer: &str) -> V
     problems
 }
 
+
+// ------------------------------------------------------------------ Kafka events
+
+/// What a consumer reads against what a publisher writes. Unknown fields are ignored on reading,
+/// so extra fields are fine; a field the consumer needs that never arrives isn't.
+fn compare_event(read: &Ty, written: &Ty, path: &str, writer: &str, out: &mut Vec<(Level, String)>) {
+    match (read, written) {
+        (_, Ty::Any) | (Ty::Any, _) => {}
+        (Ty::Object(ours), Ty::Object(theirs)) => {
+            for field in ours {
+                match theirs.iter().find(|f| f.name == field.name) {
+                    None if field.required => out.push((Level::Error, format!(
+                        "the consumer needs {}, which {writer}'s record doesn't have, so every event fails validation and goes \
+                         to the dead-letter topic. Add `{}` on {writer}, or make it optional on the consumer's side.",
+                        at(path, &field.name), field.name
+                    ))),
+                    None => out.push((Level::Warning, format!(
+                        "the consumer reads {}, which {writer} doesn't send, so it's always null. Remove it, or send it from {writer}.",
+                        at(path, &field.name)
+                    ))),
+                    Some(f) => compare_event(&field.ty, &f.ty, &at(path, &field.name), writer, out),
+                }
+            }
+        }
+        (Ty::List(a), Ty::List(b)) => compare_event(a, b, &format!("{path}[]"), writer, out),
+        (Ty::Enum(ours), Ty::Enum(theirs)) => {
+            let unknown: Vec<&String> = theirs.iter().filter(|c| !ours.contains(c)).collect();
+            if !unknown.is_empty() {
+                out.push((Level::Error, format!(
+                    "{writer} can send {} as {}, which the consumer's enum doesn't have, so those events go to the dead-letter \
+                     topic. Add {} to the consumer's enum.",
+                    list(&unknown), name_or_body(path), list(&unknown)
+                )));
+            }
+        }
+        (Ty::Enum(ours), Ty::Text) => out.push((Level::Warning, format!(
+            "{writer} sends {} as any text, but the consumer reads it as one of {}. An unexpected value sends the event to the \
+             dead-letter topic.",
+            name_or_body(path), ours.join(", ")
+        ))),
+        (Ty::Text, Ty::Enum(_)) | (Ty::Num, Ty::Int) => {}
+        (a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => {}
+        (a, b) => out.push((Level::Error, format!(
+            "the consumer reads {} as {}, but {writer} sends {}. Change the type on one side.",
+            name_or_body(path), a.kind(), b.kind()
+        ))),
+    }
+}
+
+/// One topic two apps share: who publishes, who consumes, and what doesn't fit.
+struct EventReport {
+    topic: String,
+    publisher: String,
+    consumer: String,
+    problems: Vec<Problem>,
+}
+
+fn simple_name(fqn: &str) -> &str {
+    fqn.rsplit('.').next().unwrap_or(fqn)
+}
+
+/// The topics `reader` consumes that `writer` also declares, compared record by record.
+fn compare_topics(reader: &Value, reader_name: &str, writer: &Value, writer_name: &str) -> Vec<EventReport> {
+    let theirs = metadata::events(writer);
+    let mut out = Vec::new();
+    for ours in metadata::events(reader).into_iter().filter(|e| !e.consumers.is_empty()) {
+        let Some(published) = theirs.iter().find(|t| t.topic == ours.topic) else { continue };
+        let mut problems = Vec::new();
+        let single = ours.records.len() == 1 && published.records.len() == 1;
+        for written in &published.records {
+            let label = format!("{} {}", ours.topic, simple_name(written));
+            let read = if single {
+                ours.records.first()
+            } else {
+                ours.records.iter().find(|r| simple_name(r) == simple_name(written))
+            };
+            let Some(read) = read else {
+                problems.push(Problem { level: Level::Error, call: label, text: format!(
+                    "{writer_name} publishes {} on {}, which {}'s {} doesn't permit, so those events go to the dead-letter topic. \
+                     Add a {} record to {} on {reader_name}.",
+                    simple_name(written), ours.topic, reader_name, simple_name(&ours.event_type), simple_name(written),
+                    simple_name(&ours.event_type)
+                ) });
+                continue;
+            };
+            let mut found = Vec::new();
+            compare_event(&java_ty(reader, read, 0), &java_ty(writer, written, 0), "", writer_name, &mut found);
+            problems.extend(found.into_iter().map(|(level, text)| Problem { level, call: label.clone(), text }));
+        }
+        out.push(EventReport { topic: ours.topic.clone(), publisher: writer_name.to_string(), consumer: reader_name.to_string(), problems });
+    }
+    out
+}
+
+/// Whether a project's sources declare a Kafka event, so it's worth compiling to compare.
+fn declares_events(project: &Project) -> bool {
+    let mut stack = vec![project.java_main()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "java")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("@Event(\""))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The other Marlin projects to compare events with: those marlin.yml links to, and the siblings in
+/// the same services folder that declare events.
+fn event_peers(project: &Project, links: &[Link]) -> Vec<Project> {
+    let own = project.root.canonicalize().unwrap_or_else(|_| project.root.clone());
+    let mut seen = vec![own.clone()];
+    let mut out = Vec::new();
+    for link in links {
+        if let Ok(Source::Marlin(other)) = source(project, &link.source) {
+            let path = other.root.canonicalize().unwrap_or_else(|_| other.root.clone());
+            if !seen.contains(&path) {
+                seen.push(path);
+                out.push(other);
+            }
+        }
+    }
+    if let Some(folder) = crate::services::folder(&project.root) {
+        for dir in crate::services::projects_in(&folder) {
+            let path = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+            if seen.contains(&path) {
+                continue;
+            }
+            if let Ok(other) = Project::load(&dir) {
+                if declares_events(&other) {
+                    seen.push(path);
+                    out.push(other);
+                }
+            }
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------------ marlin.yml and sources
 
 struct Link {
@@ -574,11 +724,17 @@ fn parse_document(text: &str, location: &str) -> Result<Source> {
 
 pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
     let links: Vec<Link> = links(project)?.into_iter().filter(|l| only.is_none_or_eq(&l.other)).collect();
-    if links.is_empty() {
+    let peers: Vec<Project> = if declares_events(project) {
+        event_peers(project, &links).into_iter().filter(|p| only.is_none_or_eq(&p.name)).collect()
+    } else {
+        Vec::new()
+    };
+    if links.is_empty() && peers.is_empty() {
         bail!(
             "marlin.yml lists no {}. Add the services this app calls, and the apps that call it:\n\n\
              services:\n  payments:\n    contract: ../payments   # a project folder, or an OpenAPI JSON file or URL\n\
-             consumers:\n  orders: ../orders",
+             consumers:\n  orders: ../orders\n\n\
+             Kafka events are compared with these projects too, and with the projects beside this one that declare @Event records.",
             only.map(|o| format!("service or consumer named {o}")).unwrap_or_else(|| "services or consumers".into())
         );
     }
@@ -627,6 +783,27 @@ pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
             })).collect::<Vec<_>>(),
         }));
     }
+    let mut event_reports = Vec::new();
+    for peer in &peers {
+        let theirs = metadata::compiled(peer, "check", "marlin contract check")?;
+        let mut found = compare_topics(&ours, &project.name, &theirs, &peer.name);
+        found.extend(compare_topics(&theirs, &peer.name, &ours, &project.name));
+        for report in found {
+            text.push_str(&format!("{} publishes {}, which {} consumes\n", report.publisher, report.topic, report.consumer));
+            for p in &report.problems {
+                let level = if p.level == Level::Error { "error" } else { "warning" };
+                text.push_str(&format!("  {level}: {}: {}\n", p.call, p.text));
+            }
+            errors += report.problems.iter().filter(|p| p.level == Level::Error).count();
+            warnings += report.problems.iter().filter(|p| p.level == Level::Warning).count();
+            event_reports.push(json!({
+                "topic": report.topic, "publisher": report.publisher, "consumer": report.consumer,
+                "problems": report.problems.iter().map(|p| json!({
+                    "level": if p.level == Level::Error { "error" } else { "warning" }, "record": p.call, "text": p.text
+                })).collect::<Vec<_>>(),
+            }));
+        }
+    }
     text.push_str(&format!(
         "{} error{}, {} warning{}\n",
         errors,
@@ -634,7 +811,7 @@ pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
         warnings,
         if warnings == 1 { "" } else { "s" }
     ));
-    let output = Output::new(json!({ "contracts": reports, "errors": errors, "warnings": warnings }), text);
+    let output = Output::new(json!({ "contracts": reports, "events": event_reports, "errors": errors, "warnings": warnings }), text);
     Ok(if errors > 0 { output.failing() } else { output })
 }
 
@@ -651,6 +828,75 @@ impl OptionEq for Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// orders publishes OrderPlaced and a sealed Shipment; billing consumes both, with its own copies.
+    fn publisher() -> Value {
+        json!({
+            "events": [
+                { "topic": "orders.placed", "type": "com.acme.orders.OrderPlaced", "records": ["com.acme.orders.OrderPlaced"],
+                  "keys": [], "consumers": [] },
+                { "topic": "shipments", "type": "com.acme.orders.Shipment",
+                  "records": ["com.acme.orders.Shipment.Sent", "com.acme.orders.Shipment.Lost"], "keys": [], "consumers": [] }
+            ],
+            "schemas": {
+                "com.acme.orders.OrderPlaced": [
+                    { "name": "orderId", "type": "java.util.UUID", "required": true },
+                    { "name": "total", "type": "java.lang.String", "required": true },
+                    { "name": "status", "type": "com.acme.orders.Status", "required": true }
+                ],
+                "com.acme.orders.Shipment.Sent": [{ "name": "parcel", "type": "java.lang.String", "required": true }],
+                "com.acme.orders.Shipment.Lost": [{ "name": "parcel", "type": "java.lang.String", "required": true }]
+            },
+            "enums": { "com.acme.orders.Status": ["NEW", "PAID", "VOID"] }
+        })
+    }
+
+    fn subscriber() -> Value {
+        json!({
+            "events": [
+                { "topic": "orders.placed", "type": "com.acme.billing.OrderPlaced", "records": ["com.acme.billing.OrderPlaced"],
+                  "keys": [], "consumers": [{ "source": "com.acme.billing.Billing#on", "group": null, "concurrency": 1, "attempts": 3 }] },
+                { "topic": "shipments", "type": "com.acme.billing.Shipment", "records": ["com.acme.billing.Shipment.Sent"],
+                  "keys": [], "consumers": [{ "source": "com.acme.billing.Billing#shipped", "group": null, "concurrency": 1, "attempts": 3 }] },
+                { "topic": "invoices", "type": "com.acme.billing.Invoice", "records": ["com.acme.billing.Invoice"], "keys": [], "consumers": [] }
+            ],
+            "schemas": {
+                "com.acme.billing.OrderPlaced": [
+                    { "name": "orderId", "type": "java.util.UUID", "required": true },
+                    { "name": "total", "type": "long", "required": true },
+                    { "name": "status", "type": "com.acme.billing.Status", "required": true },
+                    { "name": "customerId", "type": "java.util.UUID", "required": true },
+                    { "name": "note", "type": "java.lang.String", "required": false }
+                ],
+                "com.acme.billing.Shipment.Sent": [{ "name": "parcel", "type": "java.lang.String", "required": true }]
+            },
+            "enums": { "com.acme.billing.Status": ["NEW", "PAID"] }
+        })
+    }
+
+    #[test]
+    fn events_a_consumer_cant_read_are_errors() {
+        let reports = compare_topics(&subscriber(), "billing", &publisher(), "orders");
+        assert_eq!(reports.len(), 2, "invoices is billing's own: nobody else publishes it");
+        let placed = reports.iter().find(|r| r.topic == "orders.placed").unwrap();
+        assert_eq!((placed.publisher.as_str(), placed.consumer.as_str()), ("orders", "billing"));
+        let texts: Vec<String> = placed.problems.iter().map(|p| format!("{:?} {}", p.level, p.text)).collect();
+        let all = texts.join("\n");
+        assert!(texts.iter().any(|t| t.starts_with("Error") && t.contains("reads total as a whole number, but orders sends text")), "{all}");
+        assert!(texts.iter().any(|t| t.starts_with("Error") && t.contains("orders can send VOID as status")), "{all}");
+        assert!(texts.iter().any(|t| t.starts_with("Error") && t.contains("needs customerId")), "{all}");
+        assert!(texts.iter().any(|t| t.starts_with("Warning") && t.contains("reads note, which orders doesn't send")), "{all}");
+        assert_eq!(placed.problems[0].call, "orders.placed OrderPlaced");
+
+        let shipments = reports.iter().find(|r| r.topic == "shipments").unwrap();
+        assert_eq!(shipments.problems.len(), 1, "Sent matches by name; Lost has no record on billing's side");
+        assert!(shipments.problems[0].text.contains("orders publishes Lost on shipments, which billing's Shipment doesn't permit"));
+    }
+
+    #[test]
+    fn a_publisher_without_consumers_has_nothing_to_check() {
+        assert!(compare_topics(&publisher(), "orders", &subscriber(), "billing").is_empty());
+    }
 
     /// orders' client for payments, and payments' routes, as their metadata says.
     fn consumer() -> Value {

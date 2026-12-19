@@ -126,6 +126,10 @@ enum Command {
     /// List every route with who may call it, its handler and guards.
     Routes,
 
+    /// List the Kafka topics: each one's event, key and consumers. In a folder of services, which
+    /// services declare and consume each topic.
+    Topics,
+
     /// Record who may call each route in access.lock.json, or fail when a route became more open.
     Security {
         #[command(subcommand)]
@@ -443,6 +447,19 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             metadata::routes(&project).map(Some)
         }
+        Command::Topics => match project::Project::find(dir.as_deref()) {
+            Ok(project) => metadata::topics(&project).map(Some),
+            Err(e) => {
+                let start = match dir.as_deref() {
+                    Some(d) => d.to_path_buf(),
+                    None => std::env::current_dir()?,
+                };
+                match services::folder(&start) {
+                    Some(folder) => metadata::topics_in(&folder).map(Some),
+                    None => Err(e),
+                }
+            }
+        },
         Command::Security { action } => {
             let project = project::Project::find(dir.as_deref())?;
             match action {

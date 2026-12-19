@@ -22,7 +22,8 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json`, which the build checks entities and queries against |
 | `marlin ts-client [--out DIR] [--check]` | Write a typed TypeScript client for the routes into a frontend; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
 | `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |
-| `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, and its routes with the apps that call it; exits 1 when a call would break ([contracts between services](http-client.md#contracts-between-services)) |
+| `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, and the Kafka events it consumes with the services that publish them; exits 1 when a call or an event would break ([contracts between services](http-client.md#contracts-between-services), [events](kafka.md#seeing-it)) |
+| `marlin topics` | The Kafka topics, with each one's event, key and consumers; in a folder of services, every topic with who declares and who consumes it ([Kafka](kafka.md#seeing-it)) |
 | `marlin security lock` / `diff [--against <ref>]` | Record route access in `access.lock.json`; fail when a route became more open |
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |

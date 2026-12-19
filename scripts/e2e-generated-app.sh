@@ -1233,13 +1233,14 @@ JAVA
   rm build.log sync.txt draft.txt
 )
 
-step "marlin add kafka, g event and g consumer: an event published in a transaction goes through the outbox to the consumer"
+step "marlin add kafka, g event and g consumer: an event published in a transaction goes through the outbox to the consumer; AsyncAPI, marlin topics and compose list it"
 cd "$work"
 "$marlin" new events-api >/dev/null
 (
   cd events-api
   "$marlin" add postgres >/dev/null
   "$marlin" add kafka >/dev/null
+  "$marlin" add openapi >/dev/null
   ls src/main/resources/db/migration/V*__marlin_outbox.sql >/dev/null 2>&1 \
     || { echo "error: marlin add kafka on Postgres didn't write the marlin_outbox migration" >&2; exit 1; }
   grep -q "outbox(outbox)" src/main/java/com/example/eventsapi/kafka/KafkaModule.java \
@@ -1258,13 +1259,18 @@ cd "$work"
   cp "$repo/scripts/e2e/kafka/DeliveryTest.java" src/test/java/com/example/eventsapi/orders/consumer/
   ./gradlew --quiet build
   for test in BillingConsumerTest DeliveryTest; do
-    grep -q 'failures="0" errors="0"' build/test-results/test/*"$test".xml \
+    grep -q 'tests="[1-9][0-9]*" skipped="0" failures="0" errors="0"' build/test-results/test/*"$test".xml \
       || { echo "error: events-api's $test failed" >&2; exit 1; }
   done
   grep -q '"topic":"order.placed"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
     || { echo "error: the metadata doesn't list topic order.placed" >&2; exit 1; }
   "$marlin" explain app | grep -q "order.placed (OrderPlaced) -> BillingConsumer.on, the app's group" \
     || { echo "error: marlin explain doesn't show what BillingConsumer consumes" >&2; "$marlin" explain app >&2; exit 1; }
+  "$marlin" topics | grep -Eq "^order\.placed +OrderPlaced +id +BillingConsumer\.on" \
+    || { echo "error: marlin topics doesn't list order.placed with BillingConsumer" >&2; "$marlin" topics >&2; exit 1; }
+  "$marlin" add docker >/dev/null
+  grep -q "image: apache/kafka-native" compose.yaml && grep -q "KAFKA_BOOTSTRAP_SERVERS: kafka:29092" compose.yaml \
+    || { echo "error: marlin add docker didn't run Kafka in compose.yaml" >&2; exit 1; }
 )
 
 step "OK: generated apps build and pass their tests ($work)"

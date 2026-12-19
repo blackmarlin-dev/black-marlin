@@ -340,9 +340,10 @@ next reload hands it to whatever uses it, without a restart:
 | `marlin.mail.smtp.username`, `.password` | The next email signs in with them. |
 | `marlin.storage.<name>.access-key`, `.secret-key`, `.session-token` | The next request and presigned URL are signed with them. Without keys in config, S3 uses the AWS chain, whose role credentials refresh on their own. |
 | `marlin.redis.username`, `marlin.redis.password` | New connections sign in with them; open ones stay signed in. They take the place of the password in `marlin.redis.url`, which still needs a restart to change. |
+| `marlin.kafka.properties.*`, such as `sasl.jaas.config` | Publishing moves to a new producer, and each consumer reconnects from its last committed offset. `marlin.kafka.bootstrap-servers` still needs a restart ([Kafka](kafka.md#rotating-credentials)). |
 
 Each one is **tried before anything changes**: the reload signs in to the database, the SMTP
-server or Redis with the new credentials, asks S3 for the bucket, or checks the new secret's
+server, Redis or Kafka with the new credentials, asks S3 for the bucket, or checks the new secret's
 length. If that fails, the reload is rejected and the old credentials stay in use:
 
 ```text

@@ -75,6 +75,8 @@ fn tools() -> Value {
     json!([
         { "name": "marlin_routes", "description": "List every route with method, path, access (who may call it), handler and guards.",
           "inputSchema": { "type": "object", "properties": { "project": project } } },
+        { "name": "marlin_topics", "description": "List the app's Kafka topics: each one's @Event type, key and @Consumer methods with their groups.",
+          "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_graph", "description": "The module graph: each module's imports, providers, controllers and exports.",
           "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_explain", "description": "Explain one module: what it owns, exports, imports and serves, and which modules import it.",
@@ -122,6 +124,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
     let project = Project::find(dir.as_deref())?;
     match name {
         "marlin_routes" => crate::metadata::routes(&project),
+        "marlin_topics" => crate::metadata::topics(&project),
         "marlin_graph" => crate::metadata::graph(&project, "json"),
         "marlin_explain" => {
             let Some(module) = args["module"].as_str() else { bail!("module is required") };

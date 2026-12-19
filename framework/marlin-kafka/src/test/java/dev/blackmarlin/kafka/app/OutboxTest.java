@@ -55,7 +55,7 @@ class OutboxTest {
         }
         // Small enough that one event can be too large for Kafka, to see it parked.
         app = TestApp.builder(OutboxModule.class).property("marlin.kafka.properties.max.request.size", "4096")
-            .property("marlin.kafka.properties.batch.size", "4096").start();
+            .property("marlin.kafka.properties.batch.size", "4096").property("marlin.dev.enabled", "true").start();
         db = app.get(Db.class);
         events = app.get(Events.class);
         outbox = app.get(DatabaseOutbox.class);
@@ -180,6 +180,39 @@ class OutboxTest {
         other.join();
         next(s -> s.event() instanceof OrderPlaced o && o.orderId().equals(id));
         eventually(() -> count(id.toString()) == 0, "sent once the lock was free");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theDevUiShowsTopicsLagTheOutboxAndDeadLetters() throws Exception {
+        UUID broken = UUID.randomUUID();
+        events.publish(new OrderPlaced(broken, "broken", 1));
+        eventually(() -> app.client().get("/_marlin/api/events/dead-letters?topic=test.orders.placed").body().contains(broken.toString()),
+            "the dead letter shows");
+
+        Map<String, Object> body = (Map<String, Object>) app.client().get("/_marlin/api/events").json();
+        assertEquals("kafka", body.get("mode"));
+        assertEquals(null, body.get("lagError"), body.toString());
+        List<Map<String, Object>> topics = (List<Map<String, Object>>) body.get("topics");
+        Map<String, Object> placed = topics.stream().filter(t -> "test.orders.placed".equals(t.get("topic"))).findFirst().orElseThrow();
+        Map<String, Object> consumer = ((List<Map<String, Object>>) placed.get("consumers")).getFirst();
+        assertEquals("Billing#on", consumer.get("source"));
+        assertEquals("kafka-tests", consumer.get("group"));
+        assertTrue(consumer.get("lag") instanceof Number, "lag is read from Kafka: " + consumer);
+        Map<String, Object> outbox = (Map<String, Object>) body.get("outbox");
+        assertEquals("DatabaseOutbox", outbox.get("store"));
+
+        Map<String, Object> letters = (Map<String, Object>) app.client()
+            .get("/_marlin/api/events/dead-letters?topic=test.orders.placed").json();
+        assertEquals("test.orders.placed.dlt", letters.get("topic"));
+        Map<String, Object> letter = ((List<Map<String, Object>>) letters.get("letters")).stream()
+            .filter(l -> broken.toString().equals(l.get("key"))).findFirst().orElseThrow();
+        assertEquals("3", letter.get("attempts"));
+        assertTrue(((String) letter.get("error")).contains("billing is down for broken"), letter.toString());
+
+        assertEquals(403, app.client().post("/_marlin/api/events/remove?id=1", null).status(), "actions need the Dev UI's header");
+        assertEquals(404, app.client().withHeader("X-Marlin-Dev", "1").post("/_marlin/api/events/remove?id=999999", null).status());
+        assertEquals(404, app.client().get("/_marlin/api/events/dead-letters?topic=nope").status());
     }
 
     @Test

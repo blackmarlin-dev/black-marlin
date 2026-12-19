@@ -10,15 +10,15 @@ final class DevUiPage {
      * The page. Java caps one string constant at 64 KB, so it's written in parts and joined
      * once, when the class loads.
      */
-    static final String HTML = String.join("", Parts.PAGE, Parts.SECTIONS, Parts.END);
+    static final String HTML = String.join("", Parts.HEAD, Parts.PAGE, Parts.SECTIONS, Parts.END);
 
     private static final class Parts {
 
         private Parts() {
         }
 
-        /** The styles, the markup, and the scripts for queries, jobs, queues, mail and config. */
-        static final String PAGE = """
+        /** The head: the styles. Java caps a constant string at 64 KB, so the page is in parts. */
+        static final String HEAD = """
             <!doctype html>
             <html lang="en">
             <head>
@@ -142,6 +142,21 @@ final class DevUiPage {
                 .qjob .payload { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
                 .qjob .error-text { grid-column: 1 / -1; margin: 0; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; font-family: ui-monospace, monospace; }
                 .qjob .actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: flex-start; }
+                #events-status:empty, #events-note:empty, #parked-status:empty, #dead-letters-status:empty { display: none; }
+                #events-note { margin: 4px 0 0; }
+                #parked-status { margin: 10px 0 0; }
+                .events td.name { min-width: 11rem; }
+                .events .reader + .reader { margin-top: 8px; }
+                .events .reader code { overflow-wrap: anywhere; }
+                .events .facts { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+                .events .lag-behind { color: var(--amber); font-weight: 600; }
+                .events td.action { text-align: right; white-space: nowrap; }
+                .events tr.selected { background: var(--ground); }
+                .events button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); font-weight: 600; }
+                .qjob.letter { grid-template-columns: minmax(0, 1fr); }
+                .figures.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+                #events .payload { max-height: 7.5rem; overflow-y: auto; }
+                #events-outbox, #dead-letters { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 4px; }
                 #mail-status:empty, #mail-note:empty { display: none; }
                 #mail-status.error { color: var(--red); }
                 #mail-note { margin: 4px 0 0; }
@@ -228,6 +243,14 @@ final class DevUiPage {
                   .side nav a[aria-current="page"] { box-shadow: inset 0 -3px 0 #60A5FA; }
                   .side nav.links { margin: 0; padding: 0 0 0 6px; border-top: 0; border-left: 1px solid #222B3D; }
                 }
+                /* The events table stacks into cards before its buttons run out of room. */
+                @media (max-width: 900px) {
+                  .events thead { display: none; }
+                  .events tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+                  .events td { padding: 0; border-bottom: 0; }
+                  .events td.wide { grid-column: 1 / -1; }
+                  .events td.action { grid-column: 2; grid-row: 1; }
+                }
                 @media (max-width: 720px) {
                   main { padding: 16px; }
                   .request summary { display: flex; flex-wrap: wrap; gap: 4px 12px; }
@@ -267,6 +290,10 @@ final class DevUiPage {
                 }
               </style>
             </head>
+            """;
+
+        /** The markup, and the scripts for queries, jobs, queues, mail and config. */
+        static final String PAGE = """
             <body>
               <aside class="side">
                 <div>
@@ -351,6 +378,27 @@ final class DevUiPage {
                     <div class="states" role="group" aria-labelledby="queue-jobs-title"></div>
                     <p id="queue-jobs-status" class="hint" role="status" tabindex="-1"></p>
                     <ul class="qjobs" id="queue-job-list"></ul>
+                  </div>
+                </section>
+                <section id="events" aria-labelledby="events-title" hidden>
+                  <div class="head">
+                    <div><h2 id="events-title">Events</h2><p class="hint">Kafka topics of this app's @Event records, and the @Consumer methods that read them. Lag is how many events a consumer's group hasn't handled yet.</p>
+                      <p id="events-note" class="hint"></p></div>
+                    <button type="button" id="events-refresh">Refresh</button>
+                  </div>
+                  <p id="events-status" class="hint" role="status" tabindex="-1">Loading events…</p>
+                  <div class="scroll"><table class="data events" id="events-table" hidden><thead><tr><th scope="col">Topic</th><th scope="col">Event</th><th scope="col">Consumers</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody id="event-rows"></tbody></table></div>
+                  <div id="events-outbox" hidden>
+                    <h3 class="sub" id="outbox-title">Outbox</h3>
+                    <p class="hint">Events published inside transactions wait here until the relay sends them. Parked events are ones Kafka won't take, such as ones too large: fix the cause, then retry them, or remove them. <span id="outbox-store"></span></p>
+                    <dl class="figures three" id="outbox-figures" aria-labelledby="outbox-title"></dl>
+                    <p id="parked-status" class="hint" role="status" tabindex="-1"></p>
+                    <ul class="qjobs" id="parked-list" aria-label="Parked events"></ul>
+                  </div>
+                  <div id="dead-letters" hidden>
+                    <h3 class="sub" id="dead-letters-title"></h3>
+                    <p id="dead-letters-status" class="hint" role="status" tabindex="-1"></p>
+                    <ul class="qjobs" id="dead-letter-list" aria-labelledby="dead-letters-title"></ul>
                   </div>
                 </section>
                 <section id="mail" aria-labelledby="mail-title" hidden>
@@ -945,7 +993,7 @@ final class DevUiPage {
 
         /** The overview, logs, caches, health and modules sections, and the section links. */
         static final String SECTIONS = """
-                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["mail", "Mail"],
+                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["events", "Events"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
                 // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
                 const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);
@@ -1192,6 +1240,141 @@ final class DevUiPage {
                 cachesRefresh.addEventListener("click", () => loadCaches(false));
                 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadCaches(false); });
                 loadCaches(false);
+                const events = document.getElementById("events");
+                const eventsStatus = document.getElementById("events-status");
+                const eventsRefresh = document.getElementById("events-refresh");
+                const parkedStatus = document.getElementById("parked-status");
+                const lettersBox = document.getElementById("dead-letters");
+                const lettersStatus = document.getElementById("dead-letters-status");
+                let eventsMessage = null;
+                let eventsPoll = null;
+                let letterTopic = null;
+                function reader(c) {
+                  const facts = [c.group ? "group " + c.group : "the app's group", c.attempts + " attempts"];
+                  if (c.concurrency > 1) facts.push(c.concurrency + " at once");
+                  const lag = c.lag === null || c.lag === undefined ? null
+                    : el("span", { className: c.lag > 0 ? "lag-behind" : "" }, c.lag > 0 ? num(c.lag) + " behind" : "up to date");
+                  return el("div", { className: "reader" }, el("code", {}, c.source),
+                    el("p", { className: "facts" }, facts.join(" · "), lag ? " · " : null, lag));
+                }
+                function topicRow(t, kafka) {
+                  const records = t.records.length > 1 ? el("div", { className: "facts" }, t.records.length + " records: " + t.records.join(", ")) : null;
+                  const action = el("td", { className: "action" });
+                  if (kafka && t.consumers.length) {
+                    const show = el("button", { type: "button", textContent: "Dead letters" });
+                    show.setAttribute("aria-label", "Show the latest dead letters of " + t.topic);
+                    show.setAttribute("aria-pressed", String(letterTopic === t.topic));
+                    show.addEventListener("click", () => { letterTopic = letterTopic === t.topic ? null : t.topic; loadEvents(false); });
+                    action.append(show);
+                  }
+                  return el("tr", { className: letterTopic === t.topic ? "selected" : "" },
+                    el("td", { className: "name" }, el("div", { className: "job-name" }, el("code", {}, t.topic))),
+                    el("td", { className: "wide" }, el("code", { title: t.type }, simple(t.type)), records),
+                    el("td", { className: "wide" }, ...(t.consumers.length ? t.consumers.map(reader) : [el("span", { className: "none" }, "None in this app")])),
+                    action);
+                }
+                function parkedItem(e) {
+                  const retry = el("button", { type: "button", textContent: "Retry" });
+                  retry.setAttribute("aria-label", "Retry parked event " + e.id);
+                  retry.addEventListener("click", () => outboxAct(retry, "retry", e.id, "Retrying", "Event " + e.id + " is waiting again; the relay sends it next."));
+                  const remove = el("button", { type: "button", textContent: "Remove" });
+                  remove.setAttribute("aria-label", "Remove parked event " + e.id);
+                  remove.addEventListener("click", () => {
+                    if (confirm("Remove event " + e.id + " for " + e.topic + "? It won't be sent.")) outboxAct(remove, "remove", e.id, "Removing", "Removed event " + e.id + ".");
+                  });
+                  const facts = [e.topic, e.key ? "key " + e.key : "no key", e.attempts === 1 ? "tried once" : "tried " + e.attempts + " times"];
+                  return el("li", { className: "qjob" },
+                    el("div", {}, el("code", { className: "id" }, "Event " + e.id)),
+                    el("div", { className: "actions" }, retry, remove),
+                    el("div", { className: "facts" }, facts.join(" · ") + " · parked ", e.parkedAt ? stamp(e.parkedAt) : "–"),
+                    e.error ? el("pre", { className: "error-text" }, e.error) : null,
+                    el("code", { className: "payload" }, e.payload));
+                }
+                function letterItem(l) {
+                  const facts = [l.key ? "key " + l.key : "no key"];
+                  if (l.attempts) facts.push(l.attempts === "1" ? "tried once" : "tried " + l.attempts + " times");
+                  if (l.consumer) facts.push(l.consumer);
+                  return el("li", { className: "qjob letter" },
+                    el("div", {}, el("code", { className: "id" }, "Partition " + l.partition + ", offset " + l.offset)),
+                    el("div", { className: "facts" }, facts.join(" · ") + " · ", stamp(l.at)),
+                    l.error ? el("pre", { className: "error-text" }, l.error) : null,
+                    el("code", { className: "payload" }, l.payload));
+                }
+                function outboxAct(button, action, id, doing, done) {
+                  button.disabled = true;
+                  button.textContent = doing + "…";
+                  devPost("/_marlin/api/events/" + action + "?id=" + id)
+                    .then(() => { eventsMessage = { text: done, error: false }; })
+                    .catch(e => { eventsMessage = { text: "Couldn't change event " + id + ": " + e.message, error: true }; })
+                    .finally(() => loadEvents(true));
+                }
+                function loadParked(outbox, announce) {
+                  const box = document.getElementById("events-outbox");
+                  box.hidden = !outbox;
+                  if (!outbox) return;
+                  document.getElementById("outbox-figures").replaceChildren(
+                    figure("Waiting", num(outbox.waiting)),
+                    figure("Oldest waiting", outbox.oldestSeconds === null ? "–" : span(outbox.oldestSeconds)),
+                    figure("Parked", num(outbox.parked), null, outbox.parked ? "failed-text" : ""));
+                  document.getElementById("outbox-store").textContent = outbox.store === "DatabaseOutbox" ? "Kept in Postgres, table marlin_outbox." : "Kept by " + outbox.store + ".";
+                  // A message from Retry or Remove stays until the next action or Refresh, through automatic refreshes.
+                  const m = eventsMessage;
+                  if (!outbox.parked) {
+                    say(parkedStatus, m ? m.text : "", m ? m.error : false);
+                    document.getElementById("parked-list").replaceChildren();
+                    if (announce && m) parkedStatus.focus();
+                    return;
+                  }
+                  getJson("/_marlin/api/events/parked?limit=50").then(list => {
+                    say(parkedStatus, m ? m.text : list.length === 50 ? "Showing the first 50 parked events." : "", m ? m.error : false);
+                    document.getElementById("parked-list").replaceChildren(...(list || []).map(parkedItem));
+                    if (announce) parkedStatus.focus();
+                  }).catch(e => say(parkedStatus, "Couldn't load the parked events (" + e.message + ").", true));
+                }
+                function loadLetters() {
+                  lettersBox.hidden = !letterTopic;
+                  if (!letterTopic) return;
+                  const topic = letterTopic;
+                  document.getElementById("dead-letters-title").textContent = "Latest dead letters on " + topic + ".dlt";
+                  say(lettersStatus, "Reading " + topic + ".dlt…", false);
+                  getJson("/_marlin/api/events/dead-letters?topic=" + encodeURIComponent(topic) + "&limit=20").then(data => {
+                    if (topic !== letterTopic) return;
+                    const letters = data ? data.letters : [];
+                    say(lettersStatus, letters.length ? (letters.length === 20 ? "The 20 newest, newest first." : "") : "No dead letters on " + topic + ".dlt: its consumers handled everything.", false);
+                    document.getElementById("dead-letter-list").replaceChildren(...letters.map(letterItem));
+                  }).catch(e => say(lettersStatus, "Couldn't read the dead letters (" + e.message + ").", true));
+                }
+                function loadEvents(announce) {
+                  clearTimeout(eventsPoll);
+                  eventsRefresh.disabled = true;
+                  getJson("/_marlin/api/events").then(data => {
+                    if (!data) { events.hidden = true; return; }
+                    events.hidden = false;
+                    const kafka = data.mode === "kafka";
+                    const note = [];
+                    if (kafka) note.push("Brokers: " + data.brokers + ".");
+                    else note.push("Events go to " + (data.mode === "test" ? "TestEvents" : data.mode) + ", not Kafka: nothing is sent.");
+                    const noteNode = document.getElementById("events-note");
+                    noteNode.replaceChildren(note.join(" "));
+                    if (data.asyncapi) noteNode.append(" ", el("a", { href: data.asyncapi, textContent: "AsyncAPI document" }));
+                    const status = !data.topics.length ? { text: "No events yet. Write one with marlin g event order-placed, then publish it with events.publish(...).", error: false }
+                      : data.lagError ? { text: "Couldn't read consumer lag: " + data.lagError + ".", error: true } : { text: "", error: false };
+                    say(eventsStatus, status.text, status.error);
+                    document.getElementById("events-table").hidden = !data.topics.length;
+                    if (letterTopic && !data.topics.some(t => t.topic === letterTopic)) letterTopic = null;
+                    document.getElementById("event-rows").replaceChildren(...data.topics.map(t => topicRow(t, kafka)));
+                    loadParked(data.outbox, announce);
+                    loadLetters();
+                    const busy = (data.outbox && data.outbox.waiting) || data.topics.some(t => t.consumers.some(c => c.lag > 0));
+                    if (busy && !document.hidden) eventsPoll = setTimeout(() => loadEvents(false), 2000);
+                  }).catch(e => {
+                    events.hidden = false;
+                    say(eventsStatus, "Couldn't load the events (" + e.message + "). Is the app still running?", true);
+                  }).finally(() => { eventsRefresh.disabled = false; });
+                }
+                eventsRefresh.addEventListener("click", () => { eventsMessage = null; loadEvents(false); });
+                document.addEventListener("visibilitychange", () => { if (!document.hidden) loadEvents(false); });
+                loadEvents(false);
                 const health = document.getElementById("health");
                 const healthStatus = document.getElementById("health-status");
                 const healthRefresh = document.getElementById("health-refresh");

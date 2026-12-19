@@ -34,11 +34,14 @@ const SERVICES: &[Service] = &[
     Service { name: "postgres", signs: &["// marlin:postgres", "org.postgresql:postgresql"], capability: "postgres" },
     Service { name: "redis", signs: &["// marlin:redis", "dev.blackmarlin:marlin-redis"], capability: "redis" },
     Service { name: "consul", signs: &["// marlin:consul", "dev.blackmarlin:marlin-consul"], capability: "consul" },
+    Service { name: "kafka", signs: &["// marlin:kafka", "dev.blackmarlin:marlin-kafka"], capability: "kafka" },
 ];
 
 pub const POSTGRES_IMAGE: &str = "postgres:17-alpine";
 pub const REDIS_IMAGE: &str = "redis:8-alpine";
 pub const CONSUL_IMAGE: &str = "hashicorp/consul:1.22";
+/// The native (GraalVM) build: starts in about a second and has no JVM to size.
+pub const KAFKA_IMAGE: &str = "apache/kafka-native:4.4.0";
 
 /// The services the app uses, in a fixed order.
 fn services(project: &Project) -> Vec<&'static Service> {
@@ -90,7 +93,7 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
     let next = match target {
         "docker" if found.is_empty() => format!(
             "marlin build && docker build -t {} .   The app uses no services, so there's no compose.yaml; \
-             rerun `marlin add docker` after `marlin add postgres` or `marlin add redis`.",
+             rerun `marlin add docker` after `marlin add postgres`, `marlin add redis` or `marlin add kafka`.",
             image(project)
         ),
         "docker" => format!(
@@ -244,6 +247,11 @@ fn compose(project: &Project, found: &[&Service]) -> String {
     if uses(found, "consul") {
         s.push_str("      CONSUL_URL: http://consul:8500\n");
     }
+    if uses(found, "kafka") {
+        s.push_str("      KAFKA_BOOTSTRAP_SERVERS: kafka:29092\n");
+        s.push_str("    # The prod profile expects topics to exist; this broker starts empty, so the app makes them.\n");
+        s.push_str("    command: [\"--marlin.kafka.create-topics=true\"]\n");
+    }
     s.push_str("    depends_on:\n");
     for service in found {
         s.push_str(&format!("      {}:\n        condition: service_healthy\n", service.name));
@@ -271,6 +279,23 @@ fn compose(project: &Project, found: &[&Service]) -> String {
              consul:\n    image: {CONSUL_IMAGE}\n    command: agent -dev -client 0.0.0.0\n    ports:\n      \
              - \"${{CONSUL_PORT:-8500}}:8500\"\n    healthcheck:\n      test: [\"CMD\", \"consul\", \"members\"]\n      \
              interval: 2s\n      timeout: 5s\n      retries: 30\n"
+        ));
+    }
+    if uses(found, "kafka") {
+        s.push_str(&format!(
+            "\n  # One broker that is its own controller (KRaft). Containers reach it at kafka:29092, your\n  \
+             # machine at localhost:9092. It keeps nothing on disk, so topics and events go with the container.\n  \
+             kafka:\n    image: {KAFKA_IMAGE}\n    environment:\n      KAFKA_NODE_ID: 1\n      \
+             KAFKA_PROCESS_ROLES: broker,controller\n      \
+             KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093\n      \
+             KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${{KAFKA_PORT:-9092}}\n      \
+             KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT\n      \
+             KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL\n      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER\n      \
+             KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093\n      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1\n      \
+             KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1\n      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1\n      \
+             KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0\n    ports:\n      - \"${{KAFKA_PORT:-9092}}:9092\"\n    \
+             healthcheck:\n      test: [\"CMD-SHELL\", \"nc -z localhost 9092\"]\n      interval: 2s\n      \
+             timeout: 5s\n      retries: 30\n"
         ));
     }
     if uses(found, "postgres") || uses(found, "redis") {
@@ -320,6 +345,7 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
             "DB_USER" => "postgres".into(),
             "DB_PASSWORD" => "postgres".into(),
             "REDIS_URL" => "redis://redis:6379".into(),
+            "KAFKA_BOOTSTRAP_SERVERS" => "kafka:9092".into(),
             "JWT_SECRET" => "dev-only-secret-change-me-0123456789abcdef".into(),
             "MARLIN_OPS_TOKEN" => "dev-only-ops-token-change-me-0123456789".into(),
             _ => String::new(),
@@ -344,6 +370,13 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
          - target:\n      kind: Deployment\n      name: {n}\n    patch: |-\n      - op: add\n        \
          path: /spec/template/spec/containers/0/imagePullPolicy\n        value: IfNotPresent\n"
     ));
+    if uses(&found, "kafka") {
+        dev.push_str(&format!(
+            "  # The prod profile expects topics to exist; the dev broker starts empty, so the app makes them.\n  \
+             - target:\n      kind: Deployment\n      name: {n}\n    patch: |-\n      - op: add\n        \
+             path: /spec/template/spec/containers/0/args\n        value: [\"--marlin.kafka.create-topics=true\"]\n"
+        ));
+    }
     files.push((k8s.join("overlays/dev/kustomization.yaml"), dev));
     files.push((k8s.join("overlays/dev/secrets.env.example"), secrets_env(&dev_values, true)));
     if !k8s.join("overlays/dev/secrets.env").exists() {
@@ -356,10 +389,13 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
     if uses(&found, "redis") {
         files.push((k8s.join("overlays/dev/redis.yaml"), REDIS_K8S.replace("{{image}}", REDIS_IMAGE)));
     }
+    if uses(&found, "kafka") {
+        files.push((k8s.join("overlays/dev/kafka.yaml"), KAFKA_K8S.replace("{{image}}", KAFKA_IMAGE)));
+    }
 
     files.push((k8s.join("overlays/prod/kustomization.yaml"), format!(
-        "# Production: two replicas or more, kept available during node maintenance. Postgres, Redis and\n\
-         # other services are your managed ones; their URLs and passwords go in secrets.env next to this\n\
+        "# Production: two replicas or more, kept available during node maintenance. Postgres, Redis, Kafka\n\
+         # and other services are your managed ones; their URLs and passwords go in secrets.env next to this\n\
          # file, which is git-ignored (secrets.env.example lists the keys). Point images: at your registry.\n#\n\
          #   kubectl apply -k k8s/overlays/prod\n\
          apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n  \
@@ -607,6 +643,61 @@ spec:
     - name: redis
       port: 6379
       targetPort: redis
+"#;
+
+const KAFKA_K8S: &str = r#"# Kafka for the dev overlay only: one broker that is its own controller, keeping nothing on
+# disk. Production uses a managed cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka
+    spec:
+      # The image turns every KAFKA_* variable into a broker setting, so the ones Kubernetes adds
+      # for the Service below (KAFKA_PORT and so on) must stay out.
+      enableServiceLinks: false
+      containers:
+        - name: kafka
+          image: {{image}}
+          env:
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka:9092" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT" }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0" }
+          ports:
+            - name: kafka
+              containerPort: 9092
+          readinessProbe:
+            tcpSocket:
+              port: kafka
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+spec:
+  selector:
+    app.kubernetes.io/name: kafka
+  ports:
+    - name: kafka
+      port: 9092
+      targetPort: kafka
 "#;
 
 // ---------------------------------------------------------------------------------------------
@@ -913,4 +1004,33 @@ mod tests {
         assert!(!dev.contains("consul.yaml"), "{dev}");
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn compose_and_kubernetes_run_kafka_for_apps_with_marlin_kafka() {
+        let root = std::env::temp_dir().join(format!("marlin-deploy-kafka-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("build.gradle.kts"),
+            "dependencies {\n    implementation(\"dev.blackmarlin:marlin-kafka\")\n}\n").unwrap();
+        std::fs::write(root.join(".env.example"), "KAFKA_BOOTSTRAP_SERVERS=localhost:9092\n").unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: orders\nbase-package: com.acme.orders\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let file = compose(&project, &services(&project));
+        assert!(file.contains("      KAFKA_BOOTSTRAP_SERVERS: kafka:29092\n"), "{file}");
+        assert!(file.contains("    command: [\"--marlin.kafka.create-topics=true\"]\n"), "{file}");
+        assert!(file.contains("  kafka:\n    image: apache/kafka-native:4.4.0\n"), "{file}");
+        assert!(file.contains("EXTERNAL://localhost:${KAFKA_PORT:-9092}"), "{file}");
+        assert!(file.contains("      kafka:\n        condition: service_healthy\n"), "{file}");
+        assert!(!file.contains("\nvolumes:"), "the broker keeps nothing on disk: {file}");
+        let files = kubernetes(&project);
+        let find = |end: &str| files.iter().find(|(p, _)| p.ends_with(end)).map(|(_, c)| c.clone()).unwrap();
+        let dev = find("overlays/dev/kustomization.yaml");
+        assert!(dev.contains("  - kafka.yaml\n"), "{dev}");
+        assert!(dev.contains("value: [\"--marlin.kafka.create-topics=true\"]"), "{dev}");
+        assert!(find("overlays/dev/kafka.yaml").contains("enableServiceLinks: false"));
+        assert!(find("overlays/dev/secrets.env.example").contains("KAFKA_BOOTSTRAP_SERVERS=kafka:9092\n"));
+        assert!(find("overlays/prod/secrets.env.example").contains("KAFKA_BOOTSTRAP_SERVERS=\n"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }

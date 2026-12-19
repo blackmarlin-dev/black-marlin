@@ -51,8 +51,11 @@ final class KafkaEvents {
     private final Map<String, String> topics = new HashMap<>();
     /** The generated classes, for META-INF/services. */
     private final Set<String> generated = new java.util.TreeSet<>();
-    /** Consumers wired so far, for the metadata: topic → JSON objects. */
-    private final Map<String, List<String>> consumersByTopic = new LinkedHashMap<>();
+    /**
+     * Consumers wired so far, for the metadata: topic → JSON objects. A set, since a provider
+     * listed in two modules is wired in both.
+     */
+    private final Map<String, Set<String>> consumersByTopic = new LinkedHashMap<>();
 
     KafkaEvents(ProcessingEnvironment env, Validation validation) {
         this.env = env;
@@ -356,7 +359,7 @@ final class KafkaEvents {
     String line(String container, String var, TypeElement owner, Method consumer) {
         String source = owner.getSimpleName() + "#" + consumer.method().getSimpleName();
         String call = var + "." + consumer.method().getSimpleName() + (consumer.context() ? "(kafkaEvent, kafkaContext)" : "(kafkaEvent)");
-        consumersByTopic.computeIfAbsent(consumer.event().topic(), t -> new ArrayList<>()).add("{\"source\":"
+        consumersByTopic.computeIfAbsent(consumer.event().topic(), t -> new java.util.LinkedHashSet<>()).add("{\"source\":"
             + MarlinProcessor.q(owner.getQualifiedName() + "#" + consumer.method().getSimpleName()) + ",\"group\":"
             + (consumer.group().isEmpty() ? "null" : MarlinProcessor.q(consumer.group())) + ",\"concurrency\":" + consumer.concurrency()
             + ",\"attempts\":" + consumer.attempts() + "}");
@@ -384,7 +387,7 @@ final class KafkaEvents {
             out.add("{\"topic\":" + MarlinProcessor.q(info.topic()) + ",\"type\":" + MarlinProcessor.q(info.type().getQualifiedName().toString())
                 + ",\"records\":[" + String.join(",", info.records().stream().map(r -> MarlinProcessor.q(r.getQualifiedName().toString())).toList())
                 + "],\"keys\":[" + String.join(",", keys) + "],\"consumers\":["
-                + String.join(",", consumersByTopic.getOrDefault(info.topic(), List.of())) + "]}");
+                + String.join(",", consumersByTopic.getOrDefault(info.topic(), Set.of())) + "]}");
         }
         return out;
     }

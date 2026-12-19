@@ -53,6 +53,6 @@ See `examples/support-agent`; it runs offline with a demo model when no API key 
 { "mcpServers": { "marlin": { "command": "marlin", "args": ["mcp"] } } }
 ```
 
-`marlin mcp` offers `marlin_routes`, `marlin_graph`, `marlin_explain`, `marlin_doctor`,
+`marlin mcp` offers `marlin_routes`, `marlin_topics`, `marlin_graph`, `marlin_explain`, `marlin_doctor`,
 `marlin_config`, `marlin_config_check`, `marlin_contract_check`, `marlin_services`, `marlin_ts_client` and `marlin_generate`. Every inspection command also takes `--json`, and each
 project's `AGENTS.md` lists its commands, conventions and modules.

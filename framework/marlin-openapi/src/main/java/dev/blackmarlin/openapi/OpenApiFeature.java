@@ -15,7 +15,7 @@ import java.io.UncheckedIOException;
  * <pre>
  * marlin:
  *   openapi:
- *     enabled: true      # /openapi.json
+ *     enabled: true      # /openapi.json, and /asyncapi.json when the app has Kafka events
  *     ui: true           # /docs
  * </pre>
  *
@@ -46,6 +46,17 @@ public final class OpenApiFeature implements Feature {
         // Built on the first request: security schemes come from the authenticators, known once the app starts.
         LazySpec spec = new LazySpec(app);
         app.internalRoute(HttpMethod.GET, specPath, ctx -> ctx.bytes(spec.get(), "application/json"), "marlin-openapi#spec");
+
+        // Apps with Kafka events also get an AsyncAPI document of their topics.
+        java.util.List<java.util.Map<String, Object>> metadata = AsyncApiBuilder.metadata(OpenApiFeature.class.getClassLoader());
+        if (enabled && AsyncApiBuilder.hasEvents(metadata)) {
+            String asyncPath = config.getString("marlin.asyncapi.path", "/asyncapi.json");
+            String name = config.getString("app.name", "Black Marlin app");
+            byte[] doc = AsyncApiBuilder.build(metadata, new AsyncApiBuilder.App(name, config.getString("app.version", "0.1.0"),
+                config.get("marlin.kafka.bootstrap-servers").orElse(null),
+                config.get("marlin.kafka.group-id").orElse(name))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            app.internalRoute(HttpMethod.GET, asyncPath, ctx -> ctx.bytes(doc, "application/json"), "marlin-openapi#asyncapi");
+        }
 
         if (ui) {
             byte[] css = asset("swagger-ui.css");
