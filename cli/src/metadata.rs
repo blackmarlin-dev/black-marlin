@@ -1,5 +1,6 @@
 //! `marlin routes`, `graph` and `explain`, read from the `marlin-metadata.json` the annotation
-//! processor writes at compile time. Nothing has to be running.
+//! processor writes at compile time. Nothing has to be running. `marlin g test` (testgen.rs) reads
+//! the same file: routes, `schemas`, `enums` and `services`.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

@@ -85,10 +85,11 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
         { "name": "marlin_config_check", "description": "Check a profile's config against the app's @Config records: unknown keys and values that don't convert; with strict, also builds the app and starts it in check-only mode, reading secret stores and every @Config record as startup would.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "strict": { "type": "boolean" }, "project": project } } },
-        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
+        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
+              "target": { "type": "string", "description": "For kind test: the controller, service or module to write tests for." },
               "flat": { "type": "boolean" }, "dryRun": { "type": "boolean" },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
               "project": project },
@@ -116,6 +117,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
             crate::generate::run(&project, &GenerateArgs {
                 kind: kind.to_string(),
                 name: item.to_string(),
+                target: args["target"].as_str().map(str::to_string),
                 path: args["path"].as_str().map(str::to_string),
                 flat: args["flat"].as_bool().unwrap_or(false),
                 dry_run: args["dryRun"].as_bool().unwrap_or(false),

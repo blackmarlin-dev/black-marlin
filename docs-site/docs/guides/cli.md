@@ -53,6 +53,73 @@ rerun `marlin add <capability>` to pick up new pieces.
 | entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
 | migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip) |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
+| test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
+
+## Writing tests
+
+`marlin g test` writes tests for code you already have, from what the build knows about it:
+
+```bash
+marlin g test c OrdersController     # each route of the controller
+marlin g test s OrdersService        # each public method of the service
+marlin g test res OrdersModule       # the module's controllers and services
+marlin g test OrdersController       # the kind found from the name
+```
+
+For each route it writes:
+
+- **Success:** the request an allowed caller makes, with a valid body, answering the route's
+  status. The caller has the roles and permissions the route needs
+  (`client.as(TestUser.of("test-user").roles("CLERK"))`).
+- **Validation:** one test per constraint on the body, query and header parameters: the valid
+  request with one field missing, empty, too long, not an email, or out of range, answered with
+  400 and the field named in the problem.
+- **Access:** 401 without credentials, and 403 for a signed-in caller without the roles or
+  permissions.
+
+A route like `GET /orders/{id}` needs an order that exists. When the controller has a `POST` on
+`/orders` that returns a record with an `id`, the test creates one first and uses it. A service
+method that takes an id does the same with the service's own `create...` method.
+
+```java
+@Test
+void findOneAnswers200(TestClient client) {
+    Order created = client.as(TestUser.of("test-user")).post("/orders", validCreateOrder()).json(Order.class);
+    TestResponse response = client.as(TestUser.of("test-user")).get("/orders/" + created.id());
+    assertEquals(200, response.status(), response.body());
+    assertNotNull(response.json(Order.class));
+}
+
+@Test
+void createRejectsAnInvalidCustomerEmail(TestClient client) {
+    Map<String, Object> body = validCreateOrder();
+    body.put("customerEmail", "not-an-email");
+    TestResponse response = client.as(TestUser.of("test-user").roles("CLERK")).post("/orders", body);
+    assertEquals(400, response.status(), response.body());
+    assertTrue(response.body().contains("\"field\":\"customerEmail\""), response.body());
+}
+```
+
+Valid values come from each field's type and constraints. Text and email addresses include
+`System.nanoTime()`, so rows the tests create don't collide on unique columns.
+
+Service tests are scaffolds: they call each method with example arguments and check the result
+isn't null. The generator doesn't know what the method should return, so add those assertions
+yourself.
+
+A test that needs something the generator can't see starts `@Disabled`, with the reason, and
+the command lists it:
+
+- an id with nothing that creates one;
+- a `@Permission(rule = ...)`, which decides with data;
+- a role or permission group kept in the database;
+- a `@Pattern` field, since no value can be made to match an arbitrary pattern.
+
+Run the command again after adding a route or a method: an existing test class keeps every
+method it has, and only the missing tests are added, with their imports. Changed routes keep
+their old tests; update those yourself. `--dry-run` lists what would be added. Unlike the other
+kinds, `marlin g test` doesn't need a clean git tree: it never changes a method that's already
+there. When the sources are newer than the last build, it compiles the app first.
 
 ## Where files go
 

@@ -40,6 +40,16 @@ class SpecBuilderTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void anEnumFieldListsItsConstants() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
+        Map<String, Object> schemas = (Map<String, Object>) ((Map<String, Object>) spec.get("components")).get("schemas");
+        assertEquals(Map.of("type", "string", "enum", java.util.List.of("DAILY", "MONTHLY")), schemas.get("Period"));
+        Map<String, Object> summary = (Map<String, Object>) ((Map<String, Object>) schemas.get("Summary")).get("properties");
+        assertEquals(Map.of("$ref", "#/components/schemas/Period"), summary.get("period"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void aFormWithFilesIsMultipartAndItsUploadsAreBinary() {
         Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
         Map<String, Object> post = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("paths"))

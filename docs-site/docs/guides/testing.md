@@ -47,6 +47,11 @@ Options:
 @MarlinTest(value = AppModule.class, profiles = "local", properties = "payments.currency=EUR")
 ```
 
+To have these written for you, run `marlin g test c PaymentsController` (or `s` for a service,
+`res` for a whole module). It writes a success test, a 400 test for each constraint, and 401 and
+403 tests for every route, and adds only the tests a class doesn't have yet. See
+[writing tests](cli.md#writing-tests).
+
 ## Slices
 
 Name a feature module instead of `AppModule` to start only that module and the modules it

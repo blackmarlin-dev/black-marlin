@@ -71,7 +71,15 @@ class MarlinProcessorTest {
                 }
                 """,
             "UsersRepository", "public class UsersRepository { public UsersRepository() {} }",
-            "UsersService", "public class UsersService { public UsersService(UsersRepository repository) {} }",
+            "UsersService", """
+                public class UsersService {
+                    public UsersService(UsersRepository repository) {}
+                    public User promote(String id, Role role) { return new User(id, role.name()); }
+                    public static UsersService none() { return null; }
+                    User hidden() { return null; }
+                }
+                """,
+            "Role", "public enum Role { MEMBER, OWNER }",
             "User", "public record User(String id, String name) {}",
             "UsersController", """
                 @dev.blackmarlin.annotations.Public
@@ -114,6 +122,16 @@ class MarlinProcessorTest {
             assertTrue(metadata.contains("\"path\":\"/users/{id}\""), metadata);
             assertTrue(metadata.contains("\"status\":201"), metadata);
             assertTrue(metadata.contains("app.ApiKeyGuard"), metadata);
+        }
+
+        @Test
+        void writesServicesAndEnumsToMetadata() {
+            String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
+            assertTrue(metadata.contains("\"app.UsersService\":[{\"name\":\"promote\",\"params\":[{\"name\":\"id\","
+                + "\"type\":\"java.lang.String\"},{\"name\":\"role\",\"type\":\"app.Role\"}],\"returns\":\"app.User\"}]"), metadata);
+            assertTrue(metadata.contains("\"app.UsersRepository\":[]"), metadata);
+            assertTrue(metadata.contains("\"enums\": {\"app.Role\":[\"MEMBER\",\"OWNER\"]}"), metadata);
+            assertTrue(!metadata.contains("\"app.UsersController\":["), "controllers aren't services: " + metadata);
         }
 
         @Test

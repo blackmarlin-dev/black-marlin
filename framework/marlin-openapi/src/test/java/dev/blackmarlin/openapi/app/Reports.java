@@ -16,7 +16,9 @@ import dev.blackmarlin.core.http.View;
 @Public
 public class Reports {
 
-    public record Summary(String title) {
+    public enum Period { DAILY, MONTHLY }
+
+    public record Summary(String title, Period period) {
     }
 
     @Get("/latest.pdf")
@@ -30,19 +32,19 @@ public class Reports {
     @Post
     @Status(201)
     public Summary upload(@Form NewReport form) {
-        return new Summary(form.title());
+        return new Summary(form.title(), Period.DAILY);
     }
 
     @Get("/latest")
     public Summary summary() {
-        return new Summary("Q4");
+        return new Summary("Q4", Period.MONTHLY);
     }
 
     @Get("/payouts")
     @Roles("FINANCE")
     @SecondFactor(within = "PT10M")
     public Summary payouts() {
-        return new Summary("payouts");
+        return new Summary("payouts", Period.DAILY);
     }
 
     @Get("/dashboard")
