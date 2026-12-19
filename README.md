@@ -18,7 +18,7 @@ AI coding agents over MCP. Apps can run AI agents of their own with `marlin-ai`.
 > Flyway migrations, OpenAPI with bundled Swagger UI, the Dev UI, `@MarlinTest` with provider
 > overrides and Postgres in Docker for tests, JDBC, deny-by-default access (roles, permissions, groups, typed rules,
 > roles in the database, generated access tests, `marlin security diff`), JWT sign-in (OIDC, JWKS, RS256/ES256, HS256), hashed API keys, accounts (Argon2id passwords, rotating refresh tokens, lockout, cookie sessions with CSRF, second factors with TOTP, recovery codes and email/SMS codes, `@SecondFactor` step-up, sign-in with Google, Microsoft, GitLab, GitHub or any OIDC provider), OAuth2 client credentials for calls between services, CORS, `@RateLimit`, security headers, trusted proxies, Redis for state shared by instances,
-> the compile-time data layer (with `@Encrypt` columns), `@Mask` on response values, `@Cached` method results, generated HTTP clients, scheduled jobs, background job queues (Postgres, Redis or memory), streamed downloads and `@Form` uploads, file storage (disk, S3 or memory, with signed links), server-rendered pages (jte or Handlebars templates), email (SMTP, queued with retries, previewed in the Dev UI), Docker/Kubernetes/CI files, `marlin-ai` and the CLI work. The Express
+> the compile-time data layer (with `@Encrypt` columns), `@Mask` on response values, `@Cached` method results, generated HTTP clients, scheduled jobs, background job queues (Postgres, Redis or memory), streamed downloads and `@Form` uploads, file storage (disk, S3 or memory, with signed links), server-rendered pages (jte or Handlebars templates), email (SMTP, queued with retries, previewed in the Dev UI), metrics with a production ops view, JFR profiles and thread dumps, Prometheus and OpenTelemetry export, Docker/Kubernetes/CI files, `marlin-ai` and the CLI work. The Express
 > style, live in-JVM reload, Dev Services and native builds are next. See the [vision](docs/01-vision.md).
 
 ## Install
@@ -86,6 +86,7 @@ marlin g s ledger -p payments      # into the nearest "payments" folder, registe
 marlin routes                      # every route, who may call it, handler and guards
 marlin security diff --against main # fails when a route became more open than access.lock.json
 marlin explain payments            # what a module owns, exports, imports and serves
+marlin ops profile --url https://payments.example.com  # a 30 s profile from production
 marlin mcp                         # the same tools for Claude Code, Cursor and other agents
 ```
 

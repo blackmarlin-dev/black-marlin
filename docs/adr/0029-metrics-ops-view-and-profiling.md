@@ -169,3 +169,53 @@ access roles. `marlin ops profile --url <app> --seconds 30` downloads a profile 
 - Query budgets (ADR 0014) become a metric, `db.query.budget.exceeded`, as well as a log line.
 - A production app now has a page with real data behind a token. The docs say to keep the token
   in a secret store, and to rotate it like any other `Secret`.
+
+## As built
+- **O1** is `dev.blackmarlin.core.metrics`: `Metrics` (counters, function counters, gauges and
+  timers, capped at `marlin.metrics.max-series` series per metric, with `other` past it),
+  `Timer` (15 fixed buckets, 1 ms to 60 s, read as a `Snapshot`), `MetricFamily` and
+  `MetricsSource` for modules. `JvmMetrics` registers memory, GC, threads, CPU and classes. The
+  HTTP pipeline records `http.server.requests` by route template (`unmatched` when none matched);
+  marlin-data, marlin-client, marlin-queue, marlin-scheduler, marlin-cache and marlin-mail
+  register their own, and `QueryBudgetInterceptor` counts `db.query.budget.exceeded`.
+- **O2:** `OpsAccess` checks the bearer token in constant time or the `ops:view` / `ops:act`
+  permission, re-reads the token on a config reload, and stops startup when ops is on and nobody
+  could reach it. Every ops response is `Cache-Control: no-store`. `PrometheusText` writes format
+  0.0.4.
+- **O3:** `OpsSampler` reads the metrics every 5 s and keeps 180 points; tables cover the last
+  5 minutes. `OpsPage` is one HTML page in a text block with a strict CSP, inline SVG charts and
+  light and dark themes; the token is kept in `sessionStorage`.
+- **O4:** `OpsProfiler` records with JFR's `profile` settings, leaving out events that can hold
+  secrets (environment variables, system properties, process command lines), for up to 120 s,
+  keeps the last 3 files until the app stops, and summarises CPU and allocation samples.
+  `OpsPinned` streams `jdk.VirtualThreadPinned` over 20 ms and adds the counter
+  `jvm.threads.virtual.pinned`. `OpsThreadDump` uses `HotSpotDiagnosticMXBean.dumpThreads` in
+  JSON and groups stacks by state. Profiles and thread dumps are audited (`ops.profile`,
+  `ops.thread-dump`). `Jfr` answers 501 with the fix when the JDK has no JFR.
+- **O5:** `OpsOtlp` pushes OTLP/HTTP JSON to `marlin.ops.otlp.endpoint` (with `/v1/metrics`
+  added), every `marlin.ops.otlp.interval` and once at stop, whether or not the view is on.
+  Counters are cumulative monotonic sums, timers histograms with the timer's buckets; the
+  resource carries `service.name`, `service.version`, `service.instance.id`, `host.name` and the
+  profiles. `marlin.ops.otlp.headers.*` are masked through `Config.markSecret`, now public. A
+  failing endpoint is logged once until a push works again. `marlin add kubernetes` adds the
+  `prometheus.io/*` pod annotations when the build has marlin-ops.
+- **O6:** `RecentLogs` in marlin-logging (500 events, dev only), `DevOverview` and the Dev UI
+  sections Overview, Logs, Caches, Health and Modules. `CompletedRequest` gained the request id,
+  so a query or log line links to its request.
+- **CLI:** `marlin add ops` writes the dependency, `marlin.ops.enabled` / `token` /
+  `otlp.endpoint`, a test token and `.env.example` entries. When `secrets-dev.yml` is set up, it
+  generates a dev token into it; otherwise it says how to add one. `marlin ops profile` drives the
+  routes through `curl` with the token on stdin, so the CLI needs no TLS library.
+- **Different from the decision:**
+  - The Dev UI overview shows totals since the process started, not 15-minute charts; the dev
+    process restarts too often for history to help.
+  - `marlin add ops` doesn't grant `ops:view` to a role. Which role should see production
+    internals is the app's decision; the note says how to grant it with access rules.
+  - The ops page can't send the CSRF header of cookie sessions, so profiles and thread dumps from
+    the page need the token or a bearer sign-in. Viewing works with a cookie session.
+  - The OTLP export wasn't tried against a running OpenTelemetry Collector here; tests check the
+    JSON against the OTLP encoding with a stub server.
+- Tests: `MetricsTest` in core; `OpsTest`, `OpsViewTest`, `OpsActionsTest` and `OpsOtlpTest` in
+  marlin-ops; `DevUiTest` in marlin-dev and `RecentLogsTest` in marlin-logging; CLI tests for
+  `marlin add ops`, the Kubernetes annotations and `marlin ops`; the generated-app e2e adds ops
+  and reads the metrics with the test token.

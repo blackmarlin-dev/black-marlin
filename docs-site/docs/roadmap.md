@@ -13,7 +13,9 @@ changes within a major version.
   `async`/`await` on virtual threads, interceptors, `@Transactional`, `@Idempotent`.
 - **Servers:** Helidon and JDK engines.
 - **Operations:** config profiles with `.env`, text or JSON logs, health endpoints, graceful
-  shutdown.
+  shutdown, metrics for requests, the JVM, pools, queues, caches and calls, a production ops view
+  of one instance, profiles with Java Flight Recorder, pinned virtual threads and thread dumps,
+  Prometheus and OpenTelemetry export.
 - **Security:** deny-by-default access, JWT and OIDC, API keys, accounts with Argon2id and cookie
   sessions, second factors (authenticator apps, recovery codes, email and SMS codes) with step-up
   for sensitive routes, one-time codes, sign-in with Google, Microsoft, GitLab, GitHub or any
@@ -30,7 +32,7 @@ changes within a major version.
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
   files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
   downtime, and `marlin config check --strict` before a deploy.
-- **Tools:** OpenAPI and Swagger UI, the Dev UI, `@MarlinTest`, the `marlin` CLI (also as an MCP
+- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, log, cache and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
   server for AI coding agents), `marlin-ai`, and Docker, Kubernetes and CI files.
 
 ## Next
@@ -39,7 +41,6 @@ The order may change. Each item gets an architecture decision record before it's
 
 | Feature | What it adds |
 | --- | --- |
-| Ops view | A production view of memory, CPU, threads, request latency, pools and queues; on-demand CPU profiles with Java Flight Recorder; pinned virtual threads; Prometheus and OpenTelemetry export |
 | Service names | Clients that call services by name, resolved by config, Kubernetes DNS or Consul; `marlin contract check` to catch a breaking change between services at build time |
 
 ## Later

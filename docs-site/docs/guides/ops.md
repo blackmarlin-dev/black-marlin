@@ -6,7 +6,12 @@ title: Metrics and operations
 
 Every app records metrics about its requests, the JVM and what it waits on, such as the database
 pool, queues, caches and other services. marlin-ops shows them on a page for one running
-instance, and serves them in Prometheus format, behind a token or a permission.
+instance, serves them in Prometheus format behind a token or a permission, and can push them
+to OpenTelemetry.
+
+```bash
+marlin add ops
+```
 
 ## What's recorded
 
@@ -127,6 +132,17 @@ Each profile and thread dump is an [audit event](security.md), `ops.profile` or
 If you signed in with a session cookie, the app's CSRF check applies to these actions. The page
 doesn't hold the CSRF token, so use the ops token or a bearer sign-in there.
 
+### From the terminal
+
+```bash
+marlin ops profile --url https://shop.example.com --seconds 30
+```
+
+It starts a profile, waits for it, saves the `.jfr` file (`--out` to choose where) and prints the
+hottest methods. The token comes from `MARLIN_OPS_TOKEN`, then the project's `.env`, then
+`marlin.ops.token` in `secrets-<profile>.yml` (`--profile`, `dev` by default) with this machine's
+key. The requests go through `curl`, with the token on its standard input, never its command line.
+
 ### Pinned virtual threads
 
 A virtual thread that blocks while pinned holds its carrier thread, and too many of those leave
@@ -142,7 +158,7 @@ works.
 
 ## Prometheus
 
-Add marlin-ops and turn it on:
+`marlin add ops` adds marlin-ops and turns it on:
 
 ```kotlin
 implementation("dev.blackmarlin:marlin-ops")
@@ -152,8 +168,12 @@ implementation("dev.blackmarlin:marlin-ops")
 marlin:
   ops:
     enabled: true
-    token: ${MARLIN_OPS_TOKEN}
+    token: ${MARLIN_OPS_TOKEN:}
 ```
+
+It also puts `MARLIN_OPS_TOKEN` in `.env.example` and a test token in `application-test.yml`.
+When the dev profile has [encrypted secrets](configuration.md#secrets), it generates a dev token
+into `secrets-dev.yml`; otherwise it says how to add one.
 
 The metrics are at `/_marlin/ops/metrics`, in Prometheus text format. Names follow Prometheus
 conventions: `http.server.requests` becomes the histogram `http_server_requests_seconds`, and
@@ -169,6 +189,36 @@ scrape_configs:
     static_configs:
       - targets: ["shop:8080"]
 ```
+
+On Kubernetes, `marlin add kubernetes` gives the pods of an app with marlin-ops the usual scrape
+annotations (`prometheus.io/scrape`, `prometheus.io/path: /_marlin/ops/metrics`,
+`prometheus.io/port`). A scrape job that discovers pods by them must still send the token, with
+`authorization` as above.
+
+## OpenTelemetry
+
+Set an OTLP/HTTP endpoint and the app pushes its metrics there every minute, and once more when
+it stops:
+
+```yaml
+marlin:
+  ops:
+    otlp:
+      endpoint: ${OTLP_ENDPOINT:}        # such as http://otel-collector:4318
+      headers:
+        x-api-key: ${OTLP_API_KEY:}      # for a hosted backend; never logged, masked in config output
+```
+
+That works with the OpenTelemetry Collector and with hosted backends that accept OTLP over HTTP
+(not gRPC, port 4317). `/v1/metrics` is added to the endpoint unless it's there already. Counters
+go as cumulative sums, gauges as gauges and timers as histograms with the same buckets as
+Prometheus. Names keep their dots (`http.server.requests`), with units `s` and `By`. The
+resource says which app and instance sent them: `service.name` (`app.name`), `service.version`
+(`app.version`), `service.instance.id`, `host.name` and `deployment.environment.name` (the
+profiles).
+
+The push works whether or not `marlin.ops.enabled` is on. If the endpoint can't be reached, the
+app logs one warning, keeps running and tries again at the next interval.
 
 ## Who can reach the ops routes
 
@@ -193,3 +243,6 @@ counts and timings only: no request bodies, parameters, SQL values or user ids.
 | `marlin.ops.enabled` | `false` | Serves the ops view, its data and the metrics |
 | `marlin.ops.token` | | The bearer token for Prometheus and scripts |
 | `marlin.ops.jfr.pinned` | `true` | Watches for pinned virtual threads with a JFR stream |
+| `marlin.ops.otlp.endpoint` | | An OTLP/HTTP endpoint to push metrics to; empty pushes nothing |
+| `marlin.ops.otlp.interval` | `PT60S` | How often metrics are pushed |
+| `marlin.ops.otlp.headers.<name>` | | Headers sent with each push, such as a backend's API key; masked |

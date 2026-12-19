@@ -263,6 +263,20 @@ const CAPABILITIES: &[Capability] = &[
         note: "The Dev UI is at /_marlin in the dev profile.",
     },
     Capability {
+        name: "ops",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-ops\")"],
+        build_block: "",
+        config: "marlin:\n  ops:\n    # The ops view at /_marlin/ops, Prometheus metrics at /_marlin/ops/metrics, profiles and thread dumps.\n    enabled: true\n    # For Prometheus and scripts: Authorization: Bearer <token>, at least 24 characters. Signed-in\n    # users need the ops:view permission instead (ops:act to record profiles and take thread dumps).\n    token: ${MARLIN_OPS_TOKEN:}\n    otlp:\n      # An OpenTelemetry Collector's OTLP/HTTP address, such as http://otel-collector:4318, to push\n      # metrics to every minute. Empty: no push. A hosted backend's API key goes in headers.<name>.\n      endpoint: ${OTLP_ENDPOINT:}\n",
+        test_config: "marlin:\n  ops:\n    token: test-only-ops-token-0123456789abcdef\n",
+        env: "# Bearer token for /_marlin/ops and its metrics, at least 24 random characters.\nMARLIN_OPS_TOKEN=\n# An OpenTelemetry Collector to push metrics to, such as http://localhost:4318.\nOTLP_ENDPOINT=\n",
+        note: "The ops view is at /_marlin/ops: requests, latency, JVM, pools, queues and caches for this instance, \
+               profiles and thread dumps. Open it with the token (MARLIN_OPS_TOKEN, or marlin.ops.token in the profile's \
+               encrypted secrets: `marlin secrets set marlin.ops.token --generate --profile prod`), or sign in as a user \
+               with the ops:view permission (ops:act for profiles and thread dumps). Point Prometheus at /_marlin/ops/metrics \
+               with the token; `marlin ops profile --url <app>` records a profile from the terminal.",
+    },
+    Capability {
         name: "native",
         plugins: &["id(\"org.graalvm.buildtools.native\") version \"0.10.6\""],
         dependencies: &[],
@@ -414,16 +428,29 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             writes.push((gitignore, format!("{}\n\n# Files kept by local storage (marlin add storage)\n/storage/\n", text.trim_end())));
         }
     }
+    // The app won't start with ops on and nobody able to reach it: give dev a token when it can be
+    // kept encrypted, or say how.
+    let ops_token = (name == "ops").then(|| ops_dev_token(project, &build));
+    if let Some(OpsDevToken::Generate) = ops_token {
+        writes.push((project.resources().join("secrets-dev.yml"), String::new()));
+    }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
     if changed.is_empty() {
         return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} is already added and up to date.")));
     }
     if !dry_run {
         for (path, text) in &writes {
+            // secrets-dev.yml is written by `marlin secrets set`, below, not replaced.
+            if path.file_name().is_some_and(|f| f == "secrets-dev.yml") {
+                continue;
+            }
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             std::fs::write(path, text)?;
+        }
+        if let Some(OpsDevToken::Generate) = ops_token {
+            crate::secrets::set(project, "marlin.ops.token", "dev", None, true)?;
         }
     }
     let verb = if dry_run { "Would update" } else { "Updated" };
@@ -438,6 +465,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if let Some(note) = &mail_note {
         text.push_str(&format!("{note}\n"));
     }
+    if let Some(note) = ops_token.as_ref().and_then(OpsDevToken::note) {
+        text.push_str(&format!("{note}\n"));
+    }
     if let Some(hint) = crate::deploy::hint_after_capability(project, name) {
         text.push_str(&format!("{hint}\n"));
     }
@@ -445,6 +475,48 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str("New dependencies: if your editor marks their imports red, reload its Java project (VS Code: \"Java: Reload Projects\"; IntelliJ: \"Sync Gradle Changes\").\n");
     }
     Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": cap.note }), text))
+}
+
+/// What `marlin add ops` does about a token for `marlin dev`.
+enum OpsDevToken {
+    /// secrets-dev.yml is ready and has none: generate one into it.
+    Generate,
+    /// There's a token already, or users sign in (marlin-security), so dev starts as it is.
+    Fine,
+    /// Neither: the note says how to add one.
+    Missing,
+}
+
+impl OpsDevToken {
+    fn note(&self) -> Option<&'static str> {
+        match self {
+            OpsDevToken::Generate => Some("Generated a dev ops token into src/main/resources/secrets-dev.yml (encrypted; \
+                `marlin ops profile` reads it from there)."),
+            OpsDevToken::Fine => None,
+            OpsDevToken::Missing => Some("The app needs a way into the ops routes before it starts: set MARLIN_OPS_TOKEN in .env \
+                (at least 24 random characters), or run `marlin secrets init --profile dev` and \
+                `marlin secrets set marlin.ops.token --generate --profile dev`. Or add sign-in with `marlin add security`."),
+        }
+    }
+}
+
+fn ops_dev_token(project: &Project, build: &str) -> OpsDevToken {
+    if crate::secrets::keys(project, "dev").iter().any(|k| k == "marlin.ops.token") {
+        return OpsDevToken::Fine;
+    }
+    if crate::secrets::ready(project, "dev") {
+        return OpsDevToken::Generate;
+    }
+    let env = std::fs::read_to_string(project.root.join(".env")).unwrap_or_default();
+    let has_env_token = env.lines().any(|l| {
+        let l = l.trim().trim_start_matches("export ");
+        l.strip_prefix("MARLIN_OPS_TOKEN=").is_some_and(|v| !v.trim().trim_matches(['"', '\'']).is_empty())
+    });
+    if has_env_token || build.contains("// marlin:security") {
+        OpsDevToken::Fine
+    } else {
+        OpsDevToken::Missing
+    }
 }
 
 /// Puts a capability's YAML block inside the sections the file already has, so `db:` under an
@@ -1026,6 +1098,45 @@ fn strip_markers(text: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn app(tag: &str) -> crate::project::Project {
+        let root = std::env::temp_dir().join(format!("marlin-cap-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src/main/resources")).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n    // marlin:dependencies-end\n}\n").unwrap();
+        std::fs::write(root.join("src/main/resources/application.yml"), "marlin:\n  server:\n    port: 8080\n").unwrap();
+        std::fs::write(root.join("src/main/resources/application-test.yml"), "marlin:\n  server:\n    port: 0\n").unwrap();
+        crate::project::Project::load(&root).unwrap()
+    }
+
+    #[test]
+    fn ops_without_a_token_or_sign_in_says_how_to_add_one() {
+        let project = app("ops-note");
+        let out = super::add(&project, "ops", false).unwrap();
+        assert!(out.text.contains("needs a way into the ops routes"), "{}", out.text);
+        let yml = std::fs::read_to_string(project.resources().join("application.yml")).unwrap();
+        assert!(yml.contains("    token: ${MARLIN_OPS_TOKEN:}\n"), "{yml}");
+        let test = std::fs::read_to_string(project.resources().join("application-test.yml")).unwrap();
+        assert!(test.contains("    token: test-only-ops-token-0123456789abcdef\n"), "{test}");
+        assert!(std::fs::read_to_string(project.root.join(".env.example")).unwrap().contains("MARLIN_OPS_TOKEN=\n"));
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn ops_generates_an_encrypted_dev_token_when_dev_has_secrets() {
+        let project = app("ops-secret");
+        crate::secrets::init(&project, "dev").unwrap();
+        let out = super::add(&project, "ops", false).unwrap();
+        assert!(out.text.contains("Generated a dev ops token"), "{}", out.text);
+        let token = crate::secrets::value(&project, "marlin.ops.token", "dev").unwrap().unwrap();
+        assert!(token.len() >= 24);
+        assert!(!std::fs::read_to_string(project.resources().join("secrets-dev.yml")).unwrap().contains(&token));
+        let again = super::add(&project, "ops", false).unwrap();
+        assert!(!again.text.contains("Generated"), "{}", again.text);
+        assert_eq!(crate::secrets::value(&project, "marlin.ops.token", "dev").unwrap().unwrap(), token, "kept on a rerun");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
     #[test]
     fn markers_round_trip() {
         let original = "plugins {\n    application\n    // marlin:plugins-end\n}\n";
