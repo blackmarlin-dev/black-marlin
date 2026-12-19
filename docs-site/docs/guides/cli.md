@@ -18,6 +18,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
 | `marlin routes` | Every route, who may call it, handler and guards |
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json`, which the build checks entities and queries against |
+| `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, and its routes with the apps that call it; exits 1 when a call would break ([contracts between services](http-client.md#contracts-between-services)) |
 | `marlin security lock` / `diff [--against <ref>]` | Record route access in `access.lock.json`; fail when a route became more open |
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |

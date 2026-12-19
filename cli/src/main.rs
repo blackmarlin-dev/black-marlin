@@ -7,6 +7,7 @@
 mod arch;
 mod capabilities;
 mod config_cmd;
+mod contract;
 mod db;
 mod deploy;
 mod doctor;
@@ -124,6 +125,13 @@ enum Command {
     Security {
         #[command(subcommand)]
         action: SecurityAction,
+    },
+
+    /// Contracts between services: `marlin contract check` compares this app's clients with the
+    /// services it calls, and its routes with the apps that call it (marlin.yml services and consumers).
+    Contract {
+        #[command(subcommand)]
+        action: ContractAction,
     },
 
     /// Database tools: `marlin db sync` writes db/schema.json, which the build checks entities against.
@@ -276,6 +284,16 @@ enum SecurityAction {
     },
 }
 
+#[derive(Subcommand)]
+enum ContractAction {
+    /// Fails (exit 1) when a call between services would break: a route that isn't served, a
+    /// required parameter or field that isn't sent, or a type or enum value the other side can't read.
+    Check {
+        /// Only this service or consumer from marlin.yml.
+        service: Option<String>,
+    },
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
@@ -357,6 +375,12 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             match action {
                 SecurityAction::Lock => security::lock(&project).map(Some),
                 SecurityAction::Diff { against } => security::diff(&project, against.as_deref()).map(Some),
+            }
+        }
+        Command::Contract { action } => {
+            let project = project::Project::find(dir.as_deref())?;
+            match action {
+                ContractAction::Check { service } => contract::check(&project, service.as_deref()).map(Some),
             }
         }
         Command::Db { action } => {

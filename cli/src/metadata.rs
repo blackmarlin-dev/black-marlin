@@ -56,6 +56,29 @@ pub fn load(project: &Project) -> Result<Metadata> {
     Ok(Metadata { value, path, stale })
 }
 
+/// The metadata, compiling the app first when there's none or the sources are newer than it.
+/// `what` and `command` finish the error when it doesn't compile: "nothing to {what}", "run {command} again".
+pub fn compiled(project: &Project, what: &str, command: &str) -> Result<Value> {
+    if let Ok(m) = load(project) {
+        if !m.stale {
+            return Ok(m.value);
+        }
+    }
+    let out = crate::run::gradle_command(project)
+        .args(["-q", "classes"])
+        .output()
+        .context("couldn't run Gradle. Is the gradlew script present and executable?")?;
+    if !out.status.success() {
+        bail!(
+            "{} doesn't compile, so there's nothing to {what}:\n{}\nFix these, then run {command} again.",
+            project.name,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    mark_built(project);
+    Ok(load(project)?.value)
+}
+
 /// One key a `@Config` record reads, from the metadata's `config` list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigKey {

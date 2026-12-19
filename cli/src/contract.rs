@@ -1,0 +1,803 @@
+//! `marlin contract check` (ADR 0032, D3): compares the calls an app's `@HttpClient` interfaces
+//! make with the routes of the services they call, from the compiled metadata of a Marlin project
+//! or the OpenAPI document of any service.
+//!
+//! ```yaml
+//! # marlin.yml
+//! services:
+//!   payments:
+//!     contract: ../payments                      # a Marlin project, an OpenAPI JSON file or URL
+//! consumers:
+//!   orders: ../orders                            # Marlin projects whose clients call this app
+//! ```
+//!
+//! Errors are calls that would fail: a route that isn't served, a required parameter or field the
+//! client doesn't send, a type or enum constant the other side can't read. Warnings are fields the
+//! client reads that never arrive. Errors make the command exit 1.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+
+use crate::metadata;
+use crate::output::Output;
+use crate::project::Project;
+use crate::testgen::split_type;
+
+// ------------------------------------------------------------------ the model both sides share
+
+#[derive(Clone, Debug, PartialEq)]
+enum Ty {
+    Text,
+    Int,
+    Num,
+    Bool,
+    List(Box<Ty>),
+    Object(Vec<Field>),
+    Enum(Vec<String>),
+    Any,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Field {
+    name: String,
+    ty: Ty,
+    required: bool,
+}
+
+impl Ty {
+    fn kind(&self) -> &'static str {
+        match self {
+            Ty::Text => "text",
+            Ty::Int => "a whole number",
+            Ty::Num => "a number",
+            Ty::Bool => "true or false",
+            Ty::List(_) => "a list",
+            Ty::Object(_) => "an object",
+            Ty::Enum(_) => "one of a set of values",
+            Ty::Any => "anything",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Param {
+    name: String,
+    location: String,
+    required: bool,
+}
+
+/// A route the provider serves.
+#[derive(Clone, Debug)]
+struct Route {
+    method: String,
+    path: String,
+    params: Vec<Param>,
+    body: Option<Ty>,
+    body_required: bool,
+    /// The body is a form, not JSON.
+    form: bool,
+    response: Option<Ty>,
+}
+
+/// A call a client makes.
+#[derive(Clone, Debug)]
+struct Call {
+    client: String,
+    name: String,
+    method: String,
+    path: String,
+    params: Vec<(String, String)>,
+    body: Option<Ty>,
+    returns: Option<Ty>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Level {
+    Error,
+    Warning,
+}
+
+#[derive(Debug)]
+struct Problem {
+    level: Level,
+    call: String,
+    text: String,
+}
+
+// ------------------------------------------------------------------ Java types from the metadata
+
+/// The JSON shape of a Java type, using the metadata's records and enums.
+fn java_ty(meta: &Value, ty: &str, depth: usize) -> Ty {
+    let (raw, args) = split_type(ty);
+    let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("java.lang.Object");
+    match raw.as_str() {
+        "java.lang.String" | "java.lang.CharSequence" | "char" | "java.lang.Character" | "java.util.UUID" | "java.net.URI"
+        | "java.net.URL" | "java.time.Instant" | "java.time.OffsetDateTime" | "java.time.ZonedDateTime" | "java.time.LocalDate"
+        | "java.time.LocalDateTime" | "java.time.LocalTime" | "java.time.Duration" | "byte[]" => Ty::Text,
+        "int" | "java.lang.Integer" | "long" | "java.lang.Long" | "short" | "java.lang.Short" | "byte" | "java.lang.Byte"
+        | "java.math.BigInteger" => Ty::Int,
+        "double" | "java.lang.Double" | "float" | "java.lang.Float" | "java.math.BigDecimal" => Ty::Num,
+        "boolean" | "java.lang.Boolean" => Ty::Bool,
+        "java.util.Optional" | "dev.blackmarlin.core.async.Promise" => java_ty(meta, arg(0), depth),
+        "java.util.List" | "java.util.Set" | "java.util.Collection" | "java.lang.Iterable" => {
+            Ty::List(Box::new(java_ty(meta, arg(0), depth)))
+        }
+        _ if raw.ends_with("[]") => Ty::List(Box::new(java_ty(meta, raw.trim_end_matches("[]"), depth))),
+        _ => {
+            if let Some(constants) = meta["enums"][&raw].as_array() {
+                return Ty::Enum(constants.iter().filter_map(|c| c.as_str().map(str::to_string)).collect());
+            }
+            match meta["schemas"][&raw].as_array() {
+                Some(fields) if depth < 8 => Ty::Object(
+                    fields
+                        .iter()
+                        .map(|f| Field {
+                            name: f["name"].as_str().unwrap_or_default().to_string(),
+                            ty: java_ty(meta, f["type"].as_str().unwrap_or_default(), depth + 1),
+                            required: f["required"].as_bool().unwrap_or(false),
+                        })
+                        .collect(),
+                ),
+                _ => Ty::Any,
+            }
+        }
+    }
+}
+
+/// What a call's result is read as, or None when the body isn't decoded as JSON.
+fn returned(meta: &Value, ty: &str) -> Option<Ty> {
+    let (raw, args) = split_type(ty);
+    let inner = match raw.as_str() {
+        "dev.blackmarlin.core.async.Promise" | "java.util.Optional" => args.first().cloned().unwrap_or_default(),
+        _ => ty.to_string(),
+    };
+    let (inner_raw, _) = split_type(&inner);
+    match inner_raw.as_str() {
+        "void" | "java.lang.Void" | "java.lang.String" | "java.io.InputStream" | "dev.blackmarlin.client.Response" | "byte[]"
+        | "dev.blackmarlin.core.http.Download" | "dev.blackmarlin.core.http.View" | "" => None,
+        _ => Some(java_ty(meta, &inner, 0)),
+    }
+}
+
+fn calls(meta: &Value, client: &str) -> Vec<Call> {
+    let mut out = Vec::new();
+    for c in meta["clients"].as_array().into_iter().flatten().filter(|c| c["name"] == client) {
+        let iface = c["interface"].as_str().unwrap_or_default();
+        let simple = iface.rsplit('.').next().unwrap_or(iface).to_string();
+        for call in c["calls"].as_array().into_iter().flatten() {
+            out.push(Call {
+                client: simple.clone(),
+                name: call["name"].as_str().unwrap_or_default().to_string(),
+                method: call["method"].as_str().unwrap_or("GET").to_string(),
+                path: call["path"].as_str().unwrap_or("/").to_string(),
+                params: call["params"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| (p["name"].as_str().unwrap_or_default().to_string(), p["in"].as_str().unwrap_or_default().to_string()))
+                    .collect(),
+                body: call["body"].as_str().map(|b| java_ty(meta, b, 0)),
+                returns: call["returns"].as_str().and_then(|r| returned(meta, r)),
+            });
+        }
+    }
+    out
+}
+
+/// The routes of a Marlin app, from its metadata.
+fn marlin_routes(meta: &Value) -> Vec<Route> {
+    meta["routes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let status = r["status"].as_i64().unwrap_or(200);
+            Route {
+                method: r["method"].as_str().unwrap_or("GET").to_string(),
+                path: r["path"].as_str().unwrap_or("/").to_string(),
+                params: r["params"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| Param {
+                        name: p["name"].as_str().unwrap_or_default().to_string(),
+                        location: p["in"].as_str().unwrap_or_default().to_string(),
+                        required: p["required"].as_bool().unwrap_or(false),
+                    })
+                    .collect(),
+                body: r["body"].as_str().filter(|b| !b.is_empty()).map(|b| java_ty(meta, b, 0)),
+                body_required: r["body"].as_str().is_some_and(|b| !b.is_empty()),
+                form: r["bodyMedia"].as_str().is_some_and(|m| m != "application/json"),
+                response: if status == 204 { None } else { r["returns"].as_str().and_then(|t| returned(meta, t)) },
+            }
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------ OpenAPI
+
+fn openapi_ty(doc: &Value, schema: &Value, depth: usize) -> Ty {
+    if depth > 8 {
+        return Ty::Any;
+    }
+    if let Some(reference) = schema["$ref"].as_str() {
+        let target = reference.strip_prefix("#/").map(|p| p.split('/').fold(doc, |v, k| &v[k])).unwrap_or(&Value::Null);
+        return openapi_ty(doc, target, depth + 1);
+    }
+    if let Some(parts) = schema["allOf"].as_array() {
+        let mut fields = Vec::new();
+        for part in parts {
+            if let Ty::Object(more) = openapi_ty(doc, part, depth + 1) {
+                fields.extend(more);
+            }
+        }
+        return Ty::Object(fields);
+    }
+    if let Some(values) = schema["enum"].as_array() {
+        return Ty::Enum(values.iter().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).collect());
+    }
+    let kind = match &schema["type"] {
+        Value::String(s) => s.clone(),
+        // OpenAPI 3.1: ["string", "null"].
+        Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).find(|k| *k != "null").unwrap_or("").to_string(),
+        _ if schema["properties"].is_object() => "object".into(),
+        _ => String::new(),
+    };
+    match kind.as_str() {
+        "string" => Ty::Text,
+        "integer" => Ty::Int,
+        "number" => Ty::Num,
+        "boolean" => Ty::Bool,
+        "array" => Ty::List(Box::new(openapi_ty(doc, &schema["items"], depth + 1))),
+        "object" => match schema["properties"].as_object() {
+            Some(properties) => {
+                let required: Vec<&str> = schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                Ty::Object(
+                    properties
+                        .iter()
+                        .map(|(name, s)| Field { name: name.clone(), ty: openapi_ty(doc, s, depth + 1), required: required.contains(&name.as_str()) })
+                        .collect(),
+                )
+            }
+            None => Ty::Any,
+        },
+        _ => Ty::Any,
+    }
+}
+
+fn openapi_routes(doc: &Value) -> Vec<Route> {
+    let mut out = Vec::new();
+    let resolve = |v: &Value| -> Value {
+        match v["$ref"].as_str().and_then(|r| r.strip_prefix("#/")) {
+            Some(path) => path.split('/').fold(doc, |v, k| &v[k]).clone(),
+            None => v.clone(),
+        }
+    };
+    for (path, item) in doc["paths"].as_object().into_iter().flatten() {
+        let shared: Vec<Value> = item["parameters"].as_array().into_iter().flatten().map(resolve).collect();
+        for method in ["get", "put", "post", "delete", "patch", "head", "options"] {
+            let Some(op) = item.get(method).filter(|o| o.is_object()) else { continue };
+            let mut params: Vec<Param> = Vec::new();
+            for p in shared.iter().cloned().chain(op["parameters"].as_array().into_iter().flatten().map(resolve)) {
+                let name = p["name"].as_str().unwrap_or_default().to_string();
+                let location = p["in"].as_str().unwrap_or_default().to_string();
+                params.retain(|q| !(q.name == name && q.location == location));
+                params.push(Param { required: p["required"].as_bool().unwrap_or(location == "path"), name, location });
+            }
+            let request = resolve(&op["requestBody"]);
+            let content = request["content"].as_object();
+            let json_body = content.and_then(|c| c.get("application/json").or_else(|| c.iter().find(|(k, _)| k.ends_with("+json")).map(|(_, v)| v)));
+            let body = match (content, json_body) {
+                (Some(_), Some(media)) => Some(openapi_ty(doc, &media["schema"], 0)),
+                (Some(c), None) if !c.is_empty() => Some(Ty::Any),
+                _ => None,
+            };
+            let form = content.is_some_and(|c| !c.is_empty()) && json_body.is_none();
+            let mut codes: Vec<(&String, &Value)> = op["responses"].as_object().into_iter().flatten().filter(|(k, _)| k.starts_with('2')).collect();
+            codes.sort_by(|a, b| a.0.cmp(b.0));
+            let response = codes.first().and_then(|(_, r)| {
+                let r = resolve(r);
+                let media = r["content"]["application/json"].clone();
+                (!media.is_null()).then(|| openapi_ty(doc, &media["schema"], 0))
+            });
+            out.push(Route {
+                method: method.to_uppercase(),
+                path: path.clone(),
+                params,
+                body_required: body.is_some() && request["required"].as_bool().unwrap_or(false),
+                body,
+                form,
+                response,
+            });
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ comparing
+
+fn segments(path: &str) -> Vec<&str> {
+    path.split('/').filter(|s| !s.is_empty()).collect()
+}
+
+fn placeholder(segment: &str) -> bool {
+    segment.starts_with('{') && segment.ends_with('}')
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    let (a, b) = (segments(a), segments(b));
+    a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| (placeholder(x) && placeholder(y)) || x == y)
+}
+
+/// How alike two paths are, for suggesting the route a client probably meant.
+fn likeness(a: &str, b: &str) -> usize {
+    let (a, b) = (segments(a), segments(b));
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y || (placeholder(x) && placeholder(y))).count();
+    common * 10 + 10usize.saturating_sub(a.len().abs_diff(b.len()))
+}
+
+struct Ctx<'a> {
+    service: &'a str,
+    consumer: &'a str,
+    problems: &'a mut Vec<Problem>,
+    call: String,
+}
+
+impl Ctx<'_> {
+    fn error(&mut self, text: String) {
+        self.problems.push(Problem { level: Level::Error, call: self.call.clone(), text });
+    }
+
+    fn warn(&mut self, text: String) {
+        self.problems.push(Problem { level: Level::Warning, call: self.call.clone(), text });
+    }
+}
+
+fn at(path: &str, name: &str) -> String {
+    if path.is_empty() { name.to_string() } else { format!("{path}.{name}") }
+}
+
+/// What the client sends against what the service accepts.
+fn compare_sent(sent: &Ty, accepted: &Ty, path: &str, cx: &mut Ctx) {
+    match (sent, accepted) {
+        (_, Ty::Any) | (Ty::Any, _) => {}
+        (Ty::Object(ours), Ty::Object(theirs)) => {
+            for field in theirs {
+                match ours.iter().find(|f| f.name == field.name) {
+                    None if field.required => cx.error(format!(
+                        "{} needs {} in the body, which the client's record doesn't have. Add `{}` to the record, or make it optional on {}.",
+                        cx.service, at(path, &field.name), field.name, cx.service
+                    )),
+                    None => {}
+                    Some(f) => compare_sent(&f.ty, &field.ty, &at(path, &field.name), cx),
+                }
+            }
+        }
+        (Ty::List(a), Ty::List(b)) => compare_sent(a, b, &format!("{path}[]"), cx),
+        (Ty::Enum(ours), Ty::Enum(theirs)) => {
+            let unknown: Vec<&String> = ours.iter().filter(|c| !theirs.contains(c)).collect();
+            if !unknown.is_empty() {
+                cx.error(format!(
+                    "the client can send {} as {}, which {} doesn't accept (it takes {}). Remove the constant from the client's enum, or add it on {}.",
+                    list(&unknown), name_or_body(path), cx.service, theirs.join(", "), cx.service
+                ));
+            }
+        }
+        (Ty::Text, Ty::Enum(theirs)) => cx.warn(format!(
+            "the client sends any text as {}, but {} accepts only {}. An enum on the client would catch a wrong value before sending.",
+            name_or_body(path), cx.service, theirs.join(", ")
+        )),
+        (Ty::Enum(_), Ty::Text) | (Ty::Int, Ty::Num) => {}
+        (a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => {}
+        (a, b) => cx.error(format!(
+            "the client sends {} as {}, but {} expects {}. Change the type on one side.",
+            name_or_body(path), a.kind(), cx.service, b.kind()
+        )),
+    }
+}
+
+/// What the client reads against what the service answers.
+fn compare_read(read: &Ty, answered: &Ty, path: &str, cx: &mut Ctx) {
+    match (read, answered) {
+        (_, Ty::Any) | (Ty::Any, _) => {}
+        (Ty::Object(ours), Ty::Object(theirs)) => {
+            for field in ours {
+                match theirs.iter().find(|f| f.name == field.name) {
+                    None => cx.warn(format!(
+                        "the client reads {}, which {} doesn't send, so it's always null. Remove it from the record, or send it from {}.",
+                        at(path, &field.name), cx.service, cx.service
+                    )),
+                    Some(f) => compare_read(&field.ty, &f.ty, &at(path, &field.name), cx),
+                }
+            }
+        }
+        (Ty::List(a), Ty::List(b)) => compare_read(a, b, &format!("{path}[]"), cx),
+        (Ty::Enum(ours), Ty::Enum(theirs)) => {
+            let unknown: Vec<&String> = theirs.iter().filter(|c| !ours.contains(c)).collect();
+            if !unknown.is_empty() {
+                cx.error(format!(
+                    "{} can answer {} in {}, which the client's enum doesn't have, so reading it fails. Add {} to the client's enum.",
+                    cx.service, list(&unknown), name_or_body(path), list(&unknown)
+                ));
+            }
+        }
+        (Ty::Enum(ours), Ty::Text) => cx.warn(format!(
+            "{} sends {} as any text, but the client reads it as one of {}. An unexpected value fails the read.",
+            cx.service, name_or_body(path), ours.join(", ")
+        )),
+        (Ty::Text, Ty::Enum(_)) | (Ty::Num, Ty::Int) => {}
+        (a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => {}
+        (a, b) => cx.error(format!(
+            "the client reads {} as {}, but {} sends {}. Change the type on one side.",
+            name_or_body(path), a.kind(), cx.service, b.kind()
+        )),
+    }
+}
+
+fn name_or_body(path: &str) -> String {
+    if path.is_empty() { "the body".into() } else { path.to_string() }
+}
+
+fn list(items: &[&String]) -> String {
+    items.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Every problem with `calls` against `routes`.
+fn compare(calls: &[Call], routes: &[Route], service: &str, consumer: &str) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for call in calls {
+        let mut cx = Ctx { service, consumer, problems: &mut problems, call: format!("{}.{}", call.client, call.name) };
+        let Some(route) = routes.iter().find(|r| r.method == call.method && same_path(&r.path, &call.path)) else {
+            let near = routes
+                .iter()
+                .filter(|r| r.method == call.method && likeness(&r.path, &call.path) >= 10)
+                .max_by_key(|r| likeness(&r.path, &call.path))
+                .or_else(|| routes.iter().find(|r| same_path(&r.path, &call.path)));
+            cx.error(format!(
+                "it calls {} {}, which {} doesn't serve.{} Point the client at a route {} has, or keep {} {} on {} until {} stops calling it.",
+                call.method,
+                call.path,
+                service,
+                near.map(|r| format!(" Closest: {} {}.", r.method, r.path)).unwrap_or_default(),
+                service,
+                call.method,
+                call.path,
+                service,
+                cx.consumer
+            ));
+            continue;
+        };
+        for p in route.params.iter().filter(|p| p.required && (p.location == "query" || p.location == "header")) {
+            if !call.params.iter().any(|(n, l)| l == &p.location && n.eq_ignore_ascii_case(&p.name)) {
+                let annotation = if p.location == "query" { "Query" } else { "Header" };
+                cx.error(format!(
+                    "{} {} needs the {} parameter {}, which the client doesn't send. Add a parameter with @{annotation}(\"{}\") to the method, or make it optional on {}.",
+                    route.method, route.path, p.location, p.name, p.name, service
+                ));
+            }
+        }
+        match (&call.body, &route.body) {
+            (None, Some(_)) if route.body_required => cx.error(format!(
+                "{} {} needs a body, and the client sends none. Add a @Body parameter.",
+                route.method, route.path
+            )),
+            (Some(_), _) if route.form => cx.error(format!(
+                "{} {} reads a form, but the client sends JSON. Call it with a form, or give {} a JSON route.",
+                route.method, route.path, service
+            )),
+            (Some(sent), Some(accepted)) => compare_sent(sent, accepted, "", &mut cx),
+            _ => {}
+        }
+        if let (Some(read), Some(answered)) = (&call.returns, &route.response) {
+            compare_read(read, answered, "", &mut cx);
+        }
+    }
+    problems
+}
+
+// ------------------------------------------------------------------ marlin.yml and sources
+
+struct Link {
+    /// The service called, or the consumer calling us.
+    other: String,
+    source: String,
+    client: String,
+    /// True when `other` calls this app (consumers:).
+    reverse: bool,
+}
+
+fn links(project: &Project) -> Result<Vec<Link>> {
+    let text = std::fs::read_to_string(project.root.join("marlin.yml")).unwrap_or_default();
+    let values = crate::yaml::flatten(&text);
+    let mut out = Vec::new();
+    for (key, value) in &values {
+        let parts: Vec<&str> = key.split('.').collect();
+        match parts.as_slice() {
+            ["services", name, "contract"] => out.push(Link {
+                other: name.to_string(),
+                source: value.clone(),
+                client: values.get(&format!("services.{name}.client")).cloned().unwrap_or_else(|| name.to_string()),
+                reverse: false,
+            }),
+            ["consumers", name] | ["consumers", name, "contract"] => out.push(Link {
+                other: name.to_string(),
+                source: value.clone(),
+                client: values.get(&format!("consumers.{name}.client")).cloned().unwrap_or_else(|| project.name.clone()),
+                reverse: true,
+            }),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+enum Source {
+    Marlin(Project),
+    OpenApi(Value),
+}
+
+fn source(project: &Project, location: &str) -> Result<Source> {
+    if location.starts_with("http://") || location.starts_with("https://") {
+        let out = std::process::Command::new("curl")
+            .args(["-fsSL", "--max-time", "30", location])
+            .output()
+            .context("couldn't run curl to fetch the contract. Install curl, or save the document to a file")?;
+        if !out.status.success() {
+            bail!("couldn't fetch {location}: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        return parse_document(&String::from_utf8_lossy(&out.stdout), location);
+    }
+    let path: PathBuf = if Path::new(location).is_absolute() { PathBuf::from(location) } else { project.root.join(location) };
+    if path.join("marlin.yml").is_file() {
+        return Ok(Source::Marlin(Project::load(&path)?));
+    }
+    if path.is_file() {
+        let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        return parse_document(&text, location);
+    }
+    bail!("{location} isn't a Black Marlin project (no marlin.yml), an OpenAPI file or a URL. Fix the path in marlin.yml.")
+}
+
+fn parse_document(text: &str, location: &str) -> Result<Source> {
+    let doc: Value = serde_json::from_str(text).map_err(|_| {
+        anyhow::anyhow!("{location} isn't JSON. Give the OpenAPI document as JSON: a Black Marlin app serves it at /openapi.json.")
+    })?;
+    if doc.get("paths").is_none() {
+        bail!("{location} has no `paths`, so it isn't an OpenAPI document.");
+    }
+    Ok(Source::OpenApi(doc))
+}
+
+// ------------------------------------------------------------------ the command
+
+pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
+    let links: Vec<Link> = links(project)?.into_iter().filter(|l| only.is_none_or_eq(&l.other)).collect();
+    if links.is_empty() {
+        bail!(
+            "marlin.yml lists no {}. Add the services this app calls, and the apps that call it:\n\n\
+             services:\n  payments:\n    contract: ../payments   # a project folder, or an OpenAPI JSON file or URL\n\
+             consumers:\n  orders: ../orders",
+            only.map(|o| format!("service or consumer named {o}")).unwrap_or_else(|| "services or consumers".into())
+        );
+    }
+    let ours = metadata::compiled(project, "check", "marlin contract check")?;
+    let mut text = String::new();
+    let mut reports = Vec::new();
+    let (mut errors, mut warnings) = (0, 0);
+    for link in &links {
+        let (calls, routes, service, consumer) = if link.reverse {
+            let Source::Marlin(other) = source(project, &link.source)? else {
+                bail!("consumers.{} must be a Black Marlin project folder: its clients are read from its build.", link.other);
+            };
+            let theirs = metadata::compiled(&other, "check", "marlin contract check")?;
+            (calls(&theirs, &link.client), marlin_routes(&ours), project.name.clone(), link.other.clone())
+        } else {
+            let routes = match source(project, &link.source)? {
+                Source::Marlin(other) => marlin_routes(&metadata::compiled(&other, "check", "marlin contract check")?),
+                Source::OpenApi(doc) => openapi_routes(&doc),
+            };
+            (calls(&ours, &link.client), routes, link.other.clone(), project.name.clone())
+        };
+        let heading = if link.reverse {
+            format!("{} calls {} ({})", link.other, project.name, link.source)
+        } else {
+            format!("{} calls {} ({})", project.name, link.other, link.source)
+        };
+        if calls.is_empty() {
+            text.push_str(&format!("{heading}: no @HttpClient(\"{}\") calls to check\n", link.client));
+            warnings += 1;
+            reports.push(json!({ "consumer": consumer, "service": service, "source": link.source, "calls": 0,
+                                 "problems": [{ "level": "warning", "text": format!("no @HttpClient(\"{}\")", link.client) }] }));
+            continue;
+        }
+        let problems = compare(&calls, &routes, &service, &consumer);
+        text.push_str(&format!("{heading}: {} call{} checked\n", calls.len(), if calls.len() == 1 { "" } else { "s" }));
+        for p in &problems {
+            let level = if p.level == Level::Error { "error" } else { "warning" };
+            text.push_str(&format!("  {level}: {}: {}\n", p.call, p.text));
+        }
+        errors += problems.iter().filter(|p| p.level == Level::Error).count();
+        warnings += problems.iter().filter(|p| p.level == Level::Warning).count();
+        reports.push(json!({
+            "consumer": consumer, "service": service, "source": link.source, "calls": calls.len(),
+            "problems": problems.iter().map(|p| json!({
+                "level": if p.level == Level::Error { "error" } else { "warning" }, "call": p.call, "text": p.text
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    text.push_str(&format!(
+        "{} error{}, {} warning{}\n",
+        errors,
+        if errors == 1 { "" } else { "s" },
+        warnings,
+        if warnings == 1 { "" } else { "s" }
+    ));
+    let output = Output::new(json!({ "contracts": reports, "errors": errors, "warnings": warnings }), text);
+    Ok(if errors > 0 { output.failing() } else { output })
+}
+
+trait OptionEq {
+    fn is_none_or_eq(&self, other: &str) -> bool;
+}
+
+impl OptionEq for Option<&str> {
+    fn is_none_or_eq(&self, other: &str) -> bool {
+        self.map_or(true, |o| o == other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// orders' client for payments, and payments' routes, as their metadata says.
+    fn consumer() -> Value {
+        json!({
+            "clients": [{ "name": "payments", "interface": "com.acme.orders.Payments", "calls": [
+                { "name": "find", "method": "GET", "path": "/payments/{paymentId}",
+                  "params": [{ "name": "paymentId", "in": "path", "type": "java.util.UUID" }],
+                  "body": null, "returns": "java.util.Optional<com.acme.orders.Payment>" },
+                { "name": "create", "method": "POST", "path": "/payments", "params": [],
+                  "body": "com.acme.orders.NewPayment", "returns": "com.acme.orders.Payment" },
+                { "name": "refund", "method": "POST", "path": "/payments/{id}/refund", "params": [],
+                  "body": null, "returns": "void" },
+                { "name": "search", "method": "GET", "path": "/payments", "params": [], "body": null,
+                  "returns": "java.util.List<com.acme.orders.Payment>" }
+            ]}],
+            "schemas": {
+                "com.acme.orders.Payment": [
+                    { "name": "id", "type": "java.util.UUID", "required": false },
+                    { "name": "amount", "type": "long", "required": true },
+                    { "name": "status", "type": "com.acme.orders.Status", "required": false },
+                    { "name": "receiptUrl", "type": "java.lang.String", "required": false }
+                ],
+                "com.acme.orders.NewPayment": [
+                    { "name": "amount", "type": "double", "required": true },
+                    { "name": "status", "type": "com.acme.orders.Status", "required": false }
+                ]
+            },
+            "enums": { "com.acme.orders.Status": ["PENDING", "PAID", "VOID"] }
+        })
+    }
+
+    fn provider() -> Value {
+        json!({
+            "routes": [
+                { "method": "GET", "path": "/payments/{id}", "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
+                  "body": null, "returns": "com.acme.payments.Payment", "status": 200 },
+                { "method": "POST", "path": "/payments", "params": [], "body": "com.acme.payments.CreatePayment",
+                  "bodyMedia": "application/json", "returns": "com.acme.payments.Payment", "status": 201 },
+                { "method": "POST", "path": "/payments/{id}/refunds", "params": [], "body": null, "returns": "void", "status": 204 },
+                { "method": "GET", "path": "/payments", "params": [{ "name": "page", "in": "query", "type": "int", "required": true }],
+                  "body": null, "returns": "java.util.List<com.acme.payments.Payment>", "status": 200 }
+            ],
+            "schemas": {
+                "com.acme.payments.Payment": [
+                    { "name": "id", "type": "java.util.UUID", "required": false },
+                    { "name": "amount", "type": "java.math.BigDecimal", "required": true },
+                    { "name": "status", "type": "com.acme.payments.Status", "required": false }
+                ],
+                "com.acme.payments.CreatePayment": [
+                    { "name": "amount", "type": "long", "required": true },
+                    { "name": "currency", "type": "java.lang.String", "required": true },
+                    { "name": "status", "type": "com.acme.payments.Status", "required": false }
+                ]
+            },
+            "enums": { "com.acme.payments.Status": ["PENDING", "PAID", "REFUNDED"] }
+        })
+    }
+
+    fn texts(problems: &[Problem]) -> Vec<String> {
+        problems.iter().map(|p| format!("{:?} {}: {}", p.level, p.call, p.text)).collect()
+    }
+
+    #[test]
+    fn breaking_changes_between_marlin_apps_are_errors() {
+        let problems = compare(&calls(&consumer(), "payments"), &marlin_routes(&provider()), "payments", "orders");
+        let all = texts(&problems);
+        let has = |needle: &str| all.iter().any(|t| t.contains(needle));
+        // Placeholders match by position, so find's {paymentId} is payments' {id}.
+        assert!(!has("Payments.find: it calls"), "{all:#?}");
+        // A route that moved, with the nearest one suggested.
+        assert!(has("Error Payments.refund: it calls POST /payments/{id}/refund, which payments doesn't serve. Closest: POST /payments/{id}/refunds."), "{all:#?}");
+        // A required query parameter the client doesn't send.
+        assert!(has("Error Payments.search: GET /payments needs the query parameter page"), "{all:#?}");
+        // The body: a required field missing, a number where a whole number is wanted, an enum constant it won't take.
+        assert!(has("Error Payments.create: payments needs currency in the body"), "{all:#?}");
+        assert!(has("Error Payments.create: the client sends amount as a number, but payments expects a whole number"), "{all:#?}");
+        assert!(has("Error Payments.create: the client can send VOID as status, which payments doesn't accept"), "{all:#?}");
+        // The answer: an enum constant the client can't read, a field that never arrives, a decimal read as a whole number.
+        assert!(has("Error Payments.find: payments can answer REFUNDED in status, which the client's enum doesn't have"), "{all:#?}");
+        assert!(has("Warning Payments.find: the client reads receiptUrl, which payments doesn't send"), "{all:#?}");
+        assert!(has("Error Payments.find: the client reads amount as a whole number, but payments sends a number"), "{all:#?}");
+        assert!(has("Error Payments.search: the client reads [].amount"), "lists are compared item by item: {all:#?}");
+    }
+
+    #[test]
+    fn openapi_documents_from_any_framework_are_read() {
+        let doc = json!({
+            "openapi": "3.1.0",
+            "paths": {
+                "/payments/{id}": {
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "get": { "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Payment" } } } } } }
+                },
+                "/payments": {
+                    "post": {
+                        "parameters": [{ "$ref": "#/components/parameters/Tenant" }],
+                        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                            "allOf": [{ "$ref": "#/components/schemas/Money" }, { "type": "object", "properties": { "note": { "type": ["string", "null"] } } }]
+                        } } } },
+                        "responses": { "201": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Payment" } } } } }
+                    }
+                }
+            },
+            "components": {
+                "parameters": { "Tenant": { "name": "X-Tenant", "in": "header", "required": true, "schema": { "type": "string" } } },
+                "schemas": {
+                    "Money": { "type": "object", "required": ["amount"], "properties": { "amount": { "type": "integer" } } },
+                    "Payment": { "type": "object", "properties": {
+                        "id": { "type": "string", "format": "uuid" }, "amount": { "type": "integer" },
+                        "status": { "type": "string", "enum": ["PENDING", "PAID"] } } }
+                }
+            }
+        });
+        let routes = openapi_routes(&doc);
+        assert_eq!(routes.len(), 2);
+        let post = routes.iter().find(|r| r.method == "POST").unwrap();
+        assert!(post.body_required && post.params.iter().any(|p| p.name == "X-Tenant" && p.required));
+        let Some(Ty::Object(fields)) = &post.body else { panic!("{:?}", post.body) };
+        assert_eq!(fields.iter().map(|f| (f.name.as_str(), f.required)).collect::<Vec<_>>(), vec![("amount", true), ("note", false)]);
+
+        let problems = compare(&calls(&consumer(), "payments"), &routes, "payments", "orders");
+        let all = texts(&problems);
+        assert!(all.iter().any(|t| t.contains("Payments.create: POST /payments needs the header parameter X-Tenant")), "{all:#?}");
+        assert!(all.iter().any(|t| t.contains("Payments.find: the client reads receiptUrl")), "{all:#?}");
+        assert!(!all.iter().any(|t| t.contains("Payments.find: payments can answer")), "PENDING and PAID are both known: {all:#?}");
+    }
+
+    #[test]
+    fn matching_contracts_have_no_problems() {
+        let routes = marlin_routes(&json!({
+            "routes": [{ "method": "GET", "path": "/payments/{id}", "params": [], "body": null, "returns": "com.acme.payments.Payment", "status": 200 }],
+            "schemas": { "com.acme.payments.Payment": [{ "name": "id", "type": "java.util.UUID", "required": false }] }
+        }));
+        let consumer = json!({
+            "clients": [{ "name": "payments", "interface": "a.Payments", "calls": [
+                { "name": "find", "method": "GET", "path": "/payments/{id}", "params": [], "body": null, "returns": "a.Payment" }
+            ]}],
+            "schemas": { "a.Payment": [{ "name": "id", "type": "java.lang.String", "required": false }] }
+        });
+        assert!(compare(&calls(&consumer, "payments"), &routes, "payments", "orders").is_empty());
+    }
+
+    #[test]
+    fn paths_match_by_shape() {
+        assert!(same_path("/a/{id}/b", "/a/{x}/b"));
+        assert!(!same_path("/a/{id}/b", "/a/{id}/c"));
+        assert!(!same_path("/a", "/a/{id}"));
+        assert!(same_path("/a/", "a"));
+    }
+}

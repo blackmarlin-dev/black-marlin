@@ -105,25 +105,8 @@ pub fn run(project: &Project, kind: Option<&str>, name: &str, dry_run: bool) -> 
     Ok(Output::new(json!({ "dryRun": dry_run, "tests": written, "notes": notes }), text))
 }
 
-/// The metadata, compiling the app first when there's none or the sources are newer.
 fn load(project: &Project) -> Result<Value> {
-    if let Ok(m) = metadata::load(project) {
-        if !m.stale {
-            return Ok(m.value);
-        }
-    }
-    let out = crate::run::gradle_command(project)
-        .args(["-q", "classes"])
-        .output()
-        .context("couldn't run Gradle. Is the gradlew script present and executable?")?;
-    if !out.status.success() {
-        bail!(
-            "the app doesn't compile, so there's nothing to write tests from:\n{}\nFix these, then run marlin g test again.",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    metadata::mark_built(project);
-    Ok(metadata::load(project)?.value)
+    metadata::compiled(project, "write tests from", "marlin g test")
 }
 
 // ------------------------------------------------------------------ what to test
@@ -526,7 +509,7 @@ fn java_string(text: &str) -> String {
 }
 
 /// `@jakarta.validation.constraints.NotBlank java.lang.String` -> `java.lang.String`.
-fn clean_type(t: &str) -> String {
+pub(crate) fn clean_type(t: &str) -> String {
     let mut out = String::new();
     let mut chars = t.chars().peekable();
     while let Some(c) = chars.next() {
@@ -551,7 +534,7 @@ fn clean_type(t: &str) -> String {
 }
 
 /// `java.util.List<com.a.B>` -> (`java.util.List`, [`com.a.B`]).
-fn split_type(t: &str) -> (String, Vec<String>) {
+pub(crate) fn split_type(t: &str) -> (String, Vec<String>) {
     let t = clean_type(t);
     let Some(lt) = t.find('<') else { return (t, Vec::new()) };
     let raw = t[..lt].to_string();

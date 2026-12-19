@@ -292,6 +292,52 @@ static GitHub github(Config config) {
 }
 ```
 
+## Contracts between services
+
+A service you call can change under you: a route renamed, a field made required, an enum value
+added. `marlin contract check` finds the calls that would break, before either side deploys. List
+the services this app calls, and the apps that call it, in `marlin.yml`:
+
+```yaml
+services:
+  payments:
+    contract: ../payments                      # a Black Marlin project folder
+  ledger:
+    contract: https://ledger.internal/openapi.json   # or any service's OpenAPI JSON, file or URL
+consumers:
+  orders: ../orders                            # Black Marlin apps whose clients call this one
+```
+
+A service's calls come from the `@HttpClient` with the same name (`services.payments.client`
+names another). A Black Marlin folder is compiled first if its sources changed; an OpenAPI
+document can come from any framework.
+
+```text
+$ marlin contract check
+orders calls payments (../payments): 3 calls checked
+  error: PaymentsClient.create: payments needs title in the body, which the client's record doesn't have. Add `title` to the record, or make it optional on payments.
+  error: PaymentsClient.refund: it calls POST /payments/{id}/refund, which payments doesn't serve. Closest: POST /payments/{id}/refunds. Point the client at a route payments has, or keep POST /payments/{id}/refund on payments until orders stops calling it.
+2 errors, 0 warnings
+```
+
+Errors are calls that would fail:
+
+- a method and path the service doesn't serve (placeholders match by position, so `{paymentId}`
+  and `{id}` are the same);
+- a required query or header parameter the client doesn't send;
+- a required body field the client's record doesn't have, a body the service needs but doesn't
+  get, or JSON sent to a route that reads a form;
+- a field whose type the other side can't read, such as a decimal sent where a whole number is
+  expected;
+- an enum constant the client can send that the service doesn't accept, or one the service can
+  answer that the client's enum doesn't have.
+
+Warnings are fields the client reads but the service never sends (they're always null), and text
+where the other side expects one of a set of values. Errors make the command exit 1, so it can
+run in CI. Run it in both repositories: in the caller with `services`, it checks before the
+caller deploys; in the service with `consumers`, it stops the service from deploying a change
+its callers can't handle. `marlin contract check payments` checks one entry.
+
 ## Testing
 
 `StubServer`, from marlin-testing, stands in for the other service:

@@ -81,6 +81,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "module": { "type": "string", "description": "Module name, e.g. users or UsersModule" }, "project": project }, "required": ["module"] } },
         { "name": "marlin_doctor", "description": "Check the JDK, build, config, .env safety and metadata freshness.",
           "inputSchema": { "type": "object", "properties": { "project": project } } },
+        { "name": "marlin_contract_check", "description": "Compare this app's @HttpClient calls with the services it calls, and its routes with the apps that call it (marlin.yml services and consumers): routes not served, required parameters or fields not sent, types and enum values the other side can't read. errors > 0 means a call would break.",
+          "inputSchema": { "type": "object", "properties": { "service": { "type": "string", "description": "Only this service or consumer from marlin.yml." }, "project": project } } },
         { "name": "marlin_config", "description": "Effective config for comma-separated profiles, with each value's source. Secrets are masked.",
           "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" }, "project": project } } },
         { "name": "marlin_config_check", "description": "Check a profile's config against the app's @Config records: unknown keys and values that don't convert; with strict, also builds the app and starts it in check-only mode, reading secret stores and every @Config record as startup would.",
@@ -108,6 +110,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
             crate::metadata::explain(&project, module)
         }
         "marlin_doctor" => crate::doctor::run(&project),
+        "marlin_contract_check" => crate::contract::check(&project, args["service"].as_str()),
         "marlin_config" => crate::config_cmd::run(&project, args["profile"].as_str()),
         "marlin_config_check" => crate::config_cmd::check(&project, args["profile"].as_str(), args["strict"].as_bool().unwrap_or(false), None),
         "marlin_generate" => {
