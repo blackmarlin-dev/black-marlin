@@ -33,6 +33,17 @@ class CredentialRotationTest {
         return admin.queryOne("select count(*) from pg_stat_activity where usename = 'rotator'", r -> r.getLong(1)).orElseThrow();
     }
 
+    /** Postgres ends a closed connection's backend shortly after the close, so wait for it to leave. */
+    private static long sessionsAfterClose(Db admin) throws InterruptedException {
+        long until = System.nanoTime() + 5_000_000_000L;
+        long count = sessions(admin);
+        while (count > 0 && System.nanoTime() < until) {
+            Thread.sleep(25);
+            count = sessions(admin);
+        }
+        return count;
+    }
+
     @Test
     void aNewPasswordIsCheckedThenUsedWhileOldConnectionsRetire(Db admin, Config testConfig, @TempDir Path dir) throws Exception {
         String url = testConfig.require("db.url");
@@ -64,7 +75,7 @@ class CredentialRotationTest {
             assertEquals(List.of("db.password"), rotated.live());
             assertEquals(List.of(), rotated.restartRequired());
             assertEquals("secret", rotated.hashes().get("db.password"));
-            assertEquals(0, sessions(admin), "the idle connection opened with the old password closed");
+            assertEquals(0, sessionsAfterClose(admin), "the idle connection opened with the old password closed");
 
             // A connection in use when the password changes finishes its work, then closes.
             db.inTransaction(() -> {
@@ -75,7 +86,7 @@ class CredentialRotationTest {
                 assertEquals(1, db.queryOne("select 1", r -> r.getInt(1)).orElseThrow(), "the transaction carries on");
                 return null;
             });
-            assertEquals(0, sessions(admin), "returned after the rotation, so closed rather than pooled");
+            assertEquals(0, sessionsAfterClose(admin), "returned after the rotation, so closed rather than pooled");
             assertEquals(1, db.queryOne("select 1", r -> r.getInt(1)).orElseThrow());
             assertEquals(1, sessions(admin));
         } finally {

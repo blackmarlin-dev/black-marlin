@@ -182,6 +182,11 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     }
 
     @Override
+    public boolean active() {
+        return current.isBound();
+    }
+
+    @Override
     public void afterCommit(Runnable action) {
         if (current.isBound()) {
             current.get().afterCommit().add(action);

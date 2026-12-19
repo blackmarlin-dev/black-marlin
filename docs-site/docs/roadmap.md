@@ -22,7 +22,8 @@ changes within a major version.
 - **Data:** the compile-time data layer on Postgres (repositories, query checks against the
   schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns
   with key rotation) and Flyway migrations.
-- **Services:** generated HTTP clients, Redis, scheduled jobs, background job queues, streamed
+- **Services:** generated HTTP clients, Redis, `@Cached` method results (in memory or Redis,
+  evicted after commit on every instance), scheduled jobs, background job queues, streamed
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars, and
   email.
 - **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
@@ -38,7 +39,6 @@ The order may change. Each item gets an architecture decision record before it's
 
 | Feature | What it adds |
 | --- | --- |
-| `@Cached` | Method results cached in memory or Redis, from generated code, with invalidation shared by every instance |
 | Ops view | A production view of memory, CPU, threads, request latency, pools and queues; on-demand CPU profiles with Java Flight Recorder; pinned virtual threads; Prometheus and OpenTelemetry export |
 | Service names | Clients that call services by name, resolved by config, Kubernetes DNS or Consul; `marlin contract check` to catch a breaking change between services at build time |
 
