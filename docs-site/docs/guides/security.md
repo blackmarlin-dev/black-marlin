@@ -24,6 +24,7 @@ error: GET /orders/export (OrdersController.export) doesn't say who may call it,
 | `@Permission(rule = OwnsOrder.class)` | Signed-in callers the rule allows, [given the request's data](#rules-that-read-the-request) |
 | `@RoleGroup("ENGINEERING")` | Signed-in callers with one of the [group's](#groups) roles |
 | `@PermissionGroup("EDITOR")` | Signed-in callers with all of the group's permissions |
+| `@SecondFactor(within = "PT10M")` | On top of any of the above: callers who [confirmed a second factor](#second-factors) that recently |
 
 ```java
 import static dev.blackmarlin.annotations.Match.ALL;
@@ -370,6 +371,10 @@ and an `accounts/AccountsController`:
 | `DELETE /auth/session` | Ends the session and deletes the cookie |
 | `GET /auth/me` | The signed-in account |
 | `POST /auth/me/password` | Changes the password and signs out every device and session |
+| `POST /auth/sign-in/second-factor`, `/auth/session/second-factor` | Finishes a sign-in with a [second factor](#second-factors) |
+| `POST /auth/sign-in/send-code` | Sends a sign-in code by email or SMS |
+| `POST /auth/step-up`, `/auth/step-up/send-code` | Confirms a second factor again, for `@SecondFactor` routes |
+| `/auth/me/mfa/...` | Sets up and turns off second factors (`MfaController`) |
 
 Mobile apps and services use the tokens; browsers are better off with the session, because
 JavaScript never sees the cookie. Delete the routes your clients don't use.
@@ -462,6 +467,116 @@ A frontend on another origin also needs `credentials: "include"` and CORS with c
 (below). On another *site*, not just another subdomain, the cookie needs
 `marlin.sessions.same-site: none` too. Sessions in one instance's memory are
 `InMemorySessionStore`; `RedisSessionStore` keeps them in [Redis](redis.md).
+
+### Second factors
+
+Accounts can add a second factor, and from then on sign-in asks for it:
+
+| Method | Set up with | Signs in with |
+| --- | --- | --- |
+| `totp`, an authenticator app | `POST /auth/me/mfa/totp` returns `secret` and an `otpauth://` `uri` to show as a QR code; `POST /auth/me/mfa/totp/confirm` with the code the app shows | The app's current code |
+| `email` | `POST /auth/me/mfa/email` | A code sent to the account's email |
+| `sms` | `POST /auth/me/mfa/sms` with `phone` (`+447700900123`), then `/auth/me/mfa/sms/confirm` with the code sent | A code sent to the phone |
+| `recovery` | Ten codes, returned when the account turns on its first factor | One of them, once each |
+
+When a password is right and the account has a second factor, sign-in returns a challenge
+instead of tokens or a session:
+
+```json
+{ "challenge": "MXxkOGU0...", "methods": ["totp", "recovery"], "expiresIn": 300 }
+```
+
+The client asks for a code and posts it, within 5 minutes:
+
+```bash
+curl -X POST localhost:8080/auth/sign-in/second-factor -H 'Content-Type: application/json' \
+  -d '{"challenge": "MXxkOGU0...", "method": "totp", "code": "492039"}'
+```
+
+For `email` and `sms`, first post the challenge and method to `/auth/sign-in/send-code`. In Java,
+switch on the result:
+
+```java
+switch (accounts.signIn(email, password)) {
+    case Accounts.Tokens tokens -> ...
+    case Accounts.SecondFactorRequired required -> ...   // required.challenge(), required.methods()
+}
+```
+
+- **Authenticator apps** use TOTP (RFC 6238): 6 digits, 30-second steps, one step of clock drift
+  either way. Each code signs in once.
+- **The TOTP secret and the phone are encrypted** in `marlin_second_factors` with the
+  [column encryption keys](data.md#encrypted-columns). Tests get random keys; for other profiles,
+  make one with `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile dev`.
+  Setting up an app without keys fails and names that command.
+- **Recovery codes** look like `k7m2q-x9rtp`. They are shown once and stored as hashes.
+  `POST /auth/me/mfa/recovery-codes` replaces them.
+- **Wrong codes count with wrong passwords**: five in a row lock sign-in for 15 minutes. A right
+  password doesn't reset the count while the code is still due, so guessing codes between
+  password attempts doesn't help.
+- **The challenge isn't a token.** It's signed with a key derived from `auth.jwt-secret`, names
+  the account and the kind of sign-in, and is useless as an `Authorization` header.
+- Access tokens and sessions carry `amr` (`["pwd"]`, or `["pwd", "otp", "mfa"]` after a second
+  factor) and `auth_time`, the claims identity providers use too. A refresh keeps both.
+- The name apps show next to the account is `marlin.accounts.second-factor.issuer`, or else
+  `app.name`.
+
+**Codes by email and SMS** need a `CodeSender`, which sends with your mailer or SMS provider.
+Until one is provided, those methods aren't offered:
+
+```java
+@Provides
+static Accounts accounts(Db db, Config config, Sessions sessions, Mailer mailer, SmsClient sms) {
+    OneTimeCodes codes = OneTimeCodes.builder(new DatabaseOneTimeCodeStore(db)).fromConfig(config).build();
+    return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config)
+        .sessions(sessions)
+        .secondFactors(new DatabaseSecondFactorStore(db), codes)
+        .codeSender(CodeSender.of(
+            (account, code, validFor) -> mailer.send(Email.to(account.email()).subject("Your sign-in code")
+                .text("Your code is " + code + ".")),
+            (account, phone, code, validFor) -> sms.send(phone, "Your code is " + code)))
+        .build();
+}
+```
+
+`SmsClient` here stands for your provider's API, such as a [generated HTTP client](http-client.md).
+SMS codes can be taken over with the phone number (SIM swaps), so offer an authenticator app first.
+
+**Asking again before sensitive actions.** `@SecondFactor(within = "PT10M")` lets a route through
+only when the caller's second factor is at most 10 minutes old. Others get 401:
+
+```http
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer error="insufficient_user_authentication", error_description="A second factor is required", max_age=600
+```
+
+That's RFC 9470's answer, so clients can tell it from an expired token. They post a code to
+`/auth/step-up` (with `method` and `code`), get new tokens (or a new session and CSRF token), and
+call the route again. Without `within`, any second factor at sign-in will do. A caller without the
+route's roles or permissions gets 403 first. `MfaController` itself uses it: turning a factor off
+or replacing recovery codes needs a second factor in the last 10 minutes.
+
+`@SecondFactor` reads the standard claims, so it also works with tokens from an identity
+provider that puts `mfa` in `amr` after a multi-factor sign-in.
+
+### One-time codes
+
+`OneTimeCodes` (marlin-security) is the same machinery for your own flows, such as confirming an
+email address:
+
+```java
+OneTimeCodes.Issued issued = codes.issue("verify-email", account.id());
+mailer.send(Email.to(address).subject("Confirm your email").text("Your code is " + issued.code()));
+...
+if (!codes.verify("verify-email", account.id(), submitted)) {
+    throw new HttpStatusException(400, "That code isn't right, or it expired.");
+}
+```
+
+A code is 6 digits (`marlin.one-time-codes.length`), works once, lasts 10 minutes (`ttl`), and
+allows 5 wrong tries (`max-attempts`). Issuing again replaces it, but not within 30 seconds
+(`resend-after`), which answers 429. Only a salted hash is stored: `DatabaseOneTimeCodeStore`
+shares codes between instances, `InMemoryOneTimeCodeStore` keeps them in one.
 
 ## Calling from browsers (CORS)
 
@@ -632,11 +747,14 @@ void othersCant(TestClient client) {
 ```
 
 Only apps started by `TestApp` accept test users, and only from their own client. Generated
-controller tests use `@WithUser` once the app has security.
+controller tests use `@WithUser` once the app has security. For `@SecondFactor` routes,
+`TestUser.of("ada").secondFactor()` signs in with one just now, and `.secondFactorAt(instant)`
+with an older one.
 
 `marlin new` also writes an `AccessTest` that calls every protected route as a stranger: 401
-without credentials, and 403 for a signed-in caller without the route's roles or permissions.
-New routes are covered without writing anything:
+without credentials, 403 for a signed-in caller without the route's roles or permissions, and
+401 for one without a `@SecondFactor` route's second factor. New routes are covered without
+writing anything:
 
 ```java
 @MarlinTest(AppModule.class)

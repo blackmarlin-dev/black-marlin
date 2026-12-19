@@ -51,10 +51,25 @@ public final class AccessContract {
             String path = route.path().replaceAll("\\{[^/}]+}", "x");
             tests.add(DynamicTest.dynamicTest(name + " answers 401 without credentials", () ->
                 expect(401, app.client().anonymous().send(route.method().name(), path, null), name, "a caller without credentials")));
+            String names = new AccessRule(rule.requirements()).describe();
             if (!rule.requirements().isEmpty()) {
-                tests.add(DynamicTest.dynamicTest(name + " answers 403 without " + rule.describe(), () ->
+                tests.add(DynamicTest.dynamicTest(name + " answers 403 without " + names, () ->
                     expect(403, app.client().as(TestUser.of(STRANGER)).send(route.method().name(), path, null), name,
-                        "a signed-in caller without " + rule.describe())));
+                        "a signed-in caller without " + names)));
+            }
+            // Past the roles and permissions, a caller without the second factor gets 401. Groups
+            // can be stored in the database, so routes with them aren't tried here.
+            if (rule.secondFactor() != null && rule.requirements().stream().noneMatch(r -> !r.groups().isEmpty())) {
+                TestUser holder = TestUser.of(STRANGER);
+                for (AccessRule.Requirement requirement : rule.requirements()) {
+                    holder = requirement.kind() == AccessRule.Kind.ROLE ? holder.roles(requirement.names().toArray(String[]::new))
+                        : holder.permissions(requirement.names().toArray(String[]::new));
+                }
+                TestUser caller = holder;
+                String needs = rule.secondFactor().describe();
+                tests.add(DynamicTest.dynamicTest(name + " answers 401 without " + needs, () ->
+                    expect(401, app.client().as(caller).send(route.method().name(), path, null), name,
+                        "a caller with " + names + " but without " + needs)));
             }
         }
         if (tests.isEmpty()) {

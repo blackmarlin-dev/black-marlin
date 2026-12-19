@@ -11,7 +11,7 @@ import java.util.Optional;
 /** Sessions in the {@code marlin_sessions} table (see {@code marlin_sessions.sql}), shared by every instance. */
 public final class DatabaseSessionStore implements SessionStore {
 
-    private static final String COLUMNS = "id_hash, subject, roles, permissions, csrf_token, created_at, last_seen_at, expires_at";
+    private static final String COLUMNS = "id_hash, subject, roles, permissions, csrf_token, created_at, last_seen_at, expires_at, amr";
 
     private final Db db;
 
@@ -21,9 +21,9 @@ public final class DatabaseSessionStore implements SessionStore {
 
     @Override
     public void save(Session s) {
-        db.update("insert into marlin_sessions (" + COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?)",
+        db.update("insert into marlin_sessions (" + COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             s.idHash(), s.subject(), Names.join(s.roles()), Names.join(s.permissions()), s.csrfToken(),
-            Times.of(s.createdAt()), Times.of(s.lastSeenAt()), Times.of(s.expiresAt()));
+            Times.of(s.createdAt()), Times.of(s.lastSeenAt()), Times.of(s.expiresAt()), String.join(" ", s.amr()));
     }
 
     @Override
@@ -55,6 +55,7 @@ public final class DatabaseSessionStore implements SessionStore {
     private static Session session(ResultSet row) throws SQLException {
         return new Session(row.getString("id_hash"), row.getString("subject"), Names.split(row.getString("roles")),
             Names.split(row.getString("permissions")), row.getString("csrf_token"), Times.read(row, "created_at"),
-            Times.read(row, "last_seen_at"), Times.read(row, "expires_at"));
+            Times.read(row, "last_seen_at"), Times.read(row, "expires_at"),
+            java.util.List.copyOf(Names.split(row.getString("amr"))));
     }
 }

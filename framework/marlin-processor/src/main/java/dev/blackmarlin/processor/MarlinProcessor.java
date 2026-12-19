@@ -93,10 +93,16 @@ public final class MarlinProcessor extends AbstractProcessor {
      */
     record Access(boolean isPublic, List<String> roles, boolean allRoles, List<String> permissions, boolean allPermissions,
                   List<TypeElement> rules, String param, List<Group> roleGroups, boolean allRoleGroups,
-                  List<Group> permissionGroups, boolean allPermissionGroups) {
+                  List<Group> permissionGroups, boolean allPermissionGroups, String secondFactor) {
 
         static Access open() {
-            return new Access(true, List.of(), false, List.of(), false, List.of(), "", List.of(), false, List.of(), false);
+            return new Access(true, List.of(), false, List.of(), false, List.of(), "", List.of(), false, List.of(), false, null);
+        }
+
+        /** With @SecondFactor: "" for any time, or an ISO duration such as PT10M. */
+        Access withSecondFactor(String within) {
+            return new Access(isPublic, roles, allRoles, permissions, allPermissions, rules, param, roleGroups, allRoleGroups,
+                permissionGroups, allPermissionGroups, within);
         }
 
         /**
@@ -117,6 +123,10 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (!permissionGroups.isEmpty()) {
                 rule.append(allPermissionGroups ? ".allPermissionGroups(" : ".anyPermissionGroup(")
                     .append(groups(permissionGroups)).append(")");
+            }
+            if (secondFactor != null) {
+                rule.append(secondFactor.isEmpty() ? ".withSecondFactor()"
+                    : ".withSecondFactor(java.time.Duration.parse(" + q(secondFactor) + "))");
             }
             return rule.toString();
         }
@@ -140,7 +150,25 @@ public final class MarlinProcessor extends AbstractProcessor {
                 parts.add(describe("permission group", permissionGroups.stream().map(Group::describe).toList(),
                     allPermissionGroups));
             }
-            return parts.isEmpty() ? "signed in" : String.join(", and ", parts);
+            String names = parts.isEmpty() ? "signed in" : String.join(", and ", parts);
+            return secondFactor == null ? names : names + ", and " + secondFactorWords();
+        }
+
+        /** As AccessRule.SecondFactor.describe() says it. */
+        private String secondFactorWords() {
+            if (secondFactor.isEmpty()) {
+                return "a second factor";
+            }
+            long seconds = java.time.Duration.parse(secondFactor).toSeconds();
+            long[] sizes = {86400, 3600, 60, 1};
+            String[] units = {"day", "hour", "minute", "second"};
+            for (int i = 0; i < sizes.length; i++) {
+                if (seconds % sizes[i] == 0) {
+                    long n = seconds / sizes[i];
+                    return "a second factor in the last " + n + " " + units[i] + (n == 1 ? "" : "s");
+                }
+            }
+            throw new AssertionError();
         }
 
         /** "permission orders:read or rule OwnsOrder". */
@@ -173,6 +201,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"roleGroupsMatch\":" + q(allRoleGroups ? "ALL" : "ANY")
                 + ",\"permissionGroups\":[" + String.join(",", permissionGroups.stream().map(Group::json).toList()) + "]"
                 + ",\"permissionGroupsMatch\":" + q(allPermissionGroups ? "ALL" : "ANY")
+                + (secondFactor == null ? "" : ",\"secondFactor\":" + q(secondFactor.isEmpty() ? "any" : secondFactor))
                 + ",\"summary\":" + q(summary()) + "}";
         }
 
@@ -191,7 +220,7 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     /** Marks an element whose access annotations were reported as wrong. */
     private static final Access INVALID = new Access(false, List.of(), false, List.of(), false, List.of(), "", List.of(), false,
-        List.of(), false);
+        List.of(), false, null);
     private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
     private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
     private static final String RATE_LIMIT = "dev.blackmarlin.core.http.RateLimitInterceptor";
@@ -1443,6 +1472,43 @@ public final class MarlinProcessor extends AbstractProcessor {
          * after reporting it, when neither says who may call the route or the annotations clash.
          */
         private Access access(TypeElement controller, ExecutableElement method, String route) {
+            Access found = accessWithoutSecondFactor(controller, method, route);
+            if (found == null) {
+                return null;
+            }
+            Element on = method;
+            AnnotationMirror secondFactor = annotation(method, A + "SecondFactor");
+            if (secondFactor == null) {
+                on = controller;
+                secondFactor = annotation(controller, A + "SecondFactor");
+            }
+            if (secondFactor == null) {
+                return found;
+            }
+            String where = controller.getSimpleName() + "." + method.getSimpleName();
+            if (found.isPublic()) {
+                fail(on, route + " (" + where + ") is @Public, so nobody signs in and there's no second factor to ask for."
+                    + " Replace @Public with @Authenticated (or a role or permission), or remove @SecondFactor.");
+                return null;
+            }
+            String within = string(secondFactor, "within").strip();
+            if (!within.isEmpty()) {
+                java.time.Duration parsed;
+                try {
+                    parsed = java.time.Duration.parse(within);
+                } catch (java.time.format.DateTimeParseException e) {
+                    parsed = null;
+                }
+                if (parsed == null || parsed.isNegative() || parsed.isZero() || parsed.toNanos() % 1_000_000_000L != 0) {
+                    fail(on, "@SecondFactor(within = " + q(within) + ") on " + where + " isn't a positive ISO-8601 duration in"
+                        + " whole seconds. Use one such as \"PT10M\" (10 minutes) or \"PT1H\", or leave it out for any time.");
+                    return null;
+                }
+            }
+            return found.withSecondFactor(within);
+        }
+
+        private Access accessWithoutSecondFactor(TypeElement controller, ExecutableElement method, String route) {
             Access own = accessOn(method);
             if (own == INVALID) {
                 return null;
@@ -1509,7 +1575,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return INVALID;
             }
             return new Access(false, roleNames, all(roles), permissionNames, all(permission), rules, param,
-                inRoleGroups, all(roleGroup), inPermissionGroups, all(permissionGroup));
+                inRoleGroups, all(roleGroup), inPermissionGroups, all(permissionGroup), null);
         }
 
         /** The groups a @RoleGroup or @PermissionGroup names, or null after reporting an unknown one. */

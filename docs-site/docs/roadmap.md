@@ -15,7 +15,9 @@ changes within a major version.
 - **Operations:** config profiles with `.env`, text or JSON logs, health endpoints, graceful
   shutdown.
 - **Security:** deny-by-default access, JWT and OIDC, API keys, accounts with Argon2id and cookie
-  sessions, CORS, rate limits, security headers, values masked in responses.
+  sessions, second factors (authenticator apps, recovery codes, email and SMS codes) with step-up
+  for sensitive routes, one-time codes, CORS, rate limits, security headers, values masked in
+  responses.
 - **Data:** the compile-time data layer on Postgres (repositories, query checks against the
   schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns
   with key rotation) and Flyway migrations.
@@ -35,7 +37,6 @@ The order may change. Each item gets an architecture decision record before it's
 
 | Feature | What it adds |
 | --- | --- |
-| MFA and one-time codes | TOTP with recovery codes, codes by email and SMS, step-up sign-in for sensitive routes, a general one-time code API |
 | OAuth2 | Sign-in with external providers, and tokens for calls between services |
 | `@Cached` | Method results cached in memory or Redis, from generated code, with invalidation shared by every instance |
 | Ops view | A production view of memory, CPU, threads, request latency, pools and queues; on-demand CPU profiles with Java Flight Recorder; pinned virtual threads; Prometheus and OpenTelemetry export |

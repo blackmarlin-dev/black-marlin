@@ -5,6 +5,8 @@ import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Form;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.Roles;
+import dev.blackmarlin.annotations.SecondFactor;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.http.Download;
 import dev.blackmarlin.core.http.Upload;
@@ -34,6 +36,13 @@ public class Reports {
     @Get("/latest")
     public Summary summary() {
         return new Summary("Q4");
+    }
+
+    @Get("/payouts")
+    @Roles("FINANCE")
+    @SecondFactor(within = "PT10M")
+    public Summary payouts() {
+        return new Summary("payouts");
     }
 
     @Get("/dashboard")

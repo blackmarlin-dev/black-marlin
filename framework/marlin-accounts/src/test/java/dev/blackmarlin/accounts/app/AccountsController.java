@@ -21,10 +21,11 @@ import dev.blackmarlin.validation.Size;
 import java.time.Instant;
 import java.util.Set;
 
+/** The controller `marlin add accounts` writes, without rate limits. */
 @Controller("/auth")
 public class AccountsController {
 
-    // Accounts checks the email and the password length (marlin.accounts.min-password-length), so both errors come back together.
+    /** Accounts checks the email and the password length, so both errors come back together. */
     public record RegisterRequest(@NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 256) String password) {
     }
 
@@ -37,13 +38,32 @@ public class AccountsController {
     public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
     }
 
+    /** method is totp, email, sms or recovery, from the sign-in's methods. */
+    public record SecondFactorRequest(@NotBlank String challenge, @NotBlank String method, @NotBlank String code) {
+    }
+
+    /** method is email or sms. */
+    public record SendCodeRequest(@NotBlank String challenge, @NotBlank String method) {
+    }
+
+    public record StepUpRequest(@NotBlank String method, @NotBlank String code) {
+    }
+
+    public record StepUpCodeRequest(@NotBlank String method) {
+    }
+
+    public record CodeSent(Instant expiresAt) {
+    }
+
+    /** What callers see of an account: never the password hash. */
     public record AccountView(String id, String email, Set<String> roles, Instant createdAt) {
-        static AccountView of(Account a) {
-            return new AccountView(a.id(), a.email(), a.roles(), a.createdAt());
+
+        static AccountView of(Account account) {
+            return new AccountView(account.id(), account.email(), account.roles(), account.createdAt());
         }
     }
 
-    /** What a session sign-in returns; the cookie itself is HttpOnly, out of JavaScript's reach. */
+    /** The session's CSRF token; the cookie itself is HttpOnly, out of JavaScript's reach. */
     public record SessionView(String csrfToken, Instant expiresAt) {
     }
 
@@ -64,8 +84,22 @@ public class AccountsController {
 
     @Post("/sign-in")
     @Public
-    public Accounts.Tokens signIn(@Body SignInRequest request) {
+    public Accounts.TokenSignIn signIn(@Body SignInRequest request) {
         return accounts.signIn(request.email(), request.password());
+    }
+
+    /** Finishes a token sign-in for an account with a second factor. */
+    @Post("/sign-in/second-factor")
+    @Public
+    public Accounts.Tokens completeSignIn(@Body SecondFactorRequest request) {
+        return accounts.completeSignIn(request.challenge(), request.method(), request.code());
+    }
+
+    /** Sends a sign-in code by email or SMS, for either kind of sign-in. */
+    @Post("/sign-in/send-code")
+    @Public
+    public CodeSent sendSignInCode(@Body SendCodeRequest request) {
+        return new CodeSent(accounts.sendSignInCode(request.challenge(), request.method()));
     }
 
     @Post("/refresh")
@@ -84,9 +118,34 @@ public class AccountsController {
     /** For browsers: signs in with a session cookie. Keep the returned csrfToken for requests that change things. */
     @Post("/session")
     @Public
-    public SessionView startSession(@Body SignInRequest request, Context ctx) {
-        Sessions.Started started = accounts.signIn(ctx, request.email(), request.password());
-        return new SessionView(started.csrfToken(), started.expiresAt());
+    public Accounts.SessionSignIn startSession(@Body SignInRequest request, Context ctx) {
+        return accounts.signIn(ctx, request.email(), request.password());
+    }
+
+    /** Finishes a session sign-in for an account with a second factor. */
+    @Post("/session/second-factor")
+    @Public
+    public Accounts.SessionStarted completeSession(@Body SecondFactorRequest request, Context ctx) {
+        return accounts.completeSignIn(ctx, request.challenge(), request.method(), request.code());
+    }
+
+    /**
+     * Confirms a second factor again for routes with {@code @SecondFactor(within = ...)}: new
+     * tokens for token callers, a new session (and CSRF token) for browsers.
+     */
+    @Post("/step-up")
+    @Authenticated
+    public Accounts.SignIn stepUp(@CurrentUser Principal caller, @Body StepUpRequest request, Context ctx) {
+        return sessions.current(ctx).isPresent()
+            ? accounts.stepUp(ctx, caller.subject(), request.method(), request.code())
+            : accounts.stepUp(caller.subject(), request.method(), request.code());
+    }
+
+    /** Sends a code by email or SMS for /auth/step-up. */
+    @Post("/step-up/send-code")
+    @Authenticated
+    public CodeSent sendStepUpCode(@CurrentUser Principal caller, @Body StepUpCodeRequest request) {
+        return new CodeSent(accounts.sendStepUpCode(caller.subject(), request.method()));
     }
 
     /** The session's CSRF token again, such as after a page reload. */
@@ -112,6 +171,7 @@ public class AccountsController {
         return AccountView.of(accounts.find(caller.subject()));
     }
 
+    /** Changes the password and signs out every device. */
     @Post("/me/password")
     @Authenticated
     @Status(204)

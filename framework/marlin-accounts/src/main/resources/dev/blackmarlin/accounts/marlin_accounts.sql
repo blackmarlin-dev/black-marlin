@@ -1,6 +1,7 @@
--- Accounts, refresh tokens and issued API keys for marlin-accounts.
--- Passwords are Argon2id hashes in PHC format; refresh tokens and API keys are stored as SHA-256
--- hashes, never as usable values.
+-- Accounts, refresh tokens, issued API keys and second factors for marlin-accounts.
+-- Passwords are Argon2id hashes in PHC format; refresh tokens, API keys and recovery codes are
+-- stored as SHA-256 hashes, never as usable values. TOTP secrets and phones are encrypted with the
+-- marlin.data.encryption keys.
 
 create table marlin_accounts (
     id varchar(36) primary key,
@@ -22,7 +23,10 @@ create table marlin_refresh_tokens (
     account_id varchar(36) not null references marlin_accounts (id) on delete cascade,
     expires_at timestamp with time zone not null,
     used_at timestamp with time zone,
-    revoked boolean not null default false
+    revoked boolean not null default false,
+    -- How and when the sign-in happened (the amr and auth_time claims), for the tokens refreshes issue.
+    amr varchar(100) not null default '',
+    auth_time timestamp with time zone
 );
 
 create index marlin_refresh_tokens_family on marlin_refresh_tokens (family);
@@ -38,4 +42,34 @@ create table marlin_api_keys (
     created_at timestamp with time zone not null,
     expires_at timestamp with time zone,
     revoked_at timestamp with time zone
+);
+
+-- Second factors. totp_secret and phone are AES-GCM ciphertext, never plain values.
+create table marlin_second_factors (
+    account_id varchar(36) primary key references marlin_accounts (id) on delete cascade,
+    totp_secret bytea,
+    totp_enabled_at timestamp with time zone,
+    -- The last 30-second step that signed in, so a code works once.
+    totp_last_step bigint not null default 0,
+    email_codes boolean not null default false,
+    phone bytea,
+    phone_verified_at timestamp with time zone
+);
+
+create table marlin_recovery_codes (
+    account_id varchar(36) not null references marlin_accounts (id) on delete cascade,
+    hash varchar(80) not null,
+    used_at timestamp with time zone,
+    primary key (account_id, hash)
+);
+
+-- Codes sent by email or SMS: one live code per purpose and subject, as a salted hash.
+create table marlin_one_time_codes (
+    purpose varchar(100) not null,
+    subject varchar(200) not null,
+    hash varchar(120) not null,
+    issued_at timestamp with time zone not null,
+    expires_at timestamp with time zone not null,
+    attempts integer not null default 0,
+    primary key (purpose, subject)
 );

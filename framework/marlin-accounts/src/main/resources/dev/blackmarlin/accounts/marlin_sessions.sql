@@ -9,7 +9,9 @@ create table marlin_sessions (
     csrf_token varchar(64) not null,
     created_at timestamp with time zone not null,
     last_seen_at timestamp with time zone not null,
-    expires_at timestamp with time zone not null
+    expires_at timestamp with time zone not null,
+    -- How the session signed in (the amr claim): "pwd", or "pwd otp mfa" after a second factor.
+    amr varchar(100) not null default ''
 );
 
 create index marlin_sessions_subject on marlin_sessions (subject);

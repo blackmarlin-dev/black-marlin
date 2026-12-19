@@ -65,6 +65,19 @@ public final class TestUser {
         return new TestUser(subject, roles, permissions, all);
     }
 
+    /**
+     * This caller signed in with a second factor just now, as {@code @SecondFactor} routes need:
+     * the {@code amr} claim includes {@code mfa}, and {@code auth_time} is now.
+     */
+    public TestUser secondFactor() {
+        return secondFactorAt(java.time.Instant.now());
+    }
+
+    /** This caller signed in with a second factor at {@code when}, such as long enough ago to need it again. */
+    public TestUser secondFactorAt(java.time.Instant when) {
+        return claim("amr", List.of("pwd", "mfa")).claim("auth_time", when.getEpochSecond());
+    }
+
     Principal principal() {
         return new Principal(subject, roles, permissions, claims);
     }

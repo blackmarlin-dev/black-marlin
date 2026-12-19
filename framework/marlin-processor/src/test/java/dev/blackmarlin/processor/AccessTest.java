@@ -108,4 +108,34 @@ class AccessTest {
         assertTrue(wiring.contains("List.of(app.access(dev.blackmarlin.core.access.AccessRule.authenticated()), gate.asMiddleware())"),
             wiring);
     }
+
+    @Test
+    void aSecondFactorAddsToTheRouteRule() {
+        Compilation compilation = api("@Authenticated @SecondFactor", """
+            @Get public String list() { return ""; }
+            @Post("/payout") @Permission("payouts:edit") @SecondFactor(within = "PT10M") public void payout() {}
+            """);
+        compilation.assertSucceeded();
+        String wiring = compilation.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains("// GET /api -> Api.list (signed in, and a second factor)"), wiring);
+        assertTrue(wiring.contains("AccessRule.authenticated().withSecondFactor())"), wiring);
+        assertTrue(wiring.contains("// POST /api/payout -> Api.payout (permission payouts:edit, and a second factor in the last"
+            + " 10 minutes)"), wiring);
+        assertTrue(wiring.contains("AccessRule.authenticated().anyPermission(\"payouts:edit\")"
+            + ".withSecondFactor(java.time.Duration.parse(\"PT10M\")))"), wiring);
+        String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"secondFactor\":\"any\""), metadata);
+        assertTrue(metadata.contains("\"secondFactor\":\"PT10M\""), metadata);
+    }
+
+    @Test
+    void aSecondFactorNeedsASignedInRouteAndADuration() {
+        api("", "@Get @Public @SecondFactor public String list() { return \"\"; }")
+            .assertError("GET /api (Api.list) is @Public, so nobody signs in and there's no second factor to ask for",
+                "Replace @Public with @Authenticated");
+        api("@Authenticated", "@Get @SecondFactor(within = \"10m\") public String list() { return \"\"; }")
+            .assertError("@SecondFactor(within = \"10m\") on Api.list isn't a positive ISO-8601 duration", "such as \"PT10M\"");
+        api("@Authenticated", "@Get @SecondFactor(within = \"PT0S\") public String list() { return \"\"; }")
+            .assertError("@SecondFactor(within = \"PT0S\") on Api.list isn't a positive ISO-8601 duration");
+    }
 }

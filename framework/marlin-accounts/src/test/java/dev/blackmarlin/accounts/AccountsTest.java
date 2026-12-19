@@ -30,7 +30,7 @@ class AccountsTest {
         assertTrue(ada.passwordHash().startsWith("$argon2id$"));
         assertTrue(!ada.toString().contains("argon2"), "toString hides the hash");
 
-        Accounts.Tokens tokens = accounts.signIn("ADA@example.com", "correct horse battery");
+        Accounts.Tokens tokens = (Accounts.Tokens) accounts.signIn("ADA@example.com", "correct horse battery");
         assertEquals("Bearer", tokens.tokenType());
         assertEquals(900, tokens.expiresIn());
         Map<String, Object> claims = claims(tokens.accessToken());
@@ -75,7 +75,7 @@ class AccountsTest {
     @Test
     void eachRefreshReplacesTheToken() {
         accounts.register("ada@example.com", "correct horse battery");
-        Accounts.Tokens first = accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens first = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
         Accounts.Tokens second = accounts.refresh(first.refreshToken());
         assertNotEquals(first.refreshToken(), second.refreshToken());
         Accounts.Tokens third = accounts.refresh(second.refreshToken());
@@ -85,8 +85,8 @@ class AccountsTest {
     @Test
     void reusingAReplacedTokenRevokesTheWholeSignIn() {
         accounts.register("ada@example.com", "correct horse battery");
-        Accounts.Tokens stolen = accounts.signIn("ada@example.com", "correct horse battery");
-        Accounts.Tokens other = accounts.signIn("ada@example.com", "correct horse battery");      // another device
+        Accounts.Tokens stolen = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens other = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");      // another device
         Accounts.Tokens rotated = accounts.refresh(stolen.refreshToken());
 
         assertStatus(401, "already used", () -> accounts.refresh(stolen.refreshToken()));
@@ -97,7 +97,7 @@ class AccountsTest {
     @Test
     void refreshTokensExpireAndUnknownOnesAreRefused() {
         accounts.register("ada@example.com", "correct horse battery");
-        Accounts.Tokens tokens = accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens tokens = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
         assertStatus(401, "isn't known", () -> accounts.refresh("made-up"));
         assertStatus(401, "isn't known", () -> accounts.refresh(null));
         clock.advance(Duration.ofDays(30));
@@ -107,8 +107,8 @@ class AccountsTest {
     @Test
     void signingOutRevokesThatSignInOnly() {
         accounts.register("ada@example.com", "correct horse battery");
-        Accounts.Tokens laptop = accounts.signIn("ada@example.com", "correct horse battery");
-        Accounts.Tokens phone = accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens laptop = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens phone = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
         accounts.signOut(laptop.refreshToken());
         assertStatus(401, "was revoked", () -> accounts.refresh(laptop.refreshToken()));
         accounts.refresh(phone.refreshToken());
@@ -118,7 +118,7 @@ class AccountsTest {
     @Test
     void changingThePasswordSignsOutEverywhere() {
         Account ada = accounts.register("ada@example.com", "correct horse battery");
-        Accounts.Tokens tokens = accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens tokens = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
         assertStatus(401, "current password is wrong", () -> accounts.changePassword(ada.id(), "wrong", "new password 123"));
         assertThrows(ValidationException.class, () -> accounts.changePassword(ada.id(), "correct horse battery", "short"));
         accounts.changePassword(ada.id(), "correct horse battery", "new password 123");
@@ -131,7 +131,7 @@ class AccountsTest {
     void rolesGoIntoNewAccessTokens() {
         Account ada = accounts.register("ada@example.com", "correct horse battery");
         accounts.setRoles(ada.id(), Set.of("ADMIN", "BILLING"));
-        Accounts.Tokens tokens = accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens tokens = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
         assertEquals(java.util.List.of("ADMIN", "BILLING"), claims(tokens.accessToken()).get("roles"));
         assertThrows(IllegalArgumentException.class, () -> accounts.setRoles(ada.id(), Set.of("TWO WORDS")));
     }
@@ -139,7 +139,7 @@ class AccountsTest {
     @Test
     void disabledAccountsCantSignInOrRefresh() {
         Account ada = accounts.register("ada@example.com", "correct horse battery");
-        Accounts.Tokens tokens = accounts.signIn("ada@example.com", "correct horse battery");
+        Accounts.Tokens tokens = (Accounts.Tokens) accounts.signIn("ada@example.com", "correct horse battery");
         accounts.setDisabled(ada.id(), true);
         assertStatus(401, "disabled", () -> accounts.signIn("ada@example.com", "correct horse battery"));
         assertStatus(401, "was revoked", () -> accounts.refresh(tokens.refreshToken()));
@@ -197,10 +197,10 @@ class AccountsTest {
         var reloader = new dev.blackmarlin.core.config.ConfigReloader(config, new dev.blackmarlin.core.inject.Container());
         Accounts rotating = Accounts.builder(store, store).fromConfig(config).clock(clock).build();
         rotating.register("ada@example.com", "correct horse battery");
-        assertTrue(signedWith(rotating.signIn("ada@example.com", "correct horse battery").accessToken(), SECRET));
+        assertTrue(signedWith(((Accounts.Tokens) rotating.signIn("ada@example.com", "correct horse battery")).accessToken(), SECRET));
 
         java.nio.file.Files.writeString(yml, "auth:\n  jwt-secret: " + two + "\n");
         assertTrue(reloader.reload().applied());
-        assertTrue(signedWith(rotating.signIn("ada@example.com", "correct horse battery").accessToken(), two));
+        assertTrue(signedWith(((Accounts.Tokens) rotating.signIn("ada@example.com", "correct horse battery")).accessToken(), two));
     }
 }

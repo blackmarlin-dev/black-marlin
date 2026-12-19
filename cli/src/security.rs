@@ -52,6 +52,33 @@ struct Access {
     permission_groups: Requirement,
     /// Members of the groups listed in code, by group name; stored groups have none here.
     members: BTreeMap<String, BTreeSet<String>>,
+    /// `@SecondFactor`: None without one, Some(None) at any time, Some(Some(seconds)) within that long.
+    second_factor: Option<Option<u64>>,
+}
+
+/// Seconds in an ISO-8601 duration as `@SecondFactor(within)` takes it: `PT10M`, `PT1H30M`, `P1D`.
+fn iso_seconds(text: &str) -> Option<u64> {
+    let rest = text.strip_prefix('P')?;
+    let (days, time) = match rest.split_once('T') {
+        Some((d, t)) => (d, t),
+        None => (rest, ""),
+    };
+    let mut total = 0u64;
+    if !days.is_empty() {
+        total += days.strip_suffix('D')?.parse::<u64>().ok()? * 86400;
+    }
+    let mut number = String::new();
+    for c in time.chars() {
+        match c {
+            '0'..='9' => number.push(c),
+            'H' | 'M' | 'S' => {
+                let n: u64 = std::mem::take(&mut number).parse().ok()?;
+                total += n * match c { 'H' => 3600, 'M' => 60, _ => 1 };
+            }
+            _ => return None,
+        }
+    }
+    number.is_empty().then_some(total)
 }
 
 impl Access {
@@ -83,6 +110,12 @@ impl Access {
             role_groups: Requirement { names: role_groups, all: v["roleGroupsMatch"] == "ALL" },
             permission_groups: Requirement { names: permission_groups, all: v["permissionGroupsMatch"] == "ALL" },
             members,
+            second_factor: match v["secondFactor"].as_str() {
+                None => None,
+                Some("any") => Some(None),
+                // A duration this build can't read counts as "any time", the most open reading.
+                Some(within) => Some(iso_seconds(within)),
+            },
         }
     }
 
@@ -97,6 +130,18 @@ impl Access {
             || !self.role_groups.implies(&old.role_groups)
             || !self.permission_groups.implies(&old.permission_groups)
             || self.groups_opened(old)
+            || self.second_factor_opened(old)
+    }
+
+    /// Dropping `@SecondFactor`, or allowing an older one, lets in callers who were turned away.
+    fn second_factor_opened(&self, old: &Access) -> bool {
+        match (old.second_factor, self.second_factor) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(None), Some(_)) => false,
+            (Some(Some(_)), Some(None)) => true,
+            (Some(Some(was)), Some(Some(now))) => now > was,
+        }
     }
 
     /**
@@ -133,7 +178,7 @@ fn current(project: &Project) -> Result<BTreeMap<String, Value>> {
         if !access.is_object() {
             bail!("{key} has no access information. Rebuild with the current marlin-processor.");
         }
-        routes.insert(key, json!({
+        let mut entry = json!({
             "public": access["public"],
             "roles": access["roles"],
             "rolesMatch": access["rolesMatch"],
@@ -145,7 +190,12 @@ fn current(project: &Project) -> Result<BTreeMap<String, Value>> {
             "permissionGroups": access.get("permissionGroups").cloned().unwrap_or_else(|| json!([])),
             "permissionGroupsMatch": access.get("permissionGroupsMatch").cloned().unwrap_or_else(|| json!("ANY")),
             "summary": access["summary"],
-        }));
+        });
+        // Only routes with @SecondFactor carry the key, so lock files from before it don't change.
+        if let Some(second) = access.get("secondFactor") {
+            entry["secondFactor"] = second.clone();
+        }
+        routes.insert(key, entry);
     }
     Ok(routes)
 }
@@ -379,5 +429,25 @@ mod tests {
                 (Change::New, "POST /orders".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn dropping_or_loosening_a_second_factor_opens_a_route() {
+        let with = |second: Option<&str>| {
+            let mut v = access(false, &[], false, &[], false, &[]);
+            if let Some(s) = second {
+                v["secondFactor"] = json!(s);
+            }
+            v
+        };
+        assert!(opened(with(Some("PT10M")), with(None)));
+        assert!(opened(with(Some("PT10M")), with(Some("any"))));
+        assert!(opened(with(Some("PT10M")), with(Some("PT1H"))));
+        assert!(!opened(with(Some("PT1H")), with(Some("PT10M"))));
+        assert!(!opened(with(None), with(Some("any"))));
+        assert!(!opened(with(Some("any")), with(Some("P1D"))));
+        assert_eq!(iso_seconds("PT1H30M"), Some(5400));
+        assert_eq!(iso_seconds("P1DT1S"), Some(86401));
+        assert_eq!(iso_seconds("10m"), None);
     }
 }

@@ -12,6 +12,7 @@ import dev.blackmarlin.annotations.Permission;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
 import dev.blackmarlin.annotations.Roles;
+import dev.blackmarlin.annotations.SecondFactor;
 import dev.blackmarlin.core.access.CurrentUser;
 import dev.blackmarlin.core.access.Principal;
 import java.util.List;
@@ -58,5 +59,11 @@ public class OrdersController {
     @Post("/{id}/cancel")
     @Permission(value = "orders:cancel", rule = OwnsOrder.class, match = ALL)
     public void cancel(@Param String id) {
+    }
+
+    @Post("/{id}/payout")
+    @Permission("orders:refund")
+    @SecondFactor(within = "PT10M")
+    public void payout(@Param String id) {
     }
 }

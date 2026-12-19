@@ -52,4 +52,18 @@ class SpecBuilderTest {
         Map<String, Object> file = (Map<String, Object>) ((Map<String, Object>) schema.get("properties")).get("file");
         assertEquals("binary", file.get("format"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aSecondFactorIsAnUnauthorizedAnswerNotAForbiddenOne() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
+        Map<String, Object> responses = responses(spec, "/reports/payouts");
+        assertEquals("Not signed in, the credential is invalid, or the sign-in lacks a second factor in the last 10 minutes"
+            + " (WWW-Authenticate: Bearer error=\"insufficient_user_authentication\")",
+            ((Map<String, Object>) responses.get("401")).get("description"));
+        assertEquals("Signed in, but without role FINANCE", ((Map<String, Object>) responses.get("403")).get("description"));
+        Map<String, Object> get = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("paths"))
+            .get("/reports/payouts")).get("get");
+        assertEquals("PT10M", get.get("x-second-factor"));
+    }
 }

@@ -89,8 +89,10 @@ public final class Sessions implements Authenticator, dev.blackmarlin.core.spi.V
         String id = random(32);
         Instant now = clock.instant();
         Instant expiresAt = min(now.plus(idleTimeout), now.plus(absoluteTimeout));
+        java.util.List<String> amr = principal.claims().get("amr") instanceof java.util.Collection<?> methods
+            ? methods.stream().map(String::valueOf).toList() : java.util.List.of();
         Session session = new Session(ApiKeys.hash(id), principal.subject(), principal.roles(), principal.permissions(),
-            random(32), now, now, expiresAt);
+            random(32), now, now, expiresAt, amr);
         store.save(session);
         ctx.cookie(cookie(id));
         ctx.attribute(CURRENT, session);
@@ -148,7 +150,10 @@ public final class Sessions implements Authenticator, dev.blackmarlin.core.spi.V
             Instant expiresAt = min(now.plus(idleTimeout), session.createdAt().plus(absoluteTimeout));
             store.touch(session.idHash(), now, expiresAt);
         }
-        return Optional.of(new Principal(session.subject(), session.roles(), session.permissions(), Map.of()));
+        // How and when they signed in, as a token would say it, so @SecondFactor works with sessions too.
+        Map<String, Object> claims = session.amr().isEmpty() ? Map.of()
+            : Map.of("amr", session.amr(), "auth_time", session.createdAt().getEpochSecond());
+        return Optional.of(new Principal(session.subject(), session.roles(), session.permissions(), claims));
     }
 
     /** The token from a url-encoded form's {@value #CSRF_FIELD} field; the form stays readable by the route. */

@@ -57,7 +57,7 @@ public final class RedisSessionStore implements SessionStore {
     @Override
     public void touch(String idHash, Instant lastSeenAt, Instant expiresAt) {
         find(idHash).ifPresent(s -> write(new Session(s.idHash(), s.subject(), s.roles(), s.permissions(), s.csrfToken(),
-            s.createdAt(), lastSeenAt, expiresAt), "XX"));
+            s.createdAt(), lastSeenAt, expiresAt, s.amr()), "XX"));
     }
 
     @Override
@@ -84,6 +84,7 @@ public final class RedisSessionStore implements SessionStore {
         json.put("created", s.createdAt().toEpochMilli());
         json.put("lastSeen", s.lastSeenAt().toEpochMilli());
         json.put("expires", s.expiresAt().toEpochMilli());
+        json.put("amr", s.amr());
         redis.eval(SAVE, List.of(sessionKey(s.idHash()), indexKey(s.subject())),
             List.of(Json.write(json), Long.toString(ttl), s.idHash(), mode));
     }
@@ -91,7 +92,8 @@ public final class RedisSessionStore implements SessionStore {
     private static Session read(String idHash, String text) {
         Map<?, ?> json = (Map<?, ?>) Json.parse(text);
         return new Session(idHash, (String) json.get("subject"), names(json.get("roles")), names(json.get("permissions")),
-            (String) json.get("csrf"), instant(json.get("created")), instant(json.get("lastSeen")), instant(json.get("expires")));
+            (String) json.get("csrf"), instant(json.get("created")), instant(json.get("lastSeen")), instant(json.get("expires")),
+            json.get("amr") instanceof List<?> amr ? amr.stream().map(String::valueOf).toList() : List.of());
     }
 
     private static Set<String> names(Object list) {
