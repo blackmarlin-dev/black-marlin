@@ -15,10 +15,10 @@ changes within a major version.
 - **Operations:** config profiles with `.env`, text or JSON logs, health endpoints, graceful
   shutdown.
 - **Security:** deny-by-default access, JWT and OIDC, API keys, accounts with Argon2id and cookie
-  sessions, CORS, rate limits, security headers.
+  sessions, CORS, rate limits, security headers, values masked in responses.
 - **Data:** the compile-time data layer on Postgres (repositories, query checks against the
-  schema, result shapes, tenancy, soft delete, audit columns, query budgets) and Flyway
-  migrations.
+  schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns
+  with key rotation) and Flyway migrations.
 - **Services:** generated HTTP clients, Redis, scheduled jobs, background job queues, streamed
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars, and
   email.
@@ -35,7 +35,6 @@ The order may change. Each item gets an architecture decision record before it's
 
 | Feature | What it adds |
 | --- | --- |
-| `@Encrypt` and `@Mask` | Columns encrypted in the database, with exact-match search where asked for and key rotation; values masked in responses, logs, audit events and the Dev UI, and shown to callers with a permission |
 | MFA and one-time codes | TOTP with recovery codes, codes by email and SMS, step-up sign-in for sensitive routes, a general one-time code API |
 | OAuth2 | Sign-in with external providers, and tokens for calls between services |
 | `@Cached` | Method results cached in memory or Redis, from generated code, with invalidation shared by every instance |

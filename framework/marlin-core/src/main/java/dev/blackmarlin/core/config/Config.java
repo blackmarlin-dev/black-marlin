@@ -606,7 +606,15 @@ public final class Config {
     /** A watcher and the keys it takes without a restart. */
     record Watch(List<String> keys, ConfigChange change) {
         boolean covers(String key) {
-            return keys.contains(key);
+            return keys.contains(key)
+                || keys.stream().anyMatch(k -> k.endsWith(".*") && key.startsWith(k.substring(0, k.length() - 1)));
+        }
+
+        /** The changed keys this watcher takes: its own keys in their order, then those under a pattern. */
+        List<String> of(java.util.Collection<String> changed) {
+            List<String> named = new java.util.ArrayList<>(keys.stream().filter(changed::contains).toList());
+            changed.stream().filter(k -> !named.contains(k) && covers(k)).sorted().forEach(named::add);
+            return named;
         }
     }
 
@@ -616,7 +624,8 @@ public final class Config {
      * {@code db.password}, {@code JwtAuthenticator} for {@code auth.jwt-secret}. Every version of
      * the config shares the watchers.
      *
-     * @param keys   the exact keys, such as {@code db.user} and {@code db.password}
+     * @param keys   the keys, such as {@code db.user} and {@code db.password}; {@code prefix.*}
+     *               covers every key under a prefix, including ones added later
      * @param change checks and applies new values
      */
     public void watch(List<String> keys, ConfigChange change) {

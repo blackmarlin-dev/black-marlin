@@ -162,7 +162,7 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
                 try {
                     w.change().check(fresh);
                 } catch (Exception e) {
-                    problems.add("The new " + String.join(", ", w.keys().stream().filter(changed::contains).toList())
+                    problems.add("The new " + String.join(", ", w.of(changed))
                         + " didn't work: " + e.getMessage());
                 }
             }
@@ -175,7 +175,7 @@ public final class ConfigReloader implements Lifecycle, HealthCheck, Broadcast.S
             try {
                 w.change().apply(fresh);
             } catch (RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "Applying the new " + String.join(", ", w.keys()) + " failed; the component"
+                LOG.log(System.Logger.Level.ERROR, "Applying the new " + String.join(", ", w.of(changed)) + " failed; the component"
                     + " may still use the old values until a restart: " + e.getMessage(), e);
             }
         }

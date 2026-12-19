@@ -178,6 +178,10 @@ enum SecretsAction {
         /// Read the value from a file, such as a PEM key.
         #[arg(long)]
         from_file: Option<std::path::PathBuf>,
+        /// Set a new random key, 32 bytes in base64, such as for marlin.data.encryption.keys.k1.
+        /// It's encrypted straight into the file and never shown.
+        #[arg(long, conflicts_with = "from_file")]
+        generate: bool,
     },
     /// List the keys in a profile's file and the public keys that can read them. Never values.
     List {
@@ -356,7 +360,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             match action {
                 SecretsAction::Init { profile } => secrets::init(&project, &profile),
-                SecretsAction::Set { key, profile, from_file } => secrets::set(&project, &key, &profile, from_file.as_deref()),
+                SecretsAction::Set { key, profile, from_file, generate } => {
+                    secrets::set(&project, &key, &profile, from_file.as_deref(), generate)
+                }
                 SecretsAction::List { profile } => secrets::list(&project, &profile),
                 SecretsAction::Remove { key, profile } => secrets::remove(&project, &key, &profile),
                 SecretsAction::AddRecipient { recipient, profile } => secrets::add_recipient(&project, &recipient, &profile),

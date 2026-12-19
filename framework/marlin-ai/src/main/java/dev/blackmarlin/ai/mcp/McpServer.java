@@ -108,7 +108,7 @@ public final class McpServer {
         Map<String, Object> arguments = params.get("arguments") instanceof Map<?, ?> a ? (Map<String, Object>) a : Map.of();
         try {
             Object value = tool.handler().call(arguments);
-            String text = value instanceof String s ? s : Json.write(value);
+            String text = value instanceof String s ? s : Json.writeOutgoing(value);
             return result(id, Map.of("content", List.of(Map.of("type", "text", "text", text)), "isError", false));
         } catch (Exception e) {
             return result(id, Map.of("content", List.of(Map.of("type", "text", "text", "Error: " + e.getMessage())),

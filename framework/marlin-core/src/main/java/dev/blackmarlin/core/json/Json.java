@@ -53,6 +53,25 @@ public final class Json {
     private Json() {
     }
 
+    // Bound while writing what leaves the app, so @Mask applies there and nowhere else.
+    private static final ScopedValue<Boolean> OUTGOING = ScopedValue.newInstance();
+
+    /**
+     * Writes a value the app sends out, such as a response body: like {@link #write}, with
+     * {@link Mask @Mask} values masked.
+     *
+     * @param value the value
+     * @return compact JSON
+     */
+    public static String writeOutgoing(Object value) {
+        return ScopedValue.where(OUTGOING, Boolean.TRUE).call(() -> write(value));
+    }
+
+    /** Whether {@link #writeOutgoing} is writing on this thread. */
+    static boolean outgoing() {
+        return OUTGOING.isBound();
+    }
+
     /** Writes a value as compact JSON. */
     public static String write(Object value) {
         try {

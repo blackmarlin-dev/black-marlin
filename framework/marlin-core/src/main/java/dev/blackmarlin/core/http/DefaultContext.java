@@ -444,7 +444,7 @@ final class DefaultContext implements Context {
 
     @Override
     public void json(Object value) {
-        bytes(Json.write(value).getBytes(StandardCharsets.UTF_8), "application/json");
+        bytes(Json.writeOutgoing(value).getBytes(StandardCharsets.UTF_8), "application/json");
         jsonValue = value;
     }
 
