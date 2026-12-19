@@ -57,7 +57,7 @@ class RequestHandlingTest {
                 public CompletableFuture<Void> remove(@Param String id) { return CompletableFuture.completedFuture(null); }
                 """,
             "Order", """
-                public record Order(@NotBlank @Size(max = 40) String customer, @Email String email,
+                public record Order(@NotBlank @Size(max = 40) String customer, @Email(message = "isn't an email address") String email,
                                     @NotEmpty List<Line> lines, Optional<Address> shipTo, int priority) {}
                 """,
             "Line", "public record Line(@NotBlank String sku, @Positive int quantity) {}",
@@ -113,8 +113,11 @@ class RequestHandlingTest {
         @Test
         void describesConstraintsInMetadata() {
             String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
-            assertTrue(metadata.contains("{\"name\":\"customer\",\"type\":\"java.lang.String\",\"required\":true,\"constraints\":{\"minLength\":1,\"maxLength\":40}}"), metadata);
-            assertTrue(metadata.contains("\"constraints\":{\"format\":\"email\"}"), metadata);
+            assertTrue(metadata.contains("{\"name\":\"customer\",\"type\":\"java.lang.String\",\"required\":true,\"constraints\":{\"minLength\":1,\"maxLength\":40},"
+                + "\"checks\":[{\"check\":\"NotBlank\"},{\"check\":\"Size\",\"max\":40}]}"), metadata);
+            assertTrue(metadata.contains("\"constraints\":{\"format\":\"email\"},\"checks\":[{\"check\":\"Email\",\"message\":\"isn't an email address\"}]"), metadata);
+            assertTrue(metadata.contains("\"checks\":[{\"check\":\"Pattern\",\"regexp\":\"[0-9]{5}\"}]"), metadata);
+            assertTrue(metadata.contains("\"checks\":[{\"check\":\"Positive\"}]"), metadata);
             assertTrue(metadata.contains("{\"name\":\"limit\",\"in\":\"query\",\"type\":\"java.lang.Integer\",\"required\":false,\"constraints\":{\"minimum\":1,\"maximum\":100}}"), metadata);
             assertTrue(metadata.contains("{\"name\":\"X-Request-Id\",\"in\":\"header\",\"type\":\"java.lang.String\",\"required\":false}"), metadata);
         }

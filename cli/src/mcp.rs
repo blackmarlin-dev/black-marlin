@@ -83,6 +83,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "project": project } } },
         { "name": "marlin_contract_check", "description": "Compare this app's @HttpClient calls with the services it calls, and its routes with the apps that call it (marlin.yml services and consumers): routes not served, required parameters or fields not sent, types and enum values the other side can't read. errors > 0 means a call would break.",
           "inputSchema": { "type": "object", "properties": { "service": { "type": "string", "description": "Only this service or consumer from marlin.yml." }, "project": project } } },
+        { "name": "marlin_ts_client", "description": "Write the TypeScript client for this app's routes into a frontend folder (typed calls such as api.orders.findOne({ id }), the records' types and validators, ApiError with fields), or with check only report whether the written client matches the API. out is saved in marlin.yml after the first run.",
+          "inputSchema": { "type": "object", "properties": { "out": { "type": "string", "description": "The folder, such as ../web/src/api." }, "check": { "type": "boolean" }, "project": project } } },
         { "name": "marlin_services", "description": "The Black Marlin services in a folder (or beside this project): each one's dev port and which services its clients call, from marlin.clients.<name>; also a Mermaid flowchart of the calls. `marlin dev` in that folder runs them all.",
           "inputSchema": { "type": "object", "properties": { "project": { "type": "string", "description": "The folder holding the services, or one of them (default: the current folder)." } } } },
         { "name": "marlin_config", "description": "Effective config for comma-separated profiles, with each value's source. Secrets are masked.",
@@ -119,6 +121,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
             crate::metadata::explain(&project, module)
         }
         "marlin_doctor" => crate::doctor::run(&project),
+        "marlin_ts_client" => crate::tsclient::run(&project, args["out"].as_str(), args["check"].as_bool().unwrap_or(false)),
         "marlin_contract_check" => crate::contract::check(&project, args["service"].as_str()),
         "marlin_config" => crate::config_cmd::run(&project, args["profile"].as_str()),
         "marlin_config_check" => crate::config_cmd::check(&project, args["profile"].as_str(), args["strict"].as_bool().unwrap_or(false), None),

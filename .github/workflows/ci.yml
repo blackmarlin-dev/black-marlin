@@ -29,6 +29,10 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
       - uses: dtolnay/rust-toolchain@stable
+      # The e2e type-checks and runs the client `marlin ts-client` writes.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: scripts/e2e-generated-app.sh
 
   native:

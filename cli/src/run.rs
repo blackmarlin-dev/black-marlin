@@ -43,6 +43,9 @@ pub fn build(project: &Project, native: bool) -> Result<()> {
     }
     gradle(project, &["build", "installDist"])?;
     crate::metadata::mark_built(project);
+    if let Some(note) = crate::tsclient::refresh(project) {
+        eprintln!("{note}");
+    }
     crate::config_cmd::check_after_build(project)?;
     let name = root_project_name(project);
     eprintln!("Built build/install/{name}. Run it with build/install/{name}/bin/{name}, or `marlin start <profile>`.");
@@ -270,6 +273,12 @@ fn spawn(
         return Ok(Spawned::BuildFailed);
     }
     crate::metadata::mark_built(project);
+    if let Some(note) = crate::tsclient::refresh(project) {
+        match prefix {
+            Some(p) => eprintln!("{} {note}", p.0),
+            None => eprintln!("{note}"),
+        }
+    }
     let mut cmd = Command::new(launcher);
     cmd.current_dir(&project.root).stdin(if keys.is_some() { Stdio::null() } else { Stdio::inherit() });
     if let Some(p) = profile {

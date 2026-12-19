@@ -26,6 +26,7 @@ mod security;
 mod services;
 mod templates;
 mod testgen;
+mod tsclient;
 mod yaml;
 
 use std::path::PathBuf;
@@ -127,6 +128,16 @@ enum Command {
     Security {
         #[command(subcommand)]
         action: SecurityAction,
+    },
+
+    /// Write a TypeScript client for this app's routes into a frontend (ADR 0033).
+    TsClient {
+        /// The folder to write it to, such as ../web/src/api. Saved in marlin.yml.
+        #[arg(long)]
+        out: Option<String>,
+        /// Only check that the written client matches the API; exit 1 when it doesn't.
+        #[arg(long)]
+        check: bool,
     },
 
     /// The services in this folder (or beside this project): each one's dev port and what it calls.
@@ -363,6 +374,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                     None => Err(not_found),
                 },
             }
+        }
+        Command::TsClient { out, check } => {
+            let project = project::Project::find(dir.as_deref())?;
+            tsclient::run(&project, out.as_deref(), check).map(Some)
         }
         Command::Services { graph } => {
             let start = match dir.as_deref() {

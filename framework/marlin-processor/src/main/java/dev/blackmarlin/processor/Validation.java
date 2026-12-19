@@ -282,6 +282,43 @@ final class Validation {
         return "{" + String.join(",", parts) + "}";
     }
 
+    // ------------------------------------------------------------------ checks for generated clients
+
+    /**
+     * The constraints as written, for clients that check values the way the generated validator
+     * does, with its messages: {@code [{"check":"Size","max":254},{"check":"Email","message":"..."}]}.
+     * Null when there are none. Upload checks (MaxSize, ContentType) stay on the server.
+     */
+    String checksJson(List<Constraint> constraints) {
+        List<String> out = new ArrayList<>();
+        for (Constraint c : constraints) {
+            List<String> parts = new ArrayList<>();
+            parts.add("\"check\":" + MarlinProcessor.q(c.kind()));
+            switch (c.kind()) {
+                case "NotNull", "NotBlank", "NotEmpty", "Email", "Positive", "PositiveOrZero" -> {
+                }
+                case "Size" -> {
+                    if (c.number("min") > 0) {
+                        parts.add("\"min\":" + c.number("min"));
+                    }
+                    if (c.number("max") != Integer.MAX_VALUE) {
+                        parts.add("\"max\":" + c.number("max"));
+                    }
+                }
+                case "Min", "Max" -> parts.add("\"value\":" + c.number("value"));
+                case "Pattern" -> parts.add("\"regexp\":" + MarlinProcessor.q(c.text("regexp")));
+                default -> {
+                    continue;
+                }
+            }
+            if (!c.message().isEmpty()) {
+                parts.add("\"message\":" + MarlinProcessor.q(c.message()));
+            }
+            out.add("{" + String.join(",", parts) + "}");
+        }
+        return out.isEmpty() ? null : "[" + String.join(",", out) + "]";
+    }
+
     // ------------------------------------------------------------------ which types need a validator
 
     /** The record a value of {@code type} holds: itself, or inside Optional, a collection or an array. */
