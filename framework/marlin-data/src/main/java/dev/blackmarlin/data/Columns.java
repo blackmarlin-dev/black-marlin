@@ -91,4 +91,40 @@ public final class Columns {
         throws SQLException {
         return enumValue(row, row.getMetaData().getColumnLabel(column), valueOf);
     }
+
+    /** An {@code @Encrypt} String column, decrypted with the keys of the Db mapping the row, or null. */
+    public static String decryptString(ResultSet row, String column, String where) throws SQLException {
+        byte[] plain = decrypt(row, column, where);
+        return plain == null ? null : new String(plain, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** An {@code @Encrypt} byte[] column, decrypted, or null. */
+    public static byte[] decrypt(ResultSet row, String column, String where) throws SQLException {
+        byte[] stored = row.getBytes(column);
+        return stored == null ? null : Encryption.current(where).decrypt(stored, where);
+    }
+
+    /** An {@code @Encrypt @Json} column, decrypted and read with Jackson, or null. */
+    public static <T> T decryptJson(ResultSet row, String column, String where, Class<T> type) throws SQLException {
+        String json = decryptString(row, column, where);
+        return json == null ? null : dev.blackmarlin.core.json.Json.read(json, type);
+    }
+
+    /** {@link #decryptString(ResultSet, String, String)} by position. */
+    public static String decryptString(ResultSet row, int column, String where) throws SQLException {
+        byte[] plain = decrypt(row, column, where);
+        return plain == null ? null : new String(plain, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** {@link #decrypt(ResultSet, String, String)} by position. */
+    public static byte[] decrypt(ResultSet row, int column, String where) throws SQLException {
+        byte[] stored = row.getBytes(column);
+        return stored == null ? null : Encryption.current(where).decrypt(stored, where);
+    }
+
+    /** {@link #decryptJson(ResultSet, String, String, Class)} by position. */
+    public static <T> T decryptJson(ResultSet row, int column, String where, Class<T> type) throws SQLException {
+        String json = decryptString(row, column, where);
+        return json == null ? null : dev.blackmarlin.core.json.Json.read(json, type);
+    }
 }

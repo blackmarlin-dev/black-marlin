@@ -55,6 +55,8 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     private final long acquireTimeoutMs;
     /** The transaction open on this thread, for this Db. */
     private final ScopedValue<ConnectionTx> current = ScopedValue.newInstance();
+    // The keys of @Encrypt columns; swapped when marlin.data.encryption changes.
+    private volatile Encryption encryption;
 
     private Db(Builder b) {
         this.url = b.url;
@@ -63,6 +65,29 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         this.permits = new Semaphore(b.poolSize, true);
         this.idle = new ArrayBlockingQueue<>(b.poolSize);
         this.acquireTimeoutMs = b.acquireTimeoutMs;
+        this.encryption = b.encryption;
+    }
+
+    /**
+     * The keys of {@link Encrypt @Encrypt} columns.
+     *
+     * @return the keys, or empty when {@code marlin.data.encryption} sets none
+     */
+    public Optional<Encryption> encryption() {
+        return Optional.ofNullable(encryption);
+    }
+
+    /**
+     * Fails unless this Db has encryption keys; generated repositories of entities with
+     * {@code @Encrypt} components call it, so a missing key stops startup.
+     *
+     * @param entity the entity's name
+     * @throws dev.blackmarlin.core.config.ConfigException naming how to make a key
+     */
+    public void requireEncryption(String entity) {
+        if (encryption == null) {
+            throw Encryption.missing(entity);
+        }
     }
 
     public static Builder builder() {
@@ -93,7 +118,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         boolean healthy = true;
         try {
             connection.setAutoCommit(true);
-            return work.apply(new ConnectionTx(connection));
+            return work.apply(new ConnectionTx(connection, this));
         } catch (SQLException e) {
             healthy = false;
             throw new DataException("Cannot use the database connection: " + e.getMessage(), e);
@@ -129,7 +154,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             throw new DataException("Cannot start a transaction: " + e.getMessage(), e);
         }
         T result;
-        ConnectionTx tx = new ConnectionTx(connection);
+        ConnectionTx tx = new ConnectionTx(connection, this);
         try {
             result = ScopedValue.where(current, tx).call(work::run);
         } catch (Throwable failure) {
@@ -296,6 +321,35 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         };
     }
 
+    /**
+     * New encryption keys: checked by sealing and opening a value, then used for every value
+     * written after. Values already stored decrypt as long as their key is still listed.
+     */
+    private ConfigChange keyRotation() {
+        return new ConfigChange() {
+            @Override
+            public void check(Config fresh) {
+                Encryption next = Encryption.fromConfig(fresh).orElse(null);
+                if (next == null && encryption != null) {
+                    throw new dev.blackmarlin.core.config.ConfigException("marlin.data.encryption has no keys any more, so"
+                        + " encrypted columns couldn't be read. Keep every key until no row uses it");
+                }
+                if (next != null) {
+                    byte[] probe = next.encrypt("probe", "marlin.check");
+                    next.decrypt(probe, "marlin.check");
+                }
+            }
+
+            @Override
+            public void apply(Config fresh) {
+                Encryption next = Encryption.fromConfig(fresh).orElse(null);
+                encryption = next;
+                System.getLogger("dev.blackmarlin.data").log(System.Logger.Level.INFO, "Encryption keys changed; new values"
+                    + " use " + (next == null ? "none" : next.primary()) + ".");
+            }
+        };
+    }
+
     private void rotate(Login next) {
         login = next;
         int retired = 0;
@@ -345,10 +399,10 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         }
     }
 
-    private record ConnectionTx(Connection connection, List<Runnable> afterCommit) implements Tx {
+    private record ConnectionTx(Connection connection, List<Runnable> afterCommit, Db db) implements Tx {
 
-        ConnectionTx(Connection connection) {
-            this(connection, new ArrayList<>());
+        ConnectionTx(Connection connection, Db db) {
+            this(connection, new ArrayList<>(), db);
         }
 
         @Override
@@ -356,8 +410,19 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             long started = System.nanoTime();
             try (PreparedStatement statement = prepare(sql, params); ResultSet rows = statement.executeQuery()) {
                 List<T> out = new ArrayList<>();
-                while (rows.next()) {
-                    out.add(mapper.map(rows));
+                Encryption keys = db.encryption;
+                if (keys == null) {
+                    while (rows.next()) {
+                        out.add(mapper.map(rows));
+                    }
+                } else {
+                    // Generated mappers of @Encrypt columns decrypt with this Db's keys.
+                    ScopedValue.where(Encryption.CURRENT, keys).call(() -> {
+                        while (rows.next()) {
+                            out.add(mapper.map(rows));
+                        }
+                        return null;
+                    });
                 }
                 dev.blackmarlin.core.query.QueryLog.record(sql, System.nanoTime() - started, out.size());
                 return out;
@@ -397,7 +462,15 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             return statement;
         }
 
-        /** Binds what the driver takes as is, plus Instants, enums, arrays and JSON. */
+        private Encryption keys(String where) {
+            Encryption keys = db.encryption;
+            if (keys == null) {
+                throw Encryption.missing(where);
+            }
+            return keys;
+        }
+
+        /** Binds what the driver takes as is, plus Instants, enums, arrays, JSON and encrypted values. */
         private void bind(PreparedStatement statement, int index, Object value) throws SQLException {
             switch (value) {
                 case java.time.Instant instant -> statement.setObject(index, instant.atOffset(java.time.ZoneOffset.UTC));
@@ -407,6 +480,12 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
                     connection.createArrayOf(array.type(), array.values().stream().map(Db::arrayElement).toArray()));
                 case Sql.JsonValue json when json.json() == null -> statement.setNull(index, java.sql.Types.OTHER);
                 case Sql.JsonValue json -> statement.setObject(index, json.json(), java.sql.Types.OTHER);
+                case Sql.EncryptedValue encrypted when encrypted.value() == null -> statement.setNull(index, java.sql.Types.BINARY);
+                case Sql.EncryptedValue encrypted -> statement.setBytes(index, keys(encrypted.where()).encrypt(encrypted.value(),
+                    encrypted.where()));
+                case Sql.IndexValue indexed when indexed.value() == null -> statement.setNull(index, java.sql.Types.BINARY);
+                case Sql.IndexValue indexed -> statement.setBytes(index, keys(indexed.where()).index(indexed.value(),
+                    indexed.where()));
                 case null, default -> statement.setObject(index, value);
             }
         }
@@ -421,6 +500,19 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         private long acquireTimeoutMs = 5_000;
         private Config config;
         private String prefix;
+        private Encryption encryption;
+
+        /**
+         * The keys of {@code @Encrypt} columns; {@link #fromConfig} reads them from
+         * {@code marlin.data.encryption}.
+         *
+         * @param encryption the keys
+         * @return this builder
+         */
+        public Builder encryption(Encryption encryption) {
+            this.encryption = encryption;
+            return this;
+        }
 
         public Builder url(String url) {
             this.url = url;
@@ -467,6 +559,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             config.get(prefix + ".user").ifPresent(v -> user = v);
             config.get(prefix + ".password").ifPresent(v -> password = v);
             poolSize = config.getInt(prefix + ".pool-size", poolSize);
+            Encryption.fromConfig(config).ifPresent(keys -> encryption = keys);
             return this;
         }
 
@@ -481,6 +574,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             Db db = new Db(this);
             if (config != null) {
                 config.watch(List.of(prefix + ".user", prefix + ".password"), db.rotation(prefix));
+                config.watch(List.of("marlin.data.encryption.*"), db.keyRotation());
             }
             return db;
         }

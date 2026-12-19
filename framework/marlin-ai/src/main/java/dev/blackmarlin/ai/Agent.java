@@ -111,7 +111,7 @@ public final class Agent {
         long start = System.nanoTime();
         try {
             Object value = tool.handler().call(call.arguments());
-            String content = value instanceof String s ? s : Json.write(value);
+            String content = value instanceof String s ? s : Json.writeOutgoing(value);
             LOG.log(System.Logger.Level.DEBUG, "Tool {0} ran in {1} ms", call.name(), (System.nanoTime() - start) / 1_000_000);
             return new Part.ToolResult(call.id(), content, false);
         } catch (Exception e) {

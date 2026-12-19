@@ -344,18 +344,19 @@ fn read_value(key: &str, profile: &str, from_file: Option<&Path>) -> Result<Stri
 }
 
 /// `marlin secrets set <key> --profile p`: encrypts a value into the file with the public keys only.
-pub fn set(project: &Project, key: &str, profile: &str, from_file: Option<&Path>) -> Result<Output> {
+pub fn set(project: &Project, key: &str, profile: &str, from_file: Option<&Path>, generate: bool) -> Result<Output> {
     check_profile(profile)?;
     check_key(key)?;
     let mut file = require_file(project, profile)?;
     let name = project.relative(&file_path(project, profile));
     let recipients = recipients(&file, &name)?;
-    let value = read_value(key, profile, from_file)?;
+    let value = if generate { random_key()? } else { read_value(key, profile, from_file)? };
     let replaced = file.secrets.insert(key.to_string(), encrypt(&value, &recipients)?).is_some();
     write_file(project, profile, &file)?;
     let mut text = format!(
-        "{} {key} in {name}, encrypted for {} key{}.\n",
+        "{} {key}{} in {name}, encrypted for {} key{}.\n",
         if replaced { "Changed" } else { "Added" },
+        if generate { " (a new random key, not shown)" } else { "" },
         recipients.len(),
         if recipients.len() == 1 { "" } else { "s" }
     );
@@ -365,8 +366,35 @@ pub fn set(project: &Project, key: &str, profile: &str, from_file: Option<&Path>
     Ok(Output::new(json!({ "profile": profile, "file": name, "key": key, "replaced": replaced }), text))
 }
 
+/// 32 random bytes from the operating system, in base64: an AES-256 or HMAC key.
+fn random_key() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("the operating system gave no random bytes: {e}"))?;
+    Ok(base64(&bytes))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// A note when no @Config record reads the key, which usually means a typo.
 fn unread(project: &Project, key: &str) -> Option<String> {
+    // Framework settings such as marlin.data.encryption.keys.k1 aren't read by app records.
+    if key.starts_with("marlin.") {
+        return None;
+    }
     let metadata = crate::metadata::load(project).ok()?;
     let records = crate::metadata::config_records(&metadata.value);
     if records.is_empty() || records.iter().any(|r| r.keys.iter().any(|k| k.covers(key))) {
@@ -484,5 +512,16 @@ mod tests {
         assert!(check_key("password").is_err());
         assert!(check_profile("prod").is_ok());
         assert!(check_profile("Prod").is_err());
+    }
+
+    #[test]
+    fn generated_keys_are_32_bytes_of_base64() {
+        assert_eq!(super::base64(b"Man"), "TWFu");
+        assert_eq!(super::base64(b"Ma"), "TWE=");
+        assert_eq!(super::base64(b"M"), "TQ==");
+        let key = super::random_key().unwrap();
+        assert_eq!(key.len(), 44);
+        assert!(key.ends_with('='));
+        assert_ne!(key, super::random_key().unwrap());
     }
 }

@@ -856,6 +856,7 @@ dependencies = [
  "age",
  "anyhow",
  "clap",
+ "getrandom",
  "serde_json",
 ]
 

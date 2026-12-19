@@ -65,7 +65,12 @@ final class RepositoryGenerator {
 
     private record Prop(String name, String column, TypeMirror type, Codec codec, boolean id, boolean version,
                         boolean createdAt, boolean updatedAt, boolean tenant, boolean json, boolean createdBy,
-                        boolean updatedBy, boolean deletedAt, Element element) {
+                        boolean updatedBy, boolean deletedAt, Element element, String where, String index) {
+
+        /** Whether the component is @Encrypt: {@code where} is its {@code table.column}. */
+        boolean encrypted() {
+            return where != null;
+        }
 
         /** Set by Black Marlin rather than taken from the record on update. */
         boolean actor() {
@@ -252,7 +257,15 @@ final class RepositoryGenerator {
         if (!entities.containsKey(key)) {
             Entity entity = entity(type, repo, fail);
             boolean ok = entity != null && schema.check(type, entity.table(), entity.props().stream()
-                .map(p -> new SchemaCheck.Mapped(p.name(), p.column(), p.type(), p.json(), p.id(), p.version(), p.element()))
+                .<SchemaCheck.Mapped>mapMulti((p, out) -> {
+                    // Encrypted values and their blind index are bytea, whatever the component's type.
+                    out.accept(new SchemaCheck.Mapped(p.name(), p.column(), p.encrypted() ? bytes() : p.type(),
+                        p.json() && !p.encrypted(), p.id(), p.version(), p.element()));
+                    if (p.index() != null) {
+                        out.accept(new SchemaCheck.Mapped(p.name() + " (blind index)", p.index(), bytes(), false, false, false,
+                            p.element()));
+                    }
+                })
                 .toList(), entity.generatedId(), fail);
             entities.put(key, ok ? Optional.of(entity) : Optional.empty());
         }
@@ -284,6 +297,11 @@ final class RepositoryGenerator {
             ? d.getTypeArguments().getFirst() : null;
     }
 
+    /** {@code byte[]}, the type of a {@code bytea} column. */
+    private TypeMirror bytes() {
+        return env.getTypeUtils().getArrayType(env.getTypeUtils().getPrimitiveType(TypeKind.BYTE));
+    }
+
     private Entity entity(TypeElement type, TypeElement repo, BiConsumer<Element, String> fail) {
         String simple = type.getSimpleName().toString();
         AnnotationMirror table = annotation(type, D + "Table");
@@ -310,7 +328,21 @@ final class RepositoryGenerator {
                     + " @Column name.");
                 ok = false;
             }
-            Codec codec = codec(component.asType(), has(component, D + "Json"), simple + "." + name, component, fail);
+            AnnotationMirror encrypt = annotation(component, D + "Encrypt");
+            String where = encrypt == null ? null : tableName + "." + columnName;
+            String index = null;
+            if (encrypt != null && Boolean.TRUE.equals(value(encrypt, "searchable"))) {
+                String named = stringValue(encrypt, "index");
+                index = named == null || named.isEmpty() ? columnName + "_index" : named;
+                if (!columns.add(index)) {
+                    fail.accept(component, simple + "." + name + "'s index column " + index + " is also another component's"
+                        + " column. Name it with @Encrypt(index = \"...\").");
+                    ok = false;
+                }
+            }
+            Codec codec = encrypt == null
+                ? codec(component.asType(), has(component, D + "Json"), simple + "." + name, component, fail)
+                : encryptedCodec(component.asType(), has(component, D + "Json"), where, simple + "." + name, component, fail);
             if (codec == null) {
                 ok = false;
                 continue;
@@ -318,7 +350,7 @@ final class RepositoryGenerator {
             props.add(new Prop(name, columnName, component.asType(), codec, has(component, D + "Id"), has(component, D + "Version"),
                 has(component, D + "CreatedAt"), has(component, D + "UpdatedAt"), has(component, D + "TenantId"),
                 has(component, D + "Json"), has(component, D + "CreatedBy"), has(component, D + "UpdatedBy"),
-                has(component, D + "DeletedAt"), component));
+                has(component, D + "DeletedAt"), component, where, index));
         }
         if (!ok) {
             return null;
@@ -337,6 +369,14 @@ final class RepositoryGenerator {
         if (version != null && !List.of("int", "long").contains(version.type().toString())) {
             fail.accept(type, simple + "." + version.name() + " is @Version, so it must be an int or long.");
             return null;
+        }
+        for (Prop p : props) {
+            if (p.encrypted() && (p.id() || p.version() || p.createdAt() || p.updatedAt() || p.tenant() || p.actor()
+                || p.deletedAt())) {
+                fail.accept(p.element(), simple + "." + p.name() + " can't be @Encrypt: Black Marlin reads and compares it as"
+                    + " the " + (p.id() ? "@Id" : p.tenant() ? "@TenantId" : "row's bookkeeping") + ". Encrypt another component.");
+                return null;
+            }
         }
         for (Prop p : props) {
             int roles = (p.id() ? 1 : 0) + (p.version() ? 1 : 0) + (p.createdAt() ? 1 : 0) + (p.updatedAt() ? 1 : 0)
@@ -394,6 +434,32 @@ final class RepositoryGenerator {
             return null;
         }
         return found.isEmpty() ? null : found.getFirst();
+    }
+
+    /** How an @Encrypt component is read and written: bytea, through the Db's keys. */
+    private Codec encryptedCodec(TypeMirror type, boolean json, String where, String what, Element element,
+                                 BiConsumer<Element, String> fail) {
+        String at = q(where);
+        if (json) {
+            if (type instanceof DeclaredType declared && declared.getTypeArguments().isEmpty()) {
+                return new Codec("dev.blackmarlin.data.Columns.decryptJson(row, %c, " + at + ", " + type + ".class)",
+                    "dev.blackmarlin.data.Sql.encrypt(dev.blackmarlin.data.Sql.json(%v), " + at + ")", null);
+            }
+            fail.accept(element, what + " is @Json, so its type must be a plain class or record, not " + type
+                + ". Wrap the list or map in a record.");
+            return null;
+        }
+        if (type.toString().equals("java.lang.String")) {
+            return new Codec("dev.blackmarlin.data.Columns.decryptString(row, %c, " + at + ")",
+                "dev.blackmarlin.data.Sql.encrypt(%v, " + at + ")", null);
+        }
+        if (type.getKind() == TypeKind.ARRAY && ((ArrayType) type).getComponentType().getKind() == TypeKind.BYTE) {
+            return new Codec("dev.blackmarlin.data.Columns.decrypt(row, %c, " + at + ")",
+                "dev.blackmarlin.data.Sql.encrypt(%v, " + at + ")", null);
+        }
+        fail.accept(element, what + " is @Encrypt, which takes a String, byte[] or @Json component, not " + type
+            + ". Store it as a String, or mark it @Json.");
+        return null;
     }
 
     /** How a type is read and written, or null after reporting that it isn't supported. */
@@ -717,12 +783,18 @@ final class RepositoryGenerator {
             return e.props().stream().filter(p -> !p.updatedAt() && (withId || !p.id())).toList();
         }
 
+        /** Searchable @Encrypt components, whose blind index columns are written after the others. */
+        private List<Prop> indexed() {
+            return e.props().stream().filter(p -> p.index() != null).toList();
+        }
+
         private String insertSql(boolean withId) {
             List<Prop> props = insertProps(withId);
             List<String> columns = new ArrayList<>(props.stream().map(Prop::column).toList());
             if (e.updatedAt() != null) {
                 columns.add(e.updatedAt().column());
             }
+            indexed().forEach(p -> columns.add(p.index()));
             return "insert into " + e.table() + " (" + String.join(", ", columns) + ")";
         }
 
@@ -734,7 +806,13 @@ final class RepositoryGenerator {
             if (e.updatedAt() != null) {
                 values.add("now()");
             }
+            indexed().forEach(p -> values.add("?"));
             return "(" + String.join(", ", values) + ")";
+        }
+
+        /** The blind index parameter of a searchable @Encrypt component's value. */
+        private static String indexOf(Prop p, String value) {
+            return p.codec().write(value).replace("dev.blackmarlin.data.Sql.encrypt(", "dev.blackmarlin.data.Sql.index(");
         }
 
         private String valueOf(Prop p, String var) {
@@ -775,6 +853,9 @@ final class RepositoryGenerator {
                     values.append("        values.add(").append(valueOf(p, "row")).append(");\n");
                 }
             }
+            for (Prop p : indexed()) {
+                values.append("        values.add(").append(indexOf(p, "row." + p.name() + "()")).append(");\n");
+            }
             values.append("        return values.toArray();\n    }\n");
             methods.add(values.toString());
 
@@ -794,7 +875,7 @@ final class RepositoryGenerator {
                 + "        }\n";
             methods.add(method(t + " insert(" + t + " entity)", body));
 
-            String columnsPerRow = Integer.toString(insertProps(true).size());
+            String columnsPerRow = Integer.toString(insertProps(true).size() + indexed().size());
             StringBuilder all = new StringBuilder();
             all.append("        if (entities.isEmpty()) {\n            return java.util.List.of();\n        }\n");
             if (e.generatedId()) {
@@ -850,6 +931,9 @@ final class RepositoryGenerator {
             for (Prop p : updatedProps()) {
                 sets.add(p.column() + " = " + (prefix == null ? "?" : prefix + p.column()));
             }
+            for (Prop p : indexed()) {
+                sets.add(p.index() + " = " + (prefix == null ? "?" : prefix + p.index()));
+            }
             if (e.updatedBy() != null) {
                 sets.add(e.updatedBy().column() + " = " + (prefix == null ? "?" : prefix + e.updatedBy().column()));
             }
@@ -870,6 +954,9 @@ final class RepositoryGenerator {
             List<String> params = new ArrayList<>();
             for (Prop p : updatedProps()) {
                 params.add(p.codec().write(p.accessor("entity")));
+            }
+            for (Prop p : indexed()) {
+                params.add(indexOf(p, p.accessor("entity")));
             }
             if (e.updatedBy() != null) {
                 params.add(valueOf(e.updatedBy(), "entity"));
@@ -1533,7 +1620,22 @@ final class RepositoryGenerator {
                     fail.accept(m, name + " ignores case on " + prop.name() + ", which isn't a String. Remove IgnoreCase.");
                     return false;
                 }
-                String column = ignoreCase ? "lower(" + prop.column() + ")" : prop.column();
+                boolean exact = op.sql().equals("%c = ?") && !op.pattern() && !op.in();
+                if (prop.encrypted() && !(op.params() == 0 && op.sql().contains(" null"))) {
+                    if (!exact || ignoreCase) {
+                        fail.accept(m, name + " compares " + prop.name() + ", which is @Encrypt. Encrypted values can only be"
+                            + " matched exactly (with @Encrypt(searchable = true)) or checked for null. Keep a separate plain"
+                            + " column for other searches.");
+                        return false;
+                    }
+                    if (prop.index() == null) {
+                        fail.accept(m, name + " searches " + prop.name() + ", which is @Encrypt without searchable = true. Add"
+                            + " searchable = true, which keeps a blind index in " + prop.column() + "_index, to find rows by it.");
+                        return false;
+                    }
+                }
+                String column = prop.encrypted() && exact ? prop.index()
+                    : ignoreCase ? "lower(" + prop.column() + ")" : prop.column();
                 String fragment = op.sql().replace("%c", column);
                 if (ignoreCase) {
                     fragment = fragment.replace("?", "lower(?)");
@@ -1567,7 +1669,7 @@ final class RepositoryGenerator {
                             return false;
                         }
                         bound.add(op.pattern() ? "dev.blackmarlin.data.Repositories.like(" + value + ", " + op.before() + ", "
-                            + op.after() + ")" : prop.codec().write(value));
+                            + op.after() + ")" : prop.encrypted() ? indexOf(prop, value) : prop.codec().write(value));
                     }
                 }
                 if (joiner != null) {
@@ -1619,6 +1721,11 @@ final class RepositoryGenerator {
                         fail.accept(m, name + " orders by '" + decapitalize(String.join("", orderWords.subList(j, orderWords.size())))
                             + "', which isn't a component of " + e.simple() + closest(String.join("", orderWords.subList(j,
                             orderWords.size())), names()) + ".");
+                        return false;
+                    }
+                    if (prop.encrypted()) {
+                        fail.accept(m, name + " orders by " + prop.name() + ", which is @Encrypt, so the database can't sort"
+                            + " it. Order by another component.");
                         return false;
                     }
                     j += matched;
@@ -1914,7 +2021,8 @@ final class RepositoryGenerator {
             List<SchemaCheck.Expected> out = new ArrayList<>();
             if (item.toString().equals(e.qualified()) || shapeOf(item) != null) {
                 for (Prop p : e.props()) {
-                    out.add(new SchemaCheck.Expected(e.simple() + "." + p.name(), p.column(), p.type(), p.json()));
+                    out.add(new SchemaCheck.Expected(e.simple() + "." + p.name(), p.column(), p.encrypted() ? bytes() : p.type(),
+                        p.json() && !p.encrypted()));
                 }
             } else if (env.getTypeUtils().asElement(item) instanceof TypeElement record && record.getKind() == ElementKind.RECORD) {
                 for (RecordComponentElement c : record.getRecordComponents()) {
@@ -1950,6 +2058,11 @@ final class RepositoryGenerator {
                 List<Column> columns = new ArrayList<>();
                 for (RecordComponentElement c : record.getRecordComponents()) {
                     AnnotationMirror column = annotation(c, D + "Column");
+                    if (has(c, D + "Encrypt")) {
+                        fail.accept(c, record.getSimpleName() + "." + c.getSimpleName() + " is @Encrypt, but only entities decrypt"
+                            + " their columns. Return " + e.simple() + " from the query, or a result shape that starts with it.");
+                        return null;
+                    }
                     Codec codec = codec(c.asType(), has(c, D + "Json"), record.getSimpleName() + "." + c.getSimpleName(), m, fail);
                     if (codec == null) {
                         return null;
@@ -2085,6 +2198,10 @@ final class RepositoryGenerator {
             s.append("\n    public ").append(implSimple).append("(").append(DB).append(" db")
                 .append(usesTenants() ? ", " + TENANTS + " tenants" : "").append(") {\n");
             s.append("        this.db = db;\n");
+            if (e.props().stream().anyMatch(Prop::encrypted)) {
+                s.append("        // ").append(e.simple()).append(" has @Encrypt components: without keys, stop at startup.\n");
+                s.append("        db.requireEncryption(").append(q(e.simple())).append(");\n");
+            }
             if (usesTenants()) {
                 s.append("        this.tenants = tenants;\n");
             }
@@ -2173,6 +2290,23 @@ final class RepositoryGenerator {
                     .append(getter).append(", ").append(parser(p.type())).append(");\n");
             }
             names.add(p.name());
+        }
+        for (Prop p : e.props().stream().filter(Prop::encrypted).toList()) {
+            s.append("    /** Encrypted: matched exactly").append(p.index() == null ? " only with searchable = true" : "")
+                .append(", or checked for null. */\n");
+            s.append("    public static final dev.blackmarlin.data.EncryptedProperty<").append(e.qualified()).append(", ")
+                .append(boxed(p.type())).append("> ").append(p.name()).append(" =\n        new dev.blackmarlin.data.EncryptedProperty<>(")
+                .append(q(p.name())).append(", ").append(q(p.column())).append(", ").append(p.index() == null ? "null" : q(p.index()))
+                .append(", ").append(q(p.where())).append(", ").append(p.json()).append(");\n");
+        }
+        if (e.props().stream().anyMatch(Prop::encrypted)) {
+            s.append("\n    /** The encrypted columns, for Encryption.reencrypt and reindex. */\n");
+            s.append("    public static final dev.blackmarlin.data.Encryption.Encrypted ENCRYPTED =\n")
+                .append("        new dev.blackmarlin.data.Encryption.Encrypted(").append(q(e.table())).append(", ")
+                .append(q(e.id().column())).append(", java.util.List.of(")
+                .append(String.join(", ", e.props().stream().filter(Prop::encrypted).map(p -> "\n            new"
+                    + " dev.blackmarlin.data.Encryption.Field(" + q(p.column()) + ", " + (p.index() == null ? "null" : q(p.index()))
+                    + ")").toList())).append("));\n");
         }
         s.append("\n    /** Every property above, for sorting by name. */\n");
         s.append("    public static final java.util.List<dev.blackmarlin.data.Property<").append(e.qualified())

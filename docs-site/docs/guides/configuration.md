@@ -238,6 +238,7 @@ The folders are watched, so when Kubernetes updates a mounted Secret, the next r
 marlin secrets init --profile prod                      # this machine's prod key, and secrets-prod.yml
 marlin secrets set payments.api-key --profile prod      # prompts for the value; never put it on the command line
 marlin secrets set signing.key --profile prod --from-file private.pem
+marlin secrets set marlin.data.encryption.keys.k1 --generate --profile prod   # 32 random bytes, base64
 marlin secrets list --profile prod                      # keys and who can read them, never values
 ```
 

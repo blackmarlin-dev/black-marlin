@@ -21,8 +21,45 @@ public final class Sql {
         return new JsonValue(value == null ? null : dev.blackmarlin.core.json.Json.write(value));
     }
 
+    /**
+     * A value {@link Db} encrypts as it binds it, with the keys of {@link Encryption}, or SQL null.
+     *
+     * @param value a {@code String}, {@code byte[]} or {@link #json} value
+     * @param where the column, {@code table.column}; a value only decrypts where it was written
+     * @return the parameter
+     */
+    public static Value encrypt(Object value, String where) {
+        return new EncryptedValue(value instanceof JsonValue json ? json.json() : value, where);
+    }
+
+    /**
+     * The blind index of a value, an HMAC {@link Db} computes as it binds it, for
+     * {@code @Encrypt(searchable = true)} columns.
+     *
+     * @param value the plain value
+     * @param where the encrypted column, {@code table.column}
+     * @return the parameter
+     */
+    public static Value index(Object value, String where) {
+        return new IndexValue(value instanceof JsonValue json ? json.json() : value, where);
+    }
+
     /** A parameter {@link Db} binds specially. */
-    public sealed interface Value permits ArrayValue, JsonValue {
+    public sealed interface Value permits ArrayValue, JsonValue, EncryptedValue, IndexValue {
+    }
+
+    record EncryptedValue(Object value, String where) implements Value {
+        @Override
+        public String toString() {
+            return "EncryptedValue[" + where + "]";
+        }
+    }
+
+    record IndexValue(Object value, String where) implements Value {
+        @Override
+        public String toString() {
+            return "IndexValue[" + where + "]";
+        }
     }
 
     record ArrayValue(String type, List<?> values) implements Value {

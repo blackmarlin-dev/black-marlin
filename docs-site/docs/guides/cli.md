@@ -24,7 +24,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |
 | `marlin config [profile]` | Effective config with sources, and each `@Config` record's keys |
 | `marlin config check [--profile p] [--strict] [--env-file f]` | Unknown keys and values that don't convert, for a profile; with `--strict`, also starts the app in check-only mode, reading secret stores, encrypted secrets and every `@Config` record, then exits before migrations and the port ([checking other profiles](configuration.md#checking-other-profiles)) |
-| `marlin secrets init\|set\|list\|remove\|add-recipient --profile p` | Secrets kept in git, encrypted with age in `secrets-<profile>.yml` ([secrets](configuration.md#secrets)) |
+| `marlin secrets init\|set\|list\|remove\|add-recipient --profile p` | Secrets kept in git, encrypted with age in `secrets-<profile>.yml` ([secrets](configuration.md#secrets)); `set <key> --generate` stores 32 random bytes in base64, such as a [column encryption key](data.md#encrypted-columns) |
 | `marlin mcp` | MCP server over stdio for coding agents |
 
 ## Add and remove
