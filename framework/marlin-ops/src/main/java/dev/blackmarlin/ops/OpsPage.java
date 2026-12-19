@@ -108,11 +108,32 @@ final class OpsPage {
             #signin input { font: inherit; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
             #signin .row { display: flex; gap: 12px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
             #signin-error { color: var(--red); margin: 8px 0 0; font-size: 14px; }
+            .actions { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 0 0 12px; }
+            .actions label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+            .actions select { font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+            button.primary { background: var(--blue); border-color: var(--blue); color: var(--surface); font-weight: 600; }
+            button.primary:hover { color: var(--surface); filter: brightness(1.08); }
+            button:disabled, button:disabled:hover { opacity: .55; cursor: default; color: var(--muted); border-color: var(--line); background: var(--surface); filter: none; }
+            .actions button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); font-weight: 600; }
+            #pinned { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
+            .tool + .tool { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
+            .note { margin: 0 0 12px; font-size: 14px; }
+            .note.bad { color: var(--red); }
+            td.code { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; min-width: 14rem; }
+            .stacks { list-style: none; margin: 8px 0 0; padding: 0; }
+            .stacks li { border-top: 1px solid var(--line); padding: 8px 0; }
+            .stacks li:first-child { border-top: 0; }
+            .stacks summary { cursor: pointer; font-size: 14px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+            .stacks summary code { font-size: 13px; overflow-wrap: anywhere; }
+            .stacks pre { margin: 8px 0 0; padding: 10px; font-size: 12px; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+            .pill { font-variant-numeric: tabular-nums; font-weight: 650; white-space: nowrap; }
+            .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 24px; }
+            .pair > div { min-width: 0; }
             [hidden] { display: none !important; }
             .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
             @media (max-width: 640px) {
               header, main { padding-left: 16px; padding-right: 16px; }
-              .grid2, .charts { grid-template-columns: minmax(0, 1fr); }
+              .grid2, .charts, .pair { grid-template-columns: minmax(0, 1fr); }
             }
           </style>
         </head>
@@ -161,6 +182,30 @@ final class OpsPage {
               <h2 id="waits-title">What it waits on</h2>
               <p class="hint" id="waits-hint"></p>
               <div class="grid2" id="waits"></div>
+              <div class="tool" id="pinned"></div>
+            </section>
+
+            <section id="diagnose-section" hidden aria-labelledby="diagnose-title">
+              <h2 id="diagnose-title">Diagnose</h2>
+              <p class="hint">Profiles and thread dumps need the ops token or the ops:act permission. Each one is recorded in the audit log.</p>
+              <div class="tool" aria-labelledby="profile-title">
+                <h3 id="profile-title">Profile</h3>
+                <p class="hint">Records with JDK Flight Recorder, then shows where CPU time and memory went. The last 3 recordings are kept on this instance until it stops.</p>
+                <div class="actions">
+                  <label for="profile-seconds">Length
+                    <select id="profile-seconds"><option value="10">10 seconds</option><option value="30" selected>30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option></select></label>
+                  <button type="button" class="primary" id="profile-start">Record profile</button>
+                </div>
+                <p class="note" id="profile-status" role="status"></p>
+                <div id="profiles"></div>
+              </div>
+              <div class="tool" aria-labelledby="threads-title">
+                <h3 id="threads-title">Thread dump</h3>
+                <p class="hint">Every thread, virtual ones included, grouped by what they're doing.</p>
+                <div class="actions"><button type="button" class="primary" id="threads-take">Take thread dump</button></div>
+                <p class="note" id="threads-status" role="status"></p>
+                <div id="threads"></div>
+              </div>
             </section>
 
             <section id="health-section" hidden aria-labelledby="health-title">
@@ -245,7 +290,7 @@ final class OpsPage {
 
             function signIn(status) {
               stopPolling();
-              for (const id of ["view", "charts-section", "routes-section", "waits-section", "health-section"]) $(id).hidden = true;
+              for (const id of ["view", "charts-section", "routes-section", "waits-section", "health-section", "diagnose-section"]) $(id).hidden = true;
               $("signin").hidden = false;
               $("pause").hidden = true;
               $("instance").textContent = "Not signed in";
@@ -264,7 +309,8 @@ final class OpsPage {
 
             // ------------------------------------------------------------ rendering
             function render(d) {
-              for (const id of ["view", "charts-section", "routes-section", "waits-section", "health-section"]) $(id).hidden = false;
+              const first = $("diagnose-section").hidden;
+              for (const id of ["view", "charts-section", "routes-section", "waits-section", "health-section", "diagnose-section"]) $(id).hidden = false;
               const i = d.instance;
               $("instance").textContent = [i.host, "pid " + i.pid, "Black Marlin " + i.marlin, "Java " + i.java.split("+")[0],
                 "up " + duration(i.uptimeSeconds), i.profiles.length ? "profiles " + i.profiles.join(", ") : null,
@@ -275,6 +321,8 @@ final class OpsPage {
               waits(d);
               health(d.health);
               jobs(d.jobs);
+              pinned(d.pinned);
+              if (first || (d.profiling && d.profiling.recording && !profilePoll)) loadProfiles();
             }
 
             function series(key) { return history.map(p => p[key]); }
@@ -452,6 +500,144 @@ final class OpsPage {
                     ["Skipped", true, r => count(r.skipped)], ["Elsewhere", true, r => count(r.elsewhere)]], list)
                 : el("p", { class: "empty", text: "This app has no scheduled jobs." }));
             }
+
+            // ------------------------------------------------------------ pinned threads, profiles, thread dumps
+            function pinned(p) {
+              const box = $("pinned");
+              box.replaceChildren(el("h3", { text: "Pinned virtual threads" }));
+              if (!p || !p.available) { box.append(el("p", { class: "empty", text: "JDK Flight Recorder isn't available in this runtime, so pinning can't be watched." })); return; }
+              if (!p.on) { box.append(el("p", { class: "empty", text: "Not watched: marlin.ops.jfr.pinned is false." })); return; }
+              box.append(el("p", { class: "hint", text: count(p.count) + (p.count === 1 ? " time" : " times") + " since start, a virtual thread blocked for over " + p.thresholdMs
+                + " ms while holding its carrier thread, which other virtual threads then couldn't use. Native code and class initializers pin; since JDK 24, synchronized doesn't." }));
+              if (!p.stacks.length) return;
+              box.append(el("ul", { class: "stacks" }, ...p.stacks.map(s => el("li", {}, el("details", {},
+                el("summary", {}, el("span", { class: "pill", text: count(s.count) + "×" }), el("span", { class: "muted", text: "longest " + ms(s.maxMs) }),
+                  s.reason ? el("span", { class: "muted", text: s.reason }) : null, el("code", { text: s.frames.find(f => !/^(java|jdk|sun|com[.]sun)[.]/.test(f)) || s.frames[0] || "(no stack)" })),
+                el("pre", { text: s.frames.join("\\n") }))))));
+            }
+
+            async function act(method, url) {
+              const res = await fetch(url, { method, headers: headers(), credentials: "same-origin", cache: "no-store" });
+              if (res.ok) return res;
+              let detail = "";
+              try { detail = (await res.json()).detail || ""; } catch (e) { }
+              if (res.status === 403 && !detail.includes("CSRF")) detail = "This needs the ops:act permission, or the ops token.";
+              throw new Error(detail || "The app answered " + res.status + ".");
+            }
+
+            async function download(url) {
+              const res = await act("GET", url);
+              const m = /filename="?([^";]+)/.exec(res.headers.get("Content-Disposition") || "");
+              const link = el("a", { href: URL.createObjectURL(await res.blob()), download: m ? m[1] : "download" });
+              document.body.append(link);
+              link.click();
+              link.remove();
+              setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+            }
+
+            let profilePoll = null;
+            let profileShown = null;
+            async function loadProfiles() {
+              clearTimeout(profilePoll);
+              profilePoll = null;
+              let data;
+              try { data = await (await act("GET", "/_marlin/ops/api/profiles")).json(); }
+              catch (e) { $("profile-status").className = "note bad"; $("profile-status").textContent = "Couldn't load the profiles: " + e.message; return; }
+              const start = $("profile-start");
+              if (!data.available) {
+                start.disabled = true;
+                $("profile-status").className = "note";
+                $("profile-status").textContent = data.unavailable;
+                return;
+              }
+              const running = data.profiles.find(p => p.state === "recording" || p.state === "analysing");
+              start.disabled = !!running;
+              const status = $("profile-status");
+              status.className = "note";
+              if (running) {
+                const left = Math.max(0, Math.round((Date.parse(running.startedAt) + running.seconds * 1000 - Date.now()) / 1000));
+                status.textContent = running.state === "analysing" ? "Recorded; working out the results…" : "Recording: " + left + " s left.";
+                profilePoll = setTimeout(loadProfiles, 2000);
+              } else if (!data.profiles.length) {
+                status.textContent = "No profiles yet on this instance.";
+              } else if (!status.dataset.keep) {
+                status.textContent = "";
+              }
+              delete status.dataset.keep;
+              const finished = data.profiles.filter(p => p.state === "done" || p.state === "failed");
+              if (!finished.some(p => p.id === profileShown)) profileShown = finished.length ? finished[0].id : null;
+              $("profiles").replaceChildren(...(finished.length ? [recordings(finished), profileResult(finished.find(p => p.id === profileShown))] : []));
+            }
+
+            function recordings(list) {
+              if (list.length < 2) return el("span");
+              const group = el("div", { class: "actions", role: "group", "aria-label": "Recordings on this instance" });
+              for (const p of list) {
+                const b = el("button", { type: "button", "aria-pressed": String(p.id === profileShown), text: time(p.startedAt) + " · " + p.seconds + " s" });
+                b.addEventListener("click", () => { profileShown = p.id; loadProfiles(); });
+                group.append(b);
+              }
+              return group;
+            }
+
+            function profileResult(p) {
+              if (p.state === "failed") return el("p", { class: "note bad", text: "The profile from " + time(p.startedAt) + " failed: " + p.error });
+              const get = el("button", { type: "button", text: "Download .jfr (" + bytes(p.fileBytes) + ")" });
+              get.addEventListener("click", () => download("/_marlin/ops/api/profile/file?id=" + encodeURIComponent(p.id))
+                .catch(e => { $("profile-status").className = "note bad"; $("profile-status").textContent = "Couldn't download it: " + e.message; }));
+              const head = el("div", { class: "actions" }, el("p", { class: "note", text: "From " + time(p.startedAt) + ", " + p.seconds + " s, "
+                + count(p.samples) + " CPU samples, about " + bytes(p.allocatedBytes) + " allocated. Open the file in JDK Mission Control for the rest." }), get);
+              const share = (n, of) => el("td", { class: "num", text: pct(of) + " · " + count(n) });
+              return el("div", {}, head, el("div", { class: "pair" },
+                table("Hottest methods", "No CPU samples: the app was idle while it recorded.", [
+                  ["Method", false, r => el("td", { class: "code", text: r.method })],
+                  ["Self", true, r => share(r.self, r.selfShare)], ["With callees", true, r => share(r.total, r.totalShare)]], p.hottest.slice(0, 15)),
+                table("Where memory was allocated", "No allocations were sampled.", [
+                  ["Type", false, r => el("td", { class: "code", text: r.type })], ["Where", false, r => el("td", { class: "code", text: r.site })],
+                  ["Share", true, r => el("td", { class: "num", text: pct(r.share) })]], p.allocations.slice(0, 12))));
+            }
+
+            $("profile-start").addEventListener("click", async () => {
+              const seconds = $("profile-seconds").value;
+              const status = $("profile-status");
+              $("profile-start").disabled = true;
+              try {
+                await act("POST", "/_marlin/ops/api/profile?seconds=" + seconds);
+                status.className = "note";
+                status.textContent = "Recording: " + seconds + " s left.";
+              } catch (e) {
+                status.className = "note bad";
+                status.textContent = "Couldn't start a profile: " + e.message;
+                status.dataset.keep = "1";
+              }
+              loadProfiles();
+            });
+
+            $("threads-take").addEventListener("click", async () => {
+              const button = $("threads-take"), status = $("threads-status");
+              button.disabled = true;
+              status.className = "note";
+              status.textContent = "Taking a thread dump…";
+              try {
+                const d = await (await act("POST", "/_marlin/ops/api/thread-dump")).json();
+                status.textContent = "Taken at " + time(d.at) + ": " + count(d.threads) + " threads, " + count(d.virtual) + " of them virtual.";
+                const get = el("button", { type: "button", text: "Download JSON" });
+                get.addEventListener("click", () => download("/_marlin/ops/api/thread-dump/file")
+                  .catch(e => { status.className = "note bad"; status.textContent = "Couldn't download it: " + e.message; }));
+                const states = Object.entries(d.states).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + " " + count(v)).join(" · ");
+                $("threads").replaceChildren(el("div", { class: "actions" }, el("p", { class: "note", text: "By state: " + states }), get),
+                  el("h3", { text: "What the threads are doing, most common first" }),
+                  el("ul", { class: "stacks" }, ...d.stacks.map(s => el("li", {}, el("details", {},
+                    el("summary", {}, el("span", { class: "pill", text: count(s.count) + "×" }), el("span", { class: "muted", text: s.state }),
+                      el("code", { text: s.frames[0] || "(no stack)" }), el("span", { class: "muted", text: s.names.join(", ") + (s.count > s.names.length ? ", …" : "") })),
+                    el("pre", { text: s.frames.join("\\n") || "(no stack)" }))))));
+              } catch (e) {
+                status.className = "note bad";
+                status.textContent = "Couldn't take a thread dump: " + e.message;
+              } finally {
+                button.disabled = false;
+              }
+            });
 
             // ------------------------------------------------------------ controls
             $("pause").addEventListener("click", () => {
