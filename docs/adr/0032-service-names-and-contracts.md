@@ -1,6 +1,6 @@
 # 0032. Service names, discovery and contracts between services
 
-**Status:** accepted · **Date:** 2026-12-19
+**Status:** accepted, built · **Date:** 2026-12-19
 
 ## Context
 An app calls another service through an `@HttpClient("payments")` interface (ADR 0018), whose
@@ -131,3 +131,28 @@ compiled metadata (built first when stale); anything else from OpenAPI 3.
 - A breaking change between Marlin services, or from any service with an OpenAPI document, fails
   `marlin contract check` in CI instead of in production.
 - The metadata grows by the app's clients.
+
+## As built
+- **D1** is in marlin-client (`ServiceResolver`, `Instances`, `Http.Builder.urls/service`). A
+  client that knew no instances asks again after a second rather than waiting for the refresh, so
+  a service that has just started is found quickly. Clients are in the metadata as `clients`.
+- **D3** is `cli/src/contract.rs` (`marlin contract check`, MCP `marlin_contract_check`). It also
+  fails on JSON sent to a `@Form` route and compares enum constants in both directions. A
+  "Closest:" route is suggested only when it shares the first path segment. An OpenAPI source
+  must be JSON; YAML gets an error naming the fix.
+- **D2** is marlin-consul. Core gained two hooks for it, `MarlinApp.afterListen` (run once the app
+  is ready, with the running app and its port) and `MarlinApp.onShutdown` (run as readiness goes
+  down, before the drain delay), both in the engine contract. The token is masked by its name.
+  Registration is off in the test profile unless `marlin.consul.register` is true. If the app
+  can't register, it stops with the error. `marlin add consul` adds the module and settings
+  (`CONSUL_URL` empty means off), and `marlin add docker` runs a dev-mode agent in compose. The
+  Kubernetes overlays don't run Consul, since service names already work there. Tested against
+  `hashicorp/consul:1.22` in Docker.
+- **D4** is `cli/src/services.rs` (`marlin services [--graph]`, MCP `marlin_services`) and
+  `run::start_all`. Calls come from `marlin.clients.<name>` in each project's dev config:
+  `service:` names, or a `localhost` URL at another project's port. Other URLs are shown by host.
+  `marlin dev` in the folder (or with `--project` pointing at it) gives each service the port it
+  asks for or the next free one, and prefixes output lines. A change rebuilds only that service.
+  `r` restarts all, `o` lists the Dev UIs, and `q` stops all. Tried with two generated apps where
+  orders called payments by name on moved ports.
+

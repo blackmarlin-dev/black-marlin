@@ -23,6 +23,7 @@ mod project;
 mod run;
 mod secrets;
 mod security;
+mod services;
 mod templates;
 mod testgen;
 mod yaml;
@@ -93,7 +94,8 @@ enum Command {
         watch: bool,
     },
 
-    /// Shortcut for `marlin start dev --watch`.
+    /// Shortcut for `marlin start dev --watch`. In a folder of services (subfolders with a
+    /// marlin.yml), runs them all, each on its own port and finding the others by name.
     Dev,
 
     /// Build the app: a JVM distribution, or a native executable with --native.
@@ -125,6 +127,13 @@ enum Command {
     Security {
         #[command(subcommand)]
         action: SecurityAction,
+    },
+
+    /// The services in this folder (or beside this project): each one's dev port and what it calls.
+    Services {
+        /// Print the calls as a Mermaid flowchart instead.
+        #[arg(long)]
+        graph: bool,
     },
 
     /// Contracts between services: `marlin contract check` compares this app's clients with the
@@ -343,8 +352,24 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             run::start(&project, profile.as_deref(), watch).map(|_| None)
         }
         Command::Dev => {
-            let project = project::Project::find(dir.as_deref())?;
-            run::start(&project, Some("dev"), true).map(|_| None)
+            let start = match dir.as_deref() {
+                Some(d) => d.to_path_buf(),
+                None => std::env::current_dir()?,
+            };
+            match project::Project::find(Some(&start)) {
+                Ok(project) => run::start(&project, Some("dev"), true).map(|_| None),
+                Err(not_found) => match services::folder(&start) {
+                    Some(folder) => run::start_all(&folder).map(|_| None),
+                    None => Err(not_found),
+                },
+            }
+        }
+        Command::Services { graph } => {
+            let start = match dir.as_deref() {
+                Some(d) => d.to_path_buf(),
+                None => std::env::current_dir()?,
+            };
+            services::run(&start, graph).map(Some)
         }
         Command::Build { native } => {
             let project = project::Project::find(dir.as_deref())?;

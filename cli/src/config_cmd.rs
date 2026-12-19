@@ -44,6 +44,15 @@ impl Effective {
     }
 }
 
+/// The effective values of a profile, or of the base config when the profile has no file, for
+/// commands that read a project's settings.
+pub fn values(project: &Project, profile: &str) -> Result<BTreeMap<String, String>> {
+    match load(project, parse_profiles(Some(profile))) {
+        Ok(config) => Ok(config.values),
+        Err(_) => Ok(load(project, Vec::new())?.values),
+    }
+}
+
 fn parse_profiles(profile: Option<&str>) -> Vec<String> {
     profile
         .map(|p| p.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())

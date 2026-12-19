@@ -144,6 +144,32 @@ call timeline show the instance each call went to.
 `Http.builder().urls("ledger", List.of(...))` and `.service("payments", resolver)` do the same for
 a client built by hand; a `ServiceResolver` is any function from a name to a list of URLs.
 
+### Several services on one machine
+
+Keep the services in one folder, each a Marlin project, and give their clients `service:` names:
+
+```text
+shop/
+  orders/       # marlin.clients.payments.service: payments
+  payments/
+```
+
+`marlin services` in `shop/` (or in one of the services) lists them, each one's dev port, and what
+its clients call; `--graph` prints the calls as a Mermaid flowchart for a README or a pull request:
+
+```text
+2 services in /home/me/shop:
+
+  orders    http://localhost:8080   orders/    calls payments
+  payments  http://localhost:8080   payments/
+```
+
+`marlin dev` in `shop/` builds and starts them all. Each gets its own port (the one it asks for,
+or the next free one), and each is told where the others are through
+`marlin.discovery.services.<name>`, so `service: payments` reaches the payments that's running.
+Each line of output starts with the service's name. A change rebuilds and restarts only the
+service it's in. `r` restarts all of them, `o` lists their Dev UIs, and `q` stops them all.
+
 ### Consul
 
 `marlin add consul` adds marlin-consul, which does two things when `marlin.consul.url` is set:

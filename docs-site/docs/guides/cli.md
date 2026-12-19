@@ -13,11 +13,12 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin add <capability>` / `remove` | postgres, redis, [consul](http-client.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
-| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)) |
+| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)). In a folder of services, runs them all ([several services](http-client.md#several-services-on-one-machine)) |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
 | `marlin routes` | Every route, who may call it, handler and guards |
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json`, which the build checks entities and queries against |
+| `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |
 | `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, and its routes with the apps that call it; exits 1 when a call would break ([contracts between services](http-client.md#contracts-between-services)) |
 | `marlin security lock` / `diff [--against <ref>]` | Record route access in `access.lock.json`; fail when a route became more open |
 | `marlin graph [--format mermaid]` | The module graph |

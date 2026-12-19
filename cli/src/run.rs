@@ -4,6 +4,7 @@
 //! MARLIN_PROFILE set, and restarts it when a source file changes or r is pressed (see keys.rs).
 //! In-JVM reload (keeping the JVM and swapping class loaders) is the planned next step.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -228,12 +229,31 @@ fn build_and_spawn(
     profile: Option<&str>,
     keys: Option<&Keys>,
 ) -> Result<Spawned> {
+    spawn(project, launcher, profile, keys, &[], None)
+}
+
+/// Like [`build_and_spawn`], with arguments for the app and, with `prefix`, each line of the
+/// build's and the app's output shown after it.
+fn spawn(
+    project: &Project,
+    launcher: &Path,
+    profile: Option<&str>,
+    keys: Option<&Keys>,
+    args: &[String],
+    prefix: Option<&Prefix>,
+) -> Result<Spawned> {
     let mut gradle = gradle_command(project);
     gradle.args(["-q", "installDist"]);
     if keys.is_some() {
         gradle.stdin(Stdio::null());
     }
+    if prefix.is_some() {
+        gradle.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
     let mut build = gradle.spawn().context("cannot run Gradle")?;
+    if let Some(p) = prefix {
+        forward(&mut build, p);
+    }
     let built = loop {
         if let Some(status) = build.try_wait().context("cannot run Gradle")? {
             break status;
@@ -255,7 +275,15 @@ fn build_and_spawn(
     if let Some(p) = profile {
         cmd.env("MARLIN_PROFILE", p).arg(format!("--profile={p}"));
     }
-    Ok(Spawned::Running(cmd.spawn().with_context(|| format!("cannot start {}", launcher.display()))?))
+    cmd.args(args);
+    if prefix.is_some() {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
+    let mut child = cmd.spawn().with_context(|| format!("cannot start {}", launcher.display()))?;
+    if let Some(p) = prefix {
+        forward(&mut child, p);
+    }
+    Ok(Spawned::Running(child))
 }
 
 pub fn launcher_path(project: &Project) -> PathBuf {
@@ -303,4 +331,185 @@ fn newest_source_change(project: &Project) -> SystemTime {
         }
     }
     newest
+}
+
+// ---------------------------------------------------------------------------------------------
+// Several services: `marlin dev` in the folder that holds them
+
+/// One service of the folder while `marlin dev` runs them all.
+struct Runner {
+    member: crate::services::Member,
+    port: u16,
+    args: Vec<String>,
+    prefix: Prefix,
+    launcher: PathBuf,
+    child: Option<Child>,
+    snapshot: SystemTime,
+}
+
+/// Each line a child prints, after its service's name.
+#[derive(Clone)]
+struct Prefix(String);
+
+/// `marlin dev` in a folder of services: builds and starts each on a port of its own, tells each
+/// where the others are (`marlin.discovery.services.<name>`, which clients with `service:` read),
+/// shows each line of output after the service's name, and rebuilds only the service whose files
+/// changed.
+pub fn start_all(dir: &Path) -> Result<()> {
+    let members = crate::services::members(dir)?;
+    if members.is_empty() {
+        bail!("{} has no Black Marlin projects in its subfolders.", dir.display());
+    }
+    let ports = free_ports(&members.iter().map(|m| m.port).collect::<Vec<_>>());
+    let width = members.iter().map(|m| m.service.len()).max().unwrap_or(4);
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let addresses: Vec<(String, u16)> = members.iter().zip(&ports).map(|(m, p)| (m.service.clone(), *p)).collect();
+
+    eprintln!("Running {} services from {}:", members.len(), dir.display());
+    let mut runners = Vec::new();
+    for (i, (member, port)) in members.into_iter().zip(ports).enumerate() {
+        let moved = if port != member.port { format!("  ({} is taken)", member.port) } else { String::new() };
+        eprintln!("  {:width$}  http://localhost:{port}{moved}", member.service);
+        let mut args = vec![format!("--marlin.server.port={port}")];
+        for (name, p) in addresses.iter().filter(|(name, _)| *name != member.service) {
+            args.push(format!("--marlin.discovery.services.{name}=http://localhost:{p}"));
+        }
+        let label = format!("{:width$} |", member.service);
+        let prefix = Prefix(if color { format!("\x1b[{}m{label}\x1b[0m", COLORS[i % COLORS.len()]) } else { label });
+        let launcher = launcher_path(&member.project);
+        let snapshot = newest_source_change(&member.project);
+        runners.push(Runner { member, port, args, prefix, launcher, child: None, snapshot });
+    }
+    eprintln!("Clients with `service: <name>` find these by name.\n");
+
+    let keys = Keys::listen();
+    for r in &mut runners {
+        if !restart(r, keys.as_ref())? {
+            stop_all(&mut runners);
+            return Ok(());
+        }
+    }
+    match &keys {
+        Some(k) if k.line_mode => eprintln!("Watching each service's src/. Type r and Enter to restart all, h for more keys, q to quit."),
+        Some(_) => eprintln!("Watching each service's src/. Press r to restart all, o for the Dev UIs, h for more, q to quit."),
+        None => eprintln!("Watching each service's src/. Press Ctrl+C to stop."),
+    }
+    loop {
+        let pressed = match &keys {
+            Some(k) => k.next(Duration::from_millis(500)),
+            None => {
+                std::thread::sleep(Duration::from_millis(500));
+                None
+            }
+        };
+        match pressed {
+            Some(Key::Quit) => {
+                eprintln!("\nStopping…");
+                stop_all(&mut runners);
+                return Ok(());
+            }
+            Some(Key::Restart) => {
+                eprintln!("\nRestarting every service…");
+                for r in &mut runners {
+                    if !restart(r, keys.as_ref())? {
+                        stop_all(&mut runners);
+                        return Ok(());
+                    }
+                }
+            }
+            Some(Key::Clear) => eprint!("\x1b[2J\x1b[3J\x1b[H"),
+            Some(Key::Help) => eprintln!("\n{}", crate::keys::HELP),
+            Some(Key::OpenDevUi) | Some(Key::OpenDocs) => {
+                eprintln!();
+                for r in &runners {
+                    eprintln!("  {:width$}  http://localhost:{}/_marlin", r.member.service, r.port);
+                }
+            }
+            None => {
+                for r in &mut runners {
+                    let now = newest_source_change(&r.member.project);
+                    if now > r.snapshot {
+                        eprintln!("\n{}: change detected, rebuilding and restarting…", r.member.service);
+                        if !restart(r, keys.as_ref())? {
+                            stop_all(&mut runners);
+                            return Ok(());
+                        }
+                    } else if let Some(c) = r.child.as_mut() {
+                        if let Ok(Some(status)) = c.try_wait() {
+                            r.child = None;
+                            eprintln!("\n{} stopped ({status}). Save one of its files{} to start it again.",
+                                r.member.service, if keys.is_some() { " or press r" } else { "" });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// ANSI colors for the services' names, in turn: cyan, magenta, yellow, green, blue, red.
+const COLORS: [&str; 6] = ["36", "35", "33", "32", "34", "31"];
+
+/// Stops a service if it runs, then builds and starts it. False when q was pressed during the build.
+fn restart(r: &mut Runner, keys: Option<&Keys>) -> Result<bool> {
+    r.snapshot = r.snapshot.max(newest_source_change(&r.member.project));
+    if let Some(mut c) = r.child.take() {
+        stop_gracefully(&mut c);
+    }
+    match spawn(&r.member.project, &r.launcher, Some("dev"), keys, &r.args, Some(&r.prefix))? {
+        Spawned::Running(c) => r.child = Some(c),
+        Spawned::BuildFailed => eprintln!("{}: the build failed. Fix the error and save; marlin will try again.", r.member.service),
+        Spawned::Quit => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn stop_all(runners: &mut [Runner]) {
+    for r in runners.iter_mut().rev() {
+        if let Some(mut c) = r.child.take() {
+            stop_gracefully(&mut c);
+        }
+    }
+}
+
+/// A port for each service: the one it asks for, or the next free one when another service or
+/// another program has it.
+fn free_ports(wanted: &[u16]) -> Vec<u16> {
+    let mut given = std::collections::HashSet::new();
+    wanted
+        .iter()
+        .map(|&w| {
+            let mut port = w;
+            while given.contains(&port) || !is_free(port) {
+                port = port.checked_add(1).unwrap_or(1024);
+            }
+            given.insert(port);
+            port
+        })
+        .collect()
+}
+
+fn is_free(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() && std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+}
+
+/// Shows a child's output line by line after `prefix`, stdout to stdout and stderr to stderr.
+fn forward(child: &mut Child, prefix: &Prefix) {
+    use std::io::BufRead;
+    if let Some(out) = child.stdout.take() {
+        let p = prefix.0.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                println!("{p} {line}");
+            }
+        });
+    }
+    if let Some(err) = child.stderr.take() {
+        let p = prefix.0.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                eprintln!("{p} {line}");
+            }
+        });
+    }
 }
