@@ -1,14 +1,19 @@
 // The e2e's check of `marlin ts-client`: calls the tsshop app through the generated client and
 // fails on anything unexpected. Usage: node dist/check.js http://127.0.0.1:<port>
 declare const process: { argv: string[]; exit(code: number): never };
-import { ApiError, attempt, createClient } from "./api";
+import { ApiError, createClient } from "./api";
+import { Client } from "./api/runtime";
 
 const baseUrl = process.argv[2];
 let sent = 0;
+const failed: string[] = [];
 const api = createClient({
   baseUrl,
   onRequest: () => {
     sent++;
+  },
+  onError: (error, call) => {
+    failed.push(`${call.method} ${call.path} ${error.status}`);
   },
 });
 
@@ -18,7 +23,9 @@ function assert(condition: unknown, message: string): asserts condition {
 
 async function main() {
   // Grouped calls: create, read, update, delete.
-  const order = await api.orders.create({ body: { name: "Blue shoes" } });
+  const created = await api.orders.create({ body: { name: "Blue shoes" } }).result();
+  assert(created.ok && created.status === 201, `create: ${created.status}`);
+  const order = created.data;
   assert(order.name === "Blue shoes" && typeof order.id === "string", `create: ${JSON.stringify(order)}`);
   const read = await api.orders.findOne({ id: order.id! });
   assert(read.id === order.id, "findOne");
@@ -29,8 +36,9 @@ async function main() {
   await api.orders.delete({ id: order.id! });
 
   // Errors: a 404 with its problem document; validation before sending, with the server's messages.
-  const missing = await attempt(api.orders.findOne({ id: order.id! }));
-  assert(missing.error && missing.error.status === 404, `404: ${JSON.stringify(missing)}`);
+  const missing = await api.orders.findOne({ id: order.id! }).result();
+  assert(!missing.ok && missing.status === 404 && missing.error.status === 404 && missing.response?.status === 404, `404: ${missing.status}`);
+  assert(failed.length === 1 && failed[0] === "GET /orders/{id} 404", `onError: ${failed}`);
   const before = sent;
   try {
     await api.orders.create({ body: { name: "  " } });
@@ -55,15 +63,15 @@ async function main() {
   assert((await api.payments.find({ id: "nope" })) === null, "an empty Optional is null");
   const transfers = await api.payments.list({ method: "TRANSFER", limit: 10 });
   assert(transfers.length >= 1 && transfers.every((p) => p.method === "TRANSFER"), "query parameters");
-  const bad = await attempt(api.payments.list({ limit: 0 }));
+  const bad = await api.payments.list({ limit: 0 }).result();
   assert(bad.error?.status === 400 && bad.error.fields.limit === "must be at least 1", `query check: ${JSON.stringify(bad.error?.problem)}`);
   await api.payments.cancel({ id: payment.id! });
   assert((await api.payments.find({ id: payment.id! })) === null, "cancel");
 
   // Cache keys, unknown paths, unreachable servers.
   assert(JSON.stringify(api.orders.findOne.key({ id: "1" })) === JSON.stringify(["orders", "findOne", { id: "1" }]), "key");
-  const down = await attempt(createClient({ baseUrl: "http://127.0.0.1:9", retries: 0 }).orders.findAll());
-  assert(down.error?.status === 0, `unreachable: ${down.error?.message}`);
+  const down = await createClient({ baseUrl: "http://127.0.0.1:9", retries: 0 }).orders.findAll().result();
+  assert(down.error?.status === 0 && down.response === undefined, `unreachable: ${down.error?.message}`);
   // Retries: a call that's safe to repeat is retried on 503 with the same Idempotency-Key; others aren't.
   const keys: (string | null)[] = [];
   let answers = [503, 200];
@@ -83,8 +91,25 @@ async function main() {
   assert(paid.attempt === 2 && keys.length === 2 && keys[0] !== null && keys[0] === keys[1], `idempotent retry: ${JSON.stringify(keys)}`);
   keys.length = 0;
   answers = [503, 200];
-  const once = await attempt(flaky.orders.create({ body: { name: "x" } }));
+  const once = await flaky.orders.create({ body: { name: "x" } }).result();
   assert(once.error?.status === 503 && keys.length === 1 && keys[0] === null, `no retry for a plain POST: ${keys.length}`);
+
+  // Paging follows `next` until there's none, sending each cursor back.
+  const cursors: (string | null)[] = [];
+  const paged = new Client({
+    baseUrl: "http://fake.test",
+    fetch: async (input) => {
+      const cursor = new URL((input as Request).url).searchParams.get("cursor");
+      cursors.push(cursor);
+      const page = cursor === null ? { items: [1, 2], next: "c2" } : { items: [3], next: null };
+      return new Response(JSON.stringify(page), { headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const items: number[] = [];
+  for await (const page of paged.pages<number>({ method: "GET", path: "/things", params: { cursor: "query" }, returns: "json" }, {})) {
+    items.push(...page.items);
+  }
+  assert(items.join() === "1,2,3" && cursors.join() === ",c2", `pages: ${items} ${cursors}`);
 
   console.log("ts-client OK: " + sent + " requests");
 }

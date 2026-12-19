@@ -95,10 +95,11 @@ const same = await api.get("/orders/{id}", { id });            // typed by the r
 ### W3. Errors and validation
 - A call that fails rejects with `ApiError`. It has `status`, `title`, `detail`, `type`, the
   whole problem document, and `fields`, a map from each invalid field to its message.
-  `ApiError.isStatus(e, 409)` and `e.fields.email` read naturally in a form.
+  `ApiError.is(e, 409)` and `e.fields.email` read naturally in a form.
 - When the server can't be reached, the call rejects with an `ApiError` with status 0 and
   `cause`.
-- `attempt(promise)` gives `{ data, error }` for code that prefers no exceptions.
+- `.result()` on any call gives `{ ok, data, error, status, response }` without throwing, for
+  code that would rather branch than catch.
 - `api.schemas.CreateOrderRequest.validate(value)` checks a value against the same constraints
   the server's generated validator checks. It returns `{ ok: true }` or
   `{ ok: false, fields }`, in the shape `ApiError.fields` has, so a form can check before
@@ -152,7 +153,8 @@ if (result.secondFactor) {
   its totals.
 - **Timeouts and cancellation.** Every call takes `signal` (an `AbortSignal`) and `timeout`.
 - **Interceptors.** `createClient({ onRequest, onResponse })` lets an app add headers, logging or
-  tracing (`traceparent`), as marlin-client's interceptors do on the server side.
+  tracing (`traceparent`), as marlin-client's interceptors do on the server side. `onError`
+  sees each failed call once, after its retries, for a toast, a sign-out or error reporting.
 
 ### W6. Keeping it current
 - In `marlin dev`, with `ts-client.out` set, the client is written again after each build whose
@@ -181,6 +183,13 @@ if (result.secondFactor) {
   belongs with marlin-ai's `McpServer` and gets its own ADR.
 - **Speed claims.** The client is `fetch` with a thin layer on top. It won't be called fast until
   `benchmarks/` measures it against hand-written fetch and Axios.
+- **Chained calls** such as `api.products.add(p).products.getAll()`. They can be typed, with
+  each call returning a promise that also carries the API, but the chain drops every result
+  but the last (usually the new record's id is wanted), saves little over two `await`s, puts
+  every route in each promise's autocomplete, and makes a failure in the middle harder to
+  place. Reconsider if apps ask for it.
+- **`.json()` on a call.** A call already resolves to parsed, typed data; `.result()` covers
+  reading the status and the response.
 - **Hooks for one data-fetching library** in the first version. Each method gets
   `.key(args)` for TanStack Query or SWR cache keys, and the docs show the pattern.
   Generated hooks can follow if apps ask.
@@ -208,7 +217,10 @@ if (result.secondFactor) {
   `schemas`) become `<name>Routes`. Two controllers with the same name are told apart by their
   module.
 - The e2e step creates an app with a payments controller, type-checks the client with `tsc
-  --strict`, and runs it with Node against the app. It covers create, read, an empty Optional,
-  a validation error with fields, a header, a 204, query limits, and an idempotent retry
-  through a fake `fetch`. The Rust test on fixed metadata checks that `Slice` routes get
+  --strict`, and runs it with Node against the app. Against the app it covers create, read,
+  an empty Optional, a validation error with fields, a header, a 204, query limits,
+  `.result()` and `onError`. Through a fake `fetch` it covers an idempotent retry and
+  `pages()` following `next`. The Rust test on fixed metadata checks that `Slice` routes get
   `pages()`.
+- `attempt(promise)` became `.result()` on each call, which also gives the status and the
+  response.

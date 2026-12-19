@@ -138,8 +138,8 @@ pub fn generate(meta: &Value, app: &str) -> Result<Vec<(String, String)>> {
 }
 
 const INDEX: &str = "\nexport { createClient } from \"./client\";\nexport type { Api } from \"./client\";\n\
-export * from \"./schemas\";\nexport { ApiError, attempt, bearer } from \"./runtime\";\n\
-export type { Auth, CallOptions, ClientOptions, Problem, Slice, Upload, Validation } from \"./runtime\";\n";
+export * from \"./schemas\";\nexport { ApiError, bearer } from \"./runtime\";\n\
+export type { Auth, CallOptions, ClientOptions, Pending, Problem, Result, Slice, Upload, Validation } from \"./runtime\";\n";
 
 struct Gen<'a> {
     meta: &'a Value,
@@ -475,7 +475,7 @@ impl<'a> Gen<'a> {
 
     fn client_ts(&self, routes: &[Route]) -> String {
         let mut out = String::from(
-            "\nimport { Client, type CallOptions, type ClientOptions, type Slice } from \"./runtime\";\n\
+            "\nimport { Client, type CallOptions, type ClientOptions, type Pending, type Slice } from \"./runtime\";\n\
              import { routes } from \"./routes\";\nimport * as S from \"./schemas\";\n",
         );
         let mut groups: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
@@ -485,8 +485,8 @@ impl<'a> Gen<'a> {
 
         // The Api interface: grouped methods, typed path calls and the validators.
         out.push_str("\n/** A call: send it, or get its cache key for TanStack Query or SWR. */\n\
-                      export interface Call<A, R> {\n  (args: A, options?: CallOptions): Promise<R>;\n  key(args?: A): readonly unknown[];\n}\n\
-                      export interface OptionalCall<A, R> {\n  (args?: A, options?: CallOptions): Promise<R>;\n  key(args?: A): readonly unknown[];\n}\n\
+                      export interface Call<A, R> {\n  (args: A, options?: CallOptions): Pending<R>;\n  key(args?: A): readonly unknown[];\n}\n\
+                      export interface OptionalCall<A, R> {\n  (args?: A, options?: CallOptions): Pending<R>;\n  key(args?: A): readonly unknown[];\n}\n\
                       export interface PagedCall<A, R, T> extends OptionalCall<A, R> {\n  \
                       /** Every page, following `next` until there's none. */\n  pages(args?: Omit<A, \"cursor\">, options?: CallOptions): AsyncGenerator<Slice<T>>;\n}\n");
         out.push_str("\nexport interface Api {\n");
@@ -507,7 +507,7 @@ impl<'a> Gen<'a> {
             let upper = m.to_uppercase();
             out.push_str(&format!(
                 "  /** {upper} a path of the API, typed by the route table. */\n  \
-                 {m}<P extends PathOf<\"{upper}\">>(path: P, ...rest: At<`{upper} ${{P}}`>[\"args\"]): Promise<At<`{upper} ${{P}}`>[\"result\"]>;\n"
+                 {m}<P extends PathOf<\"{upper}\">>(path: P, ...rest: At<`{upper} ${{P}}`>[\"args\"]): Pending<At<`{upper} ${{P}}`>[\"result\"]>;\n"
             ));
         }
         out.push_str("  /** `validate(value)` for each record the server checks. */\n  schemas: typeof S.validators;\n}\n");
