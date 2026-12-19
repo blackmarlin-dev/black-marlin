@@ -676,7 +676,7 @@ which setting to change.
 | `credentials` | `false`. `true` lets pages send cookies; needs listed origins, not `*` |
 | `methods` | GET, HEAD, POST, PUT, PATCH, DELETE |
 | `headers` | Content-Type, Authorization, Idempotency-Key, X-CSRF-Token, X-Request-Id |
-| `expose-headers` | X-Request-Id, Location, Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Idempotent-Replayed |
+| `expose-headers` | X-Request-Id, Location, Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Idempotent-Replayed, WWW-Authenticate (so a frontend on another origin can see a step-up challenge) |
 | `max-age` | 10m: how long browsers reuse a preflight answer |
 
 Origins are written as browsers send them, without a path or trailing slash; the app doesn't

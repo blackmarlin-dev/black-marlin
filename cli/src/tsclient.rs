@@ -128,12 +128,22 @@ pub fn generate(meta: &Value, app: &str) -> Result<Vec<(String, String)>> {
     let gen = Gen::new(meta);
     let routes = gen.routes();
     let header = HEADER.replace("{{app}}", app);
+    let (auth, helpers) = gen.auth_ts(&routes);
+    let mut index = INDEX.to_string();
+    if !helpers.is_empty() {
+        index.push_str(&format!(
+            "export {{ {} }} from \"./auth\";\nexport {{ memoryStore }} from \"./runtime\";\n\
+             export type {{ SessionAuth, SessionOptions, StepUp, TokenAuth, TokensOptions, TokenStore }} from \"./runtime\";\n",
+            helpers.join(", ")
+        ));
+    }
     Ok(vec![
         ("runtime.ts".into(), RUNTIME.to_string()),
         ("schemas.ts".into(), format!("{header}{}", gen.schemas_ts())),
         ("routes.ts".into(), format!("{header}{}", gen.routes_ts(&routes))),
         ("client.ts".into(), format!("{header}{}", gen.client_ts(&routes))),
-        ("index.ts".into(), format!("{header}{INDEX}")),
+        ("auth.ts".into(), format!("{header}{auth}")),
+        ("index.ts".into(), format!("{header}{index}")),
     ])
 }
 
@@ -147,6 +157,8 @@ struct Gen<'a> {
     names: BTreeMap<String, String>,
     enums: BTreeMap<String, Vec<String>>,
     schemas: BTreeMap<String, Vec<Value>>,
+    /// Sealed interfaces, each with the records it permits.
+    unions: BTreeMap<String, Vec<String>>,
 }
 
 /// A route as the client calls it.
@@ -165,6 +177,9 @@ struct Route {
     idempotent: bool,
     pages: Option<String>,
     doc: String,
+    /** The Java type it returns, and its body record's field names, to find the sign-in routes. */
+    returns_java: String,
+    body_fields: Vec<String>,
 }
 
 impl<'a> Gen<'a> {
@@ -182,8 +197,15 @@ impl<'a> Gen<'a> {
                 schemas.insert(k.clone(), v.as_array().cloned().unwrap_or_default());
             }
         }
+        let mut unions = BTreeMap::new();
+        if let Some(map) = meta["unions"].as_object() {
+            for (k, v) in map {
+                let permitted = v.as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                unions.insert(k.clone(), permitted);
+            }
+        }
         // Simple names, or the enclosing class's name in front when two share one.
-        let all: Vec<&String> = enums.keys().chain(schemas.keys()).collect();
+        let all: Vec<&String> = enums.keys().chain(schemas.keys()).chain(unions.keys()).collect();
         let mut count: BTreeMap<String, usize> = BTreeMap::new();
         for fqn in &all {
             *count.entry(simple(fqn)).or_default() += 1;
@@ -198,7 +220,7 @@ impl<'a> Gen<'a> {
             }
             names.insert(fqn.clone(), name);
         }
-        Gen { meta, names, enums, schemas }
+        Gen { meta, names, enums, schemas, unions }
     }
 
     /// The TypeScript type of a Java type, as client.ts names it (records as `S.Name`).
@@ -268,6 +290,14 @@ impl<'a> Gen<'a> {
                 }
             }
             out.push_str("}\n");
+        }
+
+        // A sealed interface is sent as whichever record it is: tell them apart by their fields.
+        for (fqn, permitted) in &self.unions {
+            let name = &self.names[fqn];
+            let members: Vec<String> = permitted.iter().map(|p| self.ts_in(p, "")).collect();
+            out.push_str(&format!("\n/** {}: one of these. */\nexport type {name} = {};\n", java_doc(fqn),
+                if members.is_empty() { "never".to_string() } else { members.join(" | ") }));
         }
 
         // Validators for records the server checks: the fields' constraints, then nested records.
@@ -351,6 +381,70 @@ impl<'a> Gen<'a> {
         })
     }
 
+    // --------------------------------------------------------------------------------- auth.ts
+
+    /**
+     * `tokens()` and `session()` bound to the app's sign-in routes, found by what they take and
+     * return (marlin-accounts' types), not by path, so moved or renamed routes still work. Also
+     * the names it exports.
+     */
+    fn auth_ts(&self, routes: &[Route]) -> (String, Vec<&'static str>) {
+        const ACCOUNTS: &str = "dev.blackmarlin.accounts.Accounts.";
+        let refresh_body = |r: &&Route| r.body_fields == ["refreshToken"];
+        let refresh = routes.iter().filter(refresh_body).find(|r| r.returns_java == format!("{ACCOUNTS}Tokens"));
+        let sign_out = routes.iter().filter(refresh_body).find(|r| r.returns == "void");
+        let step_up = routes.iter().find(|r| r.returns_java == format!("{ACCOUNTS}SignIn"));
+        let csrf = routes.iter().find(|r| {
+            r.method == "GET" && r.args.iter().all(|a| !a.2) && self.schemas.get(&r.returns_java)
+                .is_some_and(|fields| fields.iter().any(|f| f["name"] == "csrfToken"))
+        });
+        let end_session = csrf.and_then(|c| routes.iter().find(|r| r.method == "DELETE" && r.path == c.path));
+        let sessions = csrf.is_some()
+            || routes.iter().any(|r| r.returns_java == format!("{ACCOUNTS}SessionSignIn") || r.returns_java == format!("{ACCOUNTS}SessionStarted"));
+
+        let mut helpers = Vec::new();
+        let mut body = String::new();
+        let bind = |pairs: &[(&str, Option<&Route>)]| -> String {
+            pairs.iter().filter_map(|(k, r)| r.map(|r| format!("{k}: routes.{}", r.key))).collect::<Vec<_>>().join(", ")
+        };
+        let doc = |r: Option<&Route>| r.map(|r| format!(" ({})", r.doc)).unwrap_or_default();
+        if refresh.is_some() {
+            helpers.push("tokens");
+            body.push_str(&format!(
+                "\n/**\n * Bearer tokens for apps and mobile: kept from any call that returns them (sign-in, a second\n \
+                 * factor, step-up), refreshed{} before they expire and after a 401, and kept in\n \
+                 * `store` (default: memory). `auth.signOut()` ends the refresh token{} and forgets them.\n */\n\
+                 export function tokens(options?: TokensOptions): TokenAuth {{\n  return tokenAuth({{ {} }}, options);\n}}\n",
+                doc(refresh),
+                doc(sign_out),
+                bind(&[("refresh", refresh), ("signOut", sign_out), ("stepUp", step_up)])
+            ));
+        }
+        if sessions {
+            helpers.push("session");
+            body.push_str(&format!(
+                "\n/**\n * A session cookie for browsers: cookies are sent, and the CSRF token from the session routes{}\n \
+                 * goes with each request that changes things. `auth.signOut()` ends the session{}.\n */\n\
+                 export function session(options?: SessionOptions): SessionAuth {{\n  return sessionAuth({{ {} }}, options);\n}}\n",
+                doc(csrf),
+                doc(end_session),
+                bind(&[("csrf", csrf), ("endSession", end_session), ("stepUp", step_up)])
+            ));
+        }
+        if helpers.is_empty() {
+            return ("\n// This API has no sign-in routes from marlin-accounts, so there's nothing here. Send credentials\n\
+                     // with createClient({ auth: bearer(token) }), or add them: `marlin add accounts`.\nexport {};\n".into(), helpers);
+        }
+        let mut names = Vec::new();
+        if helpers.contains(&"session") {
+            names.extend(["sessionAuth", "type SessionAuth", "type SessionOptions"]);
+        }
+        if helpers.contains(&"tokens") {
+            names.extend(["tokenAuth", "type TokenAuth", "type TokensOptions"]);
+        }
+        (format!("\nimport {{ {} }} from \"./runtime\";\nimport {{ routes }} from \"./routes\";\n{body}", names.join(", ")), helpers)
+    }
+
     // ------------------------------------------------------------------------------- routes
 
     fn routes(&self) -> Vec<Route> {
@@ -427,6 +521,10 @@ impl<'a> Gen<'a> {
                 idempotent: !r["idempotent"].is_null(),
                 pages,
                 doc,
+                returns_java: if returns == "void" { String::new() } else { returns_java.to_string() },
+                body_fields: r["body"].as_str().and_then(|b| self.schemas.get(b))
+                    .map(|fields| fields.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
             });
         }
         routes
@@ -485,8 +583,11 @@ impl<'a> Gen<'a> {
 
         // The Api interface: grouped methods, typed path calls and the validators.
         out.push_str("\n/** A call: send it, or get its cache key for TanStack Query or SWR. */\n\
-                      export interface Call<A, R> {\n  (args: A, options?: CallOptions): Pending<R>;\n  key(args?: A): readonly unknown[];\n}\n\
-                      export interface OptionalCall<A, R> {\n  (args?: A, options?: CallOptions): Pending<R>;\n  key(args?: A): readonly unknown[];\n}\n\
+                      export interface Call<A, R> {\n  (args: A, options?: CallOptions): Pending<R>;\n  key(args?: A): readonly unknown[];\n  \
+                      /** The route's address with these arguments, plus `query`: for a link, such as a sign-in button. */\n  \
+                      url(args?: Partial<A>, query?: Record<string, string>): string;\n}\n\
+                      export interface OptionalCall<A, R> {\n  (args?: A, options?: CallOptions): Pending<R>;\n  key(args?: A): readonly unknown[];\n  \
+                      url(args?: Partial<A>, query?: Record<string, string>): string;\n}\n\
                       export interface PagedCall<A, R, T> extends OptionalCall<A, R> {\n  \
                       /** Every page, following `next` until there's none. */\n  pages(args?: Omit<A, \"cursor\">, options?: CallOptions): AsyncGenerator<Slice<T>>;\n}\n");
         out.push_str("\nexport interface Api {\n");
@@ -533,6 +634,7 @@ impl<'a> Gen<'a> {
                       const call = (route: keyof typeof routes, group: string, name: string) =>\n    \
                       Object.assign((args?: Record<string, unknown>, o?: CallOptions) => client.call(routes[route], args, o), {\n      \
                       key: (args?: unknown) => [group, name, args ?? {}] as const,\n      \
+                      url: (args?: Record<string, unknown>, query?: Record<string, string>) => client.href(routes[route], args, query),\n      \
                       pages: (args?: Record<string, unknown>, o?: CallOptions) => client.pages(routes[route], args, o),\n    });\n  \
                       const byPath = new Map<string, keyof typeof routes>(\n    \
                       (Object.keys(routes) as (keyof typeof routes)[]).map((k) => [`${routes[k].method} ${routes[k].path}`, k]),\n  );\n  \
@@ -625,7 +727,10 @@ mod tests {
                   "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
                   "body": null, "returns": "dev.blackmarlin.core.http.Download", "status": 200, "idempotent": null },
                 { "method": "DELETE", "path": "/admin/cache", "handler": "admin.DeleteController#clear", "module": "admin.AdminModule",
-                  "params": [], "body": null, "returns": null, "status": 204, "idempotent": null }
+                  "params": [], "body": null, "returns": null, "status": 204, "idempotent": null },
+                { "method": "POST", "path": "/orders/{id}/pay", "handler": "shop.OrdersController#pay", "module": "shop.OrdersModule",
+                  "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
+                  "body": null, "returns": "shop.Payment", "status": 200, "idempotent": null }
             ],
             "schemas": {
                 "shop.Order": [
@@ -636,15 +741,53 @@ mod tests {
                 "shop.Order.Line": [{ "name": "sku", "type": "@dev.blackmarlin.validation.NotBlank java.lang.String", "required": true,
                                       "checks": [{ "check": "NotBlank", "message": "needs a SKU" }] }],
                 "shop.Invoice.Line": [{ "name": "amount", "type": "long", "required": true }],
+                "shop.Payment.Paid": [{ "name": "receipt", "type": "java.lang.String", "required": false }],
+                "shop.Payment.Declined": [{ "name": "reason", "type": "java.lang.String", "required": false }],
                 "shop.Attachment": [{ "name": "file", "type": "dev.blackmarlin.core.http.Upload", "required": true },
                                     { "name": "note", "type": "java.lang.String", "required": false, "checks": [{ "check": "Size", "max": 100 }] }]
             },
-            "enums": { "shop.Status": ["NEW", "PAID"] }
+            "enums": { "shop.Status": ["NEW", "PAID"] },
+            "unions": { "shop.Payment": ["shop.Payment.Paid", "shop.Payment.Declined"] }
         })
     }
 
     fn file<'a>(files: &'a [(String, String)], name: &str) -> &'a str {
         &files.iter().find(|(n, _)| n == name).unwrap().1
+    }
+
+    #[test]
+    fn sign_in_routes_are_found_by_their_types_wherever_they_are() {
+        let route = |method: &str, path: &str, handler: &str, body: Value, returns: Value| json!({
+            "method": method, "path": path, "handler": format!("app.LoginController#{handler}"), "module": "app.LoginModule",
+            "params": [], "body": body, "bodyMedia": null, "returns": returns, "status": 200, "idempotent": null
+        });
+        let meta = json!({
+            "routes": [
+                route("POST", "/login", "signIn", json!("app.Credentials"), json!("dev.blackmarlin.accounts.Accounts.TokenSignIn")),
+                route("POST", "/login/renew", "renew", json!("app.Renew"), json!("dev.blackmarlin.accounts.Accounts.Tokens")),
+                route("POST", "/login/end", "end", json!("app.Renew"), Value::Null),
+                route("POST", "/login/again", "again", json!("app.Code"), json!("dev.blackmarlin.accounts.Accounts.SignIn")),
+                route("GET", "/web", "csrf", Value::Null, json!("app.WebSession")),
+                route("DELETE", "/web", "leave", Value::Null, Value::Null)
+            ],
+            "schemas": {
+                "app.Credentials": [{ "name": "email", "type": "java.lang.String", "required": false }],
+                "app.Renew": [{ "name": "refreshToken", "type": "java.lang.String", "required": false }],
+                "app.Code": [{ "name": "code", "type": "java.lang.String", "required": false }],
+                "app.WebSession": [{ "name": "csrfToken", "type": "java.lang.String", "required": false }]
+            },
+            "enums": {}
+        });
+        let files = generate(&meta, "app").unwrap();
+        let auth = file(&files, "auth.ts");
+        assert!(auth.contains("return tokenAuth({ refresh: routes.login_renew, signOut: routes.login_end, stepUp: routes.login_again }, options);"), "{auth}");
+        assert!(auth.contains("return sessionAuth({ csrf: routes.login_csrf, endSession: routes.login_leave, stepUp: routes.login_again }, options);"), "{auth}");
+        assert!(file(&files, "index.ts").contains("export { tokens, session } from \"./auth\";"));
+
+        // Without accounts there's nothing to bind, and index.ts doesn't export it.
+        let plain = generate(&super::tests::meta(), "shop").unwrap();
+        assert!(file(&plain, "auth.ts").contains("This API has no sign-in routes from marlin-accounts"));
+        assert!(!file(&plain, "index.ts").contains("./auth"));
     }
 
     #[test]
@@ -667,6 +810,7 @@ mod tests {
         assert!(schemas.contains("  file: Upload;\n"), "{schemas}");
         assert!(schemas.contains("check(out, at(path, \"sku\"), v[\"sku\"], [{\"check\":\"NotBlank\",\"message\":\"needs a SKU\"}]);"), "{schemas}");
         assert!(schemas.contains("if (Array.isArray(list)) list.forEach((item, i) => checkOrderLine(item, at(at(path, \"lines\"), i), out));"), "{schemas}");
+        assert!(schemas.contains("export type Payment = Paid | Declined;"), "a sealed interface is a union: {schemas}");
         assert!(!schemas.contains("checkInvoiceLine"), "records without checks get no validator: {schemas}");
 
         let routes = file(&files, "routes.ts");
@@ -678,6 +822,7 @@ mod tests {
         let client = file(&files, "client.ts");
         assert!(client.contains("    list: PagedCall<{ cursor?: string; status?: S.Status }, Slice<S.Order>, S.Order>;"), "{client}");
         assert!(client.contains("    find: Call<{ id: string }, S.Order | null>;"), "{client}");
+        assert!(client.contains("    pay: Call<{ id: string }, S.Payment>;"), "{client}");
         assert!(client.contains("    receipt: Call<{ id: string }, Blob>;"), "{client}");
         assert!(client.contains("  deleteRoutes: {\n    /** DELETE /admin/cache */\n    clear: OptionalCall<{}, void>;"), "{client}");
         assert!(client.contains("  \"GET /orders/{id}\": { args: [args: { id: string }, options?: CallOptions]; result: S.Order | null };"), "{client}");

@@ -18,7 +18,7 @@ public class Reports {
 
     public enum Period { DAILY, MONTHLY }
 
-    public record Summary(String title, Period period) {
+    public record Summary(String title, Period period) implements Rendering {
     }
 
     @Get("/latest.pdf")
@@ -27,6 +27,18 @@ public class Reports {
     }
 
     public record NewReport(String title, Upload file) {
+    }
+
+    /** Either the report, or where it is in the queue. */
+    public sealed interface Rendering permits Summary, Queued {
+    }
+
+    public record Queued(int position) implements Rendering {
+    }
+
+    @Post("/render")
+    public Rendering render() {
+        return new Queued(3);
     }
 
     @Post

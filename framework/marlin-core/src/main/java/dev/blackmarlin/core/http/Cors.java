@@ -31,7 +31,7 @@ public final class Cors implements Middleware {
     private static final List<String> DEFAULT_HEADERS =
         List.of("Content-Type", "Authorization", "Idempotency-Key", "X-CSRF-Token", "X-Request-Id");
     private static final List<String> DEFAULT_EXPOSED = List.of("X-Request-Id", "Location", "Retry-After",
-        "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Idempotent-Replayed");
+        "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Idempotent-Replayed", "WWW-Authenticate");
 
     /** {@code https://*.example.com}: any subdomain of example.com over that scheme and port. */
     private record Wildcard(String scheme, String suffix, String port) {

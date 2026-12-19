@@ -50,6 +50,16 @@ class SpecBuilderTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void aSealedInterfaceIsOneOfTheRecordsItPermits() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
+        Map<String, Object> schemas = (Map<String, Object>) ((Map<String, Object>) spec.get("components")).get("schemas");
+        assertEquals(Map.of("oneOf", java.util.List.of(Map.of("$ref", "#/components/schemas/Summary"),
+            Map.of("$ref", "#/components/schemas/Queued"))), schemas.get("Rendering"));
+        assertEquals(true, schemas.containsKey("Queued"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void aFormWithFilesIsMultipartAndItsUploadsAreBinary() {
         Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
         Map<String, Object> post = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("paths"))

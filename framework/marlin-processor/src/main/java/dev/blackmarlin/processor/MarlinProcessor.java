@@ -255,6 +255,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, String> schemaJson = new TreeMap<>();
     // Enum constants by enum, and public methods by provider class: for `marlin g test` and OpenAPI.
     private final Map<String, String> enumJson = new TreeMap<>();
+    /** Sealed interfaces by name, each with the types it permits, which are sent as themselves. */
+    private final Map<String, String> unionJson = new TreeMap<>();
     private final Map<String, String> serviceJson = new TreeMap<>();
     private final Set<String> listedControllers = new HashSet<>();
     private final Map<String, Element> seenControllers = new LinkedHashMap<>();
@@ -2138,6 +2140,17 @@ public final class MarlinProcessor extends AbstractProcessor {
             enumJson.putIfAbsent(((TypeElement) element).getQualifiedName().toString(), qList(constants));
             return;
         }
+        if (element.getKind() == ElementKind.INTERFACE && element.getModifiers().contains(Modifier.SEALED)) {
+            String name = ((TypeElement) element).getQualifiedName().toString();
+            if (unionJson.containsKey(name)) {
+                return;
+            }
+            List<? extends TypeMirror> permitted = ((TypeElement) element).getPermittedSubclasses();
+            unionJson.put(name, qList(permitted.stream()
+                .map(p -> ((TypeElement) ((DeclaredType) p).asElement()).getQualifiedName().toString()).toList()));
+            permitted.forEach(this::collectSchema);
+            return;
+        }
         if (element.getKind() != ElementKind.RECORD) {
             return;
         }
@@ -2234,6 +2247,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"config\": [" + String.join(",", configRecords == null ? List.of() : configRecords.metadata()) + "],\n"
                     + "  \"schemas\": " + schemas + ",\n"
                     + "  \"enums\": " + jsonObject(enumJson) + ",\n"
+                    + "  \"unions\": " + jsonObject(unionJson) + ",\n"
                     + "  \"services\": " + jsonObject(serviceJson) + ",\n"
                     + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "]\n}\n");
             }

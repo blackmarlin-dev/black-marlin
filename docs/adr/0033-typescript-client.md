@@ -1,6 +1,6 @@
 # 0033. A TypeScript client generated from the app
 
-**Status:** accepted, building · **Date:** 2026-12-19
+**Status:** accepted, built · **Date:** 2026-12-19
 
 ## Context
 A frontend that calls a Marlin API repeats what the backend already knows. Each route's path,
@@ -224,3 +224,33 @@ if (result.secondFactor) {
   `pages()`.
 - `attempt(promise)` became `.result()` on each call, which also gives the status and the
   response.
+
+## As built (step 2)
+- **Sealed results are typed.** Sign-in, step-up and the OAuth2 exchange return sealed
+  interfaces (`TokenSignIn` is `Tokens` or `SecondFactorRequired`), which the metadata didn't
+  describe, so the client typed them `unknown`, and OpenAPI referred to schemas it never defined.
+  The metadata gains `unions`: each sealed interface with the types it permits, whose schemas are
+  collected too. OpenAPI makes each a `oneOf`, and the client a union type.
+- **A second factor isn't reshaped.** A challenge comes back as the server sends it, so
+  `"challenge" in result` tells it from tokens or a session, instead of a client-made
+  `result.secondFactor`.
+- **Routes are found by their types**, not by their handlers' names: refresh returns
+  `Accounts.Tokens` and takes a body with only `refreshToken`; sign-out takes that body and
+  returns nothing; step-up returns `Accounts.SignIn`; the CSRF route is a GET returning a record
+  with `csrfToken`, and ending the session is the DELETE on its path. `auth.ts` is always written,
+  saying so when there are no such routes, so a stale one can't linger.
+- **Tokens are kept from any call that returns them** (`Auth.received`), which covers sign-in, a
+  second factor, refresh, step-up and the OAuth2 exchange without wiring each. Refreshing happens
+  shortly before expiry as well as after a 401, once for concurrent calls, and across tabs with
+  Web Locks where the browser has them, because refresh tokens are single-use.
+- **`onStepUp` is asked again after a wrong code**, with the error, up to five times.
+- **OAuth2 links are `url(args, query)` on every call** rather than an `oauth2Url` helper: the
+  provider route reads `mode` and `return_to` itself, and the same method gives any link.
+- **CORS exposes `WWW-Authenticate` by default**, so a frontend on another origin can see a
+  step-up challenge.
+- The e2e generates a client for the app with accounts and OAuth2, starts it on a throwaway
+  Postgres, and runs tokens (one refresh for five concurrent 401s, refresh before expiry, a
+  refused refresh token signing out), a step-up with a wrong then a right code, a second factor at
+  sign-in, and a session (the CSRF token, read again after a reload, renewed by a step-up, and
+  sign-out).
+- Everything in the Order is built.
