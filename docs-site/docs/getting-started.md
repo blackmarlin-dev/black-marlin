@@ -39,6 +39,15 @@ the default, `feature`, `hexagonal` or `modular`; see [the CLI guide](guides/cli
 `--server jdk` (the JDK's built-in server instead of Helidon; see [HTTP servers](guides/servers.md)), `--db postgres`,
 `--features security,ai`, `--package com.acme.payments`, `--minimal`.
 
+Without `--package`, the app goes under `com.example`. Set your own prefix once and every new app
+uses it:
+
+```bash
+marlin defaults set package-prefix com.acme   # marlin new payment-service → com.acme.paymentservice
+```
+
+To change an existing app's package, see [renaming the base package](guides/cli.md#renaming-the-base-package).
+
 Open:
 
 - http://localhost:8080/hello?name=Marlin

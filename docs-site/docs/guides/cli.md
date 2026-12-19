@@ -16,6 +16,8 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)). In a folder of services, runs them all ([several services](http-client.md#several-services-on-one-machine)) |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
+| `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
+| `marlin defaults [set\|unset <key>]` | Choices saved on this machine for `marlin new`, such as `package-prefix` |
 | `marlin routes` | Every route, who may call it, handler and guards |
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json`, which the build checks entities and queries against |
 | `marlin ts-client [--out DIR] [--check]` | Write a typed TypeScript client for the routes into a frontend; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
@@ -141,6 +143,28 @@ Paths are packages counted from the base package in `marlin.yml`. Dots and slash
 - The item is registered in the nearest module up the folder tree, else `AppModule`.
 - Names follow Java conventions: `user-service` becomes the package `userservice` and the class
   `UserServiceModule`.
+
+## Renaming the base package
+
+`marlin new` puts the app under `com.example.<name>` unless you pass `--package` or set a prefix
+with `marlin defaults set package-prefix com.acme` (`MARLIN_PACKAGE_PREFIX` wins over it, for CI).
+To move an existing app:
+
+```bash
+marlin package com.acme.payments --dry-run   # lists what would move and change
+marlin package com.acme.payments
+```
+
+It moves everything under `src/main/java/<old>` and `src/test/java/<old>`, keeping sub-packages,
+and rewrites the old package wherever it appears as a whole name: `package` and `import` lines,
+`group` and `mainClass` in `build.gradle.kts`, `base-package` in `marlin.yml`, logger names in
+`application.yml`, `AGENTS.md` and other text files. `com.example.paymentsapi` stays as it is
+when you rename `com.example.payments`. It never opens `.env` or the encrypted `secrets-*.yml`
+files, and skips `build`, `.git` and `node_modules`.
+
+It then runs `gradle clean compileJava compileTestJava` (skip that with `--no-build`). It needs a
+clean git tree so `git` can undo the whole rename; `--force` runs anyway. Reload the project in
+your IDE afterwards.
 
 ## Project layouts
 
