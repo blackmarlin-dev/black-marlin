@@ -115,6 +115,19 @@ public final class Metrics {
     }
 
     private Family family(String name, MetricFamily.Type type, String description, String unit, boolean read) {
+        // Every request looks its timer up: a plain read first, since computeIfAbsent can lock.
+        Family f = families.get(name);
+        if (f == null) {
+            f = create(name, type, description, unit, read);
+        }
+        if (f.type != type || f.read != read) {
+            throw new IllegalArgumentException("Metric " + name + " is already a " + f.describe() + ". Give the "
+                + describe(type, read) + " another name.");
+        }
+        return f;
+    }
+
+    private Family create(String name, MetricFamily.Type type, String description, String unit, boolean read) {
         Family f = families.computeIfAbsent(name, n -> {
             if (!NAME.matcher(n).matches()) {
                 throw new IllegalArgumentException("The metric name '" + n + "' isn't allowed. Use dotted lower-case words,"
@@ -122,10 +135,6 @@ public final class Metrics {
             }
             return new Family(n, type, description, unit, read);
         });
-        if (f.type != type || f.read != read) {
-            throw new IllegalArgumentException("Metric " + name + " is already a " + f.describe() + ". Give the "
-                + describe(type, read) + " another name.");
-        }
         return f;
     }
 
@@ -197,13 +206,24 @@ public final class Metrics {
                 throw new IllegalArgumentException("Tags for metric " + name + " come in name and value pairs, but "
                     + tags.length + " strings were given: " + Arrays.toString(tags) + ".");
             }
-            List<String> names = new ArrayList<>(tags.length / 2);
-            List<String> values = new ArrayList<>(tags.length / 2);
+            String[] values = new String[tags.length / 2];
+            List<String> known = keys;
+            // The usual case, on every request: the names match the first use; only the values are copied.
+            if (known != null && known.size() == values.length) {
+                boolean same = true;
+                for (int i = 0; i < values.length && same; i++) {
+                    same = known.get(i).equals(tags[2 * i]);
+                    values[i] = tags[2 * i + 1] == null ? "" : tags[2 * i + 1];
+                }
+                if (same) {
+                    return Arrays.asList(values);
+                }
+            }
+            List<String> names = new ArrayList<>(values.length);
             for (int i = 0; i < tags.length; i += 2) {
                 names.add(tags[i]);
-                values.add(tags[i + 1] == null ? "" : tags[i + 1]);
+                values[i / 2] = tags[i + 1] == null ? "" : tags[i + 1];
             }
-            List<String> known = keys;
             if (known == null) {
                 synchronized (this) {
                     if (keys == null) {
@@ -222,7 +242,7 @@ public final class Metrics {
                 throw new IllegalArgumentException("Metric " + name + " has tags " + known + ", but was used with " + names
                     + ". Use the same tag names, in the same order, every time.");
             }
-            return values;
+            return Arrays.asList(values);
         }
 
         private List<String> overflow(List<String> key) {

@@ -215,6 +215,10 @@ access roles. `marlin ops profile --url <app> --seconds 30` downloads a profile 
     the page need the token or a bearer sign-in. Viewing works with a cookie session.
   - The OTLP export wasn't tried against a running OpenTelemetry Collector here; tests check the
     JSON against the OTLP encoding with a stub server.
+- **Overhead:** `benchmarks/engines/results/2026-12-19-metrics-overhead.md`. On a laptop, under
+  load, recording a request takes about 1.4% (Helidon) and 0.7% (JDK) of CPU samples, after
+  request timers were cached per route. Throughput runs on that laptop varied more between runs of
+  one build than between builds, so they give no overhead figure.
 - Tests: `MetricsTest` in core; `OpsTest`, `OpsViewTest`, `OpsActionsTest` and `OpsOtlpTest` in
   marlin-ops; `DevUiTest` in marlin-dev and `RecentLogsTest` in marlin-logging; CLI tests for
   `marlin add ops`, the Kubernetes annotations and `marlin ops`; the generated-app e2e adds ops

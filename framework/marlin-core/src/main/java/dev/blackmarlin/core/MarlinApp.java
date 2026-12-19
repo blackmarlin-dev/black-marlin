@@ -630,23 +630,45 @@ public final class MarlinApp {
         }
     }
 
+    private static final String[] METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "other"};
+    private static final String[] STATUS_CLASSES = {"1xx", "2xx", "3xx", "4xx", "5xx", "other"};
+    /** Each route's request timers by method and status class, found once rather than on every request. */
+    private final java.util.concurrent.ConcurrentHashMap<String, dev.blackmarlin.core.metrics.Timer[]> requestTimers =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Times the app's own requests; health probes, the Dev UI and metric scrapes aren't counted. */
     private void recordRequest(dev.blackmarlin.core.http.CompletedRequest request) {
         if (request.internal()) {
             return;
         }
-        String method = isKnownMethod(request.method()) ? request.method() : "other";
+        String route = request.route() == null ? "unmatched" : request.route();
         int status = request.status();
-        String statusClass = status >= 100 && status < 600 ? (status / 100) + "xx" : "other";
-        metrics.timer("http.server.requests", "Requests handled, by route and status class",
-            "method", method, "route", request.route() == null ? "unmatched" : request.route(), "status", statusClass)
-            .record(request.time());
+        int slot = methodIndex(request.method()) * STATUS_CLASSES.length
+            + (status >= 100 && status < 600 ? status / 100 - 1 : STATUS_CLASSES.length - 1);
+        dev.blackmarlin.core.metrics.Timer[] timers = requestTimers.get(route);
+        if (timers == null) {
+            timers = requestTimers.computeIfAbsent(route, r -> new dev.blackmarlin.core.metrics.Timer[METHODS.length * STATUS_CLASSES.length]);
+        }
+        dev.blackmarlin.core.metrics.Timer timer = timers[slot];
+        if (timer == null) {
+            // Metrics returns the same timer for the same tags, so a race here only repeats the lookup.
+            timer = metrics.timer("http.server.requests", "Requests handled, by route and status class",
+                "method", METHODS[slot / STATUS_CLASSES.length], "route", route, "status", STATUS_CLASSES[slot % STATUS_CLASSES.length]);
+            timers[slot] = timer;
+        }
+        timer.recordNanos(request.time().toNanos());
     }
 
-    private static boolean isKnownMethod(String method) {
+    private static int methodIndex(String method) {
         return switch (method) {
-            case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" -> true;
-            default -> false;
+            case "GET" -> 0;
+            case "HEAD" -> 1;
+            case "POST" -> 2;
+            case "PUT" -> 3;
+            case "PATCH" -> 4;
+            case "DELETE" -> 5;
+            case "OPTIONS" -> 6;
+            default -> 7;
         };
     }
 
