@@ -65,6 +65,7 @@ templates! {
     OAUTH2_TEST => "oauth2/OAuth2ControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
     KAFKA_MODULE => "kafka/KafkaModule.java",
+    KAFKA_DATABASE_MODULE => "kafka/DatabaseKafkaModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",
     SCHEDULER_DATABASE_MODULE => "scheduler/DatabaseSchedulerModule.java",
     QUEUE_REDIS_MODULE => "queue/RedisQueueModule.java",
@@ -118,6 +119,9 @@ pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-sched
 
 /// The marlin_queue_jobs table for DatabaseQueueStore; the framework's copy, so the two agree.
 pub const QUEUE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue.sql");
+
+/// The marlin_outbox table for DatabaseOutbox; the framework's copy, so the two agree.
+pub const KAFKA_MIGRATION: &str = include_str!("../../framework/marlin-kafka/src/main/resources/dev/blackmarlin/kafka/marlin_outbox.sql");
 
 pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
 

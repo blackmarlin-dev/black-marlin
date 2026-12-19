@@ -430,7 +430,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
     }
     if name == "kafka" {
-        writes.extend(module_file(project, "kafka/KafkaModule.java", crate::templates::KAFKA_MODULE, "KafkaModule", "kafka")?);
+        let (files, note) = kafka_files(project, &build)?;
+        writes.extend(files);
+        lock_note = note;
     }
     if name == "template" || name == "handlebars" {
         writes.extend(module_file(project, "template/TemplateModule.java", crate::templates::TEMPLATE_MODULE, "TemplateModule", "template")?);
@@ -954,6 +956,39 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
     Ok((writes, Some(note.to_string())))
 }
 
+/// `kafka/KafkaModule`: on Postgres, with a DatabaseOutbox and the marlin_outbox migration, so
+/// events published inside transactions are sent after the commit; otherwise Kafka alone.
+/// Nothing when the module exists, so reruns keep edits.
+fn kafka_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    if base.join("kafka/KafkaModule.java").exists() {
+        return Ok((vec![], None));
+    }
+    if !build.contains("// marlin:postgres") {
+        let writes = module_file(project, "kafka/KafkaModule.java", crate::templates::KAFKA_MODULE, "KafkaModule", "kafka")?;
+        return Ok((writes, Some("No outbox: events.publish inside a transaction fails, since the event would go out even if \
+            the transaction rolled back. Run `marlin add postgres`, delete kafka/KafkaModule.java, then `marlin add kafka` again \
+            to publish inside transactions.".to_string())));
+    }
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_outbox.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_outbox.sql")), crate::templates::KAFKA_MIGRATION.to_string()));
+    }
+    let (db_module, db_import) = database_module(project, &mut writes);
+    let template = crate::templates::KAFKA_DATABASE_MODULE
+        .replace("{{dbModuleImport}}\n", &db_import)
+        .replace("{{dbModule}}", &db_module);
+    writes.extend(module_file(project, "kafka/KafkaModule.java", &template, "KafkaModule", "kafka")?);
+    Ok((writes, Some("Events published inside a transaction go to the outbox (table marlin_outbox) and are sent once it \
+        commits. Events Kafka won't take, such as ones too large, are parked: inject DatabaseOutbox to see them, retry or \
+        remove them.".to_string())))
+}
+
 /// `mail/MailModule`, built with the app's Templates and Queues when it has them, and a welcome
 /// email template for its engine. Nothing when the module exists, so reruns keep edits.
 fn mail_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
@@ -1385,6 +1420,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn kafka_gets_an_outbox_on_postgres() {
+        let root = std::env::temp_dir().join(format!("marlin-kafka-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = crate::project::Project {
+            root: root.clone(),
+            name: "shop".into(),
+            base_package: "com.acme.shop".into(),
+            architecture: crate::arch::Arch::Feature,
+            architecture_set: true,
+        };
+        std::fs::create_dir_all(project.java_main().join("com/acme/shop")).unwrap();
+        std::fs::create_dir_all(project.resources().join("db/migration")).unwrap();
+        std::fs::write(project.resources().join("db/migration/V1__users.sql"), "create table users (id uuid);\n").unwrap();
+
+        let (writes, note) = super::kafka_files(&project, "x // marlin:postgres\n").unwrap();
+        let module = &writes.iter().find(|(p, _)| p.ends_with("kafka/KafkaModule.java")).unwrap().1;
+        assert!(module.contains("@Module(imports = DatabaseModule.class, exports = {Events.class, DatabaseOutbox.class})"), "{module}");
+        assert!(module.contains("Kafka.builder().fromConfig(config).outbox(outbox).build()"), "{module}");
+        assert!(module.contains("import com.acme.shop.database.DatabaseModule;\n"), "{module}");
+        assert!(!module.contains("{{"), "{module}");
+        let (_, sql) = writes.iter().find(|(p, _)| p.ends_with("V2__marlin_outbox.sql")).expect("the migration");
+        assert!(sql.contains("create table marlin_outbox"));
+        assert!(writes.iter().any(|(p, _)| p.ends_with("database/DatabaseModule.java")));
+        assert!(note.unwrap().contains("outbox"));
+
+        let (bare, note) = super::kafka_files(&project, "").unwrap();
+        let module = &bare.iter().find(|(p, _)| p.ends_with("kafka/KafkaModule.java")).unwrap().1;
+        assert!(module.contains("Kafka.builder().fromConfig(config).build()"), "{module}");
+        assert!(!bare.iter().any(|(p, _)| p.to_string_lossy().contains("marlin_outbox")));
+        assert!(note.unwrap().contains("No outbox"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

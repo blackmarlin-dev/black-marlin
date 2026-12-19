@@ -20,7 +20,9 @@ marlin add kafka
 
 `marlin add kafka` adds the dependency and `marlin.kafka.bootstrap-servers`, which reads
 `KAFKA_BOOTSTRAP_SERVERS` and defaults to `localhost:9092`. It also writes `kafka/KafkaModule`,
-which provides `Events`.
+which provides `Events`. When the app uses Postgres, the module gets an
+[outbox](#inside-a-transaction-the-outbox) and the `marlin_outbox` migration, so events can be
+published inside transactions.
 
 ## Events
 
@@ -93,11 +95,55 @@ idempotence, so a retry inside the client doesn't write the event twice.
 When the request has a tenant, it's sent in a `marlin-tenant` header. The consumer then runs for
 that tenant, so tenant-scoped repositories see the right rows.
 
-:::caution Inside a transaction
-Publishing inside a database transaction fails for now. The event would go out even if the
-transaction rolled back. Publish after the commit. An outbox that sends events with the
-transaction is the next step ([ADR 0036](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0036-kafka-events-and-outbox.md), phase K2).
-:::
+### Inside a transaction: the outbox
+
+An event published inside a transaction should go out only if the transaction commits. Otherwise
+consumers hear about an order that was never saved. On Postgres, `KafkaModule` gives Kafka an
+outbox for this:
+
+```java
+@Provides
+static DatabaseOutbox outbox(Db db) {
+    return new DatabaseOutbox(db);
+}
+
+@Provides
+static Events events(Config config, DatabaseOutbox outbox) {
+    return Kafka.builder().fromConfig(config).outbox(outbox).build();
+}
+```
+
+- **Inside a transaction,** such as in a `@Transactional` method, `publish` writes the event to
+  the `marlin_outbox` table in that transaction and returns. A rollback discards it with
+  everything else.
+- **After the commit,** a relay sends it. A commit on this instance wakes the relay at once.
+  Otherwise the relay looks every 500 ms, so it also picks up events other instances wrote.
+- **One instance relays at a time.** It holds a Postgres advisory lock while it sends a batch, in
+  the order the events were written, then deletes what Kafka acknowledged. When that instance
+  stops, another takes over with the next batch.
+- **Delivery is at least once.** An instance that dies after Kafka took a batch but before it
+  deleted the rows sends them again, so consumers must handle duplicates, as they already do.
+- **Outside a transaction,** `publish` sends at once, as without an outbox.
+
+Without an outbox, publishing inside a transaction fails and says how to add one. The event would
+go out even if the transaction rolled back.
+
+#### When Kafka doesn't take an event
+
+- **Kafka is down or slow.** Events stay in the outbox, and the relay tries again after
+  `marlin.kafka.retry-backoff`, doubling up to `retry-backoff-max`. The order holds, and the app
+  keeps serving requests.
+- **Kafka will never take it** (it's larger than the broker allows, the topic name is invalid, or
+  the app isn't authorized). The event is parked with the error, logged at error level, and the
+  relay goes on with the rest. Inject `DatabaseOutbox` to deal with parked events:
+
+```java
+for (Outbox.Entry e : outbox.parked(50)) {
+    log.warn("event {} for {} was parked: {}", e.id(), e.topic(), e.error());
+}
+outbox.retry(id);    // send it again, such as after raising the topic's size limit
+outbox.remove(id);   // or drop it
+```
 
 ## Consuming
 
@@ -187,14 +233,22 @@ try (TestApp app = TestApp.builder(AppModule.class)
 }
 ```
 
+Like the outbox, `TestEvents` keeps an event published inside a transaction once the transaction
+commits, and drops it if the transaction rolls back.
+
 ## Seeing it
 
 - `marlin explain <module>` lists the topics the module's consumers read.
 - `marlin-metadata.json` lists each topic with its event type, key and consumers.
+- `/health` has an `outbox` check that reports the waiting events, the age of the oldest, and
+  the parked ones. It stays up while Kafka is away: holding events until Kafka is back is the
+  outbox's job, so a backlog doesn't take the app out of service.
 - Metrics:
   - `kafka.published` and `kafka.publish.failed` count what's published;
   - `kafka.consumed` counts handled events by topic and result (`handled`, `retried` or
-    `dead-lettered`).
+    `dead-lettered`);
+  - `kafka.outbox.waiting`, `kafka.outbox.oldest` (seconds) and `kafka.outbox.parked` show the
+    outbox. Alert on `oldest` growing.
 
 An AsyncAPI document, a Dev UI section, `marlin topics` and event checks in `marlin contract
 check` come in phase K3.

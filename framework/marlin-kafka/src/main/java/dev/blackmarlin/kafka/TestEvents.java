@@ -1,6 +1,7 @@
 package dev.blackmarlin.kafka;
 
 import dev.blackmarlin.core.spi.DataScope;
+import dev.blackmarlin.core.tx.Transactions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,7 +23,9 @@ import java.util.function.Predicate;
  * }
  * }</pre>
  *
- * <p>Events are validated and written to JSON and back, as Kafka would carry them.
+ * <p>Events are validated and written to JSON and back, as Kafka would carry them. One published
+ * inside a transaction shows up once the transaction commits, and never if it rolls back, as with
+ * the outbox.
  */
 public final class TestEvents implements Events {
 
@@ -34,10 +37,11 @@ public final class TestEvents implements Events {
     private final List<Published> published = new ArrayList<>();
     private int delivered;
     private List<Consumers.Definition<?>> consumers = List.of();
-    private DataScope scope;
+    private volatile DataScope scope;
+    private volatile List<Transactions> transactions = List.of();
 
     @Override
-    public synchronized void publish(Object event) {
+    public void publish(Object event) {
         if (event == null) {
             throw new IllegalArgumentException("events.publish(null): pass an @Event record.");
         }
@@ -46,7 +50,18 @@ public final class TestEvents implements Events {
         Object copy = type.read(dev.blackmarlin.core.json.Json.writeBytes(event), type.name(event));
         String s = scope == null ? null : scope.dataScope();
         String tenant = s != null && s.startsWith("tenant:") ? s.substring("tenant:".length()) : null;
-        published.add(new Published(type.topic(), type.key(event), copy, tenant));
+        Published p = new Published(type.topic(), type.key(event), copy, tenant);
+        for (Transactions tx : transactions) {
+            if (tx.active()) {
+                tx.afterCommit(() -> add(p));
+                return;
+            }
+        }
+        add(p);
+    }
+
+    private synchronized void add(Published p) {
+        published.add(p);
     }
 
     /** Everything published so far, in order. */
@@ -127,8 +142,9 @@ public final class TestEvents implements Events {
         }
     }
 
-    synchronized void attach(List<Consumers.Definition<?>> consumers, DataScope scope) {
+    synchronized void attach(List<Consumers.Definition<?>> consumers, List<Transactions> transactions, DataScope scope) {
         this.consumers = List.copyOf(consumers);
+        this.transactions = List.copyOf(transactions);
         this.scope = scope;
     }
 }

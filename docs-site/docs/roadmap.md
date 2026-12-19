@@ -27,8 +27,8 @@ changes within a major version.
 - **Services:** generated HTTP clients, Redis, `@Cached` method results (in memory or Redis,
   evicted after commit on every instance), scheduled jobs, background job queues, streamed
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars,
-  email, Kafka events (typed `@Event` records, `@Consumer` methods checked at build time, retries
-  and dead-letter topics), and service names (clients that call a service by name, resolved by config,
+  email, Kafka events (typed `@Event` records, `@Consumer` methods checked at build time, retries,
+  dead-letter topics, and an outbox in Postgres for events published inside transactions), and service names (clients that call a service by name, resolved by config,
   Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
 - **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
@@ -41,10 +41,10 @@ changes within a major version.
 
 ## Next
 
-- **Kafka, phases K2 and K3** ([ADR 0036](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0036-kafka-events-and-outbox.md)):
-  an outbox, so events published inside a transaction go out once it commits, relayed in order;
-  then an AsyncAPI document, a Dev UI Events section, `marlin topics`, event checks in
-  `marlin contract check`, and Kafka in the Docker and Kubernetes files.
+- **Kafka, phase K3** ([ADR 0036](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0036-kafka-events-and-outbox.md)):
+  an AsyncAPI document, a Dev UI Events section with the outbox's backlog and parked events,
+  `marlin topics`, event checks in `marlin contract check`, and Kafka in the Docker and Kubernetes
+  files.
 - **gRPC**, with its own architecture decision record first.
 
 ## Later

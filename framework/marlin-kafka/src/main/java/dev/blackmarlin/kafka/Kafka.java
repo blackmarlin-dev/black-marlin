@@ -11,6 +11,7 @@ import dev.blackmarlin.core.spi.DataScope;
 import dev.blackmarlin.core.tx.Transactions;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -22,6 +23,8 @@ import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.admin.Admin;
@@ -29,6 +32,13 @@ import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.InvalidRecordException;
+import org.apache.kafka.common.errors.AuthorizationException;
+import org.apache.kafka.common.errors.InvalidTopicException;
+import org.apache.kafka.common.errors.RecordBatchTooLargeException;
+import org.apache.kafka.common.errors.RecordTooLargeException;
+import org.apache.kafka.common.errors.SerializationException;
 import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -44,6 +54,11 @@ import org.apache.kafka.common.serialization.StringSerializer;
  *     return Kafka.builder().fromConfig(config).build();
  * }
  * }</pre>
+ *
+ * <p>With an {@link Outbox}, an event published inside a transaction is written in it and sent
+ * after the commit by a relay; {@code marlin add kafka} gives apps on Postgres a
+ * {@link DatabaseOutbox}. Without one, publishing inside a transaction fails, since the event
+ * would go out even if the transaction rolled back.
  *
  * <p>Settings, under {@code marlin.kafka}: {@code bootstrap-servers} (required),
  * {@code client-id} and {@code group-id} (both default to {@code app.name}), {@code send-timeout}
@@ -76,6 +91,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     private final Duration backoffMax;
     private final boolean createTopics;
     private final EventTypes types;
+    private final Outbox outbox;
 
     private volatile KafkaProducer<String, byte[]> producer;
     private final Set<String> knownTopics = ConcurrentHashMap.newKeySet();
@@ -84,6 +100,8 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     private DataScope scope;
     private final List<ConsumerLoop<?>> loops = new ArrayList<>();
     private volatile boolean stopping;
+    private final Semaphore wake = new Semaphore(0);
+    private Thread relay;
 
     private volatile Counter published;
     private volatile Counter publishFailed;
@@ -98,6 +116,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         this.backoffMax = b.backoffMax;
         this.createTopics = b.createTopics;
         this.types = EventTypes.load(b.loader);
+        this.outbox = b.outbox;
     }
 
     public static Builder builder() {
@@ -112,28 +131,40 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
             throw new IllegalArgumentException("events.publish(null): pass an @Event record.");
         }
         EventType<Object> type = types.of(event.getClass());
+        type.validate(event);
+        if (outbox != null && outbox.inTransaction()) {
+            outbox.add(new Outbox.NewEvent(type.topic(), type.key(event), headers(type, event), Json.writeBytes(event), Instant.now()));
+            outbox.afterCommit(this::wakeRelay);
+            return;
+        }
         for (Transactions tx : transactions) {
             if (tx.active()) {
-                throw new IllegalStateException("events.publish(" + event.getClass().getSimpleName() + ") ran inside a"
-                    + " transaction, and Kafka has no outbox, so the event would go out even if the transaction rolled back."
-                    + " Publish after the transaction commits, or give Kafka an outbox in the same database (ADR 0036, phase K2).");
+                throw new IllegalStateException("events.publish(" + event.getClass().getSimpleName() + ") ran inside a transaction"
+                    + (outbox == null
+                        ? ", and Kafka has no outbox, so the event would go out even if the transaction rolled back. Give Kafka"
+                            + " an outbox in the same database: .outbox(new DatabaseOutbox(db)) in KafkaModule, with the"
+                            + " marlin_outbox migration (marlin add kafka writes both on Postgres), or publish after the commit."
+                        : " the outbox can't write in, so the event would go out even if the transaction rolled back. Build"
+                            + " the outbox on the Db the transaction uses, or publish after the commit."));
             }
         }
-        type.validate(event);
-        send(record(type, event));
+        ProducerRecord<String, byte[]> record = new ProducerRecord<>(type.topic(), type.key(event), Json.writeBytes(event));
+        headers(type, event).forEach((k, v) -> record.headers().add(new RecordHeader(k, v.getBytes(StandardCharsets.UTF_8))));
+        send(record);
     }
 
-    private ProducerRecord<String, byte[]> record(EventType<Object> type, Object event) {
-        ProducerRecord<String, byte[]> record = new ProducerRecord<>(type.topic(), type.key(event), Json.writeBytes(event));
+    /** The headers an event carries: which record it is, for sealed events, and the tenant. */
+    private Map<String, String> headers(EventType<Object> type, Object event) {
+        Map<String, String> headers = new LinkedHashMap<>();
         String name = type.name(event);
         if (name != null) {
-            record.headers().add(new RecordHeader(TYPE_HEADER, name.getBytes(StandardCharsets.UTF_8)));
+            headers.put(TYPE_HEADER, name);
         }
         String tenant = tenant();
         if (tenant != null) {
-            record.headers().add(new RecordHeader(TENANT_HEADER, tenant.getBytes(StandardCharsets.UTF_8)));
+            headers.put(TENANT_HEADER, tenant);
         }
-        return record;
+        return headers;
     }
 
     /** The current tenant, from the app's {@link DataScope}, when the work is for one. */
@@ -239,6 +270,151 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         }
     }
 
+    // ---------------------------------------------------------------- the outbox relay
+
+    /** The most events the relay sends in one batch. */
+    static final int RELAY_BATCH = 500;
+    /** How long the relay waits for a commit to wake it before looking anyway, for other instances' events. */
+    static final Duration RELAY_POLL = Duration.ofMillis(500);
+
+    private void wakeRelay() {
+        if (wake.availablePermits() == 0) {
+            wake.release();
+        }
+    }
+
+    private void startRelay() {
+        relay = Thread.ofVirtual().name("marlin-outbox-relay").start(this::relayLoop);
+    }
+
+    /**
+     * Sends the outbox's events until the app stops: batch after batch while there are some,
+     * then waits for a commit or the poll interval. After a failure Kafka may recover from, waits
+     * {@code retry-backoff}, doubling, before trying the same events again, so their order holds.
+     */
+    private void relayLoop() {
+        int failures = 0;
+        while (!stopping) {
+            boolean full = false;
+            boolean failed;
+            try {
+                RelayResult result = new RelayResult();
+                int n = outbox.relay(RELAY_BATCH, batch -> deliver(batch, result));
+                full = n == RELAY_BATCH;
+                failed = result.failed;
+            } catch (RuntimeException e) {
+                if (stopping) {
+                    return;
+                }
+                LOG.log(System.Logger.Level.WARNING, "The outbox relay couldn't read the outbox: " + e.getMessage()
+                    + ". It tries again; check the database.", e);
+                failed = true;
+            }
+            failures = failed ? failures + 1 : 0;
+            try {
+                if (failed) {
+                    if (wait(backoff(failures + 1))) {
+                        return;
+                    }
+                } else if (!full) {
+                    wake.tryAcquire(RELAY_POLL.toMillis(), TimeUnit.MILLISECONDS);
+                    wake.drainPermits();
+                }
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /** Waits, or less if the app stops; true when it's stopping. */
+    private boolean wait(Duration d) throws InterruptedException {
+        long until = System.nanoTime() + d.toNanos();
+        while (!stopping) {
+            long left = until - System.nanoTime();
+            if (left <= 0) {
+                return false;
+            }
+            Thread.sleep(Math.min(TimeUnit.NANOSECONDS.toMillis(left) + 1, 200));
+        }
+        return true;
+    }
+
+    private static final class RelayResult {
+        boolean failed;
+    }
+
+    /**
+     * Sends a batch in order and waits for every acknowledgement. Events Kafka won't ever take
+     * (too large, a bad topic, no authorization) are parked so the rest go on; the others are
+     * kept to try again.
+     */
+    private Outbox.Delivery deliver(List<Outbox.Entry> batch, RelayResult result) {
+        Set<Long> sent = new LinkedHashSet<>();
+        Map<Long, String> parked = new LinkedHashMap<>();
+        Map<Long, String> failed = new LinkedHashMap<>();
+        try {
+            ensureTopics(batch.stream().map(Outbox.Entry::topic).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
+        } catch (RuntimeException e) {
+            result.failed = true;
+            LOG.log(System.Logger.Level.WARNING, "The outbox relay couldn't send " + batch.size() + " events: " + e.getMessage());
+            batch.forEach(entry -> failed.put(entry.id(), e.getMessage()));
+            return new Outbox.Delivery(sent, parked, failed);
+        }
+        List<Future<RecordMetadata>> acks = new ArrayList<>(batch.size());
+        for (Outbox.Entry entry : batch) {
+            ProducerRecord<String, byte[]> record = new ProducerRecord<>(entry.topic(), entry.key(), entry.payload());
+            entry.headers().forEach((k, v) -> record.headers().add(new RecordHeader(k, v.getBytes(StandardCharsets.UTF_8))));
+            try {
+                acks.add(producer().send(record));
+            } catch (RuntimeException e) {
+                acks.add(java.util.concurrent.CompletableFuture.failedFuture(e));
+            }
+        }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(sendTimeout.toMillis() + 5_000);
+        for (int i = 0; i < batch.size(); i++) {
+            Outbox.Entry entry = batch.get(i);
+            try {
+                acks.get(i).get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                sent.add(entry.id());
+                count(published);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                result.failed = true;
+                failed.put(entry.id(), "interrupted");
+            } catch (ExecutionException | TimeoutException e) {
+                Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+                String message = cause.getMessage() == null ? "" : cause.getMessage().strip().replaceAll("\\.+$", "");
+                String error = cause.getClass().getSimpleName() + ": " + message;
+                count(publishFailed);
+                if (parks(cause)) {
+                    parked.put(entry.id(), error);
+                    LOG.log(System.Logger.Level.ERROR, "Kafka won't take outbox event " + entry.id() + " for " + entry.topic()
+                        + ", so it's parked: " + error + ". Fix the cause, then retry it (DatabaseOutbox.retry(" + entry.id()
+                        + ")) or remove it.");
+                } else {
+                    result.failed = true;
+                    failed.put(entry.id(), error);
+                }
+            }
+        }
+        if (result.failed) {
+            LOG.log(System.Logger.Level.WARNING, "Kafka didn't take " + failed.size() + " of " + batch.size() + " outbox events ("
+                + failed.values().iterator().next() + "). The relay tries them again; check that marlin.kafka.bootstrap-servers ("
+                + clientProperties.get(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG) + ") reaches a broker.");
+        }
+        return new Outbox.Delivery(sent, parked, failed);
+    }
+
+    /** Whether Kafka will never take the event as it is, so retrying would only hold up the rest. */
+    static boolean parks(Throwable error) {
+        return error instanceof RecordTooLargeException
+            || error instanceof RecordBatchTooLargeException
+            || error instanceof InvalidTopicException
+            || error instanceof InvalidRecordException
+            || error instanceof AuthorizationException
+            || error instanceof SerializationException;
+    }
+
     // ---------------------------------------------------------------- consumers
 
     /**
@@ -274,6 +450,9 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
     @Override
     public void onStart() {
+        if (outbox != null) {
+            startRelay();
+        }
         List<Consumers.Definition<?>> running = definitions.stream().filter(d -> d.concurrency() > 0).toList();
         if (running.isEmpty()) {
             return;
@@ -296,7 +475,15 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     @Override
     public void onStop() {
         stopping = true;
+        wakeRelay();
         loops.forEach(ConsumerLoop::stop);
+        if (relay != null) {
+            try {
+                relay.join(Duration.ofSeconds(30));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         for (ConsumerLoop<?> loop : loops) {
             loop.join(Duration.ofSeconds(30));
         }
@@ -363,6 +550,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         private Duration backoffMax = Duration.ofSeconds(30);
         private boolean createTopics;
         private ClassLoader loader = Kafka.class.getClassLoader();
+        private Outbox outbox;
 
         private Builder() {
         }
@@ -402,6 +590,15 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
         public Builder createTopics(boolean createTopics) {
             this.createTopics = createTopics;
+            return this;
+        }
+
+        /**
+         * Where events published inside a transaction wait until it commits, such as
+         * {@code new DatabaseOutbox(db)} on the Db the app's transactions use.
+         */
+        public Builder outbox(Outbox outbox) {
+            this.outbox = outbox;
             return this;
         }
 

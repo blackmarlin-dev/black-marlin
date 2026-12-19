@@ -1,8 +1,10 @@
-description = "Kafka: @Event records, Events.publish and @Consumer methods checked at build time, with retries and dead-letter topics."
+description = "Kafka: @Event records, Events.publish and @Consumer methods checked at build time, with retries, dead-letter topics and an outbox in Postgres."
 
 dependencies {
     api(project(":framework:marlin-core"))
     api(libs.kafka.clients)
+    // DatabaseOutbox, for apps on Postgres; they already have marlin-data.
+    compileOnly(project(":framework:marlin-data"))
 
     testAnnotationProcessor(project(":framework:marlin-processor"))
     testImplementation(project(":framework:marlin-style-modules"))
