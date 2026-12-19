@@ -1,0 +1,3 @@
+# The app registers in Consul only when a test sets marlin.consul.register: true.
+app:
+  name: consul-tests

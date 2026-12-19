@@ -33,6 +33,7 @@ include(
     "framework:marlin-cache",
     "framework:marlin-ops",
     "framework:marlin-client",
+    "framework:marlin-consul",
     "framework:marlin-scheduler",
     "framework:marlin-queue",
     "framework:marlin-aws",

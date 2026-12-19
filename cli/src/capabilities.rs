@@ -133,6 +133,18 @@ const CAPABILITIES: &[Capability] = &[
                and answer 502 when uncaught. Test with StubServer from marlin-testing.",
     },
     Capability {
+        name: "consul",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-consul\")"],
+        build_block: "",
+        config: "marlin:\n  consul:\n    # The Consul agent. When set, the app registers in it as app.name, and clients with\n    # marlin.clients.<name>.service find that service's healthy instances there. Empty: off.\n    url: ${CONSUL_URL:}\n    token: ${CONSUL_TOKEN:}\n    # The address other services reach this app at, such as the pod IP. Empty: this machine's.\n    address: ${CONSUL_SERVICE_ADDRESS:}\n",
+        test_config: "",
+        env: "# The Consul agent, such as http://localhost:8500 after `docker compose up -d consul`. Empty: off.\nCONSUL_URL=\n# Empty for a Consul without ACLs.\nCONSUL_TOKEN=\n# The address other services reach this app at. Empty: this machine's.\nCONSUL_SERVICE_ADDRESS=\n",
+        note: "With CONSUL_URL set, the app registers in Consul once it listens (Consul checks /health/ready) and leaves \
+               as shutdown starts. Clients find services there: set marlin.clients.<name>.service: <name> instead of a url. \
+               Tests don't register. `marlin add docker` adds a Consul container to compose.yaml.",
+    },
+    Capability {
         name: "scheduler",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-scheduler\")"],

@@ -533,4 +533,51 @@ abstract class EngineContract {
         e = assertThrows(IllegalStateException.class, checked::listen);
         assertEquals("Startup task 'warm-up' failed: cache file missing", e.getMessage());
     }
+
+    @Test
+    void tasksAfterListeningSeeThePortAndCanStopTheApp() throws Exception {
+        MarlinApp marlin = app();
+        List<Integer> ports = new ArrayList<>();
+        List<Integer> readyAnswers = new ArrayList<>();
+        marlin.afterListen("registry", running -> {
+            ports.add(running.port());
+            try {
+                readyAnswers.add(get(running, "/health/ready").statusCode());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        RunningApp app = listen(marlin);
+        assertEquals(List.of(app.port()), ports);
+        assertEquals(List.of(200), readyAnswers, "the app is ready when the task runs");
+
+        MarlinApp failing = app();
+        failing.afterListen("registry", running -> {
+            throw new IllegalStateException("Couldn't register. Start the registry.");
+        });
+        IllegalStateException e = assertThrows(IllegalStateException.class, failing::listen);
+        assertEquals("Couldn't register. Start the registry.", e.getMessage());
+        assertFalse(failing.ready(), "the app stopped");
+    }
+
+    @Test
+    void shutdownTasksRunWhenReadinessGoesDownAndRequestsAreStillServed() {
+        MarlinApp marlin = app("--marlin.server.drain-delay=200ms");
+        java.util.concurrent.atomic.AtomicReference<RunningApp> running = new java.util.concurrent.atomic.AtomicReference<>();
+        List<String> seen = new ArrayList<>();
+        marlin.onShutdown("broken", () -> {
+            throw new IllegalStateException("a failing task doesn't stop the shutdown");
+        });
+        marlin.onShutdown("registry", () -> {
+            try {
+                seen.add("ready " + get(running.get(), "/health/ready").statusCode());
+                seen.add("live " + get(running.get(), "/health/live").statusCode());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        running.set(listen(marlin));
+        running.get().stop();
+        assertEquals(List.of("ready 503", "live 200"), seen);
+    }
 }

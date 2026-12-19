@@ -22,6 +22,8 @@ final class Instances {
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.client");
     static final Duration EJECT_FOR = Duration.ofSeconds(30);
     static final Duration REFRESH = Duration.ofSeconds(30);
+    /** How soon to ask again when the resolver knew no instances, such as while a service starts. */
+    static final Duration EMPTY_REFRESH = Duration.ofSeconds(1);
 
     private final String service;
     private final ServiceResolver resolver;
@@ -93,15 +95,20 @@ final class Instances {
     }
 
     List<URI> list() {
-        if (resolver != null && (refreshedAt == 0 || clock.getAsLong() - refreshedAt >= refresh.toNanos())) {
+        if (resolver != null && due(clock.getAsLong())) {
             refreshNow();
         }
         return current;
     }
 
+    private boolean due(long now) {
+        long every = current.isEmpty() ? Math.min(refresh.toNanos(), EMPTY_REFRESH.toNanos()) : refresh.toNanos();
+        return refreshedAt == 0 || now - refreshedAt >= every;
+    }
+
     private synchronized void refreshNow() {
         long now = clock.getAsLong();
-        if (refreshedAt != 0 && now - refreshedAt < refresh.toNanos()) {
+        if (!due(now)) {
             return;
         }
         try {
