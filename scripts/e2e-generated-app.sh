@@ -1233,12 +1233,17 @@ JAVA
   rm build.log sync.txt draft.txt
 )
 
-step "marlin add kafka, g event and g consumer: an event published to Kafka in Docker reaches the consumer"
+step "marlin add kafka, g event and g consumer: an event published in a transaction goes through the outbox to the consumer"
 cd "$work"
 "$marlin" new events-api >/dev/null
 (
   cd events-api
+  "$marlin" add postgres >/dev/null
   "$marlin" add kafka >/dev/null
+  ls src/main/resources/db/migration/V*__marlin_outbox.sql >/dev/null 2>&1 \
+    || { echo "error: marlin add kafka on Postgres didn't write the marlin_outbox migration" >&2; exit 1; }
+  grep -q "outbox(outbox)" src/main/java/com/example/eventsapi/kafka/KafkaModule.java \
+    || { echo "error: marlin add kafka on Postgres didn't give Kafka the outbox" >&2; exit 1; }
   git add -A && git commit --quiet -m "Kafka"
   "$marlin" g event order-placed -p orders
   "$marlin" g consumer billing -p orders --event OrderPlaced --force

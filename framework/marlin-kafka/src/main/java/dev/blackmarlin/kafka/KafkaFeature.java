@@ -46,7 +46,7 @@ public final class KafkaFeature implements Feature {
         DataScope scope = scopes.isEmpty() ? null : scopes.getFirst();
         switch (events.getFirst()) {
             case Kafka kafka -> kafka.attach(consumers, provided(app, Transactions.class), scope);
-            case TestEvents test -> test.attach(consumers, scope);
+            case TestEvents test -> test.attach(consumers, provided(app, Transactions.class), scope);
             default -> {
             }
         }

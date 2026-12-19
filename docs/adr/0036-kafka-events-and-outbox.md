@@ -1,6 +1,6 @@
 # 0036. Kafka: typed events, consumers checked at build time, and an outbox
 
-**Status:** accepted; K1 built · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
+**Status:** accepted; K1 and K2 built · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
 
 ## Context
 ADR 0016 put Kafka after the data layer, with an outbox, and sketched `@Consumer` methods, a
@@ -178,6 +178,42 @@ and the outbox in the module. `marlin g event <Name> --topic t` writes an `@Even
   **`marlin g consumer <name> --event <Event>`** writes the consumer into `consumer/` (layer),
   `adapter/messaging/` (hexagonal) or `internal/` (modular). It registers the consumer and writes
   a `TestEvents` test, filling the event's components with sample values.
+
+## As built (K2)
+- **`Outbox`** is an interface in marlin-kafka; **`DatabaseOutbox(db)`** keeps events in
+  `marlin_outbox` (id, topic, key, headers as JSON text, payload, added_at, attempts, error,
+  parked_at). marlin-kafka depends on marlin-data at compile time only, so apps without a database
+  don't need it. `Kafka.builder().outbox(outbox)` turns it on.
+- **`marlin add kafka`** on a Postgres app writes the migration and a `KafkaModule` that provides
+  `DatabaseOutbox` beside `Events` and exports both. Providing it, rather than building it inside
+  the `Events` method, is what makes its health check and metrics run. Apps without Postgres get
+  Kafka alone and a note that says how to add the outbox.
+- **Publishing.** Inside a transaction on the outbox's Db, `publish` validates the event, inserts
+  the row and wakes the relay after the commit. Inside a transaction on another `Transactions`, it
+  fails as before, naming the fix. The tenant and `marlin-type` headers are stored with the row.
+- **The relay** is one virtual thread per instance. Each batch (up to 500 rows) runs in its own
+  transaction that first calls `pg_try_advisory_xact_lock` with `DatabaseOutbox.RELAY_LOCK`, so
+  the lock ends with the transaction and a dead holder frees it as soon as Postgres drops its
+  connection. The relay sends the batch asynchronously, waits for every acknowledgement, deletes
+  what Kafka took, parks what it never will, and keeps the rest with the error and attempt count.
+  After a failure Kafka may recover from, it waits `retry-backoff`, doubling to
+  `retry-backoff-max`, and tries the same rows again. A full batch is followed at once by the
+  next; otherwise the relay waits for a commit or 500 ms.
+- **Parked** are `RecordTooLargeException`, `RecordBatchTooLargeException`,
+  `InvalidTopicException`, `InvalidRecordException`, `AuthorizationException` and
+  `SerializationException`. Each is logged at error level with the row id and the fix.
+  `DatabaseOutbox.parked(limit)`, `retry(id)` and `remove(id)` are the API the Dev UI will use in
+  K3.
+- **Order.** Rows are relayed in id order. Events from one transaction keep their order. Events
+  from transactions that commit concurrently go out in id order, which may differ from commit
+  order: that only matters for one key written by two concurrent transactions, whose order was
+  a race anyway.
+- **Health and metrics.** The `outbox` check reports `waiting`, `oldestSeconds` and `parked`, and
+  stays up: a backlog while Kafka is away is the outbox doing its job, and failing readiness would
+  take every instance out of service at once. Gauges `kafka.outbox.waiting`, `kafka.outbox.oldest`
+  (seconds) and `kafka.outbox.parked` read one cached query a second.
+- **`TestEvents`** also follows transactions: an event published inside one is recorded after the
+  commit and dropped on rollback.
 
 ## Consequences
 - A topic's payload type lives in one record, and the build checks every consumer against it.

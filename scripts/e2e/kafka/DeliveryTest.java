@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import com.example.eventsapi.AppModule;
 import com.example.eventsapi.orders.event.OrderPlaced;
+import dev.blackmarlin.data.Db;
 import dev.blackmarlin.kafka.Events;
 import dev.blackmarlin.testing.TestApp;
 import java.util.Map;
@@ -14,16 +15,21 @@ import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 
 /**
- * Copied in by scripts/e2e-generated-app.sh: an event published through Events reaches the
- * generated BillingConsumer on Kafka in Docker, seen as the app's group committing past it.
+ * Copied in by scripts/e2e-generated-app.sh: an event published through Events inside a
+ * transaction goes through the outbox in Postgres and reaches the generated BillingConsumer on
+ * Kafka in Docker, seen as the app's group committing past it.
  */
 class DeliveryTest {
 
     @Test
-    void anEventPublishedToKafkaIsConsumed() throws Exception {
+    void anEventPublishedInATransactionIsConsumed() throws Exception {
         try (TestApp app = TestApp.start(AppModule.class)) {
             String servers = app.app().config().getString("marlin.kafka.bootstrap-servers", "");
-            app.get(Events.class).publish(new OrderPlaced(UUID.randomUUID()));
+            Db db = app.get(Db.class);
+            db.inTransaction(() -> {
+                app.get(Events.class).publish(new OrderPlaced(UUID.randomUUID()));
+                return null;
+            });
             TopicPartition partition = new TopicPartition("order.placed", 0);
             try (Admin admin = Admin.create(Map.<String, Object>of("bootstrap.servers", servers))) {
                 long until = System.nanoTime() + 30_000_000_000L;
@@ -32,6 +38,10 @@ class DeliveryTest {
                         admin.listConsumerGroupOffsets("events-api").partitionsToOffsetAndMetadata().get();
                     OffsetAndMetadata offset = committed.get(partition);
                     if (offset != null && offset.offset() >= 1) {
+                        long left = db.queryOne("select count(*) from marlin_outbox", r -> r.getLong(1)).orElseThrow();
+                        if (left != 0) {
+                            fail(left + " events are still in the outbox after Kafka took them.");
+                        }
                         return;
                     }
                     Thread.sleep(200);
