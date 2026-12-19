@@ -131,7 +131,7 @@ public final class HttpPipeline implements RequestDispatcher {
             if (!observers.isEmpty()) {
                 CompletedRequest done = new CompletedRequest(ctx.rawMethod(), ctx.path(),
                     ctx.route() == null ? null : ctx.route().path(), ctx.route() != null && ctx.route().internal(), ctx.finalStatus(),
-                    java.time.Duration.ofNanos(System.nanoTime() - started), queries, java.time.Instant.now());
+                    java.time.Duration.ofNanos(System.nanoTime() - started), queries, java.time.Instant.now(), ctx.requestId());
                 for (var observer : observers) {
                     try {
                         observer.accept(done);

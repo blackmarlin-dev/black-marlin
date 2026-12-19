@@ -78,6 +78,13 @@ public final class DevModeFeature implements Feature {
             }
             ctx.json(change(app.container().get(ConfigReloader.class).reload()));
         }, "marlin-dev#config-reload");
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/overview", ctx -> ctx.json(DevOverview.overview(app)),
+            "marlin-dev#overview");
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/health", ctx -> ctx.json(app.health()), "marlin-dev#health");
+        List<Map<String, Object>> modules = DevOverview.modules(
+            Thread.currentThread().getContextClassLoader() != null ? Thread.currentThread().getContextClassLoader()
+                : DevModeFeature.class.getClassLoader());
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/modules", ctx -> ctx.json(modules), "marlin-dev#modules");
     }
 
     private static Map<String, Object> change(ConfigReloader.Change c) {

@@ -1,0 +1,5 @@
+marlin:
+  dev:
+    enabled: true
+  cache:
+    store: memory

@@ -28,7 +28,7 @@ In the `dev` profile:
 | --- | --- |
 | `/docs` | Swagger UI, bundled (no CDN), generated from compile-time route metadata |
 | `/openapi.json` | The OpenAPI 3.1 spec |
-| `/_marlin` | Dev UI: the SQL recent requests ran, routes, effective config with sources, links |
+| `/_marlin` | Dev UI: totals, the SQL recent requests ran, logs, caches, health, modules, routes, effective config with sources |
 | `/health`, `/health/live`, `/health/ready` | Always on; see [health](health-and-shutdown.md) |
 
 Error responses include the exception detail in `dev` and `test`, never in other profiles.
@@ -72,10 +72,41 @@ run, its last run (time, statements and error) and a **Run now** button.
 Apps with [queues](queue.md) get a **Queues** section: counts per state for each queue, the jobs
 behind each count with their payload and error, and **Retry** and **Remove** for failed jobs.
 
+## Overview, logs, caches, health and modules
+
+The links under the header jump to each section; sections for modules the app doesn't use are
+left out.
+
+**Overview** shows totals since the app started, read from its [metrics](ops.md#whats-recorded):
+requests, server errors (5xx), mean and 95th-percentile time, heap, CPU, threads and garbage
+collection. Below them are the routes, busiest first, the database pools (in use, idle, waiting,
+and how long requests waited for a connection) and the calls to other services. It refreshes every
+5 seconds. For the last 15 minutes as charts, and in production, use the [ops view](ops.md).
+
+**Logs** keeps the last 500 log events, newest first, from SLF4J, `System.Logger` and
+`java.util.logging`. It keeps only what your log level lets through. Filter by level or by request
+id. Pick a request id in a log line to see only that request's events. In **Queries**, open a
+request and choose **Show its logs**. Each line shows its key-value pairs, and errors have their
+stack trace (long traces are cut at 8,000 characters). **Clear** empties the list; it doesn't
+touch the console. This needs [marlin-logging](logging.md).
+
+**Caches** lists each [`@Cached`](caching.md) cache: where it's kept, how long, hits, misses, hit
+rate, calls that bypassed it inside a transaction, and evictions. **Clear** empties one cache on
+every instance, as `caches.clear(name)` does.
+
+**Health** runs the checks `/health/ready` runs and shows each one's status, time and details.
+**Modules** lists the modules the processor recorded, with what each imports, provides, exposes as
+controllers and exports.
+
+The same data is JSON at `/_marlin/api/overview`, `/logs?level=warn&request=…`, `/caches`,
+`/health` and `/modules`. Actions (`POST /_marlin/api/logs/clear`,
+`/_marlin/api/caches/clear?name=…`) need the `X-Marlin-Dev` header, which the Dev UI sends, so
+another site can't trigger them. None of these routes, and no log buffer, exist outside dev mode.
+
 `marlin-dev` should be `runtimeOnly` and is meant for development; leave it out of production
 images.
 
 ## Coming next
 
 In-JVM live reload (class-loader swap), Dev Services (PostgreSQL started automatically in a
-container when no URL is configured), continuous testing, and more of the app in the Dev UI.
+container when no URL is configured), and continuous testing.
