@@ -741,8 +741,14 @@ public final class Config {
         return secrets.polls().stream().min(java.util.Comparator.naturalOrder());
     }
 
-    /** Masks a key everywhere; called for keys {@code @Config} records read as {@link Secret}. */
-    static void markSecret(String key) {
+    /**
+     * Masks a key, and the keys under it, everywhere config is shown. {@code @Config} records call
+     * it for {@link Secret} components; features call it for keys they read as secrets, such as
+     * {@code marlin.ops.otlp.headers}.
+     *
+     * @param key the key, or the prefix of a map of keys
+     */
+    public static void markSecret(String key) {
         SECRET_TYPED.add(key);
     }
 

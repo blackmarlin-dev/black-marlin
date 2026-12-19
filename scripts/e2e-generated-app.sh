@@ -903,6 +903,47 @@ JAVA
     || { echo "error: the processor didn't generate Prices_Cached" >&2; exit 1; }
 )
 
+step "marlin add ops: Prometheus metrics behind the ops token, read in a test"
+(
+  cd agent-api
+  "$marlin" add ops
+  grep -q 'implementation("dev.blackmarlin:marlin-ops")' build.gradle.kts \
+    || { echo "error: marlin add ops didn't add marlin-ops" >&2; exit 1; }
+  grep -q 'token: ${MARLIN_OPS_TOKEN:}' src/main/resources/application.yml \
+    || { echo "error: marlin add ops didn't read the token from MARLIN_OPS_TOKEN" >&2; exit 1; }
+  grep -q "^MARLIN_OPS_TOKEN=" .env.example || { echo "error: marlin add ops didn't list MARLIN_OPS_TOKEN in .env.example" >&2; exit 1; }
+  test_dir=src/test/java/com/example/agentapi
+  mkdir -p "$test_dir"
+  cat > "$test_dir/OpsMetricsTest.java" <<'JAVA'
+package com.example.agentapi;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestResponse;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class OpsMetricsTest {
+
+    @Test
+    void prometheusReadsTheMetricsWithTheToken(TestClient client) {
+        client.anonymous().get("/health/ready");
+        assertEquals(401, client.anonymous().get("/_marlin/ops/metrics").status());
+        TestResponse metrics = client.anonymous()
+            .withHeader("Authorization", "Bearer test-only-ops-token-0123456789abcdef").get("/_marlin/ops/metrics");
+        assertEquals(200, metrics.status(), metrics.body());
+        assertTrue(metrics.body().contains("# TYPE jvm_memory_used_bytes gauge"), metrics.body());
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="prometheusReadsTheMetricsWithTheToken' build/test-results/test/*OpsMetricsTest*.xml \
+    || { echo "error: OpsMetricsTest didn't run" >&2; exit 1; }
+)
+
 step "marlin add docker, kubernetes and github-actions: deployment files from the app's services"
 (
   cd agent-api
@@ -920,6 +961,8 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
   [ -f k8s/overlays/dev/postgres.yaml ] && [ -f k8s/overlays/dev/redis.yaml ] \
     || { echo "error: the dev overlay doesn't run Postgres and Redis" >&2; exit 1; }
   grep -qx "k8s/overlays/\*/secrets.env" .gitignore || { echo "error: k8s secrets.env isn't git-ignored" >&2; exit 1; }
+  grep -q "prometheus.io/path: /_marlin/ops/metrics" k8s/base/deployment.yaml \
+    || { echo "error: the Deployment of an app with marlin-ops has no scrape annotations" >&2; exit 1; }
   if command -v kubectl >/dev/null; then
     kubectl kustomize k8s/overlays/dev | grep -q "kind: StatefulSet" \
       || { echo "error: the dev overlay doesn't render" >&2; exit 1; }

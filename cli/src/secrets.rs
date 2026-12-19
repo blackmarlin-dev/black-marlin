@@ -469,6 +469,19 @@ pub fn add_recipient(project: &Project, recipient: &str, profile: &str) -> Resul
     ))
 }
 
+/// A secret's value, decrypted with this machine's key for the profile; None when the file has no
+/// such key. Fails when the key is there but this machine can't read it.
+pub fn value(project: &Project, key: &str, profile: &str) -> Result<Option<String>> {
+    let Some(file) = read_file(project, profile)? else { return Ok(None) };
+    let Some(armored) = file.secrets.get(key) else { return Ok(None) };
+    decrypt(armored, &identities(project, profile)?).map(Some)
+}
+
+/// Whether `marlin secrets set --profile <profile>` would work: the file exists and has recipients.
+pub fn ready(project: &Project, profile: &str) -> bool {
+    matches!(read_file(project, profile), Ok(Some(f)) if !f.recipients.is_empty())
+}
+
 /// Keys set in a profile's secrets file, for `marlin config` and `marlin config check --strict`.
 pub fn keys(project: &Project, profile: &str) -> Vec<String> {
     read_file(project, profile).ok().flatten().map(|f| f.secrets.into_keys().collect()).unwrap_or_default()

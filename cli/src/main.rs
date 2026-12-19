@@ -16,6 +16,7 @@ mod mcp;
 mod metadata;
 mod names;
 mod new_project;
+mod ops;
 mod output;
 mod project;
 mod run;
@@ -157,8 +158,34 @@ enum Command {
         action: SecretsAction,
     },
 
+    /// Work with a running app through its ops routes (marlin-ops).
+    Ops {
+        #[command(subcommand)]
+        action: OpsAction,
+    },
+
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum OpsAction {
+    /// Record a CPU and allocation profile on a running app, download the .jfr and print the
+    /// hottest methods. The token comes from MARLIN_OPS_TOKEN, .env or the profile's secrets.
+    Profile {
+        /// The app's address, such as https://orders.example.com.
+        #[arg(long, default_value = "http://localhost:8080")]
+        url: String,
+        /// How long to record, 1 to 120.
+        #[arg(long, default_value_t = 30)]
+        seconds: u32,
+        /// Where to save the .jfr file. Default: profile-<id>.jfr here.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// The profile whose encrypted secrets hold marlin.ops.token, when it isn't in the environment.
+        #[arg(long, default_value = "dev")]
+        profile: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -367,6 +394,17 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 SecretsAction::List { profile } => secrets::list(&project, &profile),
                 SecretsAction::Remove { key, profile } => secrets::remove(&project, &key, &profile),
                 SecretsAction::AddRecipient { recipient, profile } => secrets::add_recipient(&project, &recipient, &profile),
+            }
+            .map(Some)
+        }
+        Command::Ops { action } => {
+            // Outside a project the token must come from MARLIN_OPS_TOKEN.
+            let project = project::Project::find(dir.as_deref()).ok();
+            match action {
+                OpsAction::Profile { url, seconds, out, profile } => ops::profile(
+                    project.as_ref(),
+                    &ops::ProfileArgs { url: &url, seconds, out: out.as_deref(), profile: &profile },
+                ),
             }
             .map(Some)
         }

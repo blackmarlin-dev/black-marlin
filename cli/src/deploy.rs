@@ -44,6 +44,12 @@ fn services(project: &Project) -> Vec<&'static Service> {
     SERVICES.iter().filter(|s| s.signs.iter().any(|sign| build.contains(sign))).collect()
 }
 
+/// Whether the app has marlin-ops, whose metrics Prometheus can scrape.
+fn has_ops(project: &Project) -> bool {
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    build.contains("dev.blackmarlin:marlin-ops")
+}
+
 fn uses(services: &[&Service], name: &str) -> bool {
     services.iter().any(|s| s.name == name)
 }
@@ -128,6 +134,11 @@ pub fn for_new(project: &Project, docker: bool, ci: &str) -> Result<Vec<String>>
 /// When `marlin add <capability>` adds a service that compose.yaml or k8s/ don't run yet, the
 /// command that updates them.
 pub fn hint_after_capability(project: &Project, capability: &str) -> Option<String> {
+    if capability == "ops" {
+        return project.root.join("k8s/base/deployment.yaml").exists().then(|| {
+            "Run `marlin add kubernetes` to add the Prometheus scrape annotations to k8s/base/deployment.yaml.".to_string()
+        });
+    }
     if !SERVICES.iter().any(|s| s.capability == capability) {
         return None;
     }
@@ -265,7 +276,14 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
          apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nlabels:\n  - pairs:\n      \
          app.kubernetes.io/part-of: {n}\nresources:\n  - deployment.yaml\n  - service.yaml\n"
     )));
-    files.push((k8s.join("base/deployment.yaml"), DEPLOYMENT.replace("{{name}}", &n)));
+    let deployment = DEPLOYMENT.replace("{{name}}", &n);
+    let deployment = if has_ops(project) {
+        deployment.replace("      labels:\n        app.kubernetes.io/name: {n}\n    spec:".replace("{n}", &n).as_str(), &format!(
+            "      labels:\n        app.kubernetes.io/name: {n}\n{SCRAPE}    spec:"))
+    } else {
+        deployment
+    };
+    files.push((k8s.join("base/deployment.yaml"), deployment));
     files.push((k8s.join("base/service.yaml"), SERVICE.replace("{{name}}", &n)));
 
     // Secrets: the keys of .env.example, so every setting the app reads has a place.
@@ -278,6 +296,7 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
             "DB_PASSWORD" => "postgres".into(),
             "REDIS_URL" => "redis://redis:6379".into(),
             "JWT_SECRET" => "dev-only-secret-change-me-0123456789abcdef".into(),
+            "MARLIN_OPS_TOKEN" => "dev-only-ops-token-change-me-0123456789".into(),
             _ => String::new(),
         };
         dev_values.push((key.clone(), value));
@@ -359,6 +378,15 @@ fn secrets_env(values: &[(String, String)], dev: bool) -> String {
     }
     s
 }
+
+/// Pod annotations for Prometheus's kubernetes_sd scrape jobs, when the app has marlin-ops.
+const SCRAPE: &str = r#"      # Prometheus reads /_marlin/ops/metrics (marlin-ops). The scrape job must send the ops token:
+      # authorization: { credentials_file: /etc/prometheus/marlin-ops-token } in its scrape config.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /_marlin/ops/metrics
+        prometheus.io/port: "8080"
+"#;
 
 const DEPLOYMENT: &str = r#"apiVersion: apps/v1
 kind: Deployment
@@ -815,5 +843,27 @@ mod tests {
         assert_eq!(unedited(&file), Some(true));
         assert_eq!(unedited(&file.replace("shop", "store")), Some(false));
         assert_eq!(unedited("name: shop\n"), None, "a file marlin didn't write counts as edited");
+    }
+
+    #[test]
+    fn prometheus_scrapes_apps_with_marlin_ops() {
+        let root = std::env::temp_dir().join(format!("marlin-deploy-ops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n}\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let deployment = |p: &Project| kubernetes(p).into_iter().find(|(f, _)| f.ends_with("base/deployment.yaml")).unwrap().1;
+        assert!(!deployment(&project).contains("prometheus.io"));
+        assert_eq!(hint_after_capability(&project, "ops"), None, "no k8s files yet");
+
+        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n    implementation(\"dev.blackmarlin:marlin-ops\") // marlin:ops\n}\n").unwrap();
+        let with_ops = deployment(&project);
+        assert!(with_ops.contains("  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: shop\n      # Prometheus"), "{with_ops}");
+        assert!(with_ops.contains("        prometheus.io/path: /_marlin/ops/metrics\n        prometheus.io/port: \"8080\"\n    spec:\n"), "{with_ops}");
+        std::fs::create_dir_all(root.join("k8s/base")).unwrap();
+        std::fs::write(root.join("k8s/base/deployment.yaml"), "").unwrap();
+        assert!(hint_after_capability(&project, "ops").unwrap().contains("marlin add kubernetes"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

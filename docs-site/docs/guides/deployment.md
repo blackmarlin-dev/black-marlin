@@ -58,7 +58,7 @@ without other tools:
 
 | Folder | What |
 | --- | --- |
-| `k8s/base` | The app: a Deployment with startup, liveness (`/health/live`) and readiness (`/health/ready`) probes, a drain delay so the Service stops sending traffic before the app stops, a non-root read-only container, and a Service |
+| `k8s/base` | The app: a Deployment with startup, liveness (`/health/live`) and readiness (`/health/ready`) probes, a drain delay so the Service stops sending traffic before the app stops, a non-root read-only container, and a Service. With [marlin-ops](ops.md), the pods carry `prometheus.io/*` scrape annotations |
 | `k8s/overlays/dev` | One replica, and Postgres and Redis running in the cluster for a development cluster (kind, minikube, Docker Desktop) |
 | `k8s/overlays/prod` | Two replicas with a PodDisruptionBudget; services are your managed ones |
 

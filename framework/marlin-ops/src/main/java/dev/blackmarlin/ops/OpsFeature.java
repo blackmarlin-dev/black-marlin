@@ -16,6 +16,9 @@ import java.util.Map;
  * its data at {@code /_marlin/ops/api/snapshot}, and {@code /_marlin/ops/metrics} in Prometheus
  * format. All but the page itself need {@code marlin.ops.token} or the {@code ops:view} permission;
  * profiles and thread dumps need the token or {@code ops:act}.
+ *
+ * <p>With {@code marlin.ops.otlp.endpoint} set, metrics are also pushed as OTLP/HTTP JSON, whether
+ * or not the view is on.
  */
 public final class OpsFeature implements Feature {
 
@@ -26,6 +29,7 @@ public final class OpsFeature implements Feature {
 
     @Override
     public void install(MarlinApp app) {
+        OpsOtlp.fromConfig(app).ifPresent(otlp -> app.container().register(OpsOtlp.class, otlp));
         if (!app.config().getBoolean("marlin.ops.enabled", false)) {
             return;
         }
@@ -100,7 +104,7 @@ public final class OpsFeature implements Feature {
     }
 
     /** Names files after the instance they came from. */
-    private static String host() {
+    static String host() {
         String name = System.getenv("HOSTNAME");
         if (name == null || name.isBlank()) {
             try {
