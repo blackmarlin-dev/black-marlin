@@ -41,6 +41,22 @@ class AccountsTest {
     }
 
     @Test
+    void tokensCarryTheAudienceAndIssuerTheAppsAuthenticatorChecks() {
+        dev.blackmarlin.core.config.Config config = dev.blackmarlin.core.config.Config.load(new String[] {
+            "--auth.jwt-secret=" + SECRET, "--auth.audience=orders-api", "--auth.issuer=https://orders.example.com"});
+        Accounts withAudience = Accounts.builder(store, store).fromConfig(config).clock(clock).build();
+        withAudience.register("ada@example.com", "correct horse battery");
+        Accounts.Tokens tokens = (Accounts.Tokens) withAudience.signIn("ada@example.com", "correct horse battery");
+        Map<String, Object> claims = claims(tokens.accessToken());
+        assertEquals("orders-api", claims.get("aud"));
+        assertEquals("https://orders.example.com", claims.get("iss"));
+        // The app's own JwtAuthenticator, built from the same settings, accepts them.
+        dev.blackmarlin.security.JwtAuthenticator jwt = dev.blackmarlin.security.JwtAuthenticator.builder().fromConfig(config, "auth")
+            .clock(clock).build();
+        assertEquals(claims.get("sub"), jwt.verify(tokens.accessToken()).get("sub"));
+    }
+
+    @Test
     void refusesBadEmailsWeakPasswordsAndDuplicates() {
         ValidationException e = assertThrows(ValidationException.class, () -> accounts.register("not-an-email", "short"));
         assertEquals(2, e.violations().size(), e.violations().toString());
