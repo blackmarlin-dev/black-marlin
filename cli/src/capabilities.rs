@@ -44,7 +44,7 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &["implementation(\"dev.blackmarlin:marlin-security\")"],
         build_block: "",
         config: "auth:\n  # HS256 tokens this app signs: at least 32 random characters.\n  jwt-secret: ${JWT_SECRET:}\n  # Or tokens from an OIDC identity provider: its issuer and this API's audience (leave jwt-secret empty).\n  issuer-uri: ${AUTH_ISSUER_URI:}\n  audience: ${AUTH_AUDIENCE:}\n",
-        test_config: "auth:\n  jwt-secret: test-only-secret-not-for-production-0123456789\n  issuer-uri: \"\"\n",
+        test_config: "auth:\n  jwt-secret: test-only-secret-not-for-production-0123456789\n  issuer-uri: \"\"\n  audience: \"\"\n",
         env: "# HS256 tokens this app signs: at least 32 random characters.\nJWT_SECRET=\n# Or an OIDC identity provider (leave JWT_SECRET empty):\nAUTH_ISSUER_URI=\nAUTH_AUDIENCE=\n",
         note: "auth/AuthModule provides a JwtAuthenticator: set JWT_SECRET in .env, or AUTH_ISSUER_URI and AUTH_AUDIENCE for an identity provider. Mark routes @Authenticated, @Roles(...) or @Permission(...), and @Public for open ones.",
     },
@@ -468,8 +468,16 @@ pub(crate) fn merge_yaml(text: &str, block: &str, name: &str) -> String {
         indent += 2;
         block = block.iter().skip(1).map(|l| l.strip_prefix("  ").unwrap_or(l).to_string()).collect();
     }
-    while to > from && lines[to - 1].trim().is_empty() {
-        to -= 1;
+    // Blank lines, and comments indented less than this section's keys, belong to what follows,
+    // such as a top-level `# marlin:postgres:start` right before `db:`.
+    while to > from {
+        let line = &lines[to - 1];
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || (trimmed.starts_with('#') && line.len() - trimmed.len() < indent) {
+            to -= 1;
+        } else {
+            break;
+        }
     }
     let pad = " ".repeat(indent);
     let mut insert = Vec::new();
@@ -1039,6 +1047,16 @@ mod tests {
         let fresh = super::merge_yaml(yml, "auth:\n  jwt-secret: s\n", "auth");
         assert!(fresh.ends_with("db:\n  pool-size: 5\n\n# marlin:auth:start\nauth:\n  jwt-secret: s\n# marlin:auth:end\n"));
         assert_eq!(super::strip_markers(&fresh, "auth"), yml);
+    }
+
+    #[test]
+    fn yaml_blocks_go_before_the_next_sections_markers() {
+        let yml = "marlin:\n  log:\n    format: text\n\n# marlin:postgres:start\ndb:\n  url: x\n# marlin:postgres:end\n";
+        let merged = super::merge_yaml(yml, "marlin:\n  cache:\n    store: memory\n", "cache");
+        assert_eq!(
+            merged,
+            "marlin:\n  log:\n    format: text\n  # marlin:cache:start\n  cache:\n    store: memory\n  # marlin:cache:end\n\n# marlin:postgres:start\ndb:\n  url: x\n# marlin:postgres:end\n"
+        );
     }
 
     #[test]

@@ -110,6 +110,8 @@ public final class Accounts {
     // Swapped when auth.jwt-secret rotates; JwtAuthenticator keeps accepting the old one for a while.
     private volatile String secret;
     private final Duration accessTtl;
+    private final String tokenIssuer;
+    private final String audience;
     private final Duration refreshTtl;
     private final int lockoutAfter;
     private final Duration lockoutFor;
@@ -127,6 +129,8 @@ public final class Accounts {
         this.hasher = b.hasher;
         this.secret = b.secret;
         this.accessTtl = b.accessTtl;
+        this.tokenIssuer = b.tokenIssuer;
+        this.audience = b.audience;
         this.refreshTtl = b.refreshTtl;
         this.lockoutAfter = b.lockoutAfter;
         this.lockoutFor = b.lockoutFor;
@@ -582,6 +586,12 @@ public final class Accounts {
         claims.put("roles", account.roles().stream().sorted().toList());
         claims.put("iat", now.getEpochSecond());
         claims.put("exp", now.plus(accessTtl).getEpochSecond());
+        if (tokenIssuer != null) {
+            claims.put("iss", tokenIssuer);
+        }
+        if (audience != null) {
+            claims.put("aud", audience);
+        }
         if (!amr.isEmpty()) {
             claims.put("amr", amr);
         }
@@ -639,6 +649,8 @@ public final class Accounts {
         private dev.blackmarlin.security.OneTimeCodes codes;
         private CodeSender codeSender;
         private String issuer = "Black Marlin app";
+        private String tokenIssuer;
+        private String audience;
 
         private Builder(AccountStore accounts, RefreshTokenStore refreshTokens) {
             this.accounts = Objects.requireNonNull(accounts, "accounts");
@@ -653,6 +665,21 @@ public final class Accounts {
 
         public Builder hasher(PasswordHasher hasher) {
             this.hasher = Objects.requireNonNull(hasher);
+            return this;
+        }
+
+        /**
+         * The {@code aud} access tokens carry. Set it when the app's JwtAuthenticator has an
+         * audience ({@code auth.audience}), or it would turn the app's own tokens away.
+         */
+        public Builder audience(String audience) {
+            this.audience = audience == null || audience.isBlank() ? null : audience;
+            return this;
+        }
+
+        /** The {@code iss} access tokens carry, for a JwtAuthenticator that checks {@code auth.issuer}. */
+        public Builder tokenIssuer(String issuer) {
+            this.tokenIssuer = issuer == null || issuer.isBlank() ? null : issuer;
             return this;
         }
 
@@ -719,7 +746,8 @@ public final class Accounts {
         }
 
         /**
-         * Reads {@code auth.jwt-secret} and, optionally, {@code marlin.accounts.access-token-ttl},
+         * Reads {@code auth.jwt-secret}, {@code auth.audience} and {@code auth.issuer} (the values the
+         * app's JwtAuthenticator checks) and, optionally, {@code marlin.accounts.access-token-ttl},
          * {@code .refresh-token-ttl}, {@code .lockout-after}, {@code .lockout-for},
          * {@code .min-password-length} and the Argon2id settings {@code .argon2.memory-kib},
          * {@code .argon2.iterations} and {@code .argon2.parallelism}.
@@ -727,6 +755,8 @@ public final class Accounts {
         public Builder fromConfig(Config config) {
             this.config = config;
             config.get("auth.jwt-secret").filter(s -> !s.isBlank()).ifPresent(this::secret);
+            config.get("auth.audience").ifPresent(this::audience);
+            config.get("auth.issuer").ifPresent(this::tokenIssuer);
             String p = "marlin.accounts.";
             accessTtl = config.getDuration(p + "access-token-ttl", accessTtl);
             refreshTtl = config.getDuration(p + "refresh-token-ttl", refreshTtl);
