@@ -8,7 +8,7 @@ const config = {
   favicon: 'img/marlin-badge.svg',
   url: 'https://blackmarlin.dev',
   baseUrl: '/',
-  organizationName: 'black-marlin',
+  organizationName: 'blackmarlin-dev',
   projectName: 'black-marlin',
   onBrokenLinks: 'throw',
   markdown: {
@@ -25,7 +25,7 @@ const config = {
       ({
         docs: {
           sidebarPath: require.resolve('./sidebars.js'),
-          editUrl: 'https://github.com/black-marlin/black-marlin/edit/main/docs-site/',
+          editUrl: 'https://github.com/blackmarlin-dev/black-marlin/edit/main/docs-site/',
         },
         blog: false,
         theme: {customCss: require.resolve('./src/css/custom.css')},
@@ -44,7 +44,7 @@ const config = {
           {type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs'},
           {to: '/docs/guides/cli', label: 'CLI', position: 'left'},
           {to: '/docs/guides/agentic', label: 'Agentic', position: 'left'},
-          {href: 'https://github.com/black-marlin/black-marlin', label: 'GitHub', position: 'right'},
+          {href: 'https://github.com/blackmarlin-dev/black-marlin', label: 'GitHub', position: 'right'},
         ],
       },
       footer: {
@@ -62,7 +62,7 @@ const config = {
             title: 'Project',
             items: [
               {label: 'Roadmap', to: '/docs/roadmap'},
-              {label: 'GitHub', href: 'https://github.com/black-marlin/black-marlin'},
+              {label: 'GitHub', href: 'https://github.com/blackmarlin-dev/black-marlin'},
             ],
           },
         ],

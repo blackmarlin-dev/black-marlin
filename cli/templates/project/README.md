@@ -1,6 +1,6 @@
 # {{name}}
 
-A [Black Marlin](https://github.com/black-marlin/black-marlin) app.
+A [Black Marlin](https://github.com/blackmarlin-dev/black-marlin) app.
 
 ```bash
 marlin dev            # run with the dev profile and restart on changes
