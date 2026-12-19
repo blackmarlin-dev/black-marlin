@@ -218,9 +218,13 @@ class QueuesTest {
     void concurrencyLimitsJobsAtOnce() throws Exception {
         AtomicInteger now = new AtomicInteger();
         AtomicInteger most = new AtomicInteger();
+        // The first jobs wait until three run together, so a slow machine can't run them one by one.
+        CountDownLatch together = new CountDownLatch(3);
         Queues queues = start(config("--marlin.queues.emails.concurrency=3"), worker("emails", Email.class, (email, job) -> {
             most.accumulateAndGet(now.incrementAndGet(), Math::max);
-            Thread.sleep(30);
+            together.countDown();
+            together.await(5, TimeUnit.SECONDS);
+            Thread.sleep(10);
             now.decrementAndGet();
         }));
         Queue<Email> emails = queues.of("emails", Email.class);
