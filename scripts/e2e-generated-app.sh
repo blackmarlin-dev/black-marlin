@@ -279,6 +279,9 @@ step "marlin add accounts: tokens, cookie sessions and second factors on Postgre
     || { echo "error: AccountsModule isn't in AppModule's imports" >&2; exit 1; }
   grep -q "import com.example.agentapi.database.DatabaseModule;" src/main/java/com/example/agentapi/accounts/AccountsModule.java \
     || { echo "error: AccountsModule doesn't reuse the DatabaseModule marlin add access wrote" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/accounts/controller/AccountsController.java ] \
+    && [ -f src/test/java/com/example/agentapi/accounts/controller/AccountsControllerTest.java ] \
+    || { echo "error: marlin add accounts didn't put its controllers in the layer layout's controller folder" >&2; exit 1; }
   ./gradlew --quiet build
   grep -q "Applied 4 migrations" build/test-results/test/*.xml \
     || { echo "error: the marlin-accounts and marlin-sessions migrations didn't run on the test database" >&2; exit 1; }
@@ -311,6 +314,9 @@ step "marlin add oauth2: sign-in with providers, tested against a stub OIDC prov
     || { echo "error: marlin add oauth2 didn't write the migration" >&2; exit 1; }
   grep -q "OAuth2Module.class" src/main/java/com/example/agentapi/AppModule.java \
     || { echo "error: OAuth2Module isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/oauth2/OAuth2Module.java ] \
+    && [ -f src/main/java/com/example/agentapi/oauth2/controller/OAuth2Controller.java ] \
+    || { echo "error: marlin add oauth2 didn't follow the layer layout (oauth2/, oauth2/controller/)" >&2; exit 1; }
   grep -q "GOOGLE_CLIENT_ID=" .env.example \
     || { echo "error: marlin add oauth2 didn't add the provider settings to .env.example" >&2; exit 1; }
   ./gradlew --quiet build

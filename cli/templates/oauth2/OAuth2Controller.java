@@ -1,4 +1,4 @@
-package {{basePkg}}.accounts;
+package {{pkg}};
 
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.annotations.Authenticated;
