@@ -55,9 +55,22 @@ final class HttpClientGenerator {
 
     private final ProcessingEnvironment env;
     private final Map<String, Optional<Result>> done = new HashMap<>();
+    // Each client for marlin-metadata.json, by interface, and the types its calls send and read.
+    private final Map<String, String> metadata = new java.util.TreeMap<>();
+    private final List<TypeMirror> schemaTypes = new ArrayList<>();
 
     HttpClientGenerator(ProcessingEnvironment env) {
         this.env = env;
+    }
+
+    /** The clients, as JSON objects for the metadata's {@code clients} list. */
+    List<String> metadata() {
+        return List.copyOf(metadata.values());
+    }
+
+    /** Bodies and results the clients use: their records go in the metadata's schemas. */
+    List<TypeMirror> schemaTypes() {
+        return List.copyOf(schemaTypes);
     }
 
     static boolean applies(TypeElement type) {
@@ -86,13 +99,14 @@ final class HttpClientGenerator {
             return Optional.empty();
         }
         List<String> methods = new ArrayList<>();
+        List<String> calls = new ArrayList<>();
         boolean ok = true;
         for (Element member : env.getElementUtils().getAllMembers(type)) {
             if (member.getKind() != ElementKind.METHOD || !member.getModifiers().contains(Modifier.ABSTRACT)
                 || !(member.getEnclosingElement() instanceof TypeElement owner) || owner.getKind() != ElementKind.INTERFACE) {
                 continue;
             }
-            String code = method(type, (ExecutableElement) member, fail);
+            String code = method(type, (ExecutableElement) member, fail, calls);
             if (code == null) {
                 ok = false;
             } else {
@@ -104,11 +118,13 @@ final class HttpClientGenerator {
         }
         String impl = implName(type);
         write(type, impl, render(type, name, impl, methods));
+        metadata.put(type.getQualifiedName().toString(), "{\"name\":" + RepositoryGenerator.q(name) + ",\"interface\":"
+            + RepositoryGenerator.q(type.getQualifiedName().toString()) + ",\"calls\":[" + String.join(",", calls) + "]}");
         return Optional.of(new Result(impl, name));
     }
 
     /** One method's implementation, or null after reporting what's wrong. */
-    private String method(TypeElement type, ExecutableElement m, BiConsumer<Element, String> fail) {
+    private String method(TypeElement type, ExecutableElement m, BiConsumer<Element, String> fail, List<String> calls) {
         String where = type.getSimpleName() + "." + m.getSimpleName();
         if (!m.getTypeParameters().isEmpty()) {
             fail.accept(m, where + " can't have type parameters: name the type the service sends, such as Repo or List<Repo>.");
@@ -139,6 +155,8 @@ final class HttpClientGenerator {
             placeholders.add(matcher.group(1));
         }
         List<String> steps = new ArrayList<>();
+        List<String> sent = new ArrayList<>();
+        String bodyType = null;
         Set<String> filled = new LinkedHashSet<>();
         boolean body = false;
         boolean ok = true;
@@ -174,10 +192,13 @@ final class HttpClientGenerator {
                     continue;
                 }
                 steps.add(".path(" + RepositoryGenerator.q(key) + ", " + param + ")");
+                sent.add(param(key, "path", p.asType()));
             } else if (query != null) {
                 steps.add(".query(" + RepositoryGenerator.q(or(stringValue(query, "value"), param)) + ", " + param + ")");
+                sent.add(param(or(stringValue(query, "value"), param), "query", p.asType()));
             } else if (header != null) {
                 steps.add(".header(" + RepositoryGenerator.q(or(stringValue(header, "value"), param)) + ", " + param + ")");
+                sent.add(param(or(stringValue(header, "value"), param), "header", p.asType()));
             } else {
                 if (body) {
                     fail.accept(p, where + " has two @Body parameters. A call sends one body: put the fields in one record.");
@@ -192,6 +213,8 @@ final class HttpClientGenerator {
                 }
                 body = true;
                 steps.add(".body(" + param + ")");
+                bodyType = p.asType().toString();
+                schemaTypes.add(p.asType());
             }
         }
         for (String placeholder : placeholders) {
@@ -204,6 +227,11 @@ final class HttpClientGenerator {
         if (!ok) {
             return null;
         }
+        schemaTypes.add(m.getReturnType());
+        calls.add("{\"name\":" + RepositoryGenerator.q(m.getSimpleName().toString()) + ",\"method\":"
+            + RepositoryGenerator.q(verb.toUpperCase(java.util.Locale.ROOT)) + ",\"path\":" + RepositoryGenerator.q(path)
+            + ",\"params\":[" + String.join(",", sent) + "],\"body\":" + (bodyType == null ? "null" : RepositoryGenerator.q(bodyType))
+            + ",\"returns\":" + RepositoryGenerator.q(m.getReturnType().toString()) + "}");
         String call = "http." + verb + "(" + RepositoryGenerator.q(path) + ")" + String.join("", steps.stream().map(s -> "\n            " + s).toList());
         String result = finish(m.getReturnType(), call, m, where, fail);
         if (result == null) {
@@ -224,6 +252,11 @@ final class HttpClientGenerator {
         }
         s.append(" {\n        ").append(result).append("\n    }\n");
         return s.toString();
+    }
+
+    private static String param(String name, String in, TypeMirror type) {
+        return "{\"name\":" + RepositoryGenerator.q(name) + ",\"in\":" + RepositoryGenerator.q(in) + ",\"type\":"
+            + RepositoryGenerator.q(type.toString()) + "}";
     }
 
     /** The statement that sends the call and returns what {@code type} asks for. */
@@ -301,7 +334,7 @@ final class HttpClientGenerator {
         s.append("    private final ").append(HTTP).append(" http;\n\n");
         s.append("    /** Calls through {@code http}, for tests or a client built by hand. */\n");
         s.append("    public ").append(implSimple).append("(").append(HTTP).append(" http) {\n        this.http = http;\n    }\n\n");
-        s.append("    /** Calls the service at marlin.clients.").append(name).append(".url. */\n");
+        s.append("    /** Calls the service marlin.clients.").append(name).append(" names: its url, urls or service. */\n");
         s.append("    public ").append(implSimple).append("(").append(CONFIG).append(" config) {\n        this(").append(HTTP)
             .append(".fromConfig(config, ").append(RepositoryGenerator.q(name)).append("));\n    }\n\n");
         s.append("    /** Times this client's calls in http.client.requests. */\n");
