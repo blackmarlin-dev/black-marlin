@@ -101,6 +101,8 @@ public final class Accounts {
     }
 
     private static final Duration CHALLENGE_TTL = Duration.ofMinutes(5);
+    // The password hash of an account that signs in through a provider only: no password matches it.
+    static final String NO_PASSWORD = "!none";
 
     private final AccountStore accounts;
     private final RefreshTokenStore refreshTokens;
@@ -207,7 +209,8 @@ public final class Accounts {
      * challenge; wrong codes count toward the lockout.
      */
     public Tokens completeSignIn(String challenge, String method, String code) {
-        Confirmed confirmed = confirm(fromChallenge(challenge, "token"), method, code, "sign-in");
+        Challenged challenged = fromChallenge(challenge, "token");
+        Confirmed confirmed = confirm(challenged, method, code, "sign-in");
         return issue(confirmed.account(), ENCODER.encodeToString(random(16)), confirmed.amr(), clock.instant());
     }
 
@@ -220,7 +223,7 @@ public final class Accounts {
 
     /** Sends a sign-in code for the challenge by {@code email} or {@code sms}; returns when it expires. 429 when asked again too soon. */
     public Instant sendSignInCode(String challenge, String method) {
-        return mfa().send(fromChallenge(challenge, null), method);
+        return mfa().send(fromChallenge(challenge, null).account(), method);
     }
 
     /**
@@ -245,6 +248,68 @@ public final class Accounts {
     }
 
     /**
+     * Creates an account that signs in through an identity provider only, without a password:
+     * password sign-in answers as for a wrong password. 409 when the email is taken.
+     */
+    public Account registerWithoutPassword(String email) {
+        String normalized = normalize(email);
+        Account account = new Account(UUID.randomUUID().toString(), normalized, NO_PASSWORD, Set.of(), clock.instant(), 0, null,
+            false);
+        if (!accounts.create(account)) {
+            Audit.failure("account.register", null, Map.of("reason", "email-taken", "method", "provider"));
+            throw HttpStatusException.conflict("An account with this email already exists. Sign in instead.");
+        }
+        Audit.success("account.register", account.id(), Map.of("method", "provider"));
+        return account;
+    }
+
+    /** Whether the account has a password, rather than signing in through providers only. */
+    public boolean hasPassword(Account account) {
+        return !NO_PASSWORD.equals(account.passwordHash());
+    }
+
+    /** The account with this email, trimmed and lower-cased first. */
+    public Optional<Account> findByEmail(String email) {
+        return accounts.findByEmail(normalize(email));
+    }
+
+    /**
+     * Signs in an account that an identity provider vouched for ({@code via}, such as
+     * {@code google}): tokens, or the second-factor challenge when the account has one. 401 when
+     * disabled, 429 while locked.
+     */
+    public TokenSignIn signInVia(Account account, String via) {
+        Account checked = vouched(account, via, "token");
+        Optional<SecondFactorRequired> required = secondFactorFor(checked, "token-fed");
+        if (required.isPresent()) {
+            return required.get();
+        }
+        return issue(checked, ENCODER.encodeToString(random(16)), List.of("fed"), clock.instant());
+    }
+
+    /** {@link #signInVia(Account, String)} for a browser: a session, or the challenge. */
+    public SessionSignIn signInVia(Context ctx, Account account, String via) {
+        requireSessions();
+        Account checked = vouched(account, via, "session");
+        Optional<SecondFactorRequired> required = secondFactorFor(checked, "session-fed");
+        if (required.isPresent()) {
+            return required.get();
+        }
+        return startSession(ctx, checked, List.of("fed"));
+    }
+
+    private Account vouched(Account account, String via, String kind) {
+        Account current = find(account.id());
+        refuseIfLocked(current, kind);
+        if (current.disabled()) {
+            Audit.denied("account.sign-in", current.id(), Map.of("method", kind, "via", via, "reason", "disabled"));
+            throw HttpStatusException.unauthorized("This account is disabled.");
+        }
+        Audit.success("account.sign-in", current.id(), Map.of("method", kind, "via", via));
+        return current;
+    }
+
+    /**
      * Checks an email and password, with the same rules as sign-in (lockout, same answer for an
      * unknown email and a wrong password, re-hashing), and returns the account.
      */
@@ -260,6 +325,13 @@ public final class Accounts {
      * Checks a second factor for {@code action}: 429 while locked, 401 for a wrong code, which
      * counts toward the lockout. A right one clears the wrong-password count.
      */
+    private Confirmed confirm(Challenged challenged, String method, String code, String action) {
+        Confirmed confirmed = confirm(challenged.account(), method, code, action);
+        // The first factor was a provider's sign-in rather than the password.
+        return challenged.federated() ? new Confirmed(confirmed.account(), confirmed.amr().stream()
+            .map(m -> m.equals("pwd") ? "fed" : m).toList()) : confirmed;
+    }
+
     private Confirmed confirm(Account account, String method, String code, String action) {
         refuseIfLocked(account, action);
         if (account.disabled()) {
@@ -297,8 +369,12 @@ public final class Accounts {
         return encoded + "." + ENCODER.encodeToString(challengeMac(encoded));
     }
 
+    /** A challenge's account, and whether its first factor was a provider's sign-in (kind {@code token-fed}). */
+    private record Challenged(Account account, boolean federated) {
+    }
+
     /** The account a challenge names, for {@code kind} ("token", "session", or null for either). 401 when it's invalid or expired. */
-    private Account fromChallenge(String challenge, String kind) {
+    private Challenged fromChallenge(String challenge, String kind) {
         HttpStatusException invalid = HttpStatusException.unauthorized("This sign-in expired or isn't valid. Sign in with"
             + " your password again.");
         if (challenge == null || challenge.indexOf('.') < 0) {
@@ -314,11 +390,11 @@ public final class Accounts {
             throw invalid;
         }
         if (!java.security.MessageDigest.isEqual(mac, challengeMac(encoded)) || parts.length != 5 || !parts[0].equals("1")
-                || (kind != null && !parts[2].equals(kind))
+                || (kind != null && !parts[2].equals(kind) && !parts[2].equals(kind + "-fed"))
                 || clock.instant().getEpochSecond() >= Long.parseLong(parts[3])) {
             throw invalid;
         }
-        return accounts.findById(parts[1]).orElseThrow(() -> invalid);
+        return new Challenged(accounts.findById(parts[1]).orElseThrow(() -> invalid), parts[2].endsWith("-fed"));
     }
 
     private byte[] challengeMac(String encoded) {
@@ -379,7 +455,11 @@ public final class Accounts {
         }
         Account account = found.get();
         refuseIfLocked(account, method);
-        if (!hasher.verify(password, account.passwordHash())) {
+        boolean noPassword = NO_PASSWORD.equals(account.passwordHash());
+        if (noPassword) {
+            hasher.verify(password, decoyHash);       // as long as a real check, so it doesn't show
+        }
+        if (noPassword || !hasher.verify(password, account.passwordHash())) {
             recordFailure(account, method, "wrong-password", null);
             throw wrongCredentials();
         }

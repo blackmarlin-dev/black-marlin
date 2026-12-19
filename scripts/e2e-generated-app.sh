@@ -303,6 +303,27 @@ step "marlin add accounts: tokens, cookie sessions and second factors on Postgre
   ./gradlew --quiet build
 )
 
+step "marlin add oauth2: sign-in with providers, tested against a stub OIDC provider"
+(
+  cd agent-api
+  "$marlin" add oauth2
+  ls src/main/resources/db/migration/*__marlin_oauth2.sql >/dev/null \
+    || { echo "error: marlin add oauth2 didn't write the migration" >&2; exit 1; }
+  grep -q "OAuth2Module.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: OAuth2Module isn't in AppModule's imports" >&2; exit 1; }
+  grep -q "GOOGLE_CLIENT_ID=" .env.example \
+    || { echo "error: marlin add oauth2 didn't add the provider settings to .env.example" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "Applied 5 migrations" build/test-results/test/*.xml \
+    || { echo "error: the marlin-oauth2 migration didn't run on the test database" >&2; exit 1; }
+  grep -q 'testcase name="anAppOnAnotherOriginSignsInWithAProvider' build/test-results/test/*OAuth2ControllerTest*.xml \
+    || { echo "error: the generated OAuth2ControllerTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="anAccountWithThatEmailIsNotTakenOver' build/test-results/test/*OAuth2ControllerTest*.xml \
+    || { echo "error: the generated OAuth2ControllerTest doesn't check that accounts aren't linked by email" >&2; exit 1; }
+  "$marlin" routes | grep -q "/auth/oauth2/{provider}/callback" \
+    || { echo "error: marlin routes doesn't list the provider callback" >&2; exit 1; }
+)
+
 step "marlin add scheduler: stacked schedules on one job, claimed once per run in Postgres"
 (
   cd agent-api

@@ -126,9 +126,21 @@ public final class JwtAuthenticator implements Authenticator {
         if (header.isEmpty() || !header.get().regionMatches(true, 0, "Bearer ", 0, 7)) {
             return Optional.empty();
         }
+        Map<String, Object> claims = verify(header.get().substring(7).trim());
+        return Optional.of(new Principal(claims.get("sub").toString(), names(claims.get(rolesClaim)),
+            names(claims.get(permissionsClaim)), claims));
+    }
+
+    /**
+     * Checks a token as {@link #authenticate} does, signature, expiry, issuer, audience and
+     * subject, and returns its claims, such as an OIDC ID token's.
+     *
+     * @throws HttpStatusException 401 saying what's wrong with the token
+     */
+    public Map<String, Object> verify(String compact) {
         Jwt.Parsed token;
         try {
-            token = Jwt.parse(header.get().substring(7).trim());
+            token = Jwt.parse(compact);
         } catch (IllegalArgumentException e) {
             throw invalid(e.getMessage());
         }
@@ -166,7 +178,7 @@ public final class JwtAuthenticator implements Authenticator {
         if (sub == null || sub.toString().isBlank()) {
             throw invalid("the token has no sub claim naming the caller");
         }
-        return Optional.of(new Principal(sub.toString(), names(claims.get(rolesClaim)), names(claims.get(permissionsClaim)), claims));
+        return claims;
     }
 
     private HttpStatusException invalid(String why) {
