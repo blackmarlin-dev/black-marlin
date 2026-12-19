@@ -43,6 +43,7 @@ final class RecentRequests {
         QueryLog log = done.queries();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
+        out.put("requestId", done.requestId());
         out.put("method", done.method());
         out.put("path", done.path());
         out.put("route", done.route());

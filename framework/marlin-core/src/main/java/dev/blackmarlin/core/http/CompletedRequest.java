@@ -15,6 +15,13 @@ import java.time.Instant;
  * @param time    from receiving the request to the response being ready
  * @param queries the SQL it ran
  * @param at      when it finished
+ * @param requestId the request id the logs carry, from {@code X-Request-Id} or generated
  */
-public record CompletedRequest(String method, String path, String route, boolean internal, int status, Duration time, QueryLog queries, Instant at) {
+public record CompletedRequest(String method, String path, String route, boolean internal, int status, Duration time, QueryLog queries, Instant at,
+                               String requestId) {
+
+    /** Without a request id. */
+    public CompletedRequest(String method, String path, String route, boolean internal, int status, Duration time, QueryLog queries, Instant at) {
+        this(method, path, route, internal, status, time, queries, at, null);
+    }
 }

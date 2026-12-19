@@ -56,6 +56,7 @@ final class Logging {
                     List<Map.Entry<String, Object>> keyValues) {
         LogEvent event = new LogEvent(Instant.now(), level, logger, message, error, keyValues, currentRequestId(),
             threadName());
+        RecentLogs.add(event);
         write(() -> renderer.event(event), message);
     }
 
