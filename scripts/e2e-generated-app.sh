@@ -214,6 +214,24 @@ JAVA
   fi
 done
 
+step "marlin contract check: shop-feature calls shop-layer's payments routes"
+cd "$work/shop-feature"
+# The client marlin g client writes calls example /items routes, which payments doesn't serve.
+"$marlin" g client payments -p payments --force >/dev/null
+printf 'services:\n  payments:\n    contract: ../shop-layer\n' >> marlin.yml
+set +e
+"$marlin" contract check > contract.txt 2>&1
+code=$?
+set -e
+cat contract.txt
+[ "$code" = 1 ] && grep -q "it calls GET /items/{id}, which payments doesn't serve. Closest: GET /payments/{id}." contract.txt \
+  || { echo "error: marlin contract check didn't fail on routes payments doesn't serve (exit $code)" >&2; exit 1; }
+client="$(find src/main/java -name PaymentsClient.java)"
+sed -i.bak 's|"/items|"/payments|; s|List<Item> list(@Query int limit);|List<Item> list();|' "$client" && rm -f "$client.bak"
+sed -i.bak 's|"/items|"/payments|g' "$client" && rm -f "$client.bak"
+"$marlin" contract check | tee contract.txt
+grep -q "0 errors" contract.txt || { echo "error: marlin contract check failed on matching calls" >&2; exit 1; }
+
 step "marlin new with postgres, security and ai features, and JSON logs"
 cd "$work"
 "$marlin" new agent-api --db postgres --features security,ai --log-format json >/dev/null
