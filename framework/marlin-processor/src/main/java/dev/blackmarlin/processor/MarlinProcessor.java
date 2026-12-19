@@ -2150,9 +2150,11 @@ public final class MarlinProcessor extends AbstractProcessor {
         for (RecordComponentElement component : ((TypeElement) element).getRecordComponents()) {
             List<Validation.Constraint> constraints = validation().constraints(component);
             String keywords = validation().schemaJson(component.asType(), constraints);
+            String checks = validation().checksJson(constraints);
             boolean required = component.asType().getKind().isPrimitive() || Validation.requires(constraints);
             fields.add("{\"name\":" + q(component.getSimpleName().toString()) + ",\"type\":" + q(component.asType().toString())
-                + ",\"required\":" + required + (keywords == null ? "" : ",\"constraints\":" + keywords) + "}");
+                + ",\"required\":" + required + (keywords == null ? "" : ",\"constraints\":" + keywords)
+                + (checks == null ? "" : ",\"checks\":" + checks) + "}");
             collectSchema(component.asType());
         }
         schemaJson.put(name, "[" + String.join(",", fields) + "]");

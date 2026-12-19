@@ -243,6 +243,42 @@ grep -q "^4 services in " services.txt && grep -q "^  shop-feature .*shop-layer 
 "$marlin" services --graph --project shop-layer | grep -q "shop_feature -->|payments| shop_layer" \
   || { echo "error: marlin services --graph didn't draw shop-feature calling shop-layer" >&2; exit 1; }
 
+step "marlin ts-client: a TypeScript client, type-checked and run against the app"
+cd "$work"
+"$marlin" new tsshop >/dev/null
+cd tsshop
+"$marlin" g res orders >/dev/null
+cp "$repo/scripts/e2e/ts-client/PaymentsController.java" src/main/java/com/example/tsshop/orders/controller/
+module=src/main/java/com/example/tsshop/orders/OrdersModule.java
+sed -i.bak 's/    controllers = OrdersController.class,/    controllers = {OrdersController.class, PaymentsController.class},/; s/^import com.example.tsshop.orders.controller.OrdersController;/import com.example.tsshop.orders.controller.OrdersController;\
+import com.example.tsshop.orders.controller.PaymentsController;/' "$module" && rm -f "$module.bak"
+set +e
+"$marlin" ts-client --check > ts-check.txt 2>&1
+code=$?
+set -e
+[ "$code" = 1 ] || { cat ts-check.txt; echo "error: marlin ts-client --check passed before the client was written" >&2; exit 1; }
+"$marlin" ts-client --out ../web/api
+grep -q "^  out: ../web/api$" marlin.yml || { echo "error: marlin ts-client didn't save ts-client.out" >&2; exit 1; }
+"$marlin" ts-client --check
+mkdir -p ../ts-tools && (cd ../ts-tools && npm init -y >/dev/null && npm install --silent --no-audit --no-fund typescript@7 >/dev/null)
+cp "$repo/scripts/e2e/ts-client/check.ts" ../web/check.ts
+../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
+  --module commonjs --outDir ../web/dist ../web/check.ts
+./gradlew --quiet installDist
+port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+build/install/tsshop/bin/tsshop --marlin.server.port="$port" > app.log 2>&1 &
+app_pid=$!
+trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+for _ in $(seq 1 60); do
+  curl -fsS "http://127.0.0.1:$port/health/ready" >/dev/null 2>&1 && break
+  sleep 1
+done
+node ../web/dist/check.js "http://127.0.0.1:$port" > ts-run.txt 2>&1 || true
+cat ts-run.txt
+kill "$app_pid"; wait "$app_pid" 2>/dev/null || true
+trap - EXIT
+grep -q "^ts-client OK" ts-run.txt || { cat app.log; echo "error: the TypeScript client's calls failed" >&2; exit 1; }
+
 step "marlin new with postgres, security and ai features, and JSON logs"
 cd "$work"
 "$marlin" new agent-api --db postgres --features security,ai --log-format json >/dev/null
