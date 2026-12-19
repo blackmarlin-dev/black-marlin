@@ -56,7 +56,7 @@ app="$here/build/install/engines/bin/engines"
 
 stamp="$(date +%Y-%m-%d-%H%M)"
 mkdir -p "$here/results"
-report="$here/results/$stamp$($smoke && echo -smoke).md"
+report="$here/results/$stamp$(if $smoke; then echo -smoke; fi).md"
 {
   echo "# Engine benchmark, $stamp"
   echo
@@ -121,8 +121,8 @@ for engine in $engines; do
     $smoke && continue
 
     echo "    $name: warm-up $warmup, then $duration"
-    oha --no-tui -z "$warmup" -c "$connections" "${args[@]}" "$url" >/dev/null
-    oha_json -z "$duration" -c "$connections" "${args[@]}" "$url" >"$here/build/$engine-$name.json"
+    oha --no-tui -z "$warmup" -c "$connections" ${args[@]+"${args[@]}"} "$url" >/dev/null
+    oha_json -z "$duration" -c "$connections" ${args[@]+"${args[@]}"} "$url" >"$here/build/$engine-$name.json"
     load_rows+="$(python3 - "$here/build/$engine-$name.json" "$engine" "$name" <<'EOF'
 import json, sys
 data = json.load(open(sys.argv[1]))
