@@ -1,0 +1,159 @@
+# 0036. Kafka: typed events, consumers checked at build time, and an outbox
+
+**Status:** proposed · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
+
+## Context
+ADR 0016 put Kafka after the data layer, with an outbox, and sketched `@Consumer` methods, a
+`Producer<T>`, a dead-letter topic, topics in the metadata and an AsyncAPI document. The data
+layer, the queue and service contracts are now built, so the open questions can be settled.
+
+What developers need, and where the usual options fall short:
+
+- **Publishing when data changes.** Sending after the commit loses the event if the process dies
+  in between; sending before it publishes changes that rolled back. Spring's `KafkaTemplate` and
+  NestJS's `ClientKafka` leave the outbox to the developer.
+- **Knowing who publishes what.** In Spring and NestJS a topic is a string in two codebases, and a
+  renamed field breaks consumers at runtime.
+- **Bad messages.** A message that can't be read, or that breaks validation, must not block its
+  partition or be retried forever.
+- **Tenancy and tracing.** ADR 0014 made multi-tenancy part of the data layer. A consumer must run
+  for the tenant that published the event, or tenant filters would read the wrong rows.
+
+## Decision
+
+### A new module, `marlin-kafka`
+It uses only `org.apache.kafka:kafka-clients`, with blocking calls on virtual threads
+(ADR 0013). It installs through the `Feature` SPI. An app that doesn't add it loads none of it.
+
+### Events are records that name their topic
+```java
+@Event("orders.placed")
+public record OrderPlaced(@Key UUID orderId, String customerId, BigDecimal total) {}
+```
+- `@Event` on a record (or a sealed interface; see below) is the one place a topic gets its
+  payload type. The processor generates `OrderPlaced_Event` with the topic, the key extractor and
+  the JSON codec, so there's no reflection.
+- `@Key` on one component sets the Kafka key, and so the partition and the order. Without
+  `@Key`, events have no key and Kafka spreads them across partitions.
+- A sealed interface with `@Event` puts several record types on one topic (`OrderEvent` permits
+  `OrderPlaced` and `OrderCancelled`). Each message carries the record's name in a `marlin-type`
+  header, and the metadata lists them as a union, as it does for HTTP (ADR 0033).
+- Payloads are JSON written by core's `Json`, the same as HTTP bodies, so `@Mask` and the
+  validation annotations apply. Avro, Protobuf and a schema registry are left for later.
+- This replaces ADR 0016's `Producer<T>`: the topic comes from the type, so the two can't
+  disagree.
+
+### Publishing with `Events`
+```java
+events.publish(new OrderPlaced(order.id(), order.customerId(), order.total()));
+```
+- `Events` is provided by `KafkaModule`, the way `Queues` and `Db` are.
+- **Outside a transaction**, `publish` sends now and returns when Kafka has acknowledged it.
+  The producer is idempotent with `acks=all`.
+- **Inside a transaction**, `publish` writes the event to the outbox in that transaction, and it's
+  sent after the commit. A rollback discards it.
+- An app with a database whose `KafkaModule` has no outbox can't publish inside a transaction: the
+  call fails and names the fix (`marlin add kafka` writes the outbox when the app uses Postgres).
+  Events are never silently sent after the commit without durability.
+- The current tenant (from `DataScope`) goes into a `marlin-tenant` header, and the trace context
+  into `traceparent`.
+
+### The outbox has its own table
+- `marlin_outbox` holds one row per event: topic, key, headers, payload and the time it was added.
+  The rows are written with the transaction.
+- ADR 0020 suggested reusing the queue's table. It isn't reused, because queue jobs are claimed
+  out of order by many workers on many instances. An outbox must keep the order of each key's
+  events, or a consumer could see `OrderCancelled` before `OrderPlaced`.
+- **The relay:** one instance at a time holds a Postgres advisory lock and sends rows in id order,
+  in batches, deleting each batch once Kafka has acknowledged it. Another instance takes over
+  within seconds if the holder dies. Delivery is at least once.
+- A commit on the same instance wakes the relay. Other instances poll every 500 ms.
+- **Failures:**
+  - Errors Kafka may recover from (broker down, timeouts) are retried with backoff, holding the
+    order.
+  - Errors it won't recover from (message too large, no authorization) park the row with the error
+    and the relay goes on. Parked rows show in the Dev UI with Retry and Remove, and are logged at
+    error level.
+- The health check reports the backlog and the age of the oldest row. Metrics record both.
+
+### Consuming with `@Consumer`
+```java
+@Consumer
+public void on(OrderPlaced event, EventContext context) { ... }
+```
+- `@Consumer` goes on a public method of a provider. It takes the event and, optionally, an
+  `EventContext` (key, headers, partition, offset, time).
+- The topic comes from the parameter's type. The group comes from `group =`, defaulting to
+  `marlin.kafka.group-id`, which is the app's name. `concurrency` sets how many consumers this
+  instance runs in the group.
+- Each consumer is a virtual thread with its own `KafkaConsumer`, handling records in partition
+  order. Offsets are committed after the method returns, so delivery is at least once and
+  handlers must be safe to repeat. `EventContext.id()` (topic, partition and offset) helps with
+  deduplication.
+- The handler runs inside `Tenants.runAs` for the `marlin-tenant` header, and continues the
+  trace.
+- **Failures:**
+  - A thrown exception retries the record in place, with backoff, up to `attempts` (default 3).
+    While it backs off, the partition is paused, so the consumer keeps polling and isn't removed
+    from the group.
+  - After the last attempt, the record goes to `<topic>.dlt` with the error, the original topic,
+    partition and offset, and the attempt count in headers. The consumer then moves on.
+  - A payload that can't be read, or that breaks its validation annotations, goes to the
+    dead-letter topic at once, without retries.
+- **Build-time checks**, each with a failing-build test: the method shape; a parameter type
+  without `@Event`; a `@Consumer` on a controller; two consumers for the same type in the same
+  group; an invalid topic name (Kafka allows letters, digits, `.`, `_`, `-`, up to 249 characters);
+  more than one `@Key` component; a `@Key` component that's nullable or not a simple value.
+
+### Topics, startup and configuration
+- `marlin.kafka.bootstrap-servers`, `client-id` and `group-id` configure the module.
+  `marlin.kafka.properties.*` passes any client setting through (SASL, TLS), and values can be
+  `Secret`s (ADR 0024). The settings rotate like other connections (ADR 0024 C4).
+- At startup the app checks that every topic it publishes to or consumes exists. Under the `dev`
+  and `test` profiles it creates missing topics with one partition. Elsewhere startup fails, names
+  the missing topics and says to create them, because partition counts and retention are
+  decisions for production.
+
+### Seeing it
+- Topics, their event types, publishers and consumers go into `marlin-metadata.json`, with
+  `cli/src/metadata.rs` updated in the same change.
+- An AsyncAPI 3 document is served at `/asyncapi.json`, built from the metadata the way OpenAPI
+  is.
+- `marlin topics` lists topics with their publishers and consumers.
+- `marlin contract check` (ADR 0032) also compares the events a service consumes with the
+  services that publish them.
+- The Dev UI gains an Events section: topics, consumer lag, the outbox backlog and parked rows,
+  and recent dead letters.
+- `marlin add docker` and `kubernetes` include Kafka when the app uses it (ADR 0017).
+
+### Tests
+- `KafkaTestResource` starts Kafka in Docker (the `apache/kafka-native` image), the way
+  `PostgresTestResource` starts Postgres.
+- `TestEvents` captures published events in unit tests without a broker, with
+  `assertPublished(OrderPlaced.class, e -> ...)`.
+
+### `marlin add kafka`
+Writes `KafkaModule`, the settings and, when the app uses Postgres, the `marlin_outbox` migration
+and the outbox in the module. `marlin g event <Name> --topic t` writes an `@Event` record, and
+`marlin g consumer <Name>` writes a consumer and its test.
+
+## Phases
+- **K1:** `@Event`, `@Key`, `@Consumer`, `Events` (sending directly), consumers with retries and
+  dead letters, tenant and trace headers, topic checks at startup, `KafkaTestResource`,
+  `TestEvents`, topics in the metadata, `marlin add kafka`, `marlin g event|consumer`.
+- **K2:** the outbox: `marlin_outbox`, publishing inside transactions, the relay, parked rows, and
+  the health check and metrics.
+- **K3:** AsyncAPI, the Dev UI Events section, `marlin topics`, event contracts in
+  `marlin contract check`, and Kafka in the deployment files.
+
+## Consequences
+- A topic's payload type lives in one record, and the build checks every consumer against it.
+  Services that share events share or copy the record. `marlin contract check` catches copies
+  that drift apart.
+- Publishing inside a transaction is safe by default on Postgres. An outbox row costs one insert
+  in the transaction.
+- One relay at a time limits outbox throughput to what one instance can send, in batches. That
+  covers most apps. Partitioned relays can come later without changing the API.
+- Handlers must be safe to repeat, as with the queue.
+- Not now: Kafka transactions (exactly-once read-process-write), Avro or Protobuf with a schema
+  registry, Kafka Streams, and other brokers (RabbitMQ, NATS) behind the same API.
