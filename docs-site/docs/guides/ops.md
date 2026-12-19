@@ -5,8 +5,8 @@ title: Metrics and operations
 # Metrics and operations
 
 Every app records metrics about its requests, the JVM and what it waits on, such as the database
-pool, queues, caches and other services. marlin-ops serves them in Prometheus format, behind a
-token or a permission.
+pool, queues, caches and other services. marlin-ops shows them on a page for one running
+instance, and serves them in Prometheus format, behind a token or a permission.
 
 ## What's recorded
 
@@ -70,6 +70,28 @@ public class Checkout {
   `metrics.gauge("shop.carts.open", "Carts not checked out", "", carts::openCount)`.
 - A provider that implements `MetricsSource` registers its metrics when the app starts.
 
+## The ops view
+
+With marlin-ops on (see [below](#prometheus)), `/_marlin/ops` shows what one instance is doing:
+
+- **Now:** requests per second, the share that failed with a 5xx, p95 latency, heap in use after
+  the last garbage collection, CPU, and database connections in use.
+- **The last 15 minutes:** latency (p50, p95, p99), requests per second, heap and CPU, one point
+  every 5 seconds. The instance keeps these in memory, so the page opens with them.
+- **Routes:** each route template's rate, 5xx count, percentiles and share of the time spent,
+  over the last 5 minutes. Sort by any column.
+- **What it waits on:** database pools, calls to other services, queues and caches.
+- **Health** as `/health/ready` reports it, and scheduled jobs' runs.
+
+It updates every 5 seconds; Pause stops that while you read. If the app can't be reached, the
+page keeps the last numbers and says how old they are.
+
+In a browser, sign in to the app as a user with `ops:view`, or paste the ops token: the page keeps
+it in that tab only and sends it only to the app. The page loads nothing from other sites.
+
+Each instance shows its own numbers. To see every instance together, or keep history longer than
+15 minutes, scrape the metrics with Prometheus.
+
 ## Prometheus
 
 Add marlin-ops and turn it on:
@@ -102,7 +124,8 @@ scrape_configs:
 
 ## Who can reach the ops routes
 
-marlin-ops is off until `marlin.ops.enabled: true`. Then each route needs one of:
+marlin-ops is off until `marlin.ops.enabled: true`. Then the view's data and the metrics need
+one of these (the page itself holds no data):
 
 - **The token:** `Authorization: Bearer <marlin.ops.token>`, for Prometheus and scripts. It must
   be at least 24 characters. Keep it in a [secret store](configuration.md#secrets), for example
@@ -119,5 +142,5 @@ counts and timings only: no request bodies, parameters, SQL values or user ids.
 | Key | Default | |
 | --- | --- | --- |
 | `marlin.metrics.max-series` | `1000` | Series per metric before new tag values count as `other` |
-| `marlin.ops.enabled` | `false` | Serves the ops routes |
+| `marlin.ops.enabled` | `false` | Serves the ops view, its data and the metrics |
 | `marlin.ops.token` | | The bearer token for Prometheus and scripts |
