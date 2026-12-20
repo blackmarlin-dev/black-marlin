@@ -31,11 +31,39 @@ pub fn flatten(text: &str) -> BTreeMap<String, String> {
         let full = if parent.is_empty() { key } else { format!("{parent}.{key}") };
         if value.is_empty() {
             stack.push((indent, full));
+        } else if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            // A flow list, as the Java runtime reads it: items as key[0], key[1]; [] as an empty value.
+            let items: Vec<&str> = split_items(inner).into_iter().map(str::trim).filter(|i| !i.is_empty()).collect();
+            if items.is_empty() {
+                out.insert(full.clone(), String::new());
+            }
+            for (n, item) in items.iter().enumerate() {
+                out.insert(format!("{full}[{n}]"), unquote(item));
+            }
         } else {
             out.insert(full, unquote(value));
         }
     }
     out
+}
+
+/// A flow list's items, split at commas outside quotes.
+fn split_items(inner: &str) -> Vec<&str> {
+    let (mut single, mut double, mut start) = (false, false, 0);
+    let mut items = Vec::new();
+    for (i, b) in inner.bytes().enumerate() {
+        match b {
+            b'\'' if !double => single = !single,
+            b'"' if !single => double = !double,
+            b',' if !single && !double => {
+                items.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&inner[start..]);
+    items
 }
 
 fn key_separator(content: &str) -> Option<usize> {
@@ -83,5 +111,14 @@ mod tests {
         assert_eq!(map["a.b"], "1");
         assert_eq!(map["a.c"], "x: y");
         assert_eq!(map["list[1]"], "two");
+    }
+
+    #[test]
+    fn flow_lists_are_items_and_an_empty_one_is_a_value() {
+        let map = super::flatten("a: [x, \"y, z\"]\nb: []\nc: \"[not a list]\"\n");
+        assert_eq!(map["a[0]"], "x");
+        assert_eq!(map["a[1]"], "y, z");
+        assert_eq!(map["b"], "");
+        assert_eq!(map["c"], "[not a list]");
     }
 }

@@ -1,6 +1,6 @@
 # 0039. Config scoped to modules, and choosing where config comes from
 
-**Status:** accepted; C1 built · **Date:** 2026-12-20 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md)
+**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md)
 
 ## Context
 People coming from NestJS look for `ConfigModule` and `ConfigService`. Most of what they offer is
@@ -115,3 +115,15 @@ Three things are missing:
 - The error for a record listed in `providers` now also offers `config`.
 - When there are two owners, the first by name keeps the record and the other module gets the
   error.
+
+## As built (C2)
+- `marlin.config.env-files` and `marlin.config.import` are read from flags, environment
+  variables and the YAML files read so far. `.env` can't set them, since it's read after them.
+- Lists now replace across files. Before, a profile's `currencies: [NGN]` overwrote only item 0
+  of a longer base list and left the rest, and `[]` set nothing. Now a later file's list replaces
+  the earlier list, and `[]` is an empty value. This changes how lists merge for every key, not
+  only these two.
+- The CLI's YAML reader now reads flow lists (`[a, b]`, `[]`) as the runtime does, so
+  `marlin config` and `marlin config check` agree with the app about them.
+- `config.get(key, Type.class)` uses `ConfigType.of(Class)`, the converters record components
+  use. A class it can't convert to fails naming the ones it can.

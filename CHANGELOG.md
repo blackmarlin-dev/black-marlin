@@ -10,6 +10,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
   (`MAR 15`), several `at` times and a `from` date, all checked at build time. `Repeat` constants
   name the common ones (`Repeat.QUARTERLY`). The Dev UI describes each schedule in words and
   shows its next three runs. `1M` is refused as ambiguous: write `1m` or `1mo`.
+- **Config:** `@Module(config = PaymentsConfig.class)` scopes a `@Config` record to a module
+  (shared through `exports`), checked at build time. `marlin.config.env-files` chooses the `.env`
+  files (`[]` for none), `marlin.config.import` adds YAML files (`optional:`, `classpath:`,
+  `{profile}`), and `config.get(key, Type.class)` reads one key with the records' conversions.
+  The guide has a "Coming from NestJS" table.
+- **Changed:** a list in a later config file (a profile file, `./config/` or an import) replaces
+  the earlier list instead of merging item by item, and `[]` clears it.
 
 ## 0.1.0 (2026-12-20)
 

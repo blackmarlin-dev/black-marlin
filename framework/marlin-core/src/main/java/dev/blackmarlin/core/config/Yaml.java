@@ -79,6 +79,10 @@ final class Yaml {
             case SequenceNode sequence -> {
                 checkDepth(node, source, depth);
                 List<Node> items = sequence.getValue();
+                if (items.isEmpty()) {
+                    // An empty list is a value, so a later file's [] can clear an earlier list.
+                    out.put(key, "");
+                }
                 for (int i = 0; i < items.size(); i++) {
                     flatten(items.get(i), key + "[" + i + "]", out, source, depth + 1);
                 }

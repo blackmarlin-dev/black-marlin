@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Built-in dotenv support. Reads {@code .env}, then {@code .env.<profile>} for each active
- * profile, from the working directory. Later files override earlier ones. Real environment
+ * Built-in dotenv support. Reads the files {@code marlin.config.env-files} lists, by default
+ * {@code .env}, then {@code .env.<profile>} for each active profile, from the working directory. Later files override earlier ones. Real environment
  * variables always win over these values; {@link Config} applies that rule.
  */
 public final class Dotenv {
@@ -18,12 +18,18 @@ public final class Dotenv {
     private Dotenv() {
     }
 
-    /** Loads .env files for the given profiles. Missing files are skipped. */
-    public static Map<String, String> load(Path directory, List<String> profiles) {
+    /**
+     * Loads the named files from {@code directory} in order, later ones winning, as
+     * {@code marlin.config.env-files} lists them. Missing files are skipped.
+     *
+     * @param directory the working directory
+     * @param files     file names or paths, such as {@code .env} and {@code .env.dev}
+     * @return the variables
+     */
+    public static Map<String, String> load(Path directory, List<String> files) {
         Map<String, String> values = new LinkedHashMap<>();
-        readInto(directory.resolve(".env"), values);
-        for (String profile : profiles) {
-            readInto(directory.resolve(".env." + profile), values);
+        for (String file : files) {
+            readInto(directory.resolve(file), values);
         }
         return values;
     }
