@@ -51,6 +51,11 @@ Nothing is scheduled yet; the next step is chosen from the list below.
 
 ## Later
 
+- Postgres beyond plain columns in marlin-data (ADR 0041 lists the order): projections,
+  aggregates, conditions on related rows and Postgres operators (arrays, jsonb, `ilike`,
+  full-text search) in `select()`; pgvector columns with nearest-neighbour queries; PostGIS
+  points with distance queries; typed calls to stored functions and procedures; composite
+  primary keys. Until then, a full-SQL `@Query` covers them and is checked against Postgres.
 - An AI assistant in the CLI, with your own model key: `marlin ai login anthropic|openai|gemini`
   keeps the key in the system keychain (never in a file), `marlin ask` answers questions about
   the project from its metadata, ADRs and docs, and `marlin fix` runs the build and proposes a
