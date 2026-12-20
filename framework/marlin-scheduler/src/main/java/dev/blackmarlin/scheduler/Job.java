@@ -28,17 +28,28 @@ public record Job(String name, List<Schedule> schedules, Task task, String sourc
      *
      * @param cron       true for a cron expression, false for an interval
      * @param expression the cron expression or interval, possibly a {@code ${config.key}}
-     * @param at         for an interval in days, the time of day such as {@code 10:00}; else empty
+     * @param on         for intervals in weeks, months or years, the days; else empty
+     * @param at         for intervals of a day or more, the times of day such as {@code 10:00}; else empty
+     * @param from       the date the cycle starts on, such as {@code 2027-02-01}, or empty
      * @param zone       the time zone, or empty for {@code marlin.scheduler.zone}
      */
-    public record Schedule(boolean cron, String expression, String at, String zone) {
+    public record Schedule(boolean cron, String expression, List<String> on, List<String> at, String from, String zone) {
+
+        public Schedule {
+            on = List.copyOf(on);
+            at = List.copyOf(at);
+        }
 
         public static Schedule cron(String expression, String zone) {
-            return new Schedule(true, expression, "", zone);
+            return new Schedule(true, expression, List.of(), List.of(), "", zone);
         }
 
         public static Schedule every(String interval, String at, String zone) {
-            return new Schedule(false, interval, at, zone);
+            return new Schedule(false, interval, List.of(), at.isEmpty() ? List.of() : List.of(at), "", zone);
+        }
+
+        public static Schedule every(String interval, List<String> on, List<String> at, String from, String zone) {
+            return new Schedule(false, interval, on, at, from, zone);
         }
     }
 }

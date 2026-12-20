@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -45,7 +46,6 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.scheduler");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]+)(?::([^}]*))?}");
-    private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(ms|s|m|h|d)");
 
     private final List<Entry> entries = new ArrayList<>();
     private final JobLock lock;
@@ -90,7 +90,7 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
             for (Job.Schedule schedule : job.schedules()) {
                 String expression = resolve(config, job, schedule.expression());
                 if (!expression.equals("-")) {
-                    triggers.add(trigger(job, schedule, expression, defaultZone, clock));
+                    triggers.add(trigger(config, job, schedule, expression, defaultZone, clock));
                 }
             }
             entries.add(new Entry(job, triggers.isEmpty() ? null
@@ -98,7 +98,8 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
         }
     }
 
-    private static Trigger trigger(Job job, Job.Schedule schedule, String expression, ZoneId defaultZone, Clock clock) {
+    private static Trigger trigger(Config config, Job job, Job.Schedule schedule, String expression, ZoneId defaultZone,
+                                   Clock clock) {
         ZoneId zone = schedule.zone().isEmpty() ? defaultZone : zone(schedule.zone(), "the zone of job " + job.name(), job);
         if (schedule.cron()) {
             CronExpression cron;
@@ -115,17 +116,67 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
             }
             return trigger;
         }
-        Duration interval = duration(expression, job);
-        if (schedule.at().isEmpty()) {
-            return new Trigger.EveryTrigger(interval, expression);
+        String where = "Job " + job.name() + " (" + job.source() + ")";
+        CalendarSpec.Interval interval;
+        try {
+            interval = CalendarSpec.interval(expression);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(where + " runs every " + e.getMessage(), e);
         }
-        if (interval.toMillis() % Duration.ofDays(1).toMillis() != 0) {
-            throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") runs every " + expression + " at "
-                + schedule.at() + ", but a time of day needs an interval in whole days, such as 1d or 10d.");
+        List<String> on = schedule.on().stream().map(v -> resolve(config, job, v)).filter(v -> !v.isEmpty()).toList();
+        List<String> atTexts = schedule.at().stream().map(v -> resolve(config, job, v)).filter(v -> !v.isEmpty()).toList();
+        String fromText = resolve(config, job, schedule.from());
+        if (!interval.wholeDays() && !interval.calendar()) {
+            if (!atTexts.isEmpty()) {
+                throw new IllegalStateException(where + " runs every " + expression + " at " + String.join(", ", atTexts)
+                    + ", but a time of day needs an interval of a day or more, such as 1d, 1w or 1mo.");
+            }
+            if (!on.isEmpty() || !fromText.isEmpty()) {
+                throw new IllegalStateException(where + " runs every " + expression + (on.isEmpty() ? " from " + fromText
+                    : " on " + String.join(", ", on)) + ", which needs " + (on.isEmpty() ? "an interval of a day or more"
+                    : "an interval in weeks, months or years") + ", such as 1w or 3mo.");
+            }
+            return new Trigger.EveryTrigger(interval.fixed(), expression);
         }
-        LocalTime at = timeOfDay(schedule.at()).orElseThrow(() -> new IllegalStateException("Job " + job.name() + " ("
-            + job.source() + ") runs at \"" + schedule.at() + "\", which isn't a time of day. Use 10:00, 22:30, 10am or 6:30pm."));
-        return new Trigger.DaysAtTrigger(interval.toDays(), at, zone, expression);
+        if (!interval.calendar() && !on.isEmpty()) {
+            throw new IllegalStateException(where + " runs every " + expression + " on " + String.join(", ", on)
+                + ", but on needs an interval in weeks, months or years, such as 1w or 3mo. For days, leave on out.");
+        }
+        if (!interval.calendar() && atTexts.isEmpty() && fromText.isEmpty()) {
+            return new Trigger.EveryTrigger(interval.fixed(), expression);
+        }
+        List<LocalTime> at = new ArrayList<>();
+        for (String text : atTexts) {
+            LocalTime time = timeOfDay(text).orElseThrow(() -> new IllegalStateException(where + " runs at \"" + text
+                + "\", which isn't a time of day. Use 10:00, 22:30, 10am or 6:30pm."));
+            if (at.contains(time)) {
+                throw new IllegalStateException(where + " lists " + time + " twice in at. Keep one.");
+            }
+            at.add(time);
+        }
+        if (at.isEmpty()) {
+            at.add(LocalTime.MIDNIGHT);
+        }
+        LocalDate from = null;
+        if (!fromText.isEmpty()) {
+            try {
+                from = LocalDate.parse(fromText);
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new IllegalStateException(where + " starts from \"" + fromText + "\", which isn't a date. Write it as"
+                    + " 2027-02-01.", e);
+            }
+        }
+        CalendarSpec.Unit unit = interval.calendar() ? interval.unit() : CalendarSpec.Unit.DAYS;
+        int count = interval.calendar() ? interval.count() : (int) interval.fixed().toDays();
+        List<CalendarSpec.Day> days = new ArrayList<>();
+        for (String text : on) {
+            try {
+                days.add(CalendarSpec.day(unit, text));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException(where + ": " + e.getMessage(), e);
+            }
+        }
+        return new Trigger.CalendarTrigger(unit, count, days, at, zone, from);
     }
 
     /** {@code 10:00}, {@code 10:00:30}, {@code 10am}, {@code 6:30pm}. */
@@ -242,6 +293,21 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
         }
     }
 
+    /** The next {@code n} runs after {@code after}, so a schedule can be checked by eye. */
+    static List<String> upcoming(Trigger trigger, Instant after, int n) {
+        List<String> out = new ArrayList<>();
+        Instant at = after;
+        for (int i = 0; i < n; i++) {
+            Optional<Instant> next = trigger.next(at);
+            if (next.isEmpty()) {
+                break;
+            }
+            at = next.get();
+            out.add(at.toString());
+        }
+        return out;
+    }
+
     /** Every job, its schedule and its last run, for the Dev UI. */
     public List<Map<String, Object>> status() {
         List<Map<String, Object>> out = new ArrayList<>();
@@ -254,6 +320,7 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
                 : e.trigger instanceof Trigger.AnyTrigger any ? any.triggers().stream().map(Trigger::describe).toList()
                 : List.of(e.trigger.describe()));
             job.put("next", enabled && e.trigger != null && e.next != null ? e.next.toString() : null);
+            job.put("upcoming", e.trigger == null ? List.of() : upcoming(e.trigger, clock.instant(), 3));
             job.put("running", e.busy.get());
             job.put("runs", e.runs.get());
             job.put("failures", e.failures.get());
@@ -387,32 +454,6 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
         return out.toString().strip();
     }
 
-    private static Duration duration(String text, Job job) {
-        Duration d;
-        Matcher m = DURATION.matcher(text.strip().toLowerCase(Locale.ROOT));
-        try {
-            if (m.matches()) {
-                long n = Long.parseLong(m.group(1));
-                d = switch (m.group(2)) {
-                    case "ms" -> Duration.ofMillis(n);
-                    case "s" -> Duration.ofSeconds(n);
-                    case "m" -> Duration.ofMinutes(n);
-                    case "h" -> Duration.ofHours(n);
-                    default -> Duration.ofDays(n);
-                };
-            } else {
-                d = Duration.parse(text.strip());
-            }
-        } catch (RuntimeException e) {
-            throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") runs every \"" + text + "\", which isn't"
-                + " an interval. Use 500ms, 30s, 5m, 1h, 1d or ISO-8601 such as PT90S.", e);
-        }
-        if (d.toMillis() < 10) {
-            throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") runs every " + text + "; the shortest"
-                + " interval is 10ms.");
-        }
-        return d;
-    }
 
     private static ZoneId zone(String id, String what, Job job) {
         try {

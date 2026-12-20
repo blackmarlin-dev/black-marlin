@@ -1,6 +1,6 @@
 # 0038. Readable schedules: weeks, months and years in `@Every`, and `Repeat` constants
 
-**Status:** accepted · **Date:** 2026-12-20 · **Builds on:** [0019](0019-scheduler-from-annotations-with-optional-locks.md)
+**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0019](0019-scheduler-from-annotations-with-optional-locks.md)
 
 ## Context
 `@Every` takes intervals up to days: `30s`, `5m`, `10d`, with `at` for a time of day. Anything
@@ -91,3 +91,16 @@ Days are already counted from 1970-01-01 in the zone, so every instance agrees o
 One step: `@Every` units, `on`, `at` lists, `from`, `Repeat`, the processor checks with a
 failing-build test each, `CalendarTrigger` with tests across month ends, leap years and clock
 changes, the Dev UI's words and next runs, the guide.
+
+## As built
+- `CalendarSpec` reads intervals and `on` values; the processor runs the same rules, so a value
+  from configuration fails at startup with the message the build would have given.
+- `CalendarTrigger` replaces the old trigger for `at`. It handles days too: `@Every(value = "10d",
+  at = "10:00")` and `from` with a day interval use it, while `10d` with neither still runs as a
+  plain fixed interval.
+- `from` works with day intervals as well as weeks, months and years ("every 10 days from
+  2027-01-11"); with an interval under a day it fails, as planned.
+- The Dev UI shows the next three runs in the browser's local time below the schedule in words;
+  `/_marlin/api/jobs` returns them as `upcoming`.
+- Counts above 10,000 are refused (`20000d` is a mistake, not a schedule), as is anything under
+  10ms.

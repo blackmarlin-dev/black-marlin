@@ -4,8 +4,8 @@ title: Scheduled jobs
 
 # Scheduled jobs
 
-marlin-scheduler runs methods on a schedule: at times written as cron expressions, or at fixed
-intervals. There is no proxy or classpath scan: the build finds `@Cron` and `@Every`, checks
+marlin-scheduler runs methods on a schedule: at fixed intervals, on the calendar ("every three
+months on the last day at 18:00"), or at times written as cron expressions. There is no proxy or classpath scan: the build finds `@Cron` and `@Every`, checks
 them, and writes the code that registers each job.
 
 ```bash
@@ -47,7 +47,7 @@ whether it was started by hand. Inject everything else into the constructor.
 
 The build fails with the fix when:
 
-- a schedule is wrong (`the minute 61 is outside 0-59`);
+- a schedule is wrong (`the minute 61 is outside 0-59`, `on = "FEB 30": February has no day 30.`);
 - a zone doesn't exist;
 - the method is private, static or takes other parameters;
 - the job is on a controller instead of a provider;
@@ -85,18 +85,91 @@ Times are in `marlin.scheduler.zone`, which defaults to UTC. A job can name its 
 ## Intervals
 
 `@Every` takes an interval: `500ms`, `30s`, `5m`, `2h`, `1d`, or an ISO-8601 duration such as
-`PT90M`. Runs fall on multiples of the interval counted from the Unix epoch. So `@Every("5m")`
-runs at :00, :05, :10 and so on, on every instance alike, whenever the app started.
+`PT90M`. Words work too: `"90 seconds"`, `"2 hours"`. Runs fall on multiples of the interval
+counted from the Unix epoch. So `@Every("5m")` runs at :00, :05, :10 and so on, on every
+instance alike, whenever the app started.
 
-For a time of day, give a whole number of days and `at`:
+For a time of day, give a whole number of days and `at`. `at` takes several times:
 
 ```java
-@Every(value = "7d", at = "18:30", zone = "Africa/Lagos")   // every 7 days at 18:30
-public void weeklyDigest() { ... }
+@Every(value = "1d", at = {"09:00", "18:30"}, zone = "Africa/Lagos")   // twice a day
+public void digest() { ... }
 ```
 
-`at` accepts `10:00`, `10:00:30`, `10am` or `6:30pm`. Days are also counted from the epoch, so
-every instance agrees on which days the job runs. To pick the weekday, use `@Cron` instead.
+`at` accepts `10:00`, `10:00:30`, `10am` or `6:30pm`. Days are counted from the epoch in the zone,
+so every instance agrees on which days a `10d` job runs.
+
+## Weeks, months and years
+
+`@Every` also counts weeks (`w`), months (`mo`) and years (`y`), or `"2 weeks"`, `"3 months"`,
+`"1 year"`. `on` says which days:
+
+```java
+@Every(value = "1w", on = {"MON", "THU"}, at = "09:00")            // Mondays and Thursdays
+@Every(value = "1mo", on = "15", at = "08:00")                     // the 15th of each month
+@Every(value = "1mo", on = "last", at = "23:00")                   // the last day of each month
+@Every(value = "1mo", on = "first MON", at = "10:00")              // the first Monday
+@Every(value = "3 months", on = "last FRI", at = "18:00")          // quarterly, last Friday
+@Every(value = "1y", on = "MAR 15")                                // every 15 March at 00:00
+```
+
+| With | `on` takes | Without `on` |
+| --- | --- | --- |
+| weeks | `MON` to `SUN` (or `MONDAY`) | Monday |
+| months | `1` to `31`, `last`, `first MON` … `fourth MON`, `last FRI` | the 1st |
+| years | `MAR 15` or `15 MAR` | 1 January |
+
+A day the month doesn't have runs on the month's last day: `on = "31"` runs on 30 April and on 28
+or 29 February, and a yearly `FEB 29` runs on 28 February in other years. Without `at`, calendar
+schedules run at 00:00 in the zone. For "just before midnight", write the time: `at = "23:59"`.
+
+Every instance agrees on which weeks, months and years a job runs without talking to the others.
+Weeks are counted from Monday 29 December 1969, months from January 1970 and years from 1970, all
+in the zone. So `3mo` runs in January, April, July and October, `6mo` in January and July, and
+`2w` in alternate weeks. To start the cycle somewhere else, give `from`:
+
+```java
+@Every(value = "2w", on = "MON", at = "09:00", from = "2027-01-11")   // every other Monday from 11 January
+@Every(value = "3mo", from = "2027-02-01")                            // February, May, August, November
+```
+
+Nothing runs before `from`.
+
+`1M` fails the build, because it could mean a minute or a month: write `1m` or `1mo`. So do an
+`on` that doesn't fit the unit, a time listed twice, and `on` or `from` with an interval shorter
+than they allow.
+
+### Common intervals by name
+
+`Repeat` holds the common intervals as strings, so they combine with `on`, `at` and `zone`:
+
+```java
+@Every(Repeat.HOURLY)
+@Every(value = Repeat.DAILY, at = "06:00")
+@Every(value = Repeat.WEEKLY, on = "MON", at = "09:00")
+@Every(value = Repeat.MONTHLY, on = "last", at = "18:00")
+@Every(value = Repeat.QUARTERLY, on = "first MON", at = "10:00", zone = "Africa/Lagos")
+@Every(value = Repeat.YEARLY, on = "MAR 15")
+```
+
+`EVERY_MINUTE`, `HOURLY`, `DAILY`, `WEEKLY`, `FORTNIGHTLY`, `MONTHLY`, `QUARTERLY`,
+`TWICE_A_YEAR` and `YEARLY`.
+
+### The same schedule both ways
+
+| Schedule | `@Every` | `@Cron` |
+| --- | --- | --- |
+| Every day at 06:00 | `@Every(value = "1d", at = "06:00")` | `@Cron("0 0 6 * * *")` |
+| Weekdays at 09:00 | `@Every(value = "1w", on = {"MON", "TUE", "WED", "THU", "FRI"}, at = "09:00")` | `@Cron("0 0 9 * * MON-FRI")` |
+| The 1st of each month | `@Every(Repeat.MONTHLY)` | `@Cron("0 0 0 1 * *")` |
+| The last day of each month at 23:00 | `@Every(value = "1mo", on = "last", at = "23:00")` | `@Cron("0 0 23 L * *")` |
+| Quarterly on the last day at 18:00 | `@Every(value = "3mo", on = "last", at = "18:00")` | `@Cron("0 0 18 L 1,4,7,10 *")` |
+| The last Friday of each month | `@Every(value = "1mo", on = "last FRI")` | none |
+| Every other Monday | `@Every(value = "2w", on = "MON")` | none |
+| Every 15 March | `@Every(value = "1y", on = "MAR 15")` | `@Cron("0 0 0 15 3 *")` |
+
+Cron stays the better fit for patterns within a day, such as every 15 minutes during office hours:
+`@Cron("0 */15 8-17 * * MON-FRI")`.
 
 ## Several schedules on one job
 
@@ -115,12 +188,18 @@ on the same instant, it runs once. Set `name` on at most one of the annotations.
 
 ## Schedules from configuration
 
-Any schedule can come from configuration, with an optional default:
+Any schedule can come from configuration, with an optional default. That includes `on`, `at`
+and `from`:
 
 ```java
 @Cron("${reports.cron:0 0 3 * * *}")
 public void nightly() { ... }
+
+@Every(value = "${billing.every:1mo}", on = "${billing.on:last}", at = "${billing.at:18:00}")
+public void invoice() { ... }
 ```
+
+Values from configuration are checked when the app starts, with the same messages as the build.
 
 A value of `-` turns that schedule off, so `reports.cron: "-"` in `application-prod.yml` stops the
 job in production. A placeholder without a default that isn't set stops startup and names the key.
@@ -181,7 +260,8 @@ To see a job run on its schedule, turn the scheduler on for that test class:
 ## In the Dev UI
 
 The Dev UI's **Jobs** section lists every job, with:
-- each of its schedules;
+- each of its schedules, in words ("every 3 months on the last day at 18:00 (Africa/Lagos)");
+- its next three runs, in your browser's time, to check a schedule by eye;
 - when it runs next;
 - its last run: when, how long, how many SQL statements, and the error if it failed;
 - how often it has run, failed or been skipped.

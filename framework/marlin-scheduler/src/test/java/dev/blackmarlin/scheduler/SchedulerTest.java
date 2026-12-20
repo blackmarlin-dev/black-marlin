@@ -198,7 +198,7 @@ class SchedulerTest {
         Job job = new Job("backup", List.of(Job.Schedule.every("10d", "10am", "Europe/Paris")), j -> { }, "Backups#run");
         Scheduler scheduler = new Scheduler(config(), List.of(job), null, Clock.systemUTC());
         Trigger trigger = scheduler.trigger("backup");
-        assertEquals("every 10d at 10:00 (Europe/Paris)", trigger.describe());
+        assertEquals("every 10 days at 10:00 (Europe/Paris)", trigger.describe());
 
         Instant first = trigger.next(Instant.parse("2026-12-18T12:00:00Z")).orElseThrow();
         Instant second = trigger.next(first).orElseThrow();
@@ -232,7 +232,7 @@ class SchedulerTest {
     void aTimeOfDayNeedsWholeDays() {
         var e = assertThrows(IllegalStateException.class, () -> new Scheduler(config(),
             List.of(new Job("sync", List.of(Job.Schedule.every("6h", "10:00", "")), j -> { }, "Sync#run")), null, Clock.systemUTC()));
-        assertTrue(e.getMessage().contains("runs every 6h at 10:00, but a time of day needs an interval in whole days"), e.getMessage());
+        assertTrue(e.getMessage().contains("runs every 6h at 10:00, but a time of day needs an interval of a day or more"), e.getMessage());
 
         var time = assertThrows(IllegalStateException.class, () -> new Scheduler(config(),
             List.of(new Job("sync", List.of(Job.Schedule.every("1d", "noon", "")), j -> { }, "Sync#run")), null, Clock.systemUTC()));

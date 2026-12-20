@@ -102,8 +102,8 @@ final class DevUiPage {
                 #jobs-note { margin: 4px 0 0; }
                 .jobs { margin-top: 12px; }
                 .jobs td { padding: 12px 10px; }
-                .job-name { font-weight: 600; overflow-wrap: anywhere; }
-                .source { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+                .job-name { font-weight: 600; overflow-wrap: break-word; }
+                .source { color: var(--muted); font-size: 12px; overflow-wrap: break-word; }
                 #typed-config .record th { color: var(--ink); background: var(--ground); font-size: 14px; }
                 #typed-config .record .prefix { color: var(--muted); font-weight: 400; margin-left: 8px; }
                 #typed-config .about { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
@@ -112,8 +112,9 @@ final class DevUiPage {
                 #config-restart { color: var(--amber); }
                 #config-status.error { color: var(--red); white-space: pre-wrap; }
                 .jobs .schedule div + div { margin-top: 4px; }
-                .jobs .schedule code { white-space: nowrap; }
+                .jobs td.schedule { min-width: 16rem; }
                 .jobs .facts { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+                .jobs .facts time { white-space: nowrap; }
                 .jobs .facts.warn { color: var(--amber); }
                 .jobs .error-text { display: block; margin-top: 4px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
                 .jobs .action, .jobs .next { text-align: right; white-space: nowrap; }
@@ -266,6 +267,7 @@ final class DevUiPage {
                   .jobs tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
                   .jobs td { padding: 0; border-bottom: 0; }
                   .jobs td.wide { grid-column: 1 / -1; }
+                  .jobs td.schedule { min-width: 0; }
                   .jobs td.wide::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 2px; }
                   .jobs .action { grid-column: 2; grid-row: 1; }
                   .queues thead { display: none; }
@@ -578,6 +580,19 @@ final class DevUiPage {
                   if (j.elsewhere) out.push(el("div", { className: "facts" }, j.elsewhere + " ran on another instance"));
                   return out;
                 }
+                // The next runs in the browser's time, so a schedule can be checked by eye.
+                function upcoming(list) {
+                  const year = new Date().getFullYear();
+                  const out = el("div", { className: "facts" }, "Next, your time: ");
+                  list.forEach((iso, i) => {
+                    const d = new Date(iso);
+                    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+                    if (d.getFullYear() !== year) options.year = "numeric";
+                    if (i) out.append(" · ");
+                    out.append(el("time", { dateTime: iso }, d.toLocaleString(undefined, options)));
+                  });
+                  return out;
+                }
                 function job(j) {
                   const run = el("button", { type: "button", textContent: j.running ? "Running…" : "Run now" });
                   run.dataset.job = j.name;
@@ -587,7 +602,8 @@ final class DevUiPage {
                   const td = (label, cls, ...children) => { const c = el("td", { className: cls }, ...children); c.dataset.label = label; return c; };
                   return el("tr", {},
                     td("Job", "", el("div", { className: "job-name" }, j.name), el("code", { className: "source" }, j.source)),
-                    td("Schedule", "wide schedule", ...(j.schedules.length ? j.schedules.map(s => el("div", {}, el("code", {}, s))) : [el("span", { className: "hint" }, "Off: its schedule is set to -")])),
+                    td("Schedule", "wide schedule", ...(j.schedules.length ? j.schedules.map(s => el("div", {}, el("code", {}, s))) : [el("span", { className: "hint" }, "Off: its schedule is set to -")]),
+                      ...(j.upcoming && j.upcoming.length ? [upcoming(j.upcoming)] : [])),
                     td("Next run", "wide next", j.next ? stamp(j.next) : el("span", { className: "hint" }, j.schedules.length ? "Not planned here" : "Never")),
                     td("Last run", "wide", ...lastRun(j)),
                     td("Runs", "wide num", String(j.runs), j.failures ? el("div", { className: "failed-text" }, j.failures + " failed") : null),

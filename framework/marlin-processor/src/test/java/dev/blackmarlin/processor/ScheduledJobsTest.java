@@ -95,7 +95,83 @@ class ScheduledJobsTest {
     @Test
     void aTimeOfDayNeedsWholeDays() {
         reports("@Every(value = \"6h\", at = \"10:00\") public void sync() {}")
-            .assertError("@Every on Reports.sync: a time of day (at = \"10:00\") needs an interval in whole days, such as 1d or 10d, not 6h.");
+            .assertError("@Every on Reports.sync: a time of day (at = \"10:00\") needs an interval of a day or more, such as 1d, 1w or 1mo, not 6h.");
+    }
+
+    @Test
+    void calendarSchedulesAreWiredWithTheirDaysTimesAndStart() {
+        Compilation c = reports("""
+            @Every(value = "3 months", on = "last", at = "18:00", zone = "Africa/Lagos") public void quarterly() {}
+            @Every(value = Repeat.WEEKLY, on = {"MON", "THU"}, at = {"09:00", "5:30pm"}) public void weekly() {}
+            @Every(value = Repeat.MONTHLY, on = "first MON") public void monthly() {}
+            @Every(value = Repeat.YEARLY, on = "MAR 15") public void yearly() {}
+            @Every(value = "2w", on = "${digest.day:MON}", from = "2027-01-04") public void fortnightly() {}
+            @Every(value = "1d", at = {"09:00", "18:30"}) public void twice() {}
+            """);
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        for (String line : java.util.List.of(
+                ".every(\"3 months\", java.util.List.of(\"last\"), java.util.List.of(\"18:00\"), \"\", \"Africa/Lagos\");",
+                ".every(\"1w\", java.util.List.of(\"MON\", \"THU\"), java.util.List.of(\"09:00\", \"5:30pm\"), \"\", \"\");",
+                ".every(\"1mo\", java.util.List.of(\"first MON\"), java.util.List.of(), \"\", \"\");",
+                ".every(\"1y\", java.util.List.of(\"MAR 15\"), java.util.List.of(), \"\", \"\");",
+                ".every(\"2w\", java.util.List.of(\"${digest.day:MON}\"), java.util.List.of(), \"2027-01-04\", \"\");",
+                ".every(\"1d\", java.util.List.of(), java.util.List.of(\"09:00\", \"18:30\"), \"\", \"\");")) {
+            assertTrue(wiring.contains(line), line + "\n" + wiring);
+        }
+    }
+
+    @Test
+    void anUppercaseMIsAmbiguous() {
+        reports("@Every(\"1M\") public void sync() {}")
+            .assertError("@Every on Reports.sync: \"1M\" could mean minutes or months. Write 1m for minutes or 1mo for months.");
+    }
+
+    @Test
+    void anUnknownUnitIsRefused() {
+        reports("@Every(\"3 fortnights\") public void sync() {}")
+            .assertError("\"3 fortnights\" isn't an interval. Use 500ms, 30s, 5m, 1h, 1d, 2w, 3mo, 1y");
+    }
+
+    @Test
+    void onNeedsWeeksMonthsOrYears() {
+        reports("@Every(value = \"5m\", on = \"MON\") public void sync() {}")
+            .assertError("on = \"MON\" needs an interval in weeks, months or years, such as 1w or 3mo, not 5m.");
+        reports("@Every(value = \"1d\", on = \"MON\") public void sync() {}")
+            .assertError("on = \"MON\" needs an interval in weeks, months or years, such as 1w or 3mo. For days, leave on out.");
+    }
+
+    @Test
+    void weeksTakeWeekdays() {
+        reports("@Every(value = \"1w\", on = \"15\") public void sync() {}")
+            .assertError("on = \"15\" isn't a weekday. With weeks, name days: MON, TUE");
+    }
+
+    @Test
+    void monthsTakeDaysOfTheMonth() {
+        reports("@Every(value = \"1mo\", on = \"fifth MON\") public void sync() {}")
+            .assertError("on = \"fifth MON\" isn't a day of the month. With months, write a day from 1 to 31, last, or a weekday");
+        reports("@Every(value = \"1mo\", on = \"32\") public void sync() {}").assertError("on = \"32\" isn't a day of the month.");
+    }
+
+    @Test
+    void yearsTakeDates() {
+        reports("@Every(value = \"1y\", on = \"FEB 30\") public void sync() {}").assertError("on = \"FEB 30\": February has no day 30.");
+        reports("@Every(value = \"1y\", on = \"March\") public void sync() {}")
+            .assertError("on = \"March\" isn't a date. With years, write a month and a day, such as MAR 15.");
+    }
+
+    @Test
+    void aTimeIsListedOnce() {
+        reports("@Every(value = \"1d\", at = {\"09:00\", \"9am\"}) public void sync() {}").assertError("at lists 09:00 twice. Keep one.");
+    }
+
+    @Test
+    void fromIsADateForLongIntervals() {
+        reports("@Every(value = \"1w\", from = \"next monday\") public void sync() {}")
+            .assertError("from = \"next monday\" isn't a date. Write it as 2027-02-01.");
+        reports("@Every(value = \"5m\", from = \"2027-01-01\") public void sync() {}")
+            .assertError("from needs an interval of a day or more, such as 1d, 1w or 1mo, not 5m.");
     }
 
     @Test

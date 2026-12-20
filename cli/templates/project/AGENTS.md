@@ -116,7 +116,9 @@ Guidance for AI coding agents working in this Black Marlin project.
   `mailer.memory().await("ada@example.com", Duration.ofSeconds(10))`.
 - Scheduled work (`marlin add scheduler`): `@Cron("0 0 3 * * *")` or `@Every("5m")` on a public
   method of a provider, taking nothing or a `JobContext`. Stack annotations for several schedules
-  on one job; `@Every(value = "7d", at = "09:00")` for a time of day. Don't start threads or
+  on one job; `@Every(value = "1d", at = "09:00")` for a time of day, and
+  `@Every(value = "3mo", on = "last", at = "18:00")` or `@Every(value = Repeat.WEEKLY, on = {"MON", "THU"})`
+  for days of the week, month or year (`m` is minutes, `mo` months). Don't start threads or
   executors for this. Jobs are off in the test profile: test them by calling the method.
 - Background work (`marlin add queue`): add jobs with `queues.of("emails", Email.class).add(...)`
   (options: `.job(p).id(...).delay(...).priority(...).attempts(...).add()`), and run them with
