@@ -193,15 +193,20 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ""
     };
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n\
-         Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n",
+        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n{}",
         dir.display(),
         arch.summary(),
         if server == "helidon" { "helidon (Helidon WebServer)" } else { "jdk (the JDK's built-in server; switch to helidon for production traffic)" },
         if log_format == "json" { "json (one object per line; set marlin.log.format: text for readable lines)" } else { "text (set marlin.log.format: json for log collectors)" },
         if features.is_empty() { "none".to_string() } else { features.join(", ") },
         if deployment.is_empty() { "none (marlin add docker, marlin add github-actions)".to_string() } else { deployment.join(", ") },
-        dir.display()
+        dir.display(),
+        if maven_local.is_empty() {
+            "Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository,\n\
+             and add `mavenLocal()` above `mavenCentral()` in build.gradle.kts (`MARLIN_MAVEN_LOCAL=1 marlin new` writes it).\n"
+        } else {
+            "Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n"
+        }
     );
     Ok(Output::new(
         json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",

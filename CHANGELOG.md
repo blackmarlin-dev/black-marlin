@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add` and `remove` take several capabilities:** `marlin add redis queue cache`, or with
+  commas. All names are checked before anything changes, and a failure part-way names what was
+  added and the command that finishes the rest.
+- **Building before 0.1.0 is on Maven Central:** `marlin new` now says to add `mavenLocal()` (or to
+  create apps with `MARLIN_MAVEN_LOCAL=1`), and a failed `marlin build` says so when the app's
+  Black Marlin version is in Maven Local but the app only reads Maven Central.
 - **Dev UI Data section:** with marlin-data, the Dev UI lists each `@Table` record (columns, SQL
   types, markers, foreign keys, and indexes, marking undeclared ones) and each repository method with
   the SQL it runs. It reads build output only: the processor writes

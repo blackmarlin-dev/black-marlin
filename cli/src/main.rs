@@ -73,8 +73,12 @@ enum Command {
     /// Add a capability (postgres, redis, kafka, grpc, consul, cache, security, access, accounts, oauth2, mail, storage, cors,
     /// openapi, ai, dev-ui, native, format...) or deployment files (docker, kubernetes,
     /// github-actions, gitlab-ci).
+    ///
+    /// Several at once: `marlin add redis queue cache` or `marlin add redis,queue,cache`. They're
+    /// added in that order, so put one before those that need it (`security accounts`).
     Add {
-        capability: String,
+        #[arg(required = true, value_delimiter = ',')]
+        capabilities: Vec<String>,
         #[arg(long)]
         dry_run: bool,
         /// Deployment files: replace them even when you've edited them.
@@ -82,9 +86,10 @@ enum Command {
         force: bool,
     },
 
-    /// Remove a capability added with `marlin add`.
+    /// Remove capabilities added with `marlin add`: one, or several (`marlin remove redis cache`).
     Remove {
-        capability: String,
+        #[arg(required = true, value_delimiter = ',')]
+        capabilities: Vec<String>,
         #[arg(long)]
         dry_run: bool,
     },
@@ -399,17 +404,24 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             generate::run(&project, &args).map(Some)
         }
-        Command::Add { capability, dry_run, force } => {
+        Command::Add { capabilities: names, dry_run, force } => {
             let project = project::Project::find(dir.as_deref())?;
-            if deploy::is_target(&capability) {
-                deploy::add(&project, &capability, force, dry_run).map(Some)
-            } else {
-                capabilities::add(&project, &capability, dry_run).map(Some)
-            }
+            let names = capability_names(&names, |name| {
+                if deploy::is_target(name) { Ok(()) } else { capabilities::check_name(name) }
+            })?;
+            each_capability(&names, "add", "added", |name| {
+                if deploy::is_target(name) {
+                    deploy::add(&project, name, force, dry_run)
+                } else {
+                    capabilities::add(&project, name, dry_run)
+                }
+            })
+            .map(Some)
         }
-        Command::Remove { capability, dry_run } => {
+        Command::Remove { capabilities: names, dry_run } => {
             let project = project::Project::find(dir.as_deref())?;
-            capabilities::remove(&project, &capability, dry_run).map(Some)
+            let names = capability_names(&names, capabilities::check_name)?;
+            each_capability(&names, "remove", "removed", |name| capabilities::remove(&project, name, dry_run)).map(Some)
         }
         Command::Start { profile, watch } => {
             let project = project::Project::find(dir.as_deref())?;
@@ -562,5 +574,95 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             .map(Some)
         }
         Command::Mcp => mcp::serve(dir).map(|_| None),
+    }
+}
+
+/// The names given to `marlin add` or `remove`, trimmed and without repeats, each checked before
+/// anything changes, so a typo in the third name doesn't leave the first two half done.
+fn capability_names(given: &[String], check: impl Fn(&str) -> anyhow::Result<()>) -> anyhow::Result<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for name in given.iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        if !names.contains(&name) {
+            check(&name)?;
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        anyhow::bail!("name a capability, such as `marlin add redis`, or several: `marlin add redis queue cache`.");
+    }
+    Ok(names)
+}
+
+/// Runs `step` for each name in order. One name gives that step's own result. With several, a
+/// failure says which were done and the command to finish the rest.
+fn each_capability(
+    names: &[String],
+    verb: &str,
+    done_verb: &str,
+    mut step: impl FnMut(&str) -> anyhow::Result<Output>,
+) -> anyhow::Result<Output> {
+    if let [name] = names {
+        return step(name);
+    }
+    let mut texts = Vec::new();
+    let mut results = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        match step(name) {
+            Ok(out) => {
+                texts.push(out.text);
+                results.push(serde_json::json!({ "capability": name, "result": out.json }));
+            }
+            Err(error) => {
+                let done = if i == 0 { String::new() } else { format!("{done_verb} {}; ", names[..i].join(", ")) };
+                anyhow::bail!("{done}{name} failed: {error:#}\nFix that, then run `marlin {verb} {}` for the rest.", names[i..].join(" "));
+            }
+        }
+    }
+    // Each step's closing note about reloading the editor is said once, at the end.
+    let reload = |line: &str| line.starts_with("New dependencies:");
+    let note = texts.iter().flat_map(|t| t.lines()).find(|l| reload(l)).map(str::to_string);
+    let mut text = texts
+        .iter()
+        .map(|t| t.lines().filter(|l| !reload(l)).collect::<Vec<_>>().join("\n").trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if let Some(note) = note {
+        text = format!("{text}\n\n{note}");
+    }
+    Ok(Output::new(serde_json::Value::Array(results), text))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_takes_several_capabilities_with_spaces_or_commas() {
+        let cli = Cli::try_parse_from(["marlin", "add", "redis,queue", "handlebars", "redis"]).unwrap();
+        let Command::Add { capabilities: given, .. } = cli.command else { panic!("not add") };
+        assert_eq!(given, ["redis", "queue", "handlebars", "redis"]);
+        let names = capability_names(&given, capabilities::check_name).unwrap();
+        assert_eq!(names, ["redis", "queue", "handlebars"]);
+    }
+
+    #[test]
+    fn an_unknown_name_stops_everything_before_any_change() {
+        let given = vec!["redis".to_string(), "queu".to_string()];
+        let error = capability_names(&given, capabilities::check_name).unwrap_err().to_string();
+        assert!(error.contains("unknown capability 'queu'"), "{error}");
+    }
+
+    #[test]
+    fn a_failure_part_way_names_what_was_done_and_how_to_finish() {
+        let names: Vec<String> = ["security", "accounts", "oauth2"].map(String::from).to_vec();
+        let Err(error) = each_capability(&names, "add", "added", |name| {
+            if name == "accounts" { anyhow::bail!("run `marlin add postgres` first") }
+            Ok(Output::new(serde_json::json!({}), format!("Added {name}")))
+        }) else {
+            panic!("accounts should have failed")
+        };
+        let error = error.to_string();
+        assert_eq!(error, "added security; accounts failed: run `marlin add postgres` first\nFix that, then run `marlin add accounts oauth2` for the rest.");
     }
 }

@@ -350,6 +350,11 @@ const CAPABILITIES: &[Capability] = &[
 
 const PLANNED: &[&str] = &["rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
 
+/// Fails with the list of capabilities when `name` isn't one, before anything is changed.
+pub fn check_name(name: &str) -> Result<()> {
+    find(name).map(|_| ())
+}
+
 fn find(name: &str) -> Result<&'static Capability> {
     if let Some(c) = CAPABILITIES.iter().find(|c| c.name == name) {
         return Ok(c);
