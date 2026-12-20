@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin remove` undoes `marlin add`:** it deletes the files `add` created that you haven't
+  edited, takes their modules out of `AppModule`, refreshes `compose.yaml` and `k8s/` files you
+  haven't edited, and lists by file and line the code that still uses the capability. Edited files,
+  files other code uses, and migrations are kept. `marlin add` records the files it creates in
+  `.marlin/generated.json` (commit it); apps without one are compared with what `add` writes now.
 - **`marlin add` and `remove` take several capabilities:** `marlin add redis queue cache`, or with
   commas. All names are checked before anything changes, and a failure part-way names what was
   added and the command that finishes the rest.
