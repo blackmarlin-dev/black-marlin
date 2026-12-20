@@ -35,7 +35,8 @@ changes within a major version.
   engine's port, with the health service, reflection in dev, the Dev UI and `.proto` checks in
   `marlin contract check`) and gRPC clients by service name with deadlines that carry on, and service names (clients that call a service by name, resolved by config,
   Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
-- **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
+- **Config:** typed `@Config` records checked at build time and optionally scoped to a module,
+  the `.env` and YAML files chosen in config, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
   files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
   downtime, and `marlin config check --strict` before a deploy.
@@ -46,9 +47,7 @@ changes within a major version.
 
 ## Next
 
-- **Config the NestJS way:** what NestJS's `ConfigModule` offers that Marlin's `Config` and
-  `@Config` records don't yet, such as config scoped to a module and choosing which sources are
-  read (environment, `.env`, YAML files or several of them).
+Nothing is scheduled yet; the next step is chosen from the list below.
 
 ## Later
 

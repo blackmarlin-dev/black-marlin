@@ -111,8 +111,14 @@ public final class Config {
         for (String profile : profiles) {
             mergeYaml(values, sources, "application-" + profile + ".yml", workingDir, loader, true, profiles);
         }
+        Map<String, String> noDotenv = Map.of();
+        for (String entry : perProfile(setting(IMPORT, args, env, noDotenv, values), profiles)) {
+            importYaml(values, sources, entry, workingDir, loader);
+        }
 
-        Map<String, String> dotenv = Dotenv.load(workingDir, profiles);
+        List<String> envFiles = perProfile(setting(ENV_FILES, args, env, noDotenv, values).or(() -> Optional.of(".env,.env.{profile}")),
+            profiles);
+        Map<String, String> dotenv = Dotenv.load(workingDir, envFiles);
         Function<String, Optional<String>> setting = key -> setting(key, args, env, dotenv, values);
         Secrets secrets = loadSecrets(workingDir, profiles, loader, setting, values, sources);
 
@@ -290,7 +296,7 @@ public final class Config {
         boolean found = false;
         try (InputStream in = loader.getResourceAsStream(name)) {
             if (in != null) {
-                put(values, sources, Yaml.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8), name), name);
+                merge(values, sources, Yaml.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8), name), name);
                 found = true;
             }
         } catch (IOException e) {
@@ -299,7 +305,7 @@ public final class Config {
         Path external = workingDir.resolve("config").resolve(name);
         if (Files.isRegularFile(external)) {
             try {
-                put(values, sources, Yaml.parse(Files.readString(external), external.toString()), "config/" + name);
+                merge(values, sources, Yaml.parse(Files.readString(external), external.toString()), "config/" + name);
                 found = true;
             } catch (IOException e) {
                 throw new ConfigException("Cannot read " + external, e);
@@ -318,6 +324,77 @@ public final class Config {
             values.put(k, v);
             sources.put(k, source);
         });
+    }
+
+    /** Merges a YAML file over the values so far: a list it sets replaces the earlier list instead of merging by position. */
+    private static void merge(Map<String, String> values, Map<String, String> sources, Map<String, String> add, String source) {
+        for (String key : add.keySet()) {
+            int bracket = key.indexOf('[');
+            String base = bracket < 0 ? key : key.substring(0, bracket);
+            java.util.function.Predicate<String> replaced = k -> k.startsWith(base + "[") || bracket >= 0 && k.equals(base);
+            values.keySet().removeIf(replaced);
+            sources.keySet().removeIf(replaced);
+        }
+        put(values, sources, add, source);
+    }
+
+    /** The setting that adds YAML files after the profile files. */
+    static final String IMPORT = "marlin.config.import";
+    /** The setting that lists the .env files, later ones winning. */
+    static final String ENV_FILES = "marlin.config.env-files";
+
+    /** A comma-separated setting's entries, with an entry holding {profile} repeated for each active profile. */
+    private static List<String> perProfile(Optional<String> setting, List<String> profiles) {
+        List<String> out = new java.util.ArrayList<>();
+        for (String entry : setting.map(s -> s.split(",")).orElse(new String[0])) {
+            String item = entry.strip();
+            if (item.isEmpty()) {
+                continue;
+            }
+            if (item.contains("{profile}")) {
+                profiles.forEach(p -> out.add(item.replace("{profile}", p)));
+            } else {
+                out.add(item);
+            }
+        }
+        return out;
+    }
+
+    /** Reads one marlin.config.import entry: a path from the working directory, or classpath:, either after optional:. */
+    private static void importYaml(Map<String, String> values, Map<String, String> sources, String entry, Path workingDir,
+                                   ClassLoader loader) {
+        boolean optional = entry.startsWith("optional:");
+        String target = optional ? entry.substring("optional:".length()).strip() : entry;
+        String text;
+        String where;
+        try {
+            if (target.startsWith("classpath:")) {
+                String name = target.substring("classpath:".length()).replaceFirst("^/", "");
+                try (InputStream in = loader.getResourceAsStream(name)) {
+                    text = in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                }
+                where = name + " on the classpath";
+            } else {
+                Path file = workingDir.resolve(target);
+                text = Files.isRegularFile(file) ? Files.readString(file) : null;
+                where = file.toAbsolutePath().normalize().toString();
+            }
+        } catch (IOException e) {
+            throw new ConfigException("Cannot read " + target + ", listed in " + IMPORT, e);
+        }
+        if (text == null) {
+            if (optional) {
+                return;
+            }
+            throw new ConfigException(IMPORT + " lists " + target + ", which doesn't exist (looked for " + where
+                + "). Fix the path, or write optional:" + target + " to skip it when it's missing.");
+        }
+        Map<String, String> add = Yaml.parse(text, target);
+        if (add.keySet().stream().anyMatch(k -> k.equals(IMPORT) || k.startsWith(IMPORT + "["))) {
+            throw new ConfigException(target + " sets " + IMPORT + ", but an imported file can't import more files. Move the"
+                + " import to application.yml or a profile file.");
+        }
+        merge(values, sources, add, target);
     }
 
     /** Lists profile names from application-*.yml files next to application.yml. */
@@ -513,6 +590,43 @@ public final class Config {
             case "m" -> java.time.Duration.ofMinutes(n);
             default -> java.time.Duration.ofHours(n);
         };
+    }
+
+    /**
+     * A key's value converted as a {@code @Config} record component would be, read like
+     * {@link #lookup}: {@code config.get("payments.timeout", Duration.class)}. Prefer a record when
+     * a feature reads several keys: its keys are checked at build time and listed by {@code marlin config}.
+     *
+     * @param key  the config key
+     * @param type the class to convert to, such as {@code Duration.class} or {@code int.class}
+     * @param <T>  the type
+     * @return the value, or empty when nothing sets the key
+     * @throws ConfigException when the value doesn't convert, naming the key, the value and its source
+     */
+    public <T> Optional<T> get(String key, Class<T> type) {
+        ConfigType<T> converter = ConfigType.of(type);
+        return lookup(key).map(text -> {
+            try {
+                return converter.converter().convert(text);
+            } catch (Exception e) {
+                throw new ConfigException(key + " must be " + converter.expected() + ", but is '" + (isSecret(key) ? "******" : text)
+                    + "'" + lookupSource(key).map(s -> " (from " + s + ")").orElse("") + ".");
+            }
+        });
+    }
+
+    /**
+     * A key's value converted like {@link #get(String, Class)}, or a failure naming the key and the
+     * variable that sets it.
+     *
+     * @param key  the config key
+     * @param type the class to convert to
+     * @param <T>  the type
+     * @return the value
+     */
+    public <T> T require(String key, Class<T> type) {
+        return get(key, type).orElseThrow(() -> new ConfigException("Missing required config key '" + key
+            + "'. Set it in application.yml or as the environment variable " + envName(key) + "."));
     }
 
     /** Returns the value or fails with a message naming the key and the variable that sets it. */

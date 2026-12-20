@@ -84,6 +84,39 @@ public record ConfigType<T>(String expected, Converter<T> converter) {
     }
 
     /**
+     * The converter for a class, as {@code @Config} record components use: text, numbers,
+     * booleans, durations, URIs, paths, times of day, time zones, secrets and enums.
+     *
+     * @param type the class, such as {@code Duration.class} or {@code int.class}
+     * @param <T>  the type
+     * @return the converter
+     * @throws IllegalArgumentException for a class config can't convert to, naming the ones it can
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static <T> ConfigType<T> of(Class<T> type) {
+        Object found = switch (type.getName()) {
+            case "java.lang.String" -> STRING;
+            case "int", "java.lang.Integer" -> INT;
+            case "long", "java.lang.Long" -> LONG;
+            case "double", "java.lang.Double" -> DOUBLE;
+            case "boolean", "java.lang.Boolean" -> BOOLEAN;
+            case "java.math.BigDecimal" -> BIG_DECIMAL;
+            case "java.time.Duration" -> DURATION;
+            case "java.net.URI" -> URI_TYPE;
+            case "java.nio.file.Path" -> PATH;
+            case "java.time.LocalTime" -> LOCAL_TIME;
+            case "java.time.ZoneId" -> ZONE_ID;
+            case "dev.blackmarlin.core.config.Secret" -> SECRET;
+            default -> type.isEnum() ? enumOf((Class) type) : null;
+        };
+        if (found == null) {
+            throw new IllegalArgumentException("Config can't convert to " + type.getSimpleName() + ". Use String, int, long, double,"
+                + " boolean, BigDecimal, Duration, URI, Path, LocalTime, ZoneId, Secret or an enum, or read a @Config record.");
+        }
+        return (ConfigType<T>) found;
+    }
+
+    /**
      * How an enum constant is written in config: {@code READ_ONLY} is {@code read-only}.
      *
      * @param constant the constant

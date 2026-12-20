@@ -76,14 +76,34 @@ fn load(project: &Project, profiles: Vec<String>) -> Result<Effective> {
             if let Ok(text) = std::fs::read_to_string(&candidate) {
                 found = true;
                 loaded.push(project.relative(&candidate));
-                for (k, v) in yaml::flatten(&text) {
-                    sources.insert(k.clone(), project.relative(&candidate));
-                    values.insert(k, v);
-                }
+                merge(&mut values, &mut sources, yaml::flatten(&text), &project.relative(&candidate));
             }
         }
         if *required && !found {
             bail!("profile file {file} doesn't exist in src/main/resources or ./config; startup would fail.");
+        }
+    }
+
+    // marlin.config.import: more YAML files after the profile files, as the app reads them.
+    for entry in per_profile(setting("marlin.config.import", &values), &profiles) {
+        let (optional, target) = match entry.strip_prefix("optional:") {
+            Some(rest) => (true, rest.trim().to_string()),
+            None => (false, entry.clone()),
+        };
+        let file = match target.strip_prefix("classpath:") {
+            Some(name) => project.resources().join(name.trim_start_matches('/')),
+            None => project.root.join(&target),
+        };
+        match std::fs::read_to_string(&file) {
+            Ok(text) => {
+                loaded.push(target.clone());
+                merge(&mut values, &mut sources, yaml::flatten(&text), &target);
+            }
+            Err(_) if optional => {}
+            Err(_) => bail!(
+                "marlin.config.import lists {target}, which doesn't exist (looked for {}); startup would fail. Fix the path, or write optional:{target}.",
+                file.display()
+            ),
         }
     }
 
@@ -101,9 +121,8 @@ fn load(project: &Project, profiles: Vec<String>) -> Result<Effective> {
     }
 
     let mut dotenv: BTreeMap<String, String> = BTreeMap::new();
-    let mut env_files = vec![PathBuf::from(".env")];
-    env_files.extend(profiles.iter().map(|p| PathBuf::from(format!(".env.{p}"))));
-    for f in env_files {
+    let env_setting = setting("marlin.config.env-files", &values).unwrap_or_else(|| ".env,.env.{profile}".into());
+    for f in per_profile(Some(env_setting), &profiles).into_iter().map(PathBuf::from) {
         if let Ok(text) = std::fs::read_to_string(project.root.join(&f)) {
             loaded.push(f.display().to_string());
             for line in text.lines() {
@@ -131,6 +150,48 @@ fn load(project: &Project, profiles: Vec<String>) -> Result<Effective> {
         *value = resolve(value, &dotenv);
     }
     Ok(Effective { profiles, loaded, values, sources, dotenv, encrypted })
+}
+
+/// Merges a file's keys over the values so far: a list it sets replaces the earlier list.
+fn merge(values: &mut BTreeMap<String, String>, sources: &mut BTreeMap<String, String>, add: BTreeMap<String, String>, source: &str) {
+    for key in add.keys() {
+        let (base, is_item) = match key.find('[') {
+            Some(i) => (&key[..i], true),
+            None => (key.as_str(), false),
+        };
+        let replaced = |k: &String| k.starts_with(&format!("{base}[")) || (is_item && k == base);
+        values.retain(|k, _| !replaced(k));
+        sources.retain(|k, _| !replaced(k));
+    }
+    for (k, v) in add {
+        sources.insert(k.clone(), source.to_string());
+        values.insert(k, v);
+    }
+}
+
+/// A setting from the environment or the YAML read so far, with a YAML list as comma-separated.
+fn setting(key: &str, values: &BTreeMap<String, String>) -> Option<String> {
+    if let Ok(v) = std::env::var(env_name(key)) {
+        return Some(v);
+    }
+    if let Some(v) = values.get(key) {
+        return Some(v.clone());
+    }
+    let items: Vec<&str> = (0..).map_while(|i| values.get(&format!("{key}[{i}]")).map(String::as_str)).collect();
+    (!items.is_empty()).then(|| items.join(","))
+}
+
+/// The entries of a comma-separated setting, with `{profile}` repeated for each active profile.
+fn per_profile(setting: Option<String>, profiles: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in setting.unwrap_or_default().split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        if item.contains("{profile}") {
+            out.extend(profiles.iter().map(|p| item.replace("{profile}", p)));
+        } else {
+            out.push(item.to_string());
+        }
+    }
+    out
 }
 
 fn masked(key: &str, value: &str) -> String {
@@ -541,6 +602,37 @@ mod tests {
                 (true, "payments.gatway-url isn't a key of PaymentsConfig (from application-prod.yml). Did you mean payments.gateway-url?".into()),
             ]
         );
+    }
+
+    #[test]
+    fn imports_env_files_and_lists_load_as_the_app_loads_them() {
+        let dir = std::env::temp_dir().join(format!("marlin-config-sources-{}", std::process::id()));
+        let res = dir.join("src/main/resources");
+        std::fs::create_dir_all(&res).unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::write(dir.join("marlin.yml"), "name: shop\nbase-package: com.example.shop\n").unwrap();
+        std::fs::write(
+            res.join("application.yml"),
+            "shop:\n  currencies: [EUR, USD]\n  name: ${SHOP_NAME:none}\nmarlin:\n  config:\n    import: [config/shop.yml, \"optional:config/shop-{profile}.yml\"]\n",
+        )
+        .unwrap();
+        std::fs::write(res.join("application-prod.yml"), "marlin:\n  config:\n    env-files: []\n").unwrap();
+        std::fs::write(dir.join("config/shop.yml"), "shop:\n  currencies:\n    - NGN\n").unwrap();
+        std::fs::write(dir.join(".env"), "SHOP_NAME=from-env-file\n").unwrap();
+        let project = crate::project::Project::load(&dir).unwrap();
+
+        let dev = super::load(&project, vec![]).unwrap();
+        assert_eq!(dev.values.get("shop.currencies[0]").map(String::as_str), Some("NGN"));
+        assert_eq!(dev.values.get("shop.currencies[1]"), None);
+        assert_eq!(dev.sources.get("shop.currencies[0]").map(String::as_str), Some("config/shop.yml"));
+        assert_eq!(dev.values.get("shop.name").map(String::as_str), Some("from-env-file"));
+        let prod = super::load(&project, vec!["prod".into()]).unwrap();
+        assert_eq!(prod.values.get("shop.name").map(String::as_str), Some("none"));
+
+        std::fs::remove_file(dir.join("config/shop.yml")).unwrap();
+        let err = super::load(&project, vec![]).err().unwrap().to_string();
+        assert!(err.contains("marlin.config.import lists config/shop.yml, which doesn't exist"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

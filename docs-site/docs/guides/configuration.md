@@ -32,10 +32,54 @@ A placeholder without a default that isn't set stops startup with a message nami
 Real environment variables always win over `.env`. Keep `.env` out of git; `marlin doctor` warns
 if it's tracked.
 
+To read other files, list them in `marlin.config.env-files`. Later files win, and `{profile}`
+repeats an entry for each active profile:
+
+```yaml
+marlin:
+  config:
+    env-files: [.env, .env.local, ".env.{profile}"]   # the default is [.env, ".env.{profile}"]
+```
+
+In a container, the platform sets the variables, so production can read no `.env` file at all:
+
+```yaml
+# application-prod.yml
+marlin:
+  config:
+    env-files: []
+```
+
+## More YAML files
+
+`marlin.config.import` adds YAML files after `application.yml` and the profile files, such as one
+file per module or a file the deployment mounts:
+
+```yaml
+marlin:
+  config:
+    import:
+      - config/payments.yml                    # from the working directory
+      - classpath:orders.yml                   # from src/main/resources
+      - "optional:config/payments-{profile}.yml"
+      - optional:/etc/shop/overrides.yml       # skipped when it isn't there
+```
+
+- Each file overrides the files before it. Environment variables and flags still win.
+- A missing file stops startup, naming the path, unless the entry starts with `optional:`.
+- The list can also come from `MARLIN_CONFIG_IMPORT=/etc/shop/overrides.yml` or
+  `--marlin.config.import=...`. An imported file can't import more files.
+- `marlin config` names the file each value came from.
+
+A list in a later file replaces the list before it rather than merging item by item:
+`currencies: [NGN]` in `application-prod.yml` leaves one currency, and `currencies: []` leaves
+none.
+
 ## Precedence
 
-Lowest to highest: built-in defaults, `application.yml`, profile files, [secrets](#secrets),
-`.env` files, environment variables, command-line flags (`--marlin.server.port=9000`). A key like `marlin.server.port` is
+Lowest to highest: built-in defaults, `application.yml`, profile files,
+[imported files](#more-yaml-files), [secrets](#secrets), `.env` files, environment variables,
+command-line flags (`--marlin.server.port=9000`). A key like `marlin.server.port` is
 overridden by the variable `MARLIN_SERVER_PORT`.
 
 ```bash
@@ -406,4 +450,30 @@ static PaymentsClient paymentsClient(Config config) {
 }
 ```
 
+`config.get(key, Type.class)` converts a value the way record components are converted, and
+`config.require(key, Type.class)` fails, naming the key and its variable, when nothing sets it:
+
+```java
+Duration timeout = config.get("payments.timeout", Duration.class).orElse(Duration.ofSeconds(5));
+int retries = config.require("payments.retries", int.class);
+```
+
 Prefer a record: direct reads aren't listed by `marlin config`, and their typos aren't caught.
+
+## Coming from NestJS
+
+| NestJS | Marlin |
+| --- | --- |
+| `ConfigModule.forRoot({ isGlobal: true })` | Nothing to import: `Config` and records can be injected anywhere |
+| `registerAs('payments', () => ({...}))` and `ConfigType<typeof payments>` | A [`@Config("payments")` record](#typed-config-records), checked at build time |
+| `ConfigModule.forFeature(paymentsConfig)` | [`@Module(config = PaymentsConfig.class)`](#config-scoped-to-a-module) |
+| `configService.get<number>('port')`, `getOrThrow` | `config.get("port", int.class)`, `config.require("port", int.class)` |
+| `validationSchema` (Joi) or `validate` | Validation annotations on the record; every mistake is reported at startup, at once |
+| `envFilePath: ['.env.local', '.env']` | [`marlin.config.env-files`](#env), where later files win |
+| `ignoreEnvFile: true` | `env-files: []` |
+| `load: [yamlConfig]` | `application.yml`, profile files and [`marlin.config.import`](#more-yaml-files) |
+| `expandVariables: true` | `${VAR}` and `${VAR:default}` always work |
+| `cache: true` | Records are read once; [`Live<T>`](#changing-values-while-the-app-runs) for values that change |
+
+A factory that computes values, as `load: [() => ({...})]` does, is a record's compact constructor
+or an `@Provides` method that builds something from a record.
