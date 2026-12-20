@@ -1,6 +1,6 @@
 # 0042. A Data section in the Dev UI: entities, repositories and a SQL console
 
-**Status:** accepted; E1 and Q1 built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
+**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
 
 ## Context
 To see how the app maps to its database, or to look at the data, people open a separate client
@@ -165,3 +165,21 @@ replace them.
 - In Explain, a write in a read-only transaction fails with SQLSTATE 25006. The console then shows
   plain `explain`, the plan without timings, and says the statement wasn't run.
 - `marlin new` writes `marlin.dev.console.enabled: true` into `application-dev.yml`.
+
+## As built (Q2)
+
+- With `writes`, a transaction that changed data stays open until `POST /_marlin/api/data/commit`
+  or `/rollback`. To decide whether it changed anything, the console asks Postgres
+  (`pg_current_xact_id_if_assigned()`) rather than reading the SQL, so `insert ... returning` and
+  functions that write count too. Queries in the meantime run inside it. A failure rolls it all
+  back, and the answer says so. Left for 2 minutes, it's rolled back, and a later Commit says why
+  there's nothing to commit.
+- The commit step is the confirmation the decision asked for: the change is visible to the
+  console before it's saved, which a dialog before running couldn't show.
+- Explain runs inside `savepoint marlin_explain` and rolls back to it, so `explain analyze` of a
+  write changes nothing, whether or not a transaction is open.
+- The tenant picker fills in parameters rather than rewriting SQL. Browse adds
+  `where <tenant column> = ?`. A tenant-scoped repository's filtered statements take the tenant
+  last, as the generated code passes it, so it fills in their last `?`. Statements in the query
+  timeline aren't changed, since which `?` is the tenant isn't recorded there.
+- `marlin new` writes `marlin.dev.console.writes: false` next to `enabled`.

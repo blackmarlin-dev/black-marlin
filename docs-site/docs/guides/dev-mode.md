@@ -120,7 +120,8 @@ The console is built so that switching it on by mistake can't hurt anything:
 - **Your machine only.** It answers requests from `127.0.0.1` and `::1` only, so a dev app bound to
   `0.0.0.0` on a shared network doesn't expose it. Running a query needs the `X-Marlin-Dev` header,
   which the Dev UI sends, so another website can't trigger one.
-- **Read-only.** Every query runs in a read-only transaction that's rolled back.
+- **Read-only unless you say so.** Every query runs in a read-only transaction that's rolled back.
+  Writes need `marlin.dev.console.writes: true` (below).
 - **Away from your requests.** It uses one connection of its own, opened on the first query and
   closed after 5 minutes idle, so your requests never wait for the console.
 - **Limited.** Each query stops after `timeout` (`statement_timeout`), and at most `max-rows` rows
@@ -131,9 +132,26 @@ marlin:
   dev:
     console:
       enabled: true    # on with the Dev UI in dev; false removes the tab and its routes
+      writes: false    # true: insert, update, delete and DDL too, committed when you say so
       timeout: 5s
       max-rows: 500
 ```
+
+### Changing data
+
+With `writes: true`, a statement that changes data (an `insert ... returning` too) runs in a
+transaction that stays open. A **Not saved yet** bar appears, with **Commit** and **Roll back**.
+Until you choose, the queries you run see the change and nobody else does, so you can check it
+first. If a statement fails, the whole transaction is rolled back, as in psql. Changes left
+waiting for 2 minutes are rolled back, so they don't hold locks while you're away. **Explain**
+never changes anything: it runs inside a savepoint and rolls back to it.
+
+### Tenants
+
+If an entity has a `@TenantId`, the console shows a **Tenant** field. **Browse rows** on that
+entity adds `where <tenant column> = ?` with it. **Open in console** on a repository's statement
+fills in its last `?`, the tenant the generated code passes, unless it's one of the
+`_ACROSS_TENANTS` statements.
 
 ## Turning parts off
 
