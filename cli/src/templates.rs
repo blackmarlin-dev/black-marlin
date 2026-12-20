@@ -35,6 +35,8 @@ templates! {
     GRPC_PROTO => "java/grpc.proto",
     GRPC_SERVICE => "java/grpc.java",
     GRPC_TEST => "java/grpc-test.java",
+    GRPC_CLIENT => "java/grpc-client.java",
+    GRPC_CLIENT_TEST => "java/grpc-client-test.java",
 
     RES_MODULE => "resource/Module.java",
     RES_ENTITY => "resource/Entity.java",

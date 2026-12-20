@@ -4,7 +4,8 @@ title: gRPC services
 
 # gRPC services
 
-marlin-grpc serves gRPC services written from `.proto` files. Here are the parts:
+marlin-grpc serves gRPC services written from `.proto` files, and calls other teams' gRPC
+services. Here are the parts:
 
 - **The `.proto` file** is the contract. `protoc` turns it into Java when the app builds, and
   other teams generate their clients from the same file, in any language.
@@ -12,6 +13,8 @@ marlin-grpc serves gRPC services written from `.proto` files. Here are the parts
   the `.proto` file, so a missing rpc or a wrong signature fails the build, not a call.
 - **Access is the same as for routes.** An rpc is denied until it's marked `@Public`,
   `@Authenticated`, `@Roles` or `@Permission`.
+- **A `@GrpcClient` provider** makes a stub for another service, found by name as
+  [HTTP clients](http-client.md) are, with deadlines and tokens handled for you.
 
 gRPC is served on the app's port, next to the HTTP routes, by the Helidon engine.
 
@@ -21,7 +24,8 @@ marlin g grpc greeter
 ```
 
 `marlin add grpc` adds marlin-grpc and the protobuf Gradle plugin, with `protoc` and grpc-java's
-code generator set up. `.proto` files go in `src/main/proto`.
+code generator set up. `.proto` files go in `src/main/proto`. `marlin g grpc` and
+`marlin g grpc-client` run it for you when the app doesn't have it yet.
 
 `marlin g grpc greeter` writes three files and lists the service in the nearest module's
 `controllers`:
@@ -204,11 +208,78 @@ interrupted. Blocking calls such as `Thread.sleep`, JDBC queries and HTTP calls 
 call ends with `DEADLINE_EXCEEDED` or `CANCELLED`. `GrpcContext.deadline()` tells a method how
 long it has.
 
+## Calling other services
+
+To call another team's service, get its `.proto` file from them and run:
+
+```bash
+marlin g grpc-client billing --proto path/to/billing.proto
+```
+
+It copies the file into `src/main/proto` and writes a module with the client, imported by the
+nearest module:
+
+```java
+@Module(exports = BillingGrpc.BillingBlockingStub.class)
+public final class BillingGrpcClientModule {
+
+    @Provides
+    @GrpcClient("billing")
+    static BillingGrpc.BillingBlockingStub billing(GrpcChannel channel) {
+        return BillingGrpc.newBlockingStub(channel);
+    }
+}
+```
+
+It also writes the settings and a test. Inject the stub where you call the service:
+
+```java
+public class Checkout {
+
+    private final BillingGrpc.BillingBlockingStub billing;
+
+    public Checkout(BillingGrpc.BillingBlockingStub billing) {
+        this.billing = billing;
+    }
+
+    public String pay(Order order) {
+        return billing.charge(ChargeRequest.newBuilder().setCustomerId(order.customerId()).build()).getId();
+    }
+}
+```
+
+The generated wiring passes the `GrpcChannel` for the name in `@GrpcClient`. The method can
+return any stub of the generated class (blocking, future or async), and can take other providers
+too.
+
+- **Where it calls:** `marlin.grpc.clients.billing.url` for one address, `urls` for instances you
+  list, or `service` for a name looked up as for HTTP clients: in
+  `marlin.discovery.services.<name>`, through a discovery module such as marlin-consul, or as the
+  Kubernetes Service's DNS name. Calls spread over the instances, and one that answers
+  `UNAVAILABLE` is skipped for 30 seconds. `https` URLs use TLS with the JVM's trust store.
+- **Deadlines:** a call gives up after `deadline` (10s) unless the stub sets its own
+  (`billing.withDeadlineAfter(2, SECONDS)`). A call made while the app handles an rpc gets what's
+  left of that rpc's deadline when that's sooner, so a slow service doesn't keep working for a
+  caller that has given up.
+- **Signing in:** `token` sends a fixed bearer token, and `oauth2.*` fetches tokens with the client
+  credentials grant, as for [HTTP clients](http-client.md). A call answered `UNAUTHENTICATED` drops
+  the cached token, so the next call fetches a new one.
+- **No retries:** whether an rpc is safe to repeat is your decision. A failed call throws
+  `StatusRuntimeException` with the service's status.
+
+`marlin dev` in a folder of services points `service` names at the other projects, as it does for
+HTTP clients.
+
 ## Settings
 
 | Key | Default | What it does |
 | --- | --- | --- |
 | `marlin.grpc.port` | the app's port | A port of its own for gRPC, for clusters that route HTTP and gRPC differently. |
+| `marlin.grpc.clients.<name>.url`, `.urls` or `.service` | | Where a `@GrpcClient("<name>")` calls; set one. |
+| `marlin.grpc.clients.<name>.deadline` | `10s` | How long a call may take when the stub sets no deadline. |
+| `marlin.grpc.clients.<name>.token` | | A bearer token sent with every call. |
+| `marlin.grpc.clients.<name>.oauth2.*` | | `client-id`, `client-secret`, `token-uri` or `issuer-uri`, `scope`, `audience`: tokens from the identity provider. |
+| `marlin.grpc.clients.<name>.headers.<key>` | | Metadata sent with every call, such as `headers.x-team: orders`. |
 
 On the app's port, gRPC clients connect with cleartext HTTP/2 (`usePlaintext()` in grpc-java).
 TLS ends at the ingress or the service mesh, as for HTTP.
@@ -242,6 +313,36 @@ class GreeterTest {
 `app.grpcAs(user, ...)` signs the calls in as `user`, without a real token, as
 `client().as(user)` does for HTTP. `@WithUser` applies to the HTTP client only.
 
+### Testing calls to other services
+
+`StubGrpc` serves a stand-in for the other service on a free port, as `StubServer` does for HTTP.
+Write the stand-in by extending the generated `ImplBase`, then point the client at the stub:
+
+```java
+class CheckoutTest {
+
+    static class FakeBilling extends BillingGrpc.BillingImplBase {
+        @Override
+        public void charge(ChargeRequest request, StreamObserver<ChargeReply> replies) {
+            replies.onNext(ChargeReply.newBuilder().setId("ch_1").build());
+            replies.onCompleted();
+        }
+    }
+
+    @Test
+    void paysThroughBilling() {
+        try (StubGrpc billing = StubGrpc.start(new FakeBilling());
+             TestApp app = TestApp.builder(AppModule.class)
+                 .property("marlin.grpc.clients.billing.url", billing.url()).start()) {
+            assertEquals("ch_1", app.get(Checkout.class).pay(new Order("cus_42")));
+            assertEquals("acme.billing.v1.Billing/Charge", billing.lastCall().method());
+        }
+    }
+}
+```
+
+`billing.calls()` lists every call with its metadata, such as `call.header("authorization")`.
+
 ## Seeing it
 
 - `marlin routes` lists each rpc as a `GRPC` row, with its access, handler and messages:
@@ -255,9 +356,12 @@ class GreeterTest {
 
 - Each call logs a line such as `gRPC shop.Greeter/SayHello OK in 3 ms`.
 - Metrics: `grpc.server.calls` (by method and status), `grpc.server.duration` (by method) and
-  `grpc.server.messages` (streamed messages, by method).
-- `marlin-metadata.json` lists the services under `grpc`. The OpenAPI document covers HTTP routes
-  only.
+  `grpc.server.messages` (streamed messages, by method). Clients add `grpc.client.calls` (by
+  client, method and status) and `grpc.client.duration`.
+- `marlin explain <module>` lists the module's rpcs and the services its `@GrpcClient`
+  providers call. `marlin services` shows gRPC clients next to HTTP ones, marked "over gRPC".
+- `marlin-metadata.json` lists the services and the clients under `grpc`. The OpenAPI document
+  covers HTTP routes only.
 
-Calling other services over gRPC, the health and reflection services, and the Dev UI come next
-(see the [roadmap](../roadmap.md)).
+The health and reflection services, the Dev UI, and `.proto` checks in `marlin contract check`
+come next (see the [roadmap](../roadmap.md)).

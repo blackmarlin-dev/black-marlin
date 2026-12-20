@@ -1,5 +1,6 @@
 //! `marlin services [--graph]`: the Black Marlin projects in a folder, the port each runs on in
-//! `marlin dev`, and the services each calls, read from `marlin.clients.<name>` in its config.
+//! `marlin dev`, and the services each calls, read from `marlin.clients.<name>` (HTTP) and
+//! `marlin.grpc.clients.<name>` (gRPC) in its config.
 //! `marlin dev` in that folder runs them together (see `run::start_all`).
 
 use std::collections::BTreeMap;
@@ -25,6 +26,8 @@ pub struct Member {
 pub struct Call {
     pub client: String,
     pub target: Target,
+    /// A `marlin.grpc.clients` client rather than an HTTP one.
+    pub grpc: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -86,13 +89,18 @@ pub fn members(dir: &Path) -> Result<Vec<Member>> {
 
 /// The clients in a project's config and what each calls.
 fn calls(values: &BTreeMap<String, String>, ports: &BTreeMap<u16, String>) -> Vec<Call> {
-    let mut clients: BTreeMap<String, Target> = BTreeMap::new();
+    // By client name, then gRPC after HTTP, so a client of each kind with one name shows both.
+    let mut clients: BTreeMap<(String, bool), Target> = BTreeMap::new();
     for (key, value) in values {
-        let Some(rest) = key.strip_prefix("marlin.clients.") else { continue };
+        let (rest, grpc) = match (key.strip_prefix("marlin.clients."), key.strip_prefix("marlin.grpc.clients.")) {
+            (Some(rest), _) => (rest, false),
+            (_, Some(rest)) => (rest, true),
+            _ => continue,
+        };
         let Some((client, setting)) = rest.split_once('.') else { continue };
         let setting = setting.split('[').next().unwrap_or(setting);
         let value = value.trim();
-        if value.is_empty() || clients.contains_key(client) {
+        if value.is_empty() || clients.contains_key(&(client.to_string(), grpc)) {
             continue;
         }
         let target = match setting {
@@ -106,9 +114,9 @@ fn calls(values: &BTreeMap<String, String>, ports: &BTreeMap<u16, String>) -> Ve
             }
             _ => continue,
         };
-        clients.insert(client.to_string(), target);
+        clients.insert((client.to_string(), grpc), target);
     }
-    clients.into_iter().map(|(client, target)| Call { client, target }).collect()
+    clients.into_iter().map(|((client, grpc), target)| Call { client, target, grpc }).collect()
 }
 
 /// A URL on this machine at another project's port is that project; any other URL is its host.
@@ -139,7 +147,7 @@ pub fn run(start: &Path, graph: bool) -> Result<Output> {
     let names: Vec<&str> = members.iter().map(|m| m.service.as_str()).collect();
     let edges: Vec<(String, String, Target)> = members
         .iter()
-        .flat_map(|m| m.calls.iter().map(move |c| (m.service.clone(), c.client.clone(), c.target.clone())))
+        .flat_map(|m| m.calls.iter().map(move |c| (m.service.clone(), edge_label(c), c.target.clone())))
         .collect();
 
     let json_members: Vec<_> = members
@@ -150,8 +158,8 @@ pub fn run(start: &Path, graph: bool) -> Result<Output> {
                 "folder": m.project.root.file_name().map(|n| n.to_string_lossy().to_string()),
                 "port": m.port,
                 "calls": m.calls.iter().map(|c| match &c.target {
-                    Target::Service(s) => json!({ "client": c.client, "service": s, "here": names.contains(&s.as_str()) }),
-                    Target::External(h) => json!({ "client": c.client, "external": h }),
+                    Target::Service(s) => json!({ "client": c.client, "grpc": c.grpc, "service": s, "here": names.contains(&s.as_str()) }),
+                    Target::External(h) => json!({ "client": c.client, "grpc": c.grpc, "external": h }),
                 }).collect::<Vec<_>>(),
             })
         })
@@ -173,10 +181,13 @@ pub fn run(start: &Path, graph: bool) -> Result<Output> {
         let calls: Vec<String> = m
             .calls
             .iter()
-            .map(|c| match &c.target {
-                Target::Service(s) if names.contains(&s.as_str()) => same_or_client(s, &c.client),
-                Target::Service(s) => format!("{} (not in this folder)", same_or_client(s, &c.client)),
-                Target::External(h) => format!("{h} (client {})", c.client),
+            .map(|c| {
+                let call = match &c.target {
+                    Target::Service(s) if names.contains(&s.as_str()) => same_or_client(s, &c.client),
+                    Target::Service(s) => format!("{} (not in this folder)", same_or_client(s, &c.client)),
+                    Target::External(h) => format!("{h} (client {})", c.client),
+                };
+                if c.grpc { format!("{call} over gRPC") } else { call }
             })
             .collect();
         let line = format!("  {:width$}  http://localhost:{:<5}  {:folder_width$}", m.service, m.port, format!("{folder}/"));
@@ -202,6 +213,11 @@ pub fn run(start: &Path, graph: bool) -> Result<Output> {
     text.push_str("\n\n`marlin dev` here runs them together, each finding the others by name. `marlin services --graph`\n\
                    prints the calls as a Mermaid diagram, and `marlin contract check` in a service checks its calls.");
     Ok(Output::new(data, text))
+}
+
+/// The client's name on a graph edge, marked when it's a gRPC client.
+fn edge_label(call: &Call) -> String {
+    if call.grpc { format!("{} gRPC", call.client) } else { call.client.clone() }
 }
 
 /// "payments", or "payments (client billing)" when the client has another name.
@@ -251,7 +267,7 @@ mod tests {
     fn the_folder_lists_its_services_and_their_calls() {
         let dir = std::env::temp_dir().join(format!("marlin-services-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        write(&dir, "orders", "app:\n  name: orders\nmarlin:\n  server:\n    port: 8081\n  clients:\n    payments:\n      service: payments\n    billing:\n      url: http://localhost:8082\n    ledger:\n      url: https://ledger.example.com/api\n");
+        write(&dir, "orders", "app:\n  name: orders\nmarlin:\n  server:\n    port: 8081\n  clients:\n    payments:\n      service: payments\n    billing:\n      url: http://localhost:8082\n    ledger:\n      url: https://ledger.example.com/api\n  grpc:\n    clients:\n      stock:\n        service: stock\n");
         write(&dir, "payments", "app:\n  name: payments\nmarlin:\n  server:\n    port: 8082\n");
         write(&dir, "stock", "app:\n  name: stock\n");
 
@@ -264,13 +280,16 @@ mod tests {
             ("billing", Target::Service("payments".into())),
             ("ledger", Target::External("ledger.example.com".into())),
             ("payments", Target::Service("payments".into())),
+            ("stock", Target::Service("stock".into())),
         ]);
+        assert!(members[0].calls.last().unwrap().grpc);
 
         let out = run(&dir, false).unwrap();
-        assert!(out.text.contains("calls payments (client billing), ledger.example.com (client ledger), payments"), "{}", out.text);
+        assert!(out.text.contains("calls payments (client billing), ledger.example.com (client ledger), payments, stock over gRPC"), "{}", out.text);
         let graph = run(&dir, true).unwrap();
         assert!(graph.text.contains("  orders -->|billing| payments\n"), "{}", graph.text);
         assert!(graph.text.contains("  orders --> payments"), "{}", graph.text);
+        assert!(graph.text.contains("  orders -->|stock gRPC| stock"), "{}", graph.text);
         assert!(graph.text.contains("  orders -.->|ledger| ext_ledger_example_com([\"ledger.example.com\"])"), "{}", graph.text);
         std::fs::remove_dir_all(&dir).unwrap();
     }

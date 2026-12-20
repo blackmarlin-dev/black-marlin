@@ -29,6 +29,8 @@ final class GrpcServices {
     static final String REPLIES = "dev.blackmarlin.grpc.Replies";
     static final String REQUESTS = "dev.blackmarlin.grpc.Requests";
     static final String CONTEXT = "dev.blackmarlin.grpc.GrpcContext";
+    static final String CLIENT = "dev.blackmarlin.grpc.GrpcClient";
+    static final String CHANNEL = "dev.blackmarlin.grpc.GrpcChannel";
     private static final String RPC_METHOD = "io.grpc.stub.annotations.RpcMethod";
 
     enum Kind {
@@ -254,6 +256,18 @@ final class GrpcServices {
             case "BIDI_STREAMING" -> Kind.BIDI_STREAMING;
             default -> null;
         };
+    }
+
+    /**
+     * The gRPC service a stub calls, such as {@code shop.Billing} for a
+     * {@code BillingGrpc.BillingBlockingStub}: the {@code SERVICE_NAME} of the class it's nested in,
+     * or null for any other type.
+     */
+    static String serviceOfStub(TypeMirror stub) {
+        if (stub instanceof DeclaredType declared && declared.asElement().getEnclosingElement() instanceof TypeElement outer) {
+            return serviceName(outer);
+        }
+        return null;
     }
 
     /** The {@code SERVICE_NAME} constant, such as {@code shop.Greeter}. */

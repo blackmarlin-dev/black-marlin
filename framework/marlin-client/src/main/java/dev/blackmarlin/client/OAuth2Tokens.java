@@ -97,7 +97,15 @@ public final class OAuth2Tokens {
      * cached token is dropped.
      */
     public static Optional<OAuth2Tokens> fromConfig(Config config, String client) {
-        String p = "marlin.clients." + client + ".oauth2.";
+        return fromConfig(config, "marlin.clients.", client);
+    }
+
+    /**
+     * The tokens for {@code <prefix><client>.oauth2.*}, such as {@code marlin.grpc.clients.} for
+     * marlin-grpc's channels; empty when there are no {@code oauth2} settings.
+     */
+    public static Optional<OAuth2Tokens> fromConfig(Config config, String prefix, String client) {
+        String p = prefix + client + ".oauth2.";
         Optional<String> clientId = config.get(p + "client-id").filter(v -> !v.isBlank());
         if (clientId.isEmpty()) {
             boolean partly = config.keys().stream().anyMatch(k -> k.startsWith(p) && config.get(k).filter(v -> !v.isBlank()).isPresent());

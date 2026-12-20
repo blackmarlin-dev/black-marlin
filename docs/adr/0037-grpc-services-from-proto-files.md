@@ -1,6 +1,6 @@
 # 0037. gRPC: services from `.proto` files, checked at build time, on the Helidon engine
 
-**Status:** accepted; G1 built · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
+**Status:** accepted; G1 and G2 built · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
 
 ## Context
 ADR 0013 left protocols to the engines and the programming model to Marlin, with gRPC last in
@@ -274,3 +274,35 @@ static BillingGrpc.BillingBlockingStub billing(GrpcChannel channel) {
   `GreeterGrpc` or a `GreeterService`. The `.proto` package is `<base package>.<name>` whatever
   the layout, so moving Java folders doesn't rename the service on the wire; messages go in
   `<base package>.<name>.proto`.
+
+## As built (G2)
+- **Settings** are under `marlin.grpc.clients.<name>`: `url`, `urls` or `service`, `deadline`
+  (10s), `token`, `oauth2.*` and `headers.<key>`. They're apart from `marlin.clients`, so an HTTP
+  client and a gRPC client may share a name. marlin-grpc depends on marlin-client, whose
+  `Instances` (now public) finds and spreads over the instances, and whose `OAuth2Tokens` reads
+  the `oauth2` settings under any prefix.
+- **`GrpcChannel`** is an `io.grpc.Channel` with one grpc-java OkHttp channel per instance, not
+  Helidon's client (see G1). It picks an instance per call, skips one that answers
+  `UNAVAILABLE`, adds the token and headers, and records `grpc.client.calls` and
+  `grpc.client.duration`. A call answered `UNAUTHENTICATED` drops the cached OAuth2 token; the call
+  itself isn't repeated. Channels aren't closed at shutdown: the container closes no providers,
+  and grpc-java's threads are daemons.
+- **Deadlines carry on** through `GrpcContext.current()`, a scoped value bound while a
+  `@GrpcService` method runs, which apps can read too.
+- **Wiring.** The processor passes `GrpcChannel.fromConfig(app, "<name>")` for the `GrpcChannel`
+  parameter of a `@GrpcClient` `@Provides` method. New build checks: `@GrpcClient` off a
+  `@Provides` method, a name that can't be a setting, no `GrpcChannel` parameter or two, and a
+  `GrpcChannel` without `@GrpcClient`. The metadata's `grpc.clients` records each client's name,
+  the service its stub calls (the `SERVICE_NAME` of the class the stub is nested in), the stub
+  and the provider.
+- **`StubGrpc`** is in marlin-testing (with grpc and Helidon's gRPC server as compile-only
+  dependencies, as for `TestApp.grpc`). It serves `BindableService`s and records each call's
+  method and metadata.
+- **CLI.** `marlin g grpc-client <name> --proto <file>` copies the file to
+  `src/main/proto/<proto package>/`, never over a different one, and notes imports to copy too. It
+  writes `<Name>GrpcClientModule` exporting the blocking stub, imported by the nearest module, the
+  settings and `<NAME>_GRPC_URL` in `.env.example`, and a `StubGrpc` test when the service has a
+  unary rpc on its own file's messages. `cli/src/proto.rs` reads the `.proto` file; G3's contract
+  check will build on it. `marlin services` marks gRPC clients "over gRPC", and `marlin explain`
+  lists a module's rpcs and gRPC clients. `marlin g grpc` and `g grpc-client` run
+  `marlin add grpc` when it's missing.

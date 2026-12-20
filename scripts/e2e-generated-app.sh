@@ -1273,7 +1273,7 @@ cd "$work"
     || { echo "error: marlin add docker didn't run Kafka in compose.yaml" >&2; exit 1; }
 )
 
-step "marlin add grpc and g grpc: a signed-in test calls the generated service over HTTP/2 on the app's port; marlin routes and the access lock list its rpc"
+step "marlin add grpc, g grpc and g grpc-client: a signed-in test calls the generated service over HTTP/2 on the app's port; marlin routes and the access lock list its rpc; a client for another service passes its StubGrpc test"
 cd "$work"
 "$marlin" new greet-api >/dev/null
 (
@@ -1301,6 +1301,29 @@ cd "$work"
   "$marlin" security lock >/dev/null
   grep -q '"GRPC com.example.greetapi.greeter.Greeter/Hello"' access.lock.json \
     || { echo "error: marlin security lock didn't record the Hello rpc" >&2; exit 1; }
+  # Another team's service: g grpc-client copies its .proto file and writes a client tested against StubGrpc.
+  cat > ../stock.proto <<'PROTO'
+syntax = "proto3";
+package acme.stock.v1;
+option java_package = "com.acme.stock.v1";
+option java_multiple_files = true;
+service Stock {
+  rpc Reserve (ReserveRequest) returns (ReserveReply);
+}
+message ReserveRequest { string sku = 1; int32 quantity = 2; }
+message ReserveReply { bool reserved = 1; }
+PROTO
+  "$marlin" g grpc-client stock --proto ../stock.proto --force
+  [ -f src/main/proto/acme/stock/v1/stock.proto ] \
+    && [ -f src/test/java/com/example/greetapi/stock/client/StockGrpcClientModuleTest.java ] \
+    || { echo "error: marlin g grpc-client didn't copy stock.proto and write StockGrpcClientModule's test" >&2; exit 1; }
+  grep -q 'url: ${STOCK_GRPC_URL:http://localhost:9090}' src/main/resources/application.yml \
+    || { echo "error: marlin g grpc-client didn't add marlin.grpc.clients.stock to application.yml" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'tests="[1-9][0-9]*" skipped="0" failures="0" errors="0"' build/test-results/test/*StockGrpcClientModuleTest.xml \
+    || { echo "error: greet-api's StockGrpcClientModuleTest failed" >&2; exit 1; }
+  grep -q '"name":"stock","service":"acme.stock.v1.Stock"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
+    || { echo "error: the metadata doesn't record the stock gRPC client" >&2; exit 1; }
 )
 
 step "OK: generated apps build and pass their tests ($work)"

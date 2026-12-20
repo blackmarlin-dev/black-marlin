@@ -296,6 +296,18 @@ pub fn grpc_rpcs(value: &Value) -> Vec<Value> {
     out
 }
 
+/// The `@GrpcClient` providers in `module` (ADR 0037): `name`, `service` (the gRPC service the
+/// stub calls, or null), `stub` and `provider` (`com.acme.ClientsModule#billing`).
+pub fn grpc_clients(value: &Value, module: &str) -> Vec<Value> {
+    value["grpc"]["clients"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c["module"].as_str() == Some(module))
+        .collect()
+}
+
 /// What an rpc reads and writes: `HelloRequest -> HelloReply`, with `stream` on a streaming side.
 fn rpc_body(rpc: &Value) -> String {
     let kind = rpc["kind"].as_str().unwrap_or_default();
@@ -620,7 +632,15 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
         "  Imported by:      {}\n",
         if imported_by.is_empty() { "none".to_string() } else { imported_by.join(", ") }
     ));
-    if routes.is_empty() {
+    let rpcs: Vec<Value> = m.value["grpc"]["services"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s["module"].as_str() == Some(type_name.as_str()))
+        .flat_map(|s| s["rpcs"].as_array().cloned().unwrap_or_default())
+        .collect();
+    if routes.is_empty() && rpcs.is_empty() {
         text.push_str("  Serves:           no routes\n");
     } else {
         text.push_str("  Serves:\n");
@@ -632,6 +652,26 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
                 r["path"].as_str().unwrap_or_default(),
                 simple_handler(r["handler"].as_str().unwrap_or_default()),
                 if wrapped.is_empty() { String::new() } else { format!("  [{}]", wrapped.join(", ")) }
+            ));
+        }
+        for r in &rpcs {
+            text.push_str(&format!(
+                "    GRPC {} -> {}\n",
+                r["method"].as_str().unwrap_or_default(),
+                simple_handler(r["handler"].as_str().unwrap_or_default())
+            ));
+        }
+    }
+    // gRPC services this module's @GrpcClient providers call (marlin-grpc).
+    let grpc_clients = grpc_clients(&m.value, &type_name);
+    if !grpc_clients.is_empty() {
+        text.push_str("  Calls over gRPC:\n");
+        for c in &grpc_clients {
+            text.push_str(&format!(
+                "    {} (client {}) -> {}\n",
+                c["service"].as_str().unwrap_or("a service"),
+                c["name"].as_str().unwrap_or_default(),
+                simple_handler(c["provider"].as_str().unwrap_or_default())
             ));
         }
     }
@@ -658,7 +698,8 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
     }
     text.push_str(stale_note(&m));
     Ok(Output::new(
-        json!({ "module": module, "importedBy": imported_by, "routes": routes, "consumes": consumes, "stale": m.stale }),
+        json!({ "module": module, "importedBy": imported_by, "routes": routes, "rpcs": rpcs, "grpcClients": grpc_clients,
+                "consumes": consumes, "stale": m.stale }),
         text,
     ))
 }

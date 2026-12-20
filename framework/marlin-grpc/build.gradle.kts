@@ -8,8 +8,10 @@ description = "gRPC: services from .proto files, with plain blocking methods che
 dependencies {
     api(project(":framework:marlin-core"))
     api(project(":framework:marlin-server-helidon"))
+    // @GrpcClient channels find services and fetch OAuth2 tokens as HTTP clients do.
+    api(project(":framework:marlin-client"))
     api(libs.helidon.webserver.grpc)
-    // The client side (TestApp.grpc now, @GrpcClient channels in G2): grpc-java's OkHttp transport.
+    // The client side (GrpcChannel, TestApp.grpc, StubGrpc's callers): grpc-java's OkHttp transport.
     // Helidon's gRPC client drops grpc-message and the error details trailers.
     api(libs.grpc.okhttp)
     api(libs.grpc.api)

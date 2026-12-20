@@ -203,7 +203,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                     }
                     GrpcContext grpc = new GrpcContext(method, metadata(headers), Optional.ofNullable(deadline),
                         Principal.current(ctx));
-                    return switch (call.kind()) {
+                    return ScopedValue.where(GrpcContext.CURRENT, grpc).call(() -> switch (call.kind()) {
                         case UNARY -> call.unary().handle(ctx, single, grpc);
                         case SERVER_STREAMING -> {
                             call.serverStreaming().handle(ctx, single, this::send, grpc);
@@ -214,7 +214,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                             call.bidiStreaming().handle(ctx, requests(), this::send, grpc);
                             yield null;
                         }
-                    };
+                    });
                 });
                 if (call.kind() == GrpcCalls.Kind.UNARY || call.kind() == GrpcCalls.Kind.CLIENT_STREAMING) {
                     if (result == null) {

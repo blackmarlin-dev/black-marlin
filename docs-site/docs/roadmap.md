@@ -31,7 +31,7 @@ changes within a major version.
   dead-letter topics, an outbox in Postgres for events published inside transactions, an AsyncAPI
   document, `marlin topics`, and event checks in `marlin contract check`), gRPC services from
   `.proto` files (checked at build time, with the same access rules as routes, on the Helidon
-  engine's port), and service names (clients that call a service by name, resolved by config,
+  engine's port) and gRPC clients by service name with deadlines that carry on, and service names (clients that call a service by name, resolved by config,
   Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
 - **Config:** typed `@Config` records checked at build time, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
@@ -44,8 +44,8 @@ changes within a major version.
 
 ## Next
 
-- **More [gRPC](guides/grpc.md):** clients by service name with deadlines that carry on, then
-  the health and reflection services, the Dev UI and `.proto` checks in `marlin contract check`.
+- **More [gRPC](guides/grpc.md):** the health and reflection services, the Dev UI, and `.proto`
+  checks in `marlin contract check`.
 - **Readable schedules** for the [scheduler](guides/scheduler.md): intervals such as every three
   months on a given day and time, and a `Repeat` enum for common ones, checked at build time and
   turned into the cron expressions the scheduler already runs.

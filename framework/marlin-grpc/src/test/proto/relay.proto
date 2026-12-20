@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package marlin.test;
+
+import "greeter.proto";
+
+option java_package = "dev.blackmarlin.grpc.client.proto";
+option java_multiple_files = true;
+
+// Served by the client tests' app, which forwards each call to an upstream Greeter.
+service Relay {
+  rpc Forward (HelloRequest) returns (HelloReply);
+}
