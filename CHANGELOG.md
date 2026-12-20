@@ -3,19 +3,30 @@
 All notable changes to Black Marlin are recorded here. Versions follow
 [semantic versioning](https://semver.org); before 1.0, a minor version can change the API.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-20)
 
 The first public release.
 
-- **Core:** the NestJS style with modules and providers checked at build time, validation,
-  `async`/`await` on virtual threads, interceptors, `@Transactional`, `@Idempotent`, config
-  profiles with `.env`, health endpoints and graceful shutdown.
+- **Core:** the NestJS style with modules and providers checked at build time (cycles included),
+  validation, `async`/`await` on virtual threads, interceptors, `@Transactional`, `@Idempotent`,
+  health endpoints and graceful shutdown.
+- **Config:** profiles with `.env`, typed `@Config` records checked at startup, `Live` values
+  reloaded while the app runs, secrets from files, age-encrypted files in git, Vault, AWS Secrets
+  Manager and Google Secret Manager, credentials rotated without downtime, and
+  `marlin config check --strict`.
 - **Servers:** Helidon and JDK engines.
-- **Security:** deny-by-default access, JWT and OIDC, API keys, accounts with Argon2id and cookie
-  sessions, CORS, rate limits and security headers.
+- **Security:** deny-by-default access with roles, permissions and groups, JWT and OIDC, API keys,
+  accounts with Argon2id and cookie sessions, second factors (TOTP, recovery codes, email and SMS
+  codes, step-up), sign-in with OAuth2 providers, CORS, rate limits, security headers and audit
+  events.
 - **Data:** repositories generated at build time on Postgres, with queries checked against the
-  schema, tenancy, soft delete, audit columns, query budgets and Flyway migrations.
-- **Services:** HTTP clients, Redis, scheduled jobs, job queues, streamed downloads and `@Form`
-  uploads, file storage, server-rendered pages with jte or Handlebars, and email.
-- **Tools:** OpenAPI and Swagger UI, the Dev UI, `@MarlinTest`, the `marlin` CLI and its MCP
-  server, `marlin-ai`, and Docker, Kubernetes and CI files.
+  schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns,
+  `@Stored` enum codes, `@Mask` in responses, and Flyway migrations.
+- **Services:** HTTP clients by service name (config, Kubernetes DNS or Consul), Redis, `@Cached`,
+  scheduled jobs, job queues, streamed downloads and `@Form` uploads, file storage,
+  server-rendered pages with jte or Handlebars, email, Kafka events with an outbox, and gRPC
+  services and clients from `.proto` files.
+- **Tools:** OpenAPI, AsyncAPI and Swagger UI, the Dev UI and a production ops view, `@MarlinTest`,
+  the `marlin` CLI and its MCP server (with `marlin contract check`, `marlin services`,
+  `marlin g test` and `marlin package`), `marlin ts-client` for TypeScript frontends,
+  `marlin-ai`, and Docker, Kubernetes and CI files.
