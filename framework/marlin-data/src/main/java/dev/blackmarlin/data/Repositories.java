@@ -31,6 +31,24 @@ public final class Repositories {
             + " had version " + version + "). Load it again and reapply your change.");
     }
 
+    /**
+     * Like {@link #translate(DataException, String)}, but a duplicate in a unique index the entity
+     * declares answers 409 naming its fields, as {@code errors}, so a form can show "is already
+     * taken" next to the input.
+     *
+     * @param unique the entity's unique indexes by name, with their components
+     */
+    public static RuntimeException translate(DataException e, String entity, Map<String, List<String>> unique) {
+        List<String> fields = "23505".equals(e.sqlState()) && e.constraint() != null ? unique.get(e.constraint()) : null;
+        if (fields == null) {
+            return translate(e, entity);
+        }
+        List<dev.blackmarlin.core.validation.Violation> taken = fields.stream()
+            .map(f -> new dev.blackmarlin.core.validation.Violation(f, "is already taken")).toList();
+        return new dev.blackmarlin.core.validation.ValidationException(409, "A " + entity + " with this "
+            + String.join(" and ", fields) + " already exists.", taken, e);
+    }
+
     /** A constraint violation as 409 naming the constraint; other errors unchanged. */
     public static RuntimeException translate(DataException e, String entity) {
         String constraint = e.constraint() == null ? "" : " (" + e.constraint() + ")";
@@ -146,6 +164,27 @@ public final class Repositories {
         Map<K, List<T>> out = new HashMap<>();
         for (T row : rows) {
             out.computeIfAbsent(key.apply(row), k -> new ArrayList<>()).add(row);
+        }
+        return out;
+    }
+
+    /** The rows of a many-to-many relation's (root id, row) pairs, in order. */
+    public static <K, T> List<T> values(List<Map.Entry<K, T>> pairs) {
+        List<T> out = new ArrayList<>(pairs.size());
+        for (Map.Entry<K, T> pair : pairs) {
+            out.add(pair.getValue());
+        }
+        return out;
+    }
+
+    /**
+     * A many-to-many relation's rows by root id: {@code rows} holds one row for each pair, in the
+     * pairs' order (the pairs' own rows, or the shapes loaded from them).
+     */
+    public static <K, R> Map<K, List<R>> groupedBy(List<? extends Map.Entry<K, ?>> pairs, List<R> rows) {
+        Map<K, List<R>> out = new HashMap<>();
+        for (int i = 0; i < pairs.size(); i++) {
+            out.computeIfAbsent(pairs.get(i).getKey(), k -> new ArrayList<>()).add(rows.get(i));
         }
         return out;
     }

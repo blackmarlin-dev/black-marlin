@@ -299,6 +299,32 @@ pub fn draft(project: &Project) -> Result<Option<String>> {
     Ok(Some(std::fs::read_to_string(&file).unwrap_or_default()))
 }
 
+/// The indexes in db/schema.json that no `@Index` or `@Unique` declares, from a draft build.
+pub fn undeclared(project: &Project) -> Result<Output> {
+    if !project.root.join("db/schema.json").is_file() {
+        bail!("there's no db/schema.json to list indexes from. Run `marlin db sync` first.");
+    }
+    crate::db::draft(project)?;
+    let file = project.root.join("build/marlin/draft.sql.undeclared");
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        bail!("this version of the framework doesn't list indexes. Upgrade dev.blackmarlin to the CLI's version, {}.",
+            env!("CARGO_PKG_VERSION"));
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+    let data = json!({ "undeclared": lines });
+    if lines.is_empty() {
+        return Ok(Output::new(data, "Every index on the @Table records' tables is declared with @Index or @Unique."));
+    }
+    Ok(Output::new(
+        data,
+        format!(
+            "Indexes no @Index or @Unique declares ({}). They're fine to keep; declare the ones queries rely on, so the build checks them:\n  {}",
+            lines.len(),
+            lines.join("\n  ")
+        ),
+    ))
+}
+
 /// Compiles once in sync mode and reads the queries the processor wrote.
 fn compiled_queries(project: &Project) -> Result<Vec<Value>> {
     let sources = project.root.join("src/main/java");

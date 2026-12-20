@@ -171,6 +171,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 // Agents work in trees with pending edits; their changes are reviewed as a whole.
                 force: true,
                 empty: args["empty"].as_bool().unwrap_or(false),
+                list_undeclared: false,
                 log: args["log"].as_bool().unwrap_or(false),
                 topic: args["topic"].as_str().map(str::to_string),
                 event: args["event"].as_str().map(str::to_string),

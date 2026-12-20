@@ -4,6 +4,7 @@ import dev.blackmarlin.data.CreatedAt;
 import dev.blackmarlin.data.Id;
 import dev.blackmarlin.data.Json;
 import dev.blackmarlin.data.Table;
+import dev.blackmarlin.data.Unique;
 import dev.blackmarlin.data.UpdatedAt;
 import dev.blackmarlin.data.Version;
 import java.math.BigDecimal;
@@ -14,7 +15,7 @@ import java.util.UUID;
 @Table("orders")
 public record Order(
     @Id UUID id,
-    String reference,
+    @Unique String reference,
     String customerEmail,
     Status status,
     BigDecimal total,

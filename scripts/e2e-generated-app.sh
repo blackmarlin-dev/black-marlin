@@ -1278,7 +1278,32 @@ JAVA
   "$marlin" db sync >/dev/null
   "$marlin" g migration nothing_changed --force --dry-run | grep -q "nothing to draft" \
     || { echo "error: marlin g migration drafted something although the entities match the snapshot" >&2; exit 1; }
-  rm build.log sync.txt draft.txt
+
+  # @Index is checked against the snapshot's indexes and drafted by marlin g migration; an index
+  # no record declares is listed, not an error.
+  cp "$order" "$order.orig"
+  sed -i.bak 's/^    String name,$/    @dev.blackmarlin.data.Index String name,/' "$order" && rm -f "$order.bak"
+  grep -q "@dev.blackmarlin.data.Index String name," "$order" || { echo "error: couldn't add @Index to $order" >&2; exit 1; }
+  if ./gradlew --quiet compileJava >build.log 2>&1; then
+    echo "error: the build passed although orders has no index on name" >&2; exit 1
+  fi
+  grep -q "orders needs the index (name) for @Index on Order.name. Run \`marlin g migration\` to draft it" build.log \
+    || { echo "error: the build didn't report the missing index:" >&2; cat build.log >&2; exit 1; }
+  "$marlin" g migration orders_name_index --force > draft.txt
+  drafted=$(find src/main/resources/db/migration -name 'V*__orders_name_index.sql')
+  grep -q "^create index orders_name_idx on orders (name);$" "$drafted" \
+    || { echo "error: marlin g migration didn't draft the index:" >&2; cat "$drafted" >&2; exit 1; }
+  "$marlin" db sync >/dev/null
+  grep -q '"name": "orders_name_idx"' db/schema.json \
+    || { echo "error: marlin db sync didn't record the orders_name_idx index" >&2; exit 1; }
+  ./gradlew --quiet build
+  mv "$order.orig" "$order"
+  "$marlin" g migration --list-undeclared --force > undeclared.txt
+  grep -q "orders: orders_name_idx (name)" undeclared.txt \
+    || { echo "error: marlin g migration --list-undeclared didn't list orders_name_idx:" >&2; cat undeclared.txt >&2; exit 1; }
+  rm "$drafted"
+  "$marlin" db sync >/dev/null
+  rm build.log sync.txt draft.txt undeclared.txt
 )
 
 step "marlin add kafka, g event and g consumer: an event published in a transaction goes through the outbox to the consumer; AsyncAPI, marlin topics and compose list it"

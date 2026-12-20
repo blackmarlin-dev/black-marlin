@@ -21,6 +21,7 @@ import dev.blackmarlin.tests.data.app.Books;
 import dev.blackmarlin.tests.data.app.Books.BookDetails;
 import dev.blackmarlin.tests.data.app.Chapter;
 import dev.blackmarlin.tests.data.app.DataTestModule;
+import dev.blackmarlin.tests.data.app.Tag;
 import dev.blackmarlin.testing.MarlinTest;
 import java.util.Comparator;
 import java.util.List;
@@ -45,6 +46,8 @@ class ResultShapesTest {
         db.update("delete from chapters");
         db.update("delete from covers");
         db.update("delete from book_notes");
+        db.update("delete from book_tags");
+        db.update("delete from tags");
         db.update("delete from books");
         db.update("delete from authors");
         db.update("insert into authors (id, name) values (?, 'Ada'), (?, 'Grace')", ada, grace);
@@ -69,6 +72,31 @@ class ResultShapesTest {
         // Postgres compares uuids as unsigned bytes, as their text sorts; UUID.compareTo is signed.
         assertEquals(ids.stream().sorted(Comparator.comparing(UUID::toString)).toList(), ids, "chapters come in id order");
         assertTrue(books.findDetailsById(UUID.randomUUID()).isEmpty());
+    }
+
+    @Test
+    void manyToManyGoesThroughTheJoinTableInOneQuery(Books books, Db db) {
+        UUID history = UUID.randomUUID();
+        UUID science = UUID.randomUUID();
+        db.update("insert into tags (id, label) values (?, 'history'), (?, 'science')", history, science);
+        db.update("insert into book_tags (book_id, tag_id) values (?, ?), (?, ?), (?, ?)", engines, history, engines, science,
+            compilers, science);
+
+        Books.Tagged tagged = books.findTaggedById(engines).orElseThrow();
+        assertEquals(List.of("history", "science"), tagged.tags().stream().map(Tag::label).sorted().toList());
+        assertEquals(List.of(), books.findTaggedById(notes).orElseThrow().tags(), "no links, no tags");
+
+        List<Book> rows = books.findAll();
+        QueryLog joined = QueryLog.capture(() -> books.tagged(rows));
+        assertEquals(1, joined.count(), "three books, one query through book_tags: " + joined.statements());
+        List<Books.Tagged> all = books.tagged(rows);
+        assertEquals(3, all.size());
+        assertEquals(List.of("science"), all.stream().filter(t -> t.book().id().equals(compilers)).findFirst().orElseThrow()
+            .tags().stream().map(Tag::label).toList());
+
+        Books.TaggedShelf shelf = books.findTaggedShelfById(engines).orElseThrow();
+        Books.TagUse sciences = shelf.tags().stream().filter(t -> t.tag().id().equals(science)).findFirst().orElseThrow();
+        assertEquals(List.of("Compilers", "Engines"), sciences.books().stream().map(Book::title).sorted().toList());
     }
 
     @Test

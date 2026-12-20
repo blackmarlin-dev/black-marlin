@@ -54,6 +54,10 @@ class HttpPipelineTest {
         router.add(new Route(HttpMethod.GET, "/missing", List.of(), ctx -> {
             throw HttpStatusException.notFound("Order 7 not found");
         }, "test", false));
+        router.add(new Route(HttpMethod.GET, "/taken", List.of(), ctx -> {
+            throw new dev.blackmarlin.core.validation.ValidationException(409, "A User with this email already exists.",
+                List.of(new dev.blackmarlin.core.validation.Violation("email", "is already taken")), null);
+        }, "test", false));
         Config config = Config.load(Path.of("build/no-config-here"), new String[0], Map.of(),
             HttpPipelineTest.class.getClassLoader());
         return new HttpPipeline(router, List.of(global), null, config, false);
@@ -77,6 +81,15 @@ class HttpPipelineTest {
         assertTrue(requestLines.get(1).startsWith("GET /boom -> 500 ("), "a thrown error is logged as 500, not 200: "
             + requestLines.get(1));
         assertTrue(requestLines.get(2).endsWith("ms): Order 7 not found"), requestLines.get(2));
+    }
+
+    @Test
+    void fieldsRefusedWithAnotherStatusKeepItAndListTheFields() {
+        FakeExchange taken = get(pipeline(), "/taken", Map.of());
+        assertEquals(409, taken.status);
+        String body = taken.bodyText();
+        assertTrue(body.contains("\"status\":409") && body.contains("\"errors\":[{") && body.contains("\"field\":\"email\"")
+            && body.contains("\"message\":\"is already taken\""), body);
     }
 
     @Test

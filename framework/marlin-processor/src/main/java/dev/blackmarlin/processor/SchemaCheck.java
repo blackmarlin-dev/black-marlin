@@ -68,8 +68,23 @@ final class SchemaCheck {
     record Link(String name, String column, String target, String references) {
     }
 
+    /** An index from the snapshot: its key columns (or expressions), order, method and predicate. */
+    private record Idx(String name, List<String> columns, List<Boolean> descending, boolean unique, String method,
+                       String where) {
+
+        String definition() {
+            List<String> out = new ArrayList<>();
+            for (int i = 0; i < columns.size(); i++) {
+                out.add(columns.get(i) + (i < descending.size() && descending.get(i) ? " desc" : ""));
+            }
+            return (method.equals("btree") ? "" : "using " + method + " ") + "(" + String.join(", ", out) + ")"
+                + (where == null || where.isEmpty() ? "" : " where " + where);
+        }
+    }
+
+    /** @param indexes the indexes other than the primary key; null in a snapshot written before they were recorded */
     private record Table(String schema, String name, Map<String, Column> columns, List<String> primaryKey,
-                         List<List<String>> unique, List<Link> links) {
+                         List<List<String>> unique, List<Link> links, List<Idx> indexes) {
 
         String qualified() {
             return schema.equals("public") ? name : schema + "." + name;
@@ -297,7 +312,22 @@ final class SchemaCheck {
                     }
                 }
             }
-            Table table = new Table((String) t.get("schema"), (String) t.get("name"), columns, key, unique, links);
+            List<Idx> indexes = null;
+            if (t.get("indexes") instanceof List<?> is) {
+                indexes = new ArrayList<>();
+                for (Object i : is) {
+                    if (i instanceof Map<?, ?> m && m.get("columns") instanceof List<?> cs) {
+                        List<Boolean> desc = new ArrayList<>();
+                        if (m.get("descending") instanceof List<?> ds) {
+                            ds.forEach(d -> desc.add(Boolean.TRUE.equals(d)));
+                        }
+                        indexes.add(new Idx(String.valueOf(m.get("name")), cs.stream().map(String::valueOf).toList(), desc,
+                            Boolean.TRUE.equals(m.get("unique")), String.valueOf(m.get("method")),
+                            m.get("where") instanceof String w ? w : ""));
+                    }
+                }
+            }
+            Table table = new Table((String) t.get("schema"), (String) t.get("name"), columns, key, unique, links, indexes);
             tables.put(table.schema() + "." + table.name(), table);
         }
         return tables;
@@ -457,6 +487,98 @@ final class SchemaCheck {
             }
         }
         return ok;
+    }
+
+    // ------------------------------------------------------------------ @Index and @Unique
+
+    /** Whether the build already said the snapshot predates index checks. */
+    private boolean saidNoIndexes;
+    /** In a draft build, per table, the indexes no record declares, for {@code --list-undeclared}. */
+    private final Map<String, List<String>> undeclared = new TreeMap<>();
+
+    /**
+     * Checks the indexes {@code type} declares against its table, or drafts the missing ones.
+     *
+     * @return the name each declared index has in the database (another name when the table has
+     *         the same index under it), or null after reporting errors through {@code fail}
+     */
+    Map<String, String> checkIndexes(TypeElement type, String tableName, List<Indexes.Declared> declared,
+                                     BiConsumer<Element, String> fail) {
+        Map<String, String> names = new LinkedHashMap<>();
+        if (tables == null) {
+            return names;
+        }
+        Table table = tables.get(key(tableName));
+        if (table == null) {
+            if (draft != null) {
+                String folded = tableName.toLowerCase(Locale.ROOT);
+                declared.forEach(d -> draft(folded, "-- " + d.label() + "\n" + d.create(folded)));
+            }
+            return names;
+        }
+        if (table.indexes() == null) {
+            if (!declared.isEmpty() && !saidNoIndexes) {
+                saidNoIndexes = true;
+                env.getMessager().printMessage(Diagnostic.Kind.WARNING, "db/schema.json was written before marlin db sync"
+                    + " recorded indexes, so @Index and @Unique aren't checked against it yet. Run `marlin db sync` again.");
+            }
+            return names;
+        }
+        boolean ok = true;
+        java.util.Set<String> matched = new java.util.HashSet<>();
+        for (Indexes.Declared d : declared) {
+            Idx named = table.indexes().stream().filter(i -> i.name().equalsIgnoreCase(d.name())).findFirst().orElse(null);
+            Idx found = named != null && same(d, named) ? named
+                : named == null ? table.indexes().stream().filter(i -> same(d, i)).findFirst().orElse(null) : null;
+            if (found != null) {
+                names.put(d.name(), found.name());
+                matched.add(found.name());
+                continue;
+            }
+            String kind = d.unique() ? "the unique index " : "the index ";
+            if (draft != null) {
+                String note = "-- " + d.label() + ". On a large table, use `create index concurrently` in a migration of its own.\n";
+                draft(table.qualified(), note + (named == null ? "" : "drop index " + (table.schema().equals("public") ? ""
+                    : table.schema() + ".") + named.name() + ";\n") + d.create(table.qualified()));
+                matched.add(d.name());
+                continue;
+            }
+            if (named == null) {
+                fail.accept(d.element(), table.qualified() + " needs " + kind + d.definition() + " for " + d.label() + "."
+                    + " Run `marlin g migration` to draft it, or remove the " + d.label().substring(0, d.label().indexOf(' '))
+                    + ".");
+            } else {
+                fail.accept(d.element(), table.qualified() + " has an index named " + named.name() + ", but it's "
+                    + (named.unique() ? "unique " : "") + named.definition() + ", and " + d.label() + " declares "
+                    + (d.unique() ? "unique " : "") + d.definition() + ". Run `marlin g migration` to draft the change, or"
+                    + " declare it as Postgres has it (predicates as Postgres prints them).");
+            }
+            ok = false;
+        }
+        if (draft != null) {
+            List<String> rest = table.indexes().stream().filter(i -> !matched.contains(i.name()))
+                .map(i -> i.name() + " " + (i.unique() ? "unique " : "") + i.definition()).toList();
+            if (!rest.isEmpty()) {
+                undeclared.put(table.qualified(), rest);
+            }
+        }
+        return ok ? names : null;
+    }
+
+    /** Whether a declared index is the snapshot's: columns, order, uniqueness, method and predicate. */
+    private static boolean same(Indexes.Declared d, Idx i) {
+        List<Boolean> desc = new ArrayList<>(i.descending());
+        while (desc.size() < i.columns().size()) {
+            desc.add(false);
+        }
+        return d.unique() == i.unique() && d.method().equalsIgnoreCase(i.method())
+            && d.columns().equals(i.columns().stream().map(c -> c.toLowerCase(Locale.ROOT)).toList())
+            && d.descending().equals(desc) && predicate(d.where()).equals(predicate(i.where()));
+    }
+
+    /** A predicate compared as Postgres prints it, ignoring case, spaces and brackets. */
+    private static String predicate(String sql) {
+        return sql == null ? "" : sql.toLowerCase(Locale.ROOT).replaceAll("[\\s()]", "");
     }
 
     // ------------------------------------------------------------------ @Query
@@ -619,6 +741,10 @@ final class SchemaCheck {
             Path path = Path.of(file);
             Files.createDirectories(path.toAbsolutePath().getParent());
             Files.writeString(path, sql.isEmpty() ? "" : sql + "\n");
+            // For `marlin g migration --list-undeclared`: the tables' indexes no record declares.
+            List<String> lines = new ArrayList<>();
+            undeclared.forEach((table, list) -> list.forEach(i -> lines.add(table + ": " + i)));
+            Files.writeString(Path.of(file + ".undeclared"), lines.isEmpty() ? "" : String.join("\n", lines) + "\n");
         } catch (IOException e) {
             env.getMessager().printMessage(Diagnostic.Kind.ERROR, "Couldn't write " + file + " for marlin g migration: "
                 + e.getMessage() + ". Check that the build folder is writable.");

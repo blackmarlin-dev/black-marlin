@@ -125,6 +125,10 @@ final class RepositoryGenerator {
     private final Map<String, Optional<Entity>> entities = new HashMap<>();
     private final SchemaCheck schema;
     private final StoredEnums storedEnums;
+    /** Per entity, its declared indexes. */
+    private final Map<String, List<Indexes.Declared>> declaredIndexes = new HashMap<>();
+    /** Per entity, its unique indexes by their name in the database, with their components: what a 409 names. */
+    private final Map<String, Map<String, List<String>>> uniqueIndexes = new HashMap<>();
     /** Every @Query as the generated code runs it, for {@code marlin db sync} to describe. */
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
 
@@ -272,7 +276,8 @@ final class RepositoryGenerator {
         String key = type.getQualifiedName().toString();
         if (!entities.containsKey(key)) {
             Entity entity = entity(type, repo, fail);
-            boolean ok = entity != null && schema.check(type, entity.table(), entity.props().stream()
+            List<Indexes.Declared> declared = entity == null ? null : indexes(entity, fail);
+            boolean ok = declared != null && schema.check(type, entity.table(), entity.props().stream()
                 .<SchemaCheck.Mapped>mapMulti((p, out) -> {
                     // Encrypted values and their blind index are bytea, whatever the component's type.
                     out.accept(new SchemaCheck.Mapped(p.name(), p.column(), p.encrypted() ? bytes() : p.type(),
@@ -283,9 +288,45 @@ final class RepositoryGenerator {
                     }
                 })
                 .toList(), entity.generatedId(), fail);
+            Map<String, String> names = ok ? schema.checkIndexes(type, entity.table(), declared, fail) : null;
+            ok &= names != null;
+            if (ok) {
+                declaredIndexes.put(key, declared);
+                uniqueIndexes.put(key, Indexes.uniques(declared, names));
+            }
             entities.put(key, ok ? Optional.of(entity) : Optional.empty());
         }
         return entities.get(key).orElse(null);
+    }
+
+    /** The entity's @Index and @Unique declarations; null after reporting what's wrong. */
+    private List<Indexes.Declared> indexes(Entity entity, BiConsumer<Element, String> fail) {
+        Map<String, String> columns = new LinkedHashMap<>();
+        entity.props().forEach(p -> columns.put(p.name(), p.column()));
+        List<Indexes.Declared> declared = Indexes.read(env, entity.type(), entity.table(), columns,
+            entity.deletedAt() == null ? null : entity.deletedAt().column(), fail);
+        if (declared == null) {
+            return null;
+        }
+        for (Indexes.Declared d : declared) {
+            for (String c : d.components()) {
+                Prop p = entity.prop(c).orElseThrow();
+                if (p.encrypted()) {
+                    fail.accept(d.element(), d.label() + " covers " + entity.simple() + "." + c + ", which is @Encrypt, so its"
+                        + " column holds ciphertext that an index can't search or keep unique. Remove it from the "
+                        + d.label().substring(0, d.label().indexOf(' ')) + ", and use @Encrypt(searchable = true) to find rows by it.");
+                    return null;
+                }
+            }
+        }
+        return declared;
+    }
+
+    /** Whether {@code column} alone is unique in the target's table: declared with @Unique, or so in the snapshot. */
+    private Boolean unique(Entity target, String column) {
+        boolean declared = declaredIndexes.getOrDefault(target.qualified(), List.of()).stream()
+            .anyMatch(d -> d.unique() && d.where().isEmpty() && d.columns().equals(List.of(column.toLowerCase(Locale.ROOT))));
+        return declared ? Boolean.TRUE : schema.unique(target.table(), column);
     }
 
     /**
@@ -896,7 +937,7 @@ final class RepositoryGenerator {
                     + "            return db.queryOne(" + withId + ", " + mapRef() + ", insertValues(entity, true)).orElseThrow();\n";
             }
             body += "        } catch (dev.blackmarlin.data.DataException e) {\n"
-                + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + ");\n"
+                + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + uniqueArg() + ");\n"
                 + "        }\n";
             methods.add(method(t + " insert(" + t + " entity)", body));
 
@@ -925,7 +966,7 @@ final class RepositoryGenerator {
             all.append("                out.addAll(db.query(sql, ").append(mapRef())
                 .append(", dev.blackmarlin.data.Repositories.flatten(rows)));\n");
             all.append("            } catch (dev.blackmarlin.data.DataException e) {\n");
-            all.append("                throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(");\n");
+            all.append("                throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(uniqueArg()).append(");\n");
             all.append("            }\n");
             all.append("        }\n");
             all.append("        return out;\n");
@@ -999,7 +1040,7 @@ final class RepositoryGenerator {
             methods.add(method(t + " update(" + t + " entity)", prelude() + "        try {\n"
                 + "            return updated(db.queryOne(" + statement + ", " + mapRef() + args(params) + "), entity);\n"
                 + "        } catch (dev.blackmarlin.data.DataException e) {\n"
-                + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + ");\n"
+                + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + uniqueArg() + ");\n"
                 + "        }\n"));
             StringBuilder updated = new StringBuilder();
             updated.append("    /** The updated row, or why there was none. */\n");
@@ -1035,7 +1076,7 @@ final class RepositoryGenerator {
                 .append(", insertValues(entity, true)).orElseThrow(() -> dev.blackmarlin.core.http.HttpStatusException.conflict(\n");
             body.append("                \"A ").append(e.simple()).append(" with this id already exists.\"));\n");
             body.append("        } catch (dev.blackmarlin.data.DataException e) {\n");
-            body.append("            throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(");\n");
+            body.append("            throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(uniqueArg()).append(");\n");
             body.append("        }\n");
             methods.add(method(t + " upsert(" + t + " entity)", body.toString()));
         }
@@ -1131,9 +1172,19 @@ final class RepositoryGenerator {
 
         // -------------------------------------------------------------- result shapes
 
-        /** One relation of a result shape: the rows of {@code target} whose {@code targetKey} is a root's {@code rootKey}. */
+        /**
+         * One relation of a result shape: the rows of {@code target} whose {@code targetKey} is a root's
+         * {@code rootKey}, or, through {@code joinTable}, the rows whose id its {@code joinTo} holds where
+         * its {@code joinFrom} holds the root's id.
+         */
         private record Relation(String name, Entity target, Prop rootKey, Prop targetKey, boolean many, String path,
-                                String duplicate, String nested, String nestedRoot) {
+                                String duplicate, String nested, String nestedRoot, String joinTable, String joinFrom,
+                                String joinTo) {
+
+            Relation(String name, Entity target, Prop rootKey, Prop targetKey, boolean many, String path, String duplicate,
+                     String nested, String nestedRoot) {
+                this(name, target, rootKey, targetKey, many, path, duplicate, nested, nestedRoot, null, null, null);
+            }
         }
 
         /** The answer when a relation can't be resolved and nothing should be said: see SchemaCheck.quiet. */
@@ -1255,7 +1306,18 @@ final class RepositoryGenerator {
             }
             AnnotationMirror via = annotation(c, D + "Via");
             Relation r;
-            if (via != null) {
+            if (via != null && !stringValue(via, "table").isEmpty()) {
+                r = through(where, c, via, root, target, many, fail);
+            } else if (via != null && (!stringValue(via, "from").isEmpty() || !stringValue(via, "to").isEmpty())) {
+                fail.accept(c, where + " has @Via from or to, which name a join table's columns, but no table. Add table ="
+                    + " \"...\" naming the join table, or name the column with @Via(\"...\").");
+                return null;
+            } else if (via != null && stringValue(via, "value").isEmpty()) {
+                fail.accept(c, where + " has @Via without a column or a table. Name the column that links the tables,"
+                    + " @Via(\"" + snake(root.simple()) + "_" + root.id().column() + "\"), or a join table for many-to-many,"
+                    + " @Via(table = \"...\").");
+                return null;
+            } else if (via != null) {
                 r = via(where, c, stringValue(via, "value"), root, target, many, fail);
             } else if (schema.drafting()) {
                 // The migration being drafted may add the key, so what the snapshot lacks isn't an error yet.
@@ -1278,7 +1340,8 @@ final class RepositoryGenerator {
             }
             String nestedLoad = loader(nested, target, fail);
             return nestedLoad == null ? null : new Relation(r.name(), target, r.rootKey(), r.targetKey(), many, r.path(),
-                r.duplicate(), nestedLoad, nested.getRecordComponents().getFirst().getSimpleName().toString());
+                r.duplicate(), nestedLoad, nested.getRecordComponents().getFirst().getSimpleName().toString(), r.joinTable(),
+                r.joinFrom(), r.joinTo());
         }
 
         /**
@@ -1304,6 +1367,76 @@ final class RepositoryGenerator {
             }
         }
 
+        /**
+         * Many-to-many through the join table {@code @Via(table = ...)} names: its column holding the
+         * root's id and its column holding the target's, from {@code from} and {@code to} or the
+         * snapshot's foreign keys.
+         */
+        private Relation through(String where, RecordComponentElement c, AnnotationMirror via, Entity root, Entity target,
+                                 boolean many, BiConsumer<Element, String> fail) {
+            String table = stringValue(via, "table");
+            String from = stringValue(via, "from");
+            String to = stringValue(via, "to");
+            String targetName = target.simple();
+            if (!stringValue(via, "value").isEmpty()) {
+                fail.accept(c, where + " has @Via with both a column and a table. Name the column for a direct relation,"
+                    + " or the join table for many-to-many: remove one.");
+                return null;
+            }
+            if (!many) {
+                fail.accept(c, where + " goes through the join table " + table + ", which links many " + targetName + " rows to"
+                    + " each " + root.simple() + ". Make it List<" + targetName + ">.");
+                return null;
+            }
+            String identifier = "[A-Za-z_][A-Za-z0-9_]*";
+            if (!table.matches(identifier + "(\\." + identifier + ")?") || !from.isEmpty() && !from.matches(identifier)
+                || !to.isEmpty() && !to.matches(identifier)) {
+                fail.accept(c, where + " has @Via(table = \"" + table + "\"" + (from.isEmpty() ? "" : ", from = \"" + from + "\"")
+                    + (to.isEmpty() ? "" : ", to = \"" + to + "\"") + "), but those aren't table and column names. Use"
+                    + " letters, digits and underscores, such as @Via(table = \"order_tags\").");
+                return null;
+            }
+            String example = "@Via(table = \"" + table + "\", from = \"" + snake(root.simple()) + "_" + root.id().column()
+                + "\", to = \"" + snake(targetName) + "_" + target.id().column() + "\")";
+            if (from.isEmpty() != to.isEmpty()) {
+                fail.accept(c, where + " names only " + (from.isEmpty() ? "to" : "from") + " of the join table's columns. Name"
+                    + " both, " + example + ", or neither to find them from the foreign keys in db/schema.json.");
+                return null;
+            }
+            if (from.isEmpty()) {
+                List<SchemaCheck.Link> toRoot = schema.links(table, root.table());
+                List<SchemaCheck.Link> toTarget = schema.links(table, target.table());
+                if (toRoot == null || toTarget == null) {
+                    if (schema.quiet()) {
+                        return UNRESOLVED;
+                    }
+                    fail.accept(c, where + " needs the join table's columns: this build has no db/schema.json to find its"
+                        + " foreign keys in. Name them, " + example + ", or run `marlin db sync`.");
+                    return null;
+                }
+                toRoot = toRoot.stream().filter(l -> l.references().equalsIgnoreCase(root.id().column())).toList();
+                toTarget = toTarget.stream().filter(l -> l.references().equalsIgnoreCase(target.id().column())).toList();
+                if (schema.drafting() && (toRoot.isEmpty() || toTarget.isEmpty())) {
+                    return UNRESOLVED;
+                }
+                if (root.table().equalsIgnoreCase(target.table()) || toRoot.size() != 1 || toTarget.size() != 1) {
+                    fail.accept(c, where + " can't tell which of " + table + "'s columns hold the " + root.simple() + " and the "
+                        + targetName + ": " + (toRoot.isEmpty() || toTarget.isEmpty()
+                            ? "db/schema.json has no foreign key from " + table + " to " + (toRoot.isEmpty() ? root.table()
+                                : target.table()) + "."
+                            : "it has " + (toRoot.size() + toTarget.size()) + " foreign keys to them.")
+                        + " Name them: " + example + ".");
+                    return null;
+                }
+                from = toRoot.getFirst().column();
+                to = toTarget.getFirst().column();
+            }
+            String path = table + "." + from + " = " + root.table() + "." + root.id().column() + ", " + table + "." + to + " = "
+                + target.table() + "." + target.id().column();
+            return new Relation(c.getSimpleName().toString(), target, root.id(), target.id(), true, path, "null", null, null,
+                table, from, to);
+        }
+
         /** A relation through the column {@code @Via} names. */
         private Relation via(String where, RecordComponentElement c, String column, Entity root, Entity target, boolean many,
                              BiConsumer<Element, String> fail) {
@@ -1313,7 +1446,7 @@ final class RepositoryGenerator {
             }
             Optional<Prop> onTarget = target.byColumn(column);
             if (onTarget.isPresent()) {
-                Boolean unique = many ? Boolean.TRUE : schema.unique(target.table(), column);
+                Boolean unique = many ? Boolean.TRUE : unique(target, column);
                 if (Boolean.FALSE.equals(unique)) {
                     fail.accept(c, notUnique(where, root, target, column));
                     return null;
@@ -1357,7 +1490,7 @@ final class RepositoryGenerator {
                 if (!l.references().equalsIgnoreCase(root.id().column())) {
                     continue;
                 }
-                if (many || Boolean.TRUE.equals(schema.unique(target.table(), l.column()))) {
+                if (many || Boolean.TRUE.equals(unique(target, l.column()))) {
                     found.add(new Candidate(target.table() + "." + l.column(), true, l.column()));
                 } else if (found.stream().noneMatch(f -> f.column().equals(l.column()))) {
                     notUnique = l.column();
@@ -1448,13 +1581,21 @@ final class RepositoryGenerator {
                 String row = r.nested() != null ? shape(r) : t.qualified();
                 String n = r.name();
                 String constName = constantName(shape.getSimpleName() + "_" + n);
-                String select = "select " + t.columns() + " from " + t.table() + " where " + r.targetKey().column() + " = any(?)"
-                    + (t.deletedAt() != null ? " and " + t.deletedAt().column() + " is null" : "");
-                String order = " order by " + t.id().column();
+                boolean join = r.joinTable() != null;
+                // Through a join table, each row carries the root's id it was found for, as marlin_via_key.
+                String alias = join ? "t." : "";
+                String select = join
+                    ? "select " + String.join(", ", t.props().stream().map(p -> "t." + p.column()).toList()) + ", j." + r.joinFrom()
+                        + " as marlin_via_key from " + t.table() + " t join " + r.joinTable() + " j on j." + r.joinTo() + " = t."
+                        + t.id().column() + " where j." + r.joinFrom() + " = any(?)"
+                    : "select " + t.columns() + " from " + t.table() + " where " + r.targetKey().column() + " = any(?)";
+                select += t.deletedAt() != null ? " and " + alias + t.deletedAt().column() + " is null" : "";
+                String order = " order by " + alias + t.id().column();
                 String sqlRef;
-                String params = "dev.blackmarlin.data.Sql.array(" + q(r.targetKey().codec().sqlType()) + ", " + n + "Keys)";
+                String params = "dev.blackmarlin.data.Sql.array(" + q((join ? r.rootKey() : r.targetKey()).codec().sqlType())
+                    + ", " + n + "Keys)";
                 if (t.tenant() != null) {
-                    String filtered = constant(constName, select + " and " + t.tenant().column() + " = ?" + order);
+                    String filtered = constant(constName, select + " and " + alias + t.tenant().column() + " = ?" + order);
                     String across = constant(filtered + "_ACROSS_TENANTS", select + order);
                     sqlRef = "tenant == null ? " + across + " : " + filtered;
                     String value = tenantValue(t, "tenant");
@@ -1464,6 +1605,22 @@ final class RepositoryGenerator {
                     sqlRef = constant(constName, select + order);
                 }
                 String query = "db.query(" + sqlRef + ", " + mapperOf(t) + ", " + params + ")";
+                if (join) {
+                    s.append("        // ").append(n).append(": ").append(r.path()).append('\n');
+                    s.append("        java.util.List<").append(k).append("> ").append(n)
+                        .append("Keys = dev.blackmarlin.data.Repositories.keys(roots, ").append(root.qualified()).append("::")
+                        .append(r.rootKey().name()).append(");\n");
+                    s.append("        java.util.List<java.util.Map.Entry<").append(k).append(", ").append(t.qualified()).append(">> ")
+                        .append(n).append("Pairs = ").append(n).append("Keys.isEmpty() ? java.util.List.of()\n            : db.query(")
+                        .append(sqlRef).append(", row -> java.util.Map.entry(").append(r.rootKey().codec().read(q("marlin_via_key")))
+                        .append(", ").append(mapperOf(t).replace("::", ".")).append("(row)), ").append(params).append(");\n");
+                    String values = "dev.blackmarlin.data.Repositories.values(" + n + "Pairs)";
+                    s.append("        java.util.Map<").append(k).append(", java.util.List<").append(row).append(">> ").append(n)
+                        .append("By = dev.blackmarlin.data.Repositories.groupedBy(").append(n).append("Pairs, ")
+                        .append(r.nested() != null ? r.nested() + "(" + values + ")" : values).append(");\n");
+                    args.add(n + "By.getOrDefault(root." + r.rootKey().name() + "(), java.util.List.of())");
+                    continue;
+                }
                 if (r.nested() != null) {
                     query = r.nested() + "(" + query + ")";
                 }
@@ -2187,6 +2344,11 @@ final class RepositoryGenerator {
 
         // -------------------------------------------------------------- rendering
 
+        /** {@code , UNIQUE} when the entity declares unique indexes, so a duplicate names its fields. */
+        private String uniqueArg() {
+            return uniqueIndexes.getOrDefault(e.qualified(), Map.of()).isEmpty() ? "" : ", UNIQUE";
+        }
+
         String render(TypeElement repo) {
             String pkg = env.getElementUtils().getPackageOf(repo).getQualifiedName().toString();
             StringBuilder s = new StringBuilder();
@@ -2213,6 +2375,15 @@ final class RepositoryGenerator {
             String sortable = constants.remove("SORTABLE_MARKER");
             constants.forEach((k, v) -> s.append("    private static final String ").append(k).append(" =\n        ")
                 .append(q(v)).append(";\n"));
+            Map<String, List<String>> uniques = uniqueIndexes.getOrDefault(e.qualified(), Map.of());
+            if (!uniques.isEmpty()) {
+                s.append("    /** The unique indexes ").append(e.simple()).append(" declares, by name, with their components. */\n");
+                s.append("    private static final java.util.Map<String, java.util.List<String>> UNIQUE = java.util.Map.ofEntries(\n        ")
+                    .append(String.join(",\n        ", uniques.entrySet().stream().map(u -> "java.util.Map.entry(" + q(u.getKey())
+                        + ", java.util.List.of(" + String.join(", ", u.getValue().stream().map(RepositoryGenerator::q).toList())
+                        + "))").toList()))
+                    .append(");\n");
+            }
             s.append("    /** Properties a Sort may name, and their columns. */\n");
             s.append("    private static final java.util.Map<String, String> SORTABLE = java.util.Map.ofEntries(\n        ")
                 .append(sortable).append(");\n");
@@ -2495,7 +2666,7 @@ final class RepositoryGenerator {
     }
 
     /** {@code " (did you mean x?)"} when a component name is close to what was written. */
-    private static String closest(String attempt, List<String> names) {
+    static String closest(String attempt, List<String> names) {
         String best = null;
         int bestDistance = Integer.MAX_VALUE;
         for (String name : names) {

@@ -77,7 +77,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   `repo.select().where(Order_.status.eq(s))...`; long lists use `.slice(size, cursor)` (keyset),
   not `page()`. Load related rows with a record that starts with the entity, such as
   `record OrderDetails(Order order, Customer customer, List<OrderItem> items)` returned by
-  `findDetailsById`: one query per component, never a loop of queries. Put `@QueryBudget(n)` on
+  `findDetailsById`: one query per component, never a loop of queries. For many-to-many through
+  a join table, `@Via(table = "order_tags") List<Tag> tags`. Declare the indexes queries rely on
+  with `@Index` and unique values with `@Unique` on the record (a duplicate then answers 409 naming
+  the field); `marlin g migration` drafts them. Put `@QueryBudget(n)` on
   routes that read the database: over it, tests fail with the statement that repeated. `@TenantId` rows are
   filtered by the current tenant in every query; never bypass it with raw `Db` SQL. `@DeletedAt`
   makes deletes soft (extend `SoftDeleteRepository` for `restoreById`/`purgeById`); full-SQL
