@@ -28,9 +28,34 @@ pub fn gradle(project: &Project, tasks: &[&str]) -> Result<()> {
         .status()
         .context("cannot run Gradle. Is the gradlew script present and executable?")?;
     if !status.success() {
-        bail!("gradle {} failed", tasks.join(" "));
+        bail!("gradle {} failed{}", tasks.join(" "), maven_local_hint(project));
     }
     Ok(())
+}
+
+/// When the app reads Maven Central only and its Black Marlin version is in Maven Local, a failed
+/// build is most likely that version not being on Maven Central yet: say how to use Maven Local.
+fn maven_local_hint(project: &Project) -> String {
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    if build.contains("mavenLocal()") {
+        return String::new();
+    }
+    let Some(version) = build
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("val marlinVersion = \"").and_then(|v| v.strip_suffix('"')))
+    else {
+        return String::new();
+    };
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let local = home.map(|h| std::path::PathBuf::from(h).join(".m2/repository/dev/blackmarlin/marlin-bom").join(version));
+    if local.is_some_and(|dir| dir.is_dir()) {
+        format!(
+            ". If Gradle couldn't find dev.blackmarlin:marlin-bom:{version}: that version isn't on Maven Central yet, \
+             but it's in Maven Local; add `mavenLocal()` above `mavenCentral()` in build.gradle.kts"
+        )
+    } else {
+        String::new()
+    }
 }
 
 pub fn build(project: &Project, native: bool) -> Result<()> {
