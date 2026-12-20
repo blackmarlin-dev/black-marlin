@@ -41,6 +41,8 @@ final class DataConsole {
     /** A cell longer than this is cut, so one large value can't fill the page. */
     private static final int CELL_LIMIT = 2_000;
     private static final long IDLE_CLOSE_MINUTES = 5;
+    /** How long changes wait for Commit or Roll back before they're rolled back. */
+    static final long PENDING_MINUTES = 2;
 
     record Settings(boolean writes, Duration timeout, int maxRows) {
 
@@ -53,6 +55,7 @@ final class DataConsole {
         Map<String, Object> describe() {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("writes", writes);
+            out.put("pendingMinutes", PENDING_MINUTES);
             out.put("timeoutMs", timeout.toMillis());
             out.put("maxRows", maxRows);
             return out;
@@ -66,6 +69,10 @@ final class DataConsole {
     private Connection connection;
     private long lastUsed;
     private ScheduledExecutorService closer;
+    /** Whether the connection holds a transaction that changed data and waits for a decision. */
+    private volatile boolean pending;
+    /** Whether the last such transaction was rolled back for waiting too long. */
+    private volatile boolean expired;
 
     DataConsole(Supplier<Db> db, Settings settings) {
         this.db = db;
@@ -140,6 +147,14 @@ final class DataConsole {
             }
             ctx.json(Map.of("cancelled", cancelled));
         }, "marlin-data#console-cancel");
+        app.internalRoute(HttpMethod.POST, "/_marlin/api/data/commit", ctx -> {
+            guard(ctx, "commit");
+            ctx.json(commit());
+        }, "marlin-data#console-commit");
+        app.internalRoute(HttpMethod.POST, "/_marlin/api/data/rollback", ctx -> {
+            guard(ctx, "roll back");
+            ctx.json(rollback());
+        }, "marlin-data#console-rollback");
         app.onShutdown("marlin-data console", this::close);
     }
 
@@ -160,7 +175,11 @@ final class DataConsole {
         }
     }
 
-    /** Runs one statement, or a script of several when it has no parameters, and rolls back. */
+    /**
+     * Runs one statement, or a script of several when it has no parameters. Read-only, it's rolled
+     * back. With writes on, a transaction that changed something stays open until {@link #commit()}
+     * or {@link #rollback()}, and later queries run inside it, so the change can be checked first.
+     */
     Map<String, Object> run(String sql, List<Object> params, boolean explain) {
         if (!running.tryLock()) {
             throw new HttpStatusException(409, "A query is still running. Wait for it, or cancel it.");
@@ -170,9 +189,17 @@ final class DataConsole {
             long start = System.nanoTime();
             List<Map<String, Object>> results = new ArrayList<>();
             String note = null;
+            boolean wasPending = pending;
+            boolean keep = false;
             try {
-                begin(c, !settings.writes());
+                if (pending) {
+                    timeout(c);
+                } else {
+                    begin(c, !settings.writes());
+                }
                 if (explain) {
+                    // explain analyze runs the statement: inside a savepoint, so it changes nothing.
+                    savepoint(c, "savepoint marlin_explain");
                     try {
                         results.add(execute(c, "explain (analyze, buffers) " + sql, params).getFirst());
                     } catch (SQLException e) {
@@ -180,33 +207,108 @@ final class DataConsole {
                             throw e;
                         }
                         // A write can't be analyzed in a read-only transaction: show the plan without running it.
-                        c.rollback();
-                        begin(c, true);
+                        savepoint(c, "rollback to savepoint marlin_explain");
                         results.add(execute(c, "explain " + sql, params).getFirst());
                         note = "This changes data and writes are off, so it wasn't run: this is the plan without timings.";
                     }
+                    savepoint(c, "rollback to savepoint marlin_explain");
+                    keep = pending;
                 } else {
                     results.addAll(execute(c, sql, params));
+                    keep = settings.writes() && changed(c);
                 }
             } catch (SQLException e) {
-                return failure(e, sql, start);
+                keep = false;
+                Map<String, Object> failed = failure(e, sql, start);
+                if (wasPending) {
+                    failed.put("note", "The open transaction was rolled back, so nothing it changed was saved.");
+                }
+                return failed;
             } finally {
-                rollback(c);
+                if (!keep) {
+                    rollback(c);
+                }
+                if (keep && !pending) {
+                    expired = false;
+                }
+                pending = keep;
+                lastUsed = System.nanoTime();
             }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("results", results);
             out.put("ms", millis(System.nanoTime() - start));
             out.put("note", note);
+            out.put("pending", pending);
             return out;
         } finally {
-            lastUsed = System.nanoTime();
             running.unlock();
+        }
+    }
+
+    /** Saves what the open transaction changed. */
+    Map<String, Object> commit() {
+        return finish(true);
+    }
+
+    /** Throws away what the open transaction changed. */
+    Map<String, Object> rollback() {
+        return finish(false);
+    }
+
+    private Map<String, Object> finish(boolean commit) {
+        if (!running.tryLock()) {
+            throw new HttpStatusException(409, "A query is still running. Wait for it, or cancel it.");
+        }
+        try {
+            if (!pending) {
+                throw new HttpStatusException(409, expired
+                    ? "Nothing to " + (commit ? "commit" : "roll back") + ": the changes were rolled back after "
+                        + PENDING_MINUTES + " minutes without a decision."
+                    : "Nothing to " + (commit ? "commit" : "roll back") + ": no statement has changed data since the last one.");
+            }
+            Connection c = connection;
+            try {
+                if (commit) {
+                    c.commit();
+                } else {
+                    c.rollback();
+                }
+            } catch (SQLException e) {
+                rollback(c);
+                throw new HttpStatusException(500, "Couldn't " + (commit ? "commit" : "roll back") + ": " + e.getMessage()
+                    + ". Nothing was saved.");
+            } finally {
+                pending = false;
+                lastUsed = System.nanoTime();
+            }
+            return Map.of(commit ? "committed" : "rolledBack", true);
+        } finally {
+            running.unlock();
+        }
+    }
+
+    /** Whether this transaction has written anything: Postgres gives it an id only then. */
+    private static boolean changed(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("select pg_current_xact_id_if_assigned() is not null")) {
+            return rs.next() && rs.getBoolean(1);
+        }
+    }
+
+    private static void savepoint(Connection c, String sql) throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute(sql);
         }
     }
 
     private void begin(Connection c, boolean readOnly) throws SQLException {
         try (Statement s = c.createStatement()) {
             s.execute(readOnly ? "set transaction read only" : "set transaction read write");
+        }
+        timeout(c);
+    }
+
+    private void timeout(Connection c) throws SQLException {
+        try (Statement s = c.createStatement()) {
             s.execute("set local statement_timeout = " + settings.timeout().toMillis());
         }
     }
@@ -344,11 +446,13 @@ final class DataConsole {
             if (database == null) {
                 throw new HttpStatusException(404, "This app provides no Db, so there's no database to query.");
             }
+            // A new connection has no open transaction, whatever the last one had.
+            pending = false;
             connection = database.connectAlone();
             connection.setAutoCommit(false);
             if (closer == null) {
                 closer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("marlin-console").factory());
-                closer.scheduleWithFixedDelay(this::closeIdle, 1, 1, TimeUnit.MINUTES);
+                closer.scheduleWithFixedDelay(this::closeIdle, 15, 15, TimeUnit.SECONDS);
             }
             return connection;
         } catch (SQLException e) {
@@ -358,11 +462,24 @@ final class DataConsole {
 
     /** Closes the connection after a few minutes without queries, so it isn't held all day. */
     private void closeIdle() {
-        if (running.isLocked() || System.nanoTime() - lastUsed < TimeUnit.MINUTES.toNanos(IDLE_CLOSE_MINUTES)) {
+        if (!running.tryLock()) {
             return;
         }
-        synchronized (this) {
-            closeConnection();
+        try {
+            long idle = System.nanoTime() - lastUsed;
+            if (pending && idle >= TimeUnit.MINUTES.toNanos(PENDING_MINUTES)) {
+                // Uncommitted changes hold locks: roll them back rather than keep them all day.
+                rollback(connection);
+                pending = false;
+                expired = true;
+            }
+            if (!pending && idle >= TimeUnit.MINUTES.toNanos(IDLE_CLOSE_MINUTES)) {
+                synchronized (this) {
+                    closeConnection();
+                }
+            }
+        } finally {
+            running.unlock();
         }
     }
 

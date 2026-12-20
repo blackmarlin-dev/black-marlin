@@ -385,7 +385,7 @@ grep -q '"name": "Order", "type": "com.example.agentapi.orders.entity.Order", "t
 python3 - agent-api/src/main/resources/application-dev.yml <<'PY' || { echo "error: application-dev.yml lacks the Dev UI and Swagger switches" >&2; exit 1; }
 import sys
 text = open(sys.argv[1]).read()
-for line in ("  dev:\n    # The Dev UI at /_marlin.", "    enabled: true\n    data:\n", "  openapi:\n"):
+for line in ("  dev:\n    # The Dev UI at /_marlin.", "    enabled: true\n    data:\n", "    console:\n", "      writes: false\n", "  openapi:\n"):
     assert line in text, line
 PY
 

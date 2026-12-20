@@ -41,16 +41,14 @@ changes within a major version.
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
   files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
   downtime, and `marlin config check --strict` before a deploy.
-- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, entity and repository, log, cache, queue, Kafka and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
+- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, entity and repository, SQL console, log, cache, queue, Kafka and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
   server for AI coding agents), `marlin-ai`, Docker, Kubernetes and CI files, and
   `marlin ts-client`, a typed TypeScript client for frontends (one file, read from a running
   app, or an npm package), with sign-in by tokens or a session cookie, second factors and step-up.
 
 ## Next
 
-A SQL console in the Dev UI's Data section (ADR 0042): read-only by default, with Run and
-Explain on any statement in the query timeline or a repository, and writes behind a second
-switch. It has its own switch, `marlin.dev.console.enabled`, and only runs in the `dev` profile.
+Nothing is scheduled yet; the next step is chosen from the list below.
 
 ## Later
 

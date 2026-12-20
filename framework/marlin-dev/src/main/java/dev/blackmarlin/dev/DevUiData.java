@@ -51,6 +51,14 @@ final class DevUiData {
                 #console-about { margin: 0 0 12px; }
                 #console-status { margin: 10px 0 0; }
                 #console-status:empty { display: none; }
+                .console .tenant { margin: 0 0 12px; }
+                .console .tenant .hint { font-weight: 400; font-size: 13px; }
+                .console .tenant[hidden] { display: none; }
+                .console .tenant input { font: 13px ui-monospace, monospace; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; width: 18rem; max-width: 100%; box-sizing: border-box; }
+                .pending { margin-top: 12px; padding: 12px 14px; border: 1px solid #F59E0B; border-left-width: 4px; border-radius: 6px; background: #FFFBEB; }
+                .pending[hidden] { display: none; }
+                .pending p { margin: 0; font-size: 14px; }
+                .pending .actions { margin-top: 10px; }
                 .console[hidden] { display: none; }
                 .console label.field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
                 .console textarea { font: 13px/1.5 ui-monospace, monospace; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 9rem; resize: vertical; width: 100%; box-sizing: border-box; }
@@ -107,6 +115,9 @@ final class DevUiData {
                   </div>
                   <div class="console" id="data-console" role="tabpanel" aria-labelledby="data-tab-console" hidden>
                     <p class="hint" id="console-about"></p>
+                    <label class="field tenant" for="console-tenant" hidden>Tenant
+                      <input id="console-tenant" type="text" spellcheck="false" autocomplete="off" aria-describedby="console-tenant-hint">
+                      <span class="hint" id="console-tenant-hint">Browse rows and repository statements use it for the tenant column, as the repositories do.</span></label>
                     <label class="field" for="console-sql">SQL
                       <textarea id="console-sql" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="console-keys"></textarea></label>
                     <div class="params" id="console-params" role="group" aria-label="Parameters" hidden></div>
@@ -117,6 +128,10 @@ final class DevUiData {
                       <span class="hint" id="console-keys">Ctrl+Enter runs it (⌘+Enter on a Mac); add Shift to explain it.</span>
                     </div>
                     <p id="console-status" class="hint" role="status"></p>
+                    <div class="pending" id="console-pending" role="region" aria-labelledby="console-pending-title" hidden>
+                      <p><strong id="console-pending-title">Not saved yet.</strong> <span id="console-pending-text"></span></p>
+                      <div class="actions"><button type="button" class="primary" id="console-commit">Commit</button><button type="button" id="console-rollback">Roll back</button></div>
+                    </div>
                     <div class="console-result" id="console-result"></div>
                     <details class="history" id="console-history" hidden><summary>Recent queries</summary><ol id="console-history-list"></ol></details>
                   </div>
@@ -184,7 +199,11 @@ final class DevUiData {
                   const module = repos.map(r => moduleOf.get(r.type)).find(m => m);
                   const key = e.snapshot && e.snapshot.primaryKey.length ? e.snapshot.primaryKey : e.columns.filter(c => c.markers.includes("@Id")).map(c => c.column);
                   const browse = catalog.console ? el("button", { type: "button", textContent: "Browse rows" }) : null;
-                  if (browse) browse.addEventListener("click", () => openInConsole("select * from " + e.table + (key.length ? " order by " + key.join(", ") : "") + " limit 50", true));
+                  const tenantColumn = e.columns.find(c => c.markers.includes("@TenantId"));
+                  if (browse) browse.addEventListener("click", () => {
+                    const tenant = tenantColumn ? tenantBox.value.trim() : "";
+                    openInConsole("select * from " + e.table + (tenant ? " where " + tenantColumn.column + " = ?" : "") + (key.length ? " order by " + key.join(", ") : "") + " limit 50", true, tenant ? [tenant] : []);
+                  });
                   const out = [el("div", { className: "title-row" }, el("div", {}, el("h3", { className: "title" }, e.name), el("code", { className: "type" }, e.type)), browse),
                     facts([["Table", el("code", {}, e.table)],
                       ["Repository", repos.length ? el("span", { className: "names" }, ...repos.map(r => dataLink("repositories", r.name))) : el("span", { className: "none" }, "None: a result shape reads it")],
@@ -230,7 +249,14 @@ final class DevUiData {
                 function statement(repo, name) {
                   const across = name.endsWith("_ACROSS_TENANTS");
                   const open = catalog.console ? el("button", { type: "button", className: "link open-console", textContent: "Open in console" }) : null;
-                  if (open) open.addEventListener("click", () => openInConsole(repo.statements[name], false));
+                  if (open) open.addEventListener("click", () => {
+                    // A tenant-scoped repository's filtered statements take the tenant last, as the generated code passes it.
+                    const entity = catalog.entities.find(e => e.type === repo.entity);
+                    const scoped = !across && entity && entity.columns.some(c => c.markers.includes("@TenantId"));
+                    const values = Array(placeholders(repo.statements[name])).fill("");
+                    if (scoped && values.length && tenantBox.value.trim()) values[values.length - 1] = tenantBox.value.trim();
+                    openInConsole(repo.statements[name], false, values);
+                  });
                   return [el("span", { className: "sql-name" }, name + (across ? " · inside tenants.acrossTenants" : "")), el("pre", { className: "sql-block" }, el("code", {}, repo.statements[name])), open];
                 }
                 function repositoryDetail(r) {
@@ -338,12 +364,19 @@ final class DevUiData {
                   }
                   return el("div", { className: "result" }, el("p", {}, r.updated === 1 ? "1 row changed." : r.updated + " rows changed."));
                 }
+                function showPending(on) {
+                  pendingBox.hidden = !on;
+                  if (on) document.getElementById("console-pending-text").textContent = "This transaction changed data. Queries you run now see the change; nobody else does until you commit. Without a decision it's rolled back after " + catalog.console.pendingMinutes + " minutes.";
+                }
                 function showResult(r, explain) {
                   if (r.error) {
+                    showPending(false);
                     say(consoleStatus, (explain ? "Couldn't explain it" : "Postgres refused it") + " (" + ms(r.ms) + ").", true);
-                    consoleResult.replaceChildren(el("p", { className: "console-error", role: "alert" }, r.error), r.hint ? el("p", { className: "hint" }, r.hint) : null);
+                    consoleResult.replaceChildren(el("p", { className: "console-error", role: "alert" }, r.error), r.hint ? el("p", { className: "hint" }, r.hint) : null,
+                      r.note ? el("p", { className: "hint" }, r.note) : null);
                     return;
                   }
+                  showPending(r.pending);
                   say(consoleStatus, (explain ? "Explained in " : "Ran in ") + ms(r.ms) + (r.results.length === 1 ? "" : ", " + r.results.length + " results") + "." + (r.note ? " " + r.note : ""), false);
                   consoleResult.replaceChildren(...r.results.map(resultBlock));
                 }
@@ -361,6 +394,21 @@ final class DevUiData {
                     .catch(e => { consoleResult.replaceChildren(); say(consoleStatus, "Couldn't run it: " + e.message, true); })
                     .finally(() => setRunning(false));
                 }
+                const pendingBox = document.getElementById("console-pending");
+                const tenantBox = document.getElementById("console-tenant");
+                tenantBox.value = localStorage.getItem("marlin.console.tenant") || "";
+                tenantBox.addEventListener("change", () => { try { localStorage.setItem("marlin.console.tenant", tenantBox.value.trim()); } catch { /* private mode */ } });
+                function decide(commit) {
+                  const button = document.getElementById(commit ? "console-commit" : "console-rollback");
+                  button.setAttribute("aria-disabled", "true");
+                  fetch("/_marlin/api/data/" + (commit ? "commit" : "rollback"), { method: "POST", headers: { "X-Marlin-Dev": "1" } })
+                    .then(r => r.ok ? null : r.json().then(p => { throw new Error(p.detail || "HTTP " + r.status); }, () => { throw new Error("HTTP " + r.status); }))
+                    .then(() => { showPending(false); say(consoleStatus, commit ? "Committed: the changes are saved." : "Rolled back: nothing was saved.", false); })
+                    .catch(e => { showPending(false); say(consoleStatus, e.message, true); })
+                    .finally(() => button.removeAttribute("aria-disabled"));
+                }
+                document.getElementById("console-commit").addEventListener("click", () => decide(true));
+                document.getElementById("console-rollback").addEventListener("click", () => decide(false));
                 runButton.addEventListener("click", () => runConsole(false));
                 explainButton.addEventListener("click", () => runConsole(true));
                 cancelButton.addEventListener("click", () => {
@@ -372,9 +420,9 @@ final class DevUiData {
                   if (e.key === "Escape" && consoleRunning) cancelButton.click();
                 });
                 /** Opens SQL in the console, from Browse, a repository's statement or the query timeline. */
-                function openInConsole(sql, run) {
+                function openInConsole(sql, run, values) {
                   sqlBox.value = sql;
-                  renderParams([]);
+                  renderParams(values || []);
                   location.hash = "data/console";
                   sqlBox.focus();
                   if (run) runConsole(false);
@@ -392,6 +440,7 @@ final class DevUiData {
                       : "Read-only: each query runs in a transaction that's rolled back.")
                       + " On its own connection, up to " + c.console.maxRows.toLocaleString() + " rows and " + (c.console.timeoutMs / 1000) + " s per query.";
                     showHistory();
+                    document.querySelector(".console .tenant").hidden = !c.entities.some(e => e.columns.some(col => col.markers.includes("@TenantId")));
                     // The query timeline gets an Open in console button on each statement.
                     window.openInConsole = openInConsole;
                     loadQueries();

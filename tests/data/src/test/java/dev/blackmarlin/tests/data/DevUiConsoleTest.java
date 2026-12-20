@@ -100,6 +100,62 @@ class DevUiConsoleTest {
     }
 
     @Nested
+    @MarlinTest(value = DataTestModule.class, profiles = "dev", properties = "marlin.dev.console.writes=true")
+    class WithWrites {
+
+        private int count(Db db, String label) {
+            return db.query("select 1 from tags where label = ?", r -> 1, label).size();
+        }
+
+        @Test
+        void aChangeWaitsForCommitAndQueriesInBetweenSeeIt(TestClient client, Db db) {
+            db.update("delete from tags");
+            Map<String, Object> insert = query(client, "insert into tags (id, label) values (gen_random_uuid(), 'eve') returning label",
+                List.of(), false);
+            assertEquals(true, insert.get("pending"), "insert ... returning reads like a select, but it changed data");
+            assertEquals(0, count(db, "eve"), "nobody else sees it yet");
+            assertEquals("[[1]]", String.valueOf(first(query(client, "select count(*) from tags where label = 'eve'", List.of(), false))
+                .get("rows")), "the console does");
+
+            assertEquals(200, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
+            assertEquals(1, count(db, "eve"));
+            TestResponse again = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of());
+            assertEquals(409, again.status());
+            assertTrue(again.body().contains("no statement has changed data"), again.body());
+        }
+
+        @Test
+        void rollBackThrowsTheChangeAway(TestClient client, Db db) {
+            query(client, "insert into tags (id, label) values (gen_random_uuid(), 'fay')", List.of(), false);
+            assertEquals(200, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/rollback", Map.of()).status());
+            assertEquals(0, count(db, "fay"));
+        }
+
+        @Test
+        void aFailureInsideTheTransactionRollsAllOfItBack(TestClient client, Db db) {
+            query(client, "insert into tags (id, label) values (gen_random_uuid(), 'gus')", List.of(), false);
+            Map<String, Object> failed = query(client, "select * from no_such_table", List.of(), false);
+            assertTrue(String.valueOf(failed.get("note")).contains("rolled back"), String.valueOf(failed));
+            assertEquals(409, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
+            assertEquals(0, count(db, "gus"));
+        }
+
+        @Test
+        void readsDontOpenATransaction(TestClient client) {
+            assertEquals(false, query(client, "select 1", List.of(), false).get("pending"));
+        }
+
+        @Test
+        void explainOfAWriteChangesNothing(TestClient client, Db db) {
+            db.update("insert into tags (id, label) values (gen_random_uuid(), 'hal')");
+            Map<String, Object> plan = query(client, "delete from tags where label = 'hal'", List.of(), true);
+            assertTrue(String.valueOf(plan.get("results")).contains("actual time"), "with writes on it's analyzed: " + plan);
+            assertEquals(false, plan.get("pending"));
+            assertEquals(1, count(db, "hal"));
+        }
+    }
+
+    @Nested
     @MarlinTest(value = DataTestModule.class, profiles = "dev", properties = "marlin.dev.console.enabled=false")
     class SwitchedOff {
 
