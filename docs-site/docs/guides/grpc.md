@@ -256,7 +256,7 @@ too.
 - **Where it calls:** `marlin.grpc.clients.billing.url` for one address, `urls` for instances you
   list, or `service` for a name looked up as for HTTP clients: in
   `marlin.discovery.services.<name>`, through a discovery module such as marlin-consul, or as the
-  Kubernetes Service's DNS name. Calls spread over the instances, and one that answers
+  Kubernetes Service's DNS name (see [Service discovery](service-discovery.md)). Calls spread over the instances, and one that answers
   `UNAVAILABLE` is skipped for 30 seconds. `https` URLs use TLS with the JVM's trust store.
 - **Deadlines:** a call gives up after `deadline` (10s) unless the stub sets its own
   (`billing.withDeadlineAfter(2, SECONDS)`). A call made while the app handles an rpc gets what's
