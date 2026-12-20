@@ -90,6 +90,14 @@ Nothing is scheduled yet; the next step is chosen from the list below.
   `@Changes` tags on the backend, React hooks (then Vue, Svelte and Angular), and options for
   teams that keep TanStack. It meets the backend cache through ETags and 304s tied to `@Cached`,
   and later through change notices over server-sent events.
+- The backend scaffolded from the frontend's contract (ADR 0045, proposed): the frontend writes
+  the API it needs as OpenAPI (often with an AI tool, from a design or its code), and
+  `marlin scaffold` writes the routes, records with their validation, access rules, errors, tables
+  with every field and their migrations, repositories and working create, read, update and
+  delete, leaving the business logic. Stubs answer with the contract's examples in dev, so the
+  frontend starts at once, and `marlin contract check --requested` reports what's left. A shared
+  contracts repository holds what was requested and what each backend publishes, with the
+  generated clients, for teams that don't use a registry.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
 - MySQL, behind the same data API.
