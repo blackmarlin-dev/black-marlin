@@ -48,11 +48,34 @@ changes within a major version.
 - **Readable schedules** for the [scheduler](guides/scheduler.md): intervals such as every three
   months on a given day and time, and a `Repeat` enum for common ones, checked at build time and
   turned into the cron expressions the scheduler already runs.
+- **Config the NestJS way:** what NestJS's `ConfigModule` offers that Marlin's `Config` and
+  `@Config` records don't yet, such as config scoped to a module and choosing which sources are
+  read (environment, `.env`, YAML files or several of them).
 
 ## Later
 
 - `marlin-gateway`: a gateway on the same core that routes HTTP/1.1, HTTP/2 and gRPC traffic to
   services by name.
+- A system of services from one command: `marlin new fintech-backend --services user-service,payment-service`
+  writes the projects side by side, each in its own layout (`--arch`, settable per service), with
+  service discovery, deployment files for all of them and, later, a gateway (`--gateway`). Then
+  `marlin link payment-service --calls identity-service --via grpc`, or `--publishes` and
+  `--consumes` for Kafka, adds the client, the server side and the contract check for one link.
+- CORS per controller or method: `@Cors("partners")` uses a named policy from
+  `marlin.cors.policies.partners.*` in place of the app-wide one, preflight requests included.
+  Origins stay in configuration, since they differ between environments.
+- Encrypted payloads on top of TLS, for apps whose traffic passes through TLS-ending proxies or
+  whose auditors ask for it: `@Encrypted` routes (or the whole app) take and answer JWE with a
+  key per message, server keys published and rotated, messages bound to the session and device,
+  and replays refused. The TypeScript client handles it; mobile apps use standard JOSE libraries.
+- Distributed locks for app code: a `Locks` API over Postgres or Redis, with leases and fencing
+  tokens, and leader election on top. Today only the scheduler (`JobLock`) and the Kafka outbox
+  have locks.
+- Tracing across services: W3C trace context with trace and span IDs, exported over OpenTelemetry,
+  through HTTP, gRPC, Kafka events and queue jobs. Request IDs (`X-Request-Id`) already reach the
+  logs, the audit events and outgoing HTTP calls; they'd also travel with gRPC calls, events and
+  jobs.
+- Circuit breakers for HTTP and gRPC clients, beside the instance ejection they do now.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
 - MySQL, behind the same data API.
