@@ -2597,6 +2597,23 @@ public final class MarlinProcessor extends AbstractProcessor {
         return "{" + String.join(",", parts) + "}";
     }
 
+    /**
+     * What the TypeScript client is made from, hashed: the routes (sorted, so compile order doesn't
+     * matter), records, enums and unions. The client carries it and the app sends it in the
+     * {@code Marlin-Api} header, so a client generated for another version of the API can tell.
+     */
+    private String fingerprint(String schemas) {
+        List<String> routes = new ArrayList<>(routeJson);
+        routes.sort(null);
+        String contract = String.join("\n", routes) + "\n" + schemas + "\n" + jsonObject(enumJson) + "\n" + jsonObject(unionJson);
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(contract.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash, 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing from this JDK", e);
+        }
+    }
+
     // ------------------------------------------------------------------ resources
 
     private void writeResources() {
@@ -2632,6 +2649,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 "META-INF/marlin/marlin-metadata.json");
             try (Writer w = metadata.openWriter()) {
                 w.write("{\n  \"version\": 1,\n  \"generator\": " + q("marlin-processor " + VERSION) + ",\n"
+                    + "  \"fingerprint\": " + q(fingerprint(schemas.toString())) + ",\n"
                     + "  \"modules\": [\n    " + String.join(",\n    ", moduleJson) + "\n  ],\n"
                     + "  \"routes\": [\n    " + String.join(",\n    ", routeJson) + "\n  ],\n"
                     + "  \"catalog\": {\"roles\": " + (roleCatalogClasses.isEmpty() ? "null" : qList(List.copyOf(roleCatalog)))

@@ -42,6 +42,11 @@ export interface ClientOptions {
    * or report errors. The call still fails with the same error.
    */
   onError?: (error: ApiError, call: { method: string; path: string }) => void | Promise<void>;
+  /**
+   * Called once when the server's API differs from the one this client was generated for (its
+   * `Marlin-Api` header). Calls still go ahead. Default: one console warning.
+   */
+  onStaleApi?: (api: { client: string; server: string }) => void;
   /** The fetch to use. Default: the global one. */
   fetch?: typeof fetch;
 }
@@ -179,14 +184,32 @@ const RETRIED = new Set([429, 502, 503, 504]);
 export class Client {
   readonly options: ClientOptions;
   private readonly base: string;
+  /** The fingerprint of the API this client was generated for, if it knows it. */
+  private readonly api: string | undefined;
+  private staleSeen = false;
 
-  constructor(options: ClientOptions) {
+  constructor(options: ClientOptions, api?: string) {
     if (!options || !options.baseUrl) {
       throw new TypeError("createClient needs a baseUrl, such as createClient({ baseUrl: \"https://api.example.com\" }).");
     }
     this.options = options;
     this.base = options.baseUrl.replace(/\/+$/, "");
+    this.api = api;
     options.auth?.attach?.(this);
+  }
+
+  /** Tells, once, when the server's API isn't the one this client was generated for. */
+  private checkApi(response: Response): void {
+    const server = response.headers.get("Marlin-Api");
+    if (this.staleSeen || !this.api || !server || server === this.api) return;
+    this.staleSeen = true;
+    const api = { client: this.api, server };
+    if (this.options.onStaleApi) {
+      this.options.onStaleApi(api);
+    } else {
+      console.warn(`The API has changed since this client was generated (client ${api.client}, server ${api.server}). ` +
+        "Generate it again with marlin ts-client, or update the package. Calls still go ahead.");
+    }
   }
 
   call(route: RouteDef, args: Record<string, unknown> | undefined, options: CallOptions = {}): Pending<unknown> {
@@ -305,6 +328,7 @@ export class Client {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
       this.options.auth?.observe?.(response);
+      this.checkApi(response);
       await this.options.onResponse?.(response, request);
 
       if (response.ok) {

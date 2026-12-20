@@ -94,6 +94,17 @@ async function main() {
   const once = await flaky.orders.create({ body: { name: "x" } }).result();
   assert(once.error?.status === 503 && keys.length === 1 && keys[0] === null, `no retry for a plain POST: ${keys.length}`);
 
+  // The API fingerprint: a client generated from this app matches its Marlin-Api header; one
+  // generated for another version is told once, and its calls still go ahead.
+  const told: string[] = [];
+  await createClient({ baseUrl, onStaleApi: (a) => told.push(`current client: ${a.server}`) }).orders.findAll();
+  const older = new Client({ baseUrl, onStaleApi: (a) => told.push(a.client) }, "0000000000000000");
+  for (let i = 0; i < 2; i++) {
+    const listed = await older.call({ method: "GET", path: "/orders", params: {}, returns: "json" }, {}).result();
+    assert(listed.ok, `an older client's call: ${listed.status}`);
+  }
+  assert(told.join() === "0000000000000000", `stale API: ${told.join()}`);
+
   // Paging follows `next` until there's none, sending each cursor back.
   const cursors: (string | null)[] = [];
   const paged = new Client({

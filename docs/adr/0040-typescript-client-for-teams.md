@@ -111,3 +111,21 @@ for other setups:
 - The e2e packs the package with `npm pack`, installs it in a separate ES-module frontend,
   type-checks the same calls as the `.ts` client against `index.d.ts`, and runs them against the
   app.
+
+## As built (T3)
+- The processor's fingerprint is the first 16 hex characters of a SHA-256 over the routes
+  (sorted, so compile order doesn't change it), records, enums and unions it writes. A test
+  compiles the same controllers in two orders and gets one fingerprint.
+- The app sends `Marlin-Api` on every response, errors and 404s too, whether or not the contract
+  route is on. With several metadata files on the classpath it's a hash of their fingerprints,
+  the same value the contract carries. Metadata from older processors has none, and then
+  nothing is sent.
+- CORS always exposes `Marlin-Api`, also when `marlin.cors.expose-headers` replaces the defaults.
+- The generated `createClient` passes the fingerprint to `new Client(options, fingerprint)`. The
+  client compares it with the header once per client, then calls `onStaleApi` or warns once
+  in the console.
+- A client generated from the backend's own build reads its metadata, which matches what the
+  app serves. An app that puts other Marlin libraries' metadata on its classpath serves a
+  combined fingerprint, so its client should be written `--from` the running app.
+- The e2e checks all three outputs against the app: the current client isn't told, and a
+  client with another fingerprint is told once while its calls still succeed.

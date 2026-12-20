@@ -219,6 +219,12 @@ fn stale_note(m: &Metadata) -> &'static str {
     }
 }
 
+/// The fingerprint of what the TypeScript client is made from: the routes, records, enums and
+/// unions. The app sends it in the `Marlin-Api` header. Missing in metadata from older processors.
+pub fn fingerprint(value: &Value) -> Option<&str> {
+    value["fingerprint"].as_str().filter(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 pub fn simple(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }

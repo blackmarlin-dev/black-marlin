@@ -64,13 +64,32 @@ const RETRIED = new Set([429, 502, 503, 504]);
 export class Client {
     options;
     base;
-    constructor(options) {
+    /** The fingerprint of the API this client was generated for, if it knows it. */
+    api;
+    staleSeen = false;
+    constructor(options, api) {
         if (!options || !options.baseUrl) {
             throw new TypeError("createClient needs a baseUrl, such as createClient({ baseUrl: \"https://api.example.com\" }).");
         }
         this.options = options;
         this.base = options.baseUrl.replace(/\/+$/, "");
+        this.api = api;
         options.auth?.attach?.(this);
+    }
+    /** Tells, once, when the server's API isn't the one this client was generated for. */
+    checkApi(response) {
+        const server = response.headers.get("Marlin-Api");
+        if (this.staleSeen || !this.api || !server || server === this.api)
+            return;
+        this.staleSeen = true;
+        const api = { client: this.api, server };
+        if (this.options.onStaleApi) {
+            this.options.onStaleApi(api);
+        }
+        else {
+            console.warn(`The API has changed since this client was generated (client ${api.client}, server ${api.server}). ` +
+                "Generate it again with marlin ts-client, or update the package. Calls still go ahead.");
+        }
     }
     call(route, args, options = {}) {
         return pending(this.exchange(route, args, options).catch(async (e) => {
@@ -190,6 +209,7 @@ export class Client {
             clearTimeout(timer);
             options.signal?.removeEventListener("abort", onAbort);
             this.options.auth?.observe?.(response);
+            this.checkApi(response);
             await this.options.onResponse?.(response, request);
             if (response.ok) {
                 const data = await read(route, response);

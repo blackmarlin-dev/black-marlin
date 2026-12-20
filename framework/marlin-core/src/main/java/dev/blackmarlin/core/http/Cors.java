@@ -30,6 +30,8 @@ public final class Cors implements Middleware {
     private static final List<String> DEFAULT_METHODS = List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE");
     private static final List<String> DEFAULT_HEADERS =
         List.of("Content-Type", "Authorization", "Idempotency-Key", "X-CSRF-Token", "X-Request-Id");
+    /** The API fingerprint, which the TypeScript client reads to tell it's out of date: always exposed. */
+    private static final String MARLIN_API = "Marlin-Api";
     private static final List<String> DEFAULT_EXPOSED = List.of("X-Request-Id", "Location", "Retry-After",
         "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Idempotent-Replayed", "WWW-Authenticate");
 
@@ -57,7 +59,9 @@ public final class Cors implements Middleware {
         this.wildcards = wildcards;
         this.methods = String.join(", ", b.methods);
         this.headers = String.join(", ", b.headers);
-        this.exposed = String.join(", ", b.exposed);
+        Set<String> exposed = new LinkedHashSet<>(b.exposed);
+        exposed.add(MARLIN_API);
+        this.exposed = String.join(", ", exposed);
         this.credentials = b.credentials;
         this.maxAge = Long.toString(b.maxAge.toSeconds());
     }
@@ -188,7 +192,11 @@ public final class Cors implements Middleware {
             return this;
         }
 
-        /** Response headers scripts on other origins may read. Default X-Request-Id, Location, Retry-After. */
+        /**
+         * Response headers scripts on other origins may read. Default X-Request-Id, Location,
+         * Retry-After, the RateLimit headers, Idempotent-Replayed and WWW-Authenticate. Marlin-Api
+         * is always added, for the TypeScript client.
+         */
         public Builder exposeHeaders(String... values) {
             exposed.clear();
             exposed.addAll(List.of(values));

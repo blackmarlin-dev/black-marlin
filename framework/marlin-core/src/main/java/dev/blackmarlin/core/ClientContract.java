@@ -31,6 +31,7 @@ import java.util.Optional;
  */
 final class ClientContract {
     static final String PATH = "/_marlin/client.json";
+    static final String HEADER = "Marlin-Api";
     private static final String METADATA = "META-INF/marlin/marlin-metadata.json";
     private static final List<String> PARTS = List.of("routes", "schemas", "enums", "unions");
 
@@ -86,23 +87,69 @@ final class ClientContract {
             out.put("marlin", "client-contract/1");
             out.put("app", config.getString("app.name", "api"));
             config.get("app.version").ifPresent(v -> out.put("version", v));
+            List<Object> files = metadata(loader);
+            fingerprint(files).ifPresent(f -> out.put("fingerprint", f));
             for (String part : PARTS) {
                 out.put(part, part.equals("routes") ? new ArrayList<>() : new LinkedHashMap<>());
             }
-            try {
-                Enumeration<URL> files = loader.getResources(METADATA);
-                while (files.hasMoreElements()) {
-                    try (InputStream in = files.nextElement().openStream()) {
-                        merge(out, Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8)));
-                    }
-                }
-            } catch (IOException e) {
-                throw new UncheckedIOException("Cannot read " + METADATA, e);
-            }
+            files.forEach(file -> merge(out, file));
             built = Json.write(out);
             body = built;
         }
         return built;
+    }
+
+    /**
+     * The fingerprint of the API the client is made from, which the app sends in the
+     * {@code Marlin-Api} header: the processor's, or with several metadata files on the classpath,
+     * a hash of theirs. Empty for metadata written before fingerprints.
+     */
+    static Optional<String> fingerprint(ClassLoader loader) {
+        return fingerprint(metadata(loader));
+    }
+
+    private static Optional<String> fingerprint(List<Object> files) {
+        List<String> each = files.stream()
+            .map(f -> f instanceof Map<?, ?> m && m.get("fingerprint") instanceof String s ? s : null)
+            .filter(java.util.Objects::nonNull)
+            .sorted()
+            .toList();
+        if (each.size() != files.size() || each.isEmpty()) {
+            return Optional.empty();
+        }
+        if (each.size() == 1) {
+            return Optional.of(each.getFirst());
+        }
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(String.join(",", each).getBytes(StandardCharsets.UTF_8));
+            return Optional.of(java.util.HexFormat.of().formatHex(hash, 0, 8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing from this JDK", e);
+        }
+    }
+
+    /** Every marlin-metadata.json on the classpath, parsed: the app's and its libraries'. */
+    private static List<Object> metadata(ClassLoader loader) {
+        List<Object> out = new ArrayList<>();
+        try {
+            Enumeration<URL> files = loader.getResources(METADATA);
+            while (files.hasMoreElements()) {
+                try (InputStream in = files.nextElement().openStream()) {
+                    out.add(Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8)));
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read " + METADATA, e);
+        }
+        return out;
+    }
+
+    /** Sends the fingerprint with every response, errors too, so a client can tell it's out of date. */
+    static dev.blackmarlin.core.http.Middleware header(String fingerprint) {
+        return (ctx, next) -> {
+            ctx.header(HEADER, fingerprint);
+            next.run();
+        };
     }
 
     @SuppressWarnings("unchecked")

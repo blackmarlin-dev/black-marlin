@@ -45,6 +45,14 @@ export interface ClientOptions {
         method: string;
         path: string;
     }) => void | Promise<void>;
+    /**
+     * Called once when the server's API differs from the one this client was generated for (its
+     * `Marlin-Api` header). Calls still go ahead. Default: one console warning.
+     */
+    onStaleApi?: (api: {
+        client: string;
+        server: string;
+    }) => void;
     /** The fetch to use. Default: the global one. */
     fetch?: typeof fetch;
 }
@@ -146,7 +154,12 @@ export interface Slice<T> {
 export declare class Client {
     readonly options: ClientOptions;
     private readonly base;
-    constructor(options: ClientOptions);
+    /** The fingerprint of the API this client was generated for, if it knows it. */
+    private readonly api;
+    private staleSeen;
+    constructor(options: ClientOptions, api?: string);
+    /** Tells, once, when the server's API isn't the one this client was generated for. */
+    private checkApi;
     call(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): Pending<unknown>;
     private exchange;
     /** Every page of a keyset-paged route, following `next` until there's none. */
