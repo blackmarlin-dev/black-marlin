@@ -1,0 +1,83 @@
+# 0040. The TypeScript client for teams: one file, from a running app, as a package
+
+**Status:** proposed · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md)
+
+## Context
+`marlin ts-client` (ADR 0033) writes six files into a frontend folder from the backend's compiled
+metadata. That suits one developer with both projects on one machine. Two things get in the way
+for other setups:
+
+- **Six files for something nobody edits.** The client is regenerated, never changed by hand, yet
+  it has to be copied, reviewed and imported as a folder.
+- **Frontend developers need the backend.** The generator reads `build/.../marlin-metadata.json`,
+  so a frontend developer needs the backend repository, Java and a build to get or refresh the
+  client. In teams where backend and frontend developers are different people, and often in
+  different repositories, that's the wrong way round. Nothing tells the frontend that its client
+  is older than the API it's calling, either.
+
+## Decision
+- **One file by default.** `--out` ending in `.ts` writes one file: `marlin ts-client --out
+  ../web/src/api.ts`. The parts that were files become sections of it, and `index.ts`'s exports
+  become the file's exports. Bundlers drop what isn't used from one module as well as from six.
+  `--out` naming a folder still writes the six files, so existing projects with `ts-client.out`
+  in `marlin.yml` keep working. The docs and examples switch to the single file.
+- **`--from` chooses where the contract comes from:**
+  - the project, as now, when it's left out;
+  - a file: `--from contract/marlin-metadata.json`, for teams that commit or share it;
+  - a running app: `--from https://staging.acme.com`, which reads `GET /_marlin/client.json`.
+  The frontend then needs only the `marlin` binary, not the backend's code, Java or build.
+- **`/_marlin/client.json`** is what the client is made from: routes, records, enums, unions,
+  checks, the sign-in routes and the API fingerprint. It leaves out what the client doesn't need:
+  config keys, modules, access rules, jobs and the rest of the metadata.
+  - It's on in the `dev` profile, like the Dev UI.
+  - In other profiles it's off unless `marlin.client.contract.enabled: true`. Then it requires
+    `Authorization: Bearer` with the `marlin.client.contract.token` secret, because it lists every
+    route. Staging turns it on, and production usually leaves it off.
+  - `marlin ts-client --from <url> --token-env STAGING_CONTRACT_TOKEN` reads the token from the
+    environment, never from a flag, so it stays out of shell history and CI logs.
+- **`--package <name>` writes an npm package**, for backend CI to publish:
+  ```bash
+  marlin ts-client --package @acme/orders-api --out build/client   # then: npm publish build/client
+  ```
+  The folder has `package.json` (the name, the app's version unless `--version` says otherwise,
+  `"type": "module"`, `exports`, `types` and `"sideEffects": false`), `index.js` and
+  `index.d.ts`. The generator writes the JavaScript and the type declarations itself, so no
+  TypeScript compiler or Node is needed to build it. Frontend developers `npm i @acme/orders-api`
+  and see each call that an upgrade broke as a type error. Marlin doesn't publish: CI runs
+  `npm publish` with its own registry token.
+- **A stale client warns.** The processor writes a fingerprint of the client contract into the
+  metadata. The client carries it, and the app sends it in a `Marlin-Api` response header, which
+  Marlin's CORS exposes. When they differ, the client calls the `onStaleApi` hook, or warns once
+  in the console without one. Calls still go ahead: an old mobile app talking to a newer API is
+  normal, and many changes don't break it.
+- **`marlin ts-client --check --from <url>`** exits 1 when the committed client doesn't match the
+  running app, for the frontend's CI.
+- The metadata gains the fingerprint, so `cli/src/metadata.rs` reads it. The OpenAPI document
+  doesn't change.
+
+## Consequences
+- A frontend developer can generate and refresh the client from staging with one binary, or
+  install it as a package with no Marlin tools at all.
+- Backend changes reach the frontend as a versioned package or a `--check` failure, not as
+  errors at run time.
+- Writing JavaScript and declarations directly means the generator produces three outputs (one
+  `.ts` file, the folder, and `.js` with `.d.ts`). They share one route table and one runtime,
+  and tests type-check and run each.
+- `/_marlin/client.json` is a new surface. It's off outside `dev` unless turned on, and needs a
+  token when it is.
+
+## Not doing
+- Publishing to npm from `marlin`: registry tokens belong to CI.
+- A generator on npm (`npx @blackmarlin/ts-client`): the `marlin` binary installs in one step,
+  and the package route needs no Marlin tools on the frontend.
+- Blocking calls when the fingerprint differs: a newer API often still serves an older client.
+- Serving the client file itself from the app (`/_marlin/client.ts`): generating it locally lets
+  the frontend choose the output and version it.
+- Other languages: still one ADR each, using the same contract.
+
+## Phases
+- **T1:** the single file, `--from` a file or URL, `/_marlin/client.json` with its switch and
+  token.
+- **T2:** `--package` (JavaScript, declarations and `package.json`).
+- **T3:** the fingerprint, the `Marlin-Api` header and `onStaleApi`, `--check --from`, and the
+  guide's "Working in a team" section.
