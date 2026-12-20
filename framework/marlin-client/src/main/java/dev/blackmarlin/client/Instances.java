@@ -15,12 +15,13 @@ import java.util.function.LongSupplier;
 
 /**
  * The instances a client spreads its calls over: round-robin, skipping one that failed for a
- * while, from a list that's refreshed when a resolver gives it.
+ * while, from a list that's refreshed when a resolver gives it. HTTP clients use it, and so do
+ * marlin-grpc's channels.
  */
-final class Instances {
+public final class Instances {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.client");
-    static final Duration EJECT_FOR = Duration.ofSeconds(30);
+    public static final Duration EJECT_FOR = Duration.ofSeconds(30);
     static final Duration REFRESH = Duration.ofSeconds(30);
     /** How soon to ask again when the resolver knew no instances, such as while a service starts. */
     static final Duration EMPTY_REFRESH = Duration.ofSeconds(1);
@@ -44,19 +45,25 @@ final class Instances {
         this.clock = clock;
     }
 
+    /** The instances {@code resolver} gives for {@code service}, asked again every 30s. */
+    public static Instances resolved(String service, ServiceResolver resolver) {
+        return new Instances(service, resolver, REFRESH, EJECT_FOR, System::nanoTime);
+    }
+
     /** A fixed list that's never asked again. */
-    static Instances fixed(String service, List<URI> urls, Duration ejectFor) {
+    public static Instances fixed(String service, List<URI> urls, Duration ejectFor) {
         Instances instances = new Instances(service, null, null, ejectFor, System::nanoTime);
         instances.current = List.copyOf(urls);
         return instances;
     }
 
-    String service() {
+    /** The service's name, or the client's when its instances are listed. */
+    public String service() {
         return service;
     }
 
     /** The instance for the next attempt: not ejected and not yet tried, if there's one. */
-    URI pick(Collection<URI> tried) {
+    public URI pick(Collection<URI> tried) {
         List<URI> list = list();
         if (list.isEmpty()) {
             throw new IllegalStateException("No instances of " + service + " are known" + (resolver == null ? ""
@@ -88,13 +95,14 @@ final class Instances {
     }
 
     /** Skips {@code instance} for a while after it refused, timed out or answered 502-504. */
-    void eject(URI instance) {
+    public void eject(URI instance) {
         if (current.size() > 1) {
             ejectedUntil.put(instance, clock.getAsLong() + ejectFor.toNanos());
         }
     }
 
-    List<URI> list() {
+    /** The instances known now, asking the resolver again when it's time. */
+    public List<URI> list() {
         if (resolver != null && due(clock.getAsLong())) {
             refreshNow();
         }
@@ -137,6 +145,10 @@ final class Instances {
      * in {@code marlin.discovery.services.<service>}, a resolver from a {@link ServiceResolver.Factory},
      * or Kubernetes DNS.
      */
+    public static Instances fromConfig(Config config, String client, String service) {
+        return fromConfig(config, client, service, System.getenv());
+    }
+
     static Instances fromConfig(Config config, String client, String service, Map<String, String> env) {
         Duration ejectFor = config.getDuration("marlin.discovery.eject-for", EJECT_FOR);
         Duration refresh = config.getDuration("marlin.discovery.refresh", REFRESH);
@@ -167,7 +179,8 @@ final class Instances {
             + " discovery module such as marlin-consul, or run in Kubernetes, where " + service + " is the Service's name.");
     }
 
-    static List<URI> urls(List<String> values, String key) {
+    /** {@code values} as http(s) URLs; {@code key} names the setting in the error. */
+    public static List<URI> urls(List<String> values, String key) {
         List<URI> out = new ArrayList<>();
         for (String value : values) {
             URI uri;

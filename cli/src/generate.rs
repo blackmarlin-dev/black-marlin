@@ -30,7 +30,7 @@ use crate::templates::{self as t, fill};
 pub struct GenerateArgs {
     /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res),
-    /// client (cl), event (ev), consumer (cons), grpc, or test: `marlin g test c|s|res <Class>`.
+    /// client (cl), event (ev), consumer (cons), grpc, grpc-client, or test: `marlin g test c|s|res <Class>`.
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
@@ -71,6 +71,10 @@ pub struct GenerateArgs {
     /// For a consumer: the @Event record it consumes, such as OrderPlaced.
     #[arg(long)]
     pub event: Option<String>,
+
+    /// For a grpc-client: the service's .proto file, copied into src/main/proto.
+    #[arg(long)]
+    pub proto: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -93,6 +97,7 @@ pub enum Kind {
     Event,
     Consumer,
     Grpc,
+    GrpcClient,
 }
 
 impl Kind {
@@ -116,10 +121,11 @@ impl Kind {
             "event" | "ev" => Kind::Event,
             "consumer" | "cons" => Kind::Consumer,
             "grpc" => Kind::Grpc,
+            "grpc-client" => Kind::GrpcClient,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), resource (res), client (cl), event (ev), consumer (cons), grpc or test."
+                 migration (mig), resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client or test."
             ),
         })
     }
@@ -138,6 +144,7 @@ impl Kind {
             Kind::Client => "Client",
             Kind::Consumer => "Consumer",
             Kind::Grpc => "GrpcService",
+            Kind::GrpcClient => "GrpcClientModule",
             _ => "",
         }
     }
@@ -167,6 +174,7 @@ impl Kind {
             Kind::Consumer => Role::Consumer,
             // A gRPC service answers calls from outside, like a controller, and sits with them.
             Kind::Grpc => Role::Controller,
+            Kind::GrpcClient => Role::Client,
         }
     }
 }
@@ -208,7 +216,10 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
     let mut added = None;
     if kind == Kind::Client && !uses_client(project) {
-        added = Some(crate::capabilities::add(project, "http-client", args.dry_run)?);
+        added = Some(("http-client", crate::capabilities::add(project, "http-client", args.dry_run)?));
+    }
+    if matches!(kind, Kind::Grpc | Kind::GrpcClient) && !uses_grpc(project) {
+        added = Some(("grpc", crate::capabilities::add(project, "grpc", args.dry_run)?));
     }
     let mut plan = plan(project, kind, args)?;
     if args.log {
@@ -271,10 +282,10 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     let files: Vec<String> = plan.files.iter().map(|(p, _)| project.relative(p)).collect();
     let updated: Vec<String> = plan.edits.iter().map(|(p, _)| project.relative(p)).collect();
     let mut text = String::new();
-    if let Some(added) = &added {
+    if let Some((capability, added)) = &added {
         if let Some(changed) = added.json["changed"].as_array() {
             for c in changed {
-                text.push_str(&format!("{} {} (marlin add http-client)\n", if args.dry_run { "Would update" } else { "Updated" }, c.as_str().unwrap_or_default()));
+                text.push_str(&format!("{} {} (marlin add {capability})\n", if args.dry_run { "Would update" } else { "Updated" }, c.as_str().unwrap_or_default()));
             }
         }
     }
@@ -373,6 +384,9 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     if kind == Kind::Grpc {
         return plan_grpc(project, plan, &dir, &pkg, &simple);
     }
+    if kind == Kind::GrpcClient {
+        return plan_grpc_client(project, args, plan, &dir, &pkg, &simple);
+    }
     let template = match kind {
         Kind::Module => t::MODULE,
         Kind::Controller => t::CONTROLLER,
@@ -387,7 +401,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
         Kind::Client => t::CLIENT,
-        Kind::Migration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc => unreachable!(),
+        Kind::Migration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
     };
     let secured = has_security(project);
     plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(template, &values), secured)));
@@ -522,10 +536,123 @@ fn plan_grpc(project: &Project, mut plan: Plan, dir: &Path, pkg: &str, simple: &
         }),
         None => plan.notes.push(format!("no module found above {}; add {class} to a module's controllers by hand", project.relative(dir))),
     }
-    if !uses_grpc(project) {
-        plan.notes.push("run `marlin add grpc` so protoc turns the .proto file into Java and the app serves it".into());
-    }
     Ok(plan)
+}
+
+/// A client for another team's gRPC service (ADR 0037): its .proto file copied into
+/// src/main/proto, a module with the @GrpcClient provider imported by the nearest module, its
+/// settings, and a test against StubGrpc when the service has a unary rpc on its own messages.
+fn plan_grpc_client(project: &Project, args: &GenerateArgs, mut plan: Plan, dir: &Path, pkg: &str, simple: &str) -> Result<Plan> {
+    let Some(source) = args.proto.as_deref() else {
+        bail!("name the service's .proto file: `marlin g grpc-client {} --proto path/to/{}.proto`. Ask the team that runs \
+               the service for it; the build checks your calls against it.", args.name, names::snake(simple));
+    };
+    let source_path = Path::new(source);
+    let text = std::fs::read_to_string(source_path).with_context(|| format!("cannot read {source}"))?;
+    let file_name = source_path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "service.proto".into());
+    let proto = crate::proto::parse(&text, &file_name)?;
+    let service = match proto.services.as_slice() {
+        [] => bail!("{source} defines no service, so there's nothing to call. Name the .proto file with the `service` block."),
+        [one] => one,
+        several => several.iter().find(|s| s.name == simple).ok_or_else(|| anyhow::anyhow!(
+            "{source} defines {} services: {}. Name the client after the one to call, such as `marlin g grpc-client {} --proto {source}`.",
+            several.len(), several.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "), names::kebab(&several[0].name)))?,
+    };
+    let java_pkg = proto.java_package();
+    if java_pkg.is_empty() {
+        bail!("{source} has no package and no java_package option, so its classes would land in Java's default package, which \
+               the app can't import. Add `option java_package = \"com.example.{}\";` to your copy.", names::snake(simple));
+    }
+    let proto_dir = project.root.join("src/main/proto");
+    let target = match &proto.package {
+        Some(p) => proto_dir.join(p.replace('.', "/")).join(&file_name),
+        None => proto_dir.join(&file_name),
+    };
+    match std::fs::read_to_string(&target) {
+        Ok(existing) if existing == text => plan.notes.push(format!("{} is already there", project.relative(&target))),
+        Ok(_) => bail!("{} exists with other contents. Compare it with {source}, then replace it yourself; marlin never \
+                        overwrites files.", project.relative(&target)),
+        Err(_) => plan.files.push((target.clone(), text.clone())),
+    }
+    let others: Vec<&str> = proto.imports.iter().map(String::as_str).filter(|i| !i.starts_with("google/protobuf/")).collect();
+    if !others.is_empty() {
+        plan.notes.push(format!("{source} imports {}; copy those into src/main/proto too, under the same paths", others.join(", ")));
+    }
+
+    let key = names::kebab(simple);
+    let class = format!("{simple}GrpcClientModule");
+    let mut method: String = simple.to_string();
+    if let Some(first) = method.get(0..1) {
+        method.replace_range(0..1, &first.to_lowercase());
+    }
+    let proto_name = project.relative(&target);
+    let values = [("pkg", pkg), ("javaPkg", java_pkg.as_str()), ("Service", service.name.as_str()), ("Name", simple),
+        ("key", key.as_str()), ("method", method.as_str()), ("proto", proto_name.as_str())];
+    plan.files.push((dir.join(format!("{class}.java")), fill(t::GRPC_CLIENT, &values)));
+
+    let unary = service.rpcs.iter().find(|r| !r.streams_in && !r.streams_out).and_then(|r| {
+        Some((r, proto.message_class(&r.request, &file_name)?, proto.message_class(&r.response, &file_name)?))
+    });
+    match unary {
+        Some((rpc, request, response)) => {
+            let mut imports: Vec<String> = [&request, &response]
+                .iter()
+                .map(|c| format!("import {java_pkg}.{};\n", c.split('.').next().unwrap_or(c)))
+                .collect();
+            imports.dedup();
+            let full = match &proto.package {
+                Some(p) => format!("{p}.{}/{}", service.name, rpc.name),
+                None => format!("{}/{}", service.name, rpc.name),
+            };
+            let rpc_method = rpc.java_name();
+            let test = fill(t::GRPC_CLIENT_TEST, &[("pkg", pkg), ("javaPkg", &java_pkg), ("Service", &service.name), ("Name", simple),
+                ("key", &key), ("method", &method), ("messageImports", &imports.concat()), ("Rpc", &rpc.name),
+                ("rpcMethod", &rpc_method), ("Request", &request), ("Response", &response), ("fullMethod", &full)]);
+            plan.files.push((project.test_dir_for(dir).join(format!("{class}Test.java")), test));
+        }
+        None => plan.notes.push(format!("{} has no unary rpc on messages of its own file, so there's no test; write one with StubGrpc", service.name)),
+    }
+    plan.edits.extend(grpc_client_settings(project, &key)?);
+    match nearest_module(project, dir) {
+        Some(module) => plan.registrations.push(Registration {
+            module_file: module,
+            key: "imports",
+            class_simple: class.clone(),
+            class_fqn: format!("{pkg}.{class}"),
+        }),
+        None => plan.notes.push(format!("no module found above {}; add {class} to a module's imports by hand", project.relative(dir))),
+    }
+    plan.notes.push(format!(
+        "set {} in .env to the {} service's address; inject {}Grpc.{}BlockingStub to call it",
+        grpc_client_env(&key), service.name, service.name, service.name
+    ));
+    Ok(plan)
+}
+
+/// The environment variable holding a gRPC client's address: `billing` reads BILLING_GRPC_URL.
+fn grpc_client_env(key: &str) -> String {
+    format!("{}_GRPC_URL", key.to_uppercase().replace('-', "_"))
+}
+
+/// `marlin.grpc.clients.<key>` in application.yml and its address in .env.example, unless already there.
+fn grpc_client_settings(project: &Project, key: &str) -> Result<Vec<(PathBuf, String)>> {
+    let env = grpc_client_env(key);
+    let marker = format!("grpc-client-{key}");
+    let mut edits = Vec::new();
+    let yml = project.resources().join("application.yml");
+    let text = std::fs::read_to_string(&yml).unwrap_or_default();
+    if !crate::yaml::flatten(&text).contains_key(&format!("marlin.grpc.clients.{key}.url")) {
+        let block = format!(
+            "marlin:\n  grpc:\n    clients:\n      {key}:\n        url: ${{{env}:http://localhost:9090}}\n        # How long a call may take when the stub doesn't set a deadline.\n        deadline: 10s\n"
+        );
+        edits.push((yml, crate::capabilities::merge_yaml(&text, &block, &marker)));
+    }
+    let example = project.root.join(".env.example");
+    let text = std::fs::read_to_string(&example).unwrap_or_default();
+    if !text.lines().any(|l| l.starts_with(&format!("{env}="))) {
+        edits.push((example, format!("{}\n\n# marlin:{marker}:start\n# The {key} gRPC service.\n{env}=http://localhost:9090\n# marlin:{marker}:end\n", text.trim_end())));
+    }
+    Ok(edits)
 }
 
 /// Whether `marlin add grpc` has run.
@@ -1354,7 +1481,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, log: false, topic: None, event: None }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, log: false, topic: None, event: None, proto: None }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {
@@ -1381,7 +1508,6 @@ mod tests {
         assert!(test.contains("var stub = app.grpc(GreeterGrpc::newBlockingStub);") && !test.contains("{{"), "{test}");
         assert_eq!(planned.registrations[0].key, "controllers");
         assert_eq!(planned.registrations[0].class_fqn, "com.acme.shop.greeter.GreeterGrpcService");
-        assert!(planned.notes.iter().any(|n| n.contains("marlin add grpc")));
 
         // In the layer layout the class sits in controller/, but the service keeps its wire name.
         let layer = project_in("layer", "-grpc");
@@ -1390,6 +1516,33 @@ mod tests {
         assert!(source.contains("package com.acme.shop.greeter.controller;") && source.contains("import com.acme.shop.greeter.proto.GreeterGrpc;"), "{source}");
         let proto = planned.files.iter().find(|(path, _)| path.ends_with("src/main/proto/com/acme/shop/greeter/greeter.proto")).map(|(_, c)| c.as_str()).unwrap();
         assert!(proto.contains("package com.acme.shop.greeter;"), "{proto}");
+    }
+
+    #[test]
+    fn grpc_clients_copy_the_proto_and_get_a_module_settings_and_a_test() {
+        let p = project_in("feature", "-grpc-client");
+        let source = p.root.join("billing.proto");
+        std::fs::write(&source, "syntax = \"proto3\";\npackage acme.billing.v1;\noption java_package = \"com.acme.billing.v1\";\n\
+            option java_multiple_files = true;\nimport \"acme/common.proto\";\nservice Billing {\n  rpc Watch (ChargeRequest) returns (stream ChargeReply);\n\
+              rpc Charge (ChargeRequest) returns (ChargeReply);\n}\nmessage ChargeRequest { string id = 1; }\nmessage ChargeReply { string id = 1; }\n").unwrap();
+        let mut a = args("billing", None);
+        a.proto = Some(source.to_string_lossy().to_string());
+        let planned = super::plan(&p, Kind::GrpcClient, &a).unwrap();
+        let copied = planned.files.iter().find(|(path, _)| path.ends_with("src/main/proto/acme/billing/v1/billing.proto"));
+        assert!(copied.is_some_and(|(_, c)| c.contains("service Billing")), "{:?}", planned.files.iter().map(|(p, _)| p).collect::<Vec<_>>());
+        let module = file(&planned, &p, "billing/BillingGrpcClientModule.java");
+        assert!(module.contains("import com.acme.billing.v1.BillingGrpc;") && module.contains("@GrpcClient(\"billing\")"), "{module}");
+        assert!(module.contains("static BillingGrpc.BillingBlockingStub billing(GrpcChannel channel)"), "{module}");
+        assert!(module.contains("@Module(exports = BillingGrpc.BillingBlockingStub.class)"), "{module}");
+        let test = planned.files.iter().find(|(path, _)| path.ends_with("BillingGrpcClientModuleTest.java")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(test.contains("public void charge(ChargeRequest request, StreamObserver<ChargeReply> replies)"), "{test}");
+        assert!(test.contains("import com.acme.billing.v1.ChargeRequest;\nimport com.acme.billing.v1.ChargeReply;\n"), "{test}");
+        assert!(test.contains("assertEquals(\"acme.billing.v1.Billing/Charge\", service.lastCall().method());") && !test.contains("{{"), "{test}");
+        assert_eq!(planned.registrations[0].key, "imports");
+        assert!(planned.edits.iter().any(|(path, c)| path.ends_with("application.yml") && c.contains("url: ${BILLING_GRPC_URL:http://localhost:9090}")));
+        assert!(planned.notes.iter().any(|n| n.contains("imports acme/common.proto")), "{:?}", planned.notes);
+
+        assert!(super::plan(&p, Kind::GrpcClient, &args("billing", None)).err().unwrap().to_string().contains("--proto path/to/billing.proto"));
     }
 
     #[test]

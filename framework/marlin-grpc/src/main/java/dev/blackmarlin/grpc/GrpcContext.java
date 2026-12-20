@@ -18,8 +18,19 @@ import java.util.Optional;
 public record GrpcContext(String method, Map<String, List<String>> metadata, Optional<Instant> deadline,
                           Optional<Principal> caller) {
 
+    /** Bound while a {@link GrpcService} method runs. */
+    static final ScopedValue<GrpcContext> CURRENT = ScopedValue.newInstance();
+
     public GrpcContext {
         metadata = Map.copyOf(metadata);
+    }
+
+    /**
+     * The rpc this thread is handling, for code a {@link GrpcService} method calls. A
+     * {@link GrpcChannel} reads it to give outgoing calls what's left of the deadline.
+     */
+    public static Optional<GrpcContext> current() {
+        return CURRENT.isBound() ? Optional.of(CURRENT.get()) : Optional.empty();
     }
 
     /** The first value of a metadata key, matched without regard to case. */

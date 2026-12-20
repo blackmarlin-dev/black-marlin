@@ -20,6 +20,7 @@ mod names;
 mod new_project;
 mod ops;
 mod output;
+mod proto;
 mod project;
 mod rename_package;
 mod run;

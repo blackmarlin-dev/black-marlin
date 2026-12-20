@@ -55,7 +55,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
-    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.grpc.GrpcService"})
+    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.grpc.GrpcService",
+    "dev.blackmarlin.grpc.GrpcClient"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -266,6 +267,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, GrpcServices.Service> grpcChecked = new HashMap<>();
     private final Set<String> grpcFailed = new HashSet<>();
     private final Map<String, String> grpcJson = new LinkedHashMap<>();
+    /** {@code @GrpcClient} providers for the metadata, by module and method. */
+    private final Map<String, String> grpcClientsJson = new LinkedHashMap<>();
     private final Set<String> transactionalProviders = new HashSet<>();
     private final Map<String, Element> seenTransactional = new LinkedHashMap<>();
     // Names from @RoleCatalog and @PermissionCatalog classes; checked only once a catalog exists.
@@ -562,6 +565,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenControllers.put(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     grpcService(type);
+                }
+            }
+        }
+        TypeElement grpcClientAnnotation = processingEnv.getElementUtils().getTypeElement(GrpcServices.CLIENT);
+        if (grpcClientAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(grpcClientAnnotation)) {
+                if (annotation(element, A + "Provides") == null) {
+                    error(element, "@GrpcClient goes on a @Provides method in a module, which the wiring passes the channel to."
+                        + " Add @Provides to " + element.getSimpleName() + ", and make it a static method of a @Module class.");
                 }
             }
         }
@@ -1259,13 +1271,50 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             List<String> deps = new ArrayList<>();
             List<String> placeholders = new ArrayList<>();
+            AnnotationMirror grpcClient = annotation(method, GrpcServices.CLIENT);
+            String grpcName = grpcClient == null ? null : string(grpcClient, "value").strip();
+            if (grpcName != null && !grpcName.matches("[A-Za-z0-9][A-Za-z0-9_-]*")) {
+                fail(method, "@GrpcClient(\"" + grpcName + "\") on " + method.getSimpleName() + " isn't a client name: its settings go"
+                    + " under marlin.grpc.clients.<name>. Use letters, digits, '-' and '_', such as @GrpcClient(\"billing\").");
+                return null;
+            }
+            boolean channelTaken = false;
             for (VariableElement parameter : method.getParameters()) {
                 String dep = dependencyType(parameter);
                 if (dep == null) {
                     continue;
                 }
+                if (dep.equals(GrpcServices.CHANNEL)) {
+                    if (grpcName == null) {
+                        fail(parameter, "@Provides method " + method.getSimpleName() + " takes a GrpcChannel, but nothing says which"
+                            + " service it calls. Add @GrpcClient(\"billing\") to the method, naming the client whose settings are"
+                            + " under marlin.grpc.clients.billing.");
+                        return null;
+                    }
+                    if (channelTaken) {
+                        fail(parameter, "@GrpcClient method " + method.getSimpleName() + " takes two GrpcChannels. It gets one, for"
+                            + " the " + grpcName + " client; make a provider per client to call several services.");
+                        return null;
+                    }
+                    channelTaken = true;
+                    placeholders.add(GrpcServices.CHANNEL + ".fromConfig(" + appVar + ", " + q(grpcName) + ")");
+                    continue;
+                }
                 deps.add(dep);
                 placeholders.add("%" + dep + "%");
+            }
+            if (grpcName != null) {
+                if (!channelTaken) {
+                    fail(method, "@GrpcClient method " + method.getSimpleName() + " doesn't take a GrpcChannel, so it has nothing to"
+                        + " call " + grpcName + " with. Add a GrpcChannel parameter and make the stub from it, such as"
+                        + " `BillingGrpc.newBlockingStub(channel)`.");
+                    return null;
+                }
+                String service = GrpcServices.serviceOfStub(method.getReturnType());
+                String provider = module.getQualifiedName() + "#" + method.getSimpleName();
+                grpcClientsJson.put(provider, "{\"name\":" + q(grpcName) + ",\"service\":" + (service == null ? "null" : q(service))
+                    + ",\"stub\":" + q(type) + ",\"provider\":" + q(provider) + ",\"module\":" + q(module.getQualifiedName().toString())
+                    + "}");
             }
             return new Node(type, uniqueVar(method.getSimpleName().toString(), usedVars, packageRoots), method, deps,
                 module.getQualifiedName() + "." + method.getSimpleName() + "(" + String.join(", ", placeholders) + ")");
@@ -2478,7 +2527,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"services\": " + jsonObject(serviceJson) + ",\n"
                     + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "],\n"
                     + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "],\n"
-                    + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "]}\n}\n");
+                    + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "], \"clients\": ["
+                    + String.join(",", grpcClientsJson.values()) + "]}\n}\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());

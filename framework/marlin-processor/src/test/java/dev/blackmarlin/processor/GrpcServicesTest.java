@@ -34,6 +34,11 @@ class GrpcServicesTest {
             @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + "/Record", requestType = Hello.class,
                 responseType = Reply.class, methodType = io.grpc.MethodDescriptor.MethodType.CLIENT_STREAMING)
             public static io.grpc.MethodDescriptor<Hello, Reply> getRecordMethod() { return null; }
+
+            public static final class GreeterBlockingStub {
+            }
+
+            public static GreeterBlockingStub newBlockingStub(io.grpc.Channel channel) { return new GreeterBlockingStub(); }
         }
         """;
 
@@ -148,6 +153,61 @@ class GrpcServicesTest {
     void anHttpOnlyAnnotationFailsTheBuild() {
         greeter("@Public", "@Idempotent " + SAY_HELLO + "\n" + LIST + "\n" + RECORD)
             .assertError("@Idempotent on Greeter.sayHello is for HTTP routes; gRPC services don't run it.");
+    }
+
+    /** An AppModule whose body is {@code body}, such as @Provides methods. */
+    private static Compilation clients(String body) {
+        return compile("AppModule", "@Module\npublic final class AppModule {\n" + body + "\n}");
+    }
+
+    private static final String CLIENT = """
+        @Provides
+        @GrpcClient("greeter")
+        static GreeterGrpc.GreeterBlockingStub greeter(GrpcChannel channel) {
+            return GreeterGrpc.newBlockingStub(channel);
+        }
+        """;
+
+    @Test
+    void aClientGetsItsChannelAndIsRecorded() {
+        Compilation c = clients(CLIENT);
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains("shop.AppModule.greeter(dev.blackmarlin.grpc.GrpcChannel.fromConfig(app, \"greeter\"))"), wiring);
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"clients\": [{\"name\":\"greeter\",\"service\":\"shop.Greeter\","
+            + "\"stub\":\"shop.GreeterGrpc.GreeterBlockingStub\",\"provider\":\"shop.AppModule#greeter\""), metadata);
+    }
+
+    @Test
+    void aClientWithoutAChannelFailsTheBuild() {
+        clients("@Provides @GrpcClient(\"greeter\") static GreeterGrpc.GreeterBlockingStub greeter() { return null; }")
+            .assertError("@GrpcClient method greeter doesn't take a GrpcChannel");
+    }
+
+    @Test
+    void aChannelWithoutGrpcClientFailsTheBuild() {
+        clients("@Provides static GreeterGrpc.GreeterBlockingStub greeter(GrpcChannel channel) { return null; }")
+            .assertError("@Provides method greeter takes a GrpcChannel, but nothing says which service it calls."
+                + " Add @GrpcClient(\"billing\")");
+    }
+
+    @Test
+    void twoChannelsFailTheBuild() {
+        clients("@Provides @GrpcClient(\"greeter\") static GreeterGrpc.GreeterBlockingStub greeter(GrpcChannel a, GrpcChannel b)"
+            + " { return null; }").assertError("@GrpcClient method greeter takes two GrpcChannels");
+    }
+
+    @Test
+    void aClientNameThatIsNoSettingFailsTheBuild() {
+        clients(CLIENT.replace("\"greeter\"", "\"the greeter\"")).assertError("@GrpcClient(\"the greeter\") on greeter isn't a client name");
+    }
+
+    @Test
+    void grpcClientOutsideProvidesFailsTheBuild() {
+        compile("Callers", "public class Callers {\n@GrpcClient(\"greeter\") public GreeterGrpc.GreeterBlockingStub greeter("
+            + "GrpcChannel channel) { return null; }\n}", "AppModule", "@Module(providers = Callers.class)\npublic final class AppModule {}")
+            .assertError("@GrpcClient goes on a @Provides method in a module");
     }
 
     @Test

@@ -97,6 +97,10 @@ class listed in a module's providers, or the interface it's injected as.
 The generated wiring makes this possible without proxies: every provider is created through
 `c.provide(Type.class, () -> new Type(...))`, which returns the override when there is one.
 
+To test code that calls another service, point its client at a stand-in instead:
+[`StubServer`](http-client.md#testing) for HTTP clients and
+[`StubGrpc`](grpc.md#testing-calls-to-other-services) for gRPC clients.
+
 ## A database in tests
 
 With `marlin add postgres`, tests also get `marlin-testcontainers`. When the first test app
