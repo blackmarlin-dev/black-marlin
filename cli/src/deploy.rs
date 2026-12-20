@@ -128,6 +128,62 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
     ))
 }
 
+/// After `marlin remove`: compose.yaml and k8s/ rewritten for the services the app still uses,
+/// except files you've edited. compose.yaml goes when no service is left, and generated files under
+/// k8s/ that are no longer written go, while unedited. Returns what changed, one line each.
+pub fn refresh(project: &Project) -> Result<String> {
+    let mut report = Report::default();
+    let mut deleted = Vec::new();
+    let compose_file = project.root.join("compose.yaml");
+    if compose_file.exists() {
+        let found = services(project);
+        if found.is_empty() {
+            let text = std::fs::read_to_string(&compose_file).unwrap_or_default();
+            if unedited(&text) == Some(true) {
+                std::fs::remove_file(&compose_file)?;
+                deleted.push("compose.yaml: the app uses no services now".to_string());
+            } else {
+                report.kept.push("compose.yaml".to_string());
+            }
+        } else {
+            write_generated(project, &compose_file, &compose(project, &found), false, false, &mut report)?;
+        }
+    }
+    let k8s = project.root.join("k8s");
+    if k8s.join("base/kustomization.yaml").exists() {
+        let files = kubernetes(project);
+        for (path, content) in &files {
+            write_generated(project, path, content, false, false, &mut report)?;
+        }
+        let mut stack = vec![k8s];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if !files.iter().any(|(p, _)| *p == path)
+                    && std::fs::read_to_string(&path).is_ok_and(|t| unedited(&t) == Some(true))
+                {
+                    std::fs::remove_file(&path)?;
+                    deleted.push(project.relative(&path));
+                }
+            }
+        }
+    }
+    let mut text = String::new();
+    for f in &report.written {
+        text.push_str(&format!("Refreshed {f}\n"));
+    }
+    for f in &deleted {
+        text.push_str(&format!("Deleted {f}\n"));
+    }
+    for f in &report.kept {
+        text.push_str(&format!("Kept {f}: it has your edits, so take out what the app no longer uses yourself.\n"));
+    }
+    Ok(text)
+}
+
 /// What `marlin new` writes: a Dockerfile, and a pipeline when asked for. Services come later,
 /// with `marlin add docker`.
 pub fn for_new(project: &Project, docker: bool, ci: &str) -> Result<Vec<String>> {
@@ -905,7 +961,7 @@ impl Report {
 }
 
 /// FNV-1a: enough to tell whether a generated file was edited.
-fn hash(text: &str) -> String {
+pub(crate) fn hash(text: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in text.as_bytes() {
         h ^= u64::from(*b);

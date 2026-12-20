@@ -350,6 +350,33 @@ const CAPABILITIES: &[Capability] = &[
 
 const PLANNED: &[&str] = &["rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
 
+thread_local! {
+    /// Set while `marlin remove` asks what `add` would write for an app that has none of its files.
+    static FRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether `path` is there, as `add` sees it: never in fresh mode.
+fn on_disk(path: &std::path::Path) -> bool {
+    !FRESH.with(|f| f.get()) && path.exists()
+}
+
+/// [`find_class`], except in fresh mode, where nothing is there yet.
+fn existing_class(project: &Project, class: &str) -> Option<std::path::PathBuf> {
+    if FRESH.with(|f| f.get()) { None } else { find_class(project, class) }
+}
+
+fn existing_test(project: &Project, class: &str) -> Option<std::path::PathBuf> {
+    if FRESH.with(|f| f.get()) { None } else { find_test(project, class) }
+}
+
+/// What `add` would write for `name` if none of its files were there yet.
+fn fresh_files(project: &Project, name: &str, build: &str) -> Writes {
+    FRESH.with(|f| f.set(true));
+    let files = capability_files(project, name, build).map(|(w, _, _)| w).unwrap_or_default();
+    FRESH.with(|f| f.set(false));
+    files
+}
+
 /// Fails with the list of capabilities when `name` isn't one, before anything is changed.
 pub fn check_name(name: &str) -> Result<()> {
     find(name).map(|_| ())
@@ -432,62 +459,8 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.push((path, merged));
     }
 
-    // Security also needs an authenticator in the app, or protected routes would answer 401 to everyone.
-    if name == "security" {
-        writes.extend(auth_module(project)?);
-    }
-    if name == "access" {
-        writes.extend(access_files(project)?);
-    }
-    if name == "accounts" {
-        writes.extend(accounts_files(project)?);
-    }
-    if name == "oauth2" {
-        writes.extend(oauth2_files(project)?);
-    }
-    let mut lock_note = None;
-    if name == "scheduler" || name == "queue" {
-        let backing = if name == "queue" { &QUEUE_BACKING } else { &SCHEDULER_BACKING };
-        let (files, note) = backed_module(project, &build, backing)?;
-        writes.extend(files);
-        lock_note = note;
-    }
-    if name == "redis" {
-        writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
-    }
-    if name == "kafka" {
-        let (files, note) = kafka_files(project, &build)?;
-        writes.extend(files);
-        lock_note = note;
-    }
-    if name == "template" || name == "handlebars" {
-        writes.extend(module_file(project, "template/TemplateModule.java", crate::templates::TEMPLATE_MODULE, "TemplateModule", "template")?);
-        let (dir, files) = if name == "template" {
-            (project.root.join("src/main/jte"), [("layout.jte", crate::templates::JTE_LAYOUT), ("welcome.jte", crate::templates::JTE_WELCOME)])
-        } else {
-            (project.resources().join("templates"), [("layout.hbs", crate::templates::HBS_LAYOUT), ("welcome.hbs", crate::templates::HBS_WELCOME)])
-        };
-        for (file, text) in files {
-            if !dir.join(file).exists() {
-                writes.push((dir.join(file), text.to_string()));
-            }
-        }
-    }
-    let mut mail_note = None;
-    if name == "mail" {
-        let (files, note) = mail_files(project, &build)?;
-        writes.extend(files);
-        mail_note = note;
-    }
-    if name == "storage" {
-        writes.extend(module_file(project, "storage/StorageModule.java", crate::templates::STORAGE_MODULE, "StorageModule", "storage")?);
-        // Anchored, so the app's own storage package isn't ignored too.
-        let gitignore = project.root.join(".gitignore");
-        let text = std::fs::read_to_string(&gitignore).unwrap_or_default();
-        if !text.lines().any(|l| matches!(l.trim(), "/storage/" | "/storage" | "storage/")) {
-            writes.push((gitignore, format!("{}\n\n# Files kept by local storage (marlin add storage)\n/storage/\n", text.trim_end())));
-        }
-    }
+    let (files, lock_note, mail_note) = capability_files(project, name, &build)?;
+    writes.extend(files);
     // The app won't start with ops on and nobody able to reach it: give dev a token when it can be
     // kept encrypted, or say how.
     let ops_token = (name == "ops").then(|| ops_dev_token(project, &build));
@@ -499,16 +472,23 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} is already added and up to date.")));
     }
     if !dry_run {
+        // The files this creates are recorded, so `marlin remove` can delete them while unedited.
+        let mut record = crate::added::load(project);
         for (path, text) in &writes {
             // secrets-dev.yml is written by `marlin secrets set`, below, not replaced.
             if path.file_name().is_some_and(|f| f == "secrets-dev.yml") {
                 continue;
             }
+            let created = !path.exists();
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             std::fs::write(path, text)?;
+            if created && crate::added::recorded_kind(path) {
+                record.put(project, name, path, text);
+            }
         }
+        record.save(project)?;
         if let Some(OpsDevToken::Generate) = ops_token {
             crate::secrets::set(project, "marlin.ops.token", "dev", None, true)?;
         }
@@ -539,6 +519,69 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         text.push_str("New dependencies: if your editor marks their imports red, reload its Java project (VS Code: \"Java: Reload Projects\"; IntelliJ: \"Sync Gradle Changes\").\n");
     }
     Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": cap.note }), text))
+}
+
+/// The files `add` writes for `name` besides the build and config files, with its notes about the
+/// lock or queue it chose and about mail.
+fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Writes, Option<String>, Option<String>)> {
+    let mut writes: Writes = Vec::new();
+    let mut lock_note = None;
+    let mut mail_note = None;
+    // Security also needs an authenticator in the app, or protected routes would answer 401 to everyone.
+    if name == "security" {
+        writes.extend(auth_module(project)?);
+    }
+    if name == "access" {
+        writes.extend(access_files(project)?);
+    }
+    if name == "accounts" {
+        writes.extend(accounts_files(project)?);
+    }
+    if name == "oauth2" {
+        writes.extend(oauth2_files(project)?);
+    }
+    if name == "scheduler" || name == "queue" {
+        let backing = if name == "queue" { &QUEUE_BACKING } else { &SCHEDULER_BACKING };
+        let (files, note) = backed_module(project, build, backing)?;
+        writes.extend(files);
+        lock_note = note;
+    }
+    if name == "redis" {
+        writes.extend(module_file(project, "redis/RedisModule.java", crate::templates::REDIS_MODULE, "RedisModule", "redis")?);
+    }
+    if name == "kafka" {
+        let (files, note) = kafka_files(project, build)?;
+        writes.extend(files);
+        lock_note = note;
+    }
+    if name == "template" || name == "handlebars" {
+        writes.extend(module_file(project, "template/TemplateModule.java", crate::templates::TEMPLATE_MODULE, "TemplateModule", "template")?);
+        let (dir, files) = if name == "template" {
+            (project.root.join("src/main/jte"), [("layout.jte", crate::templates::JTE_LAYOUT), ("welcome.jte", crate::templates::JTE_WELCOME)])
+        } else {
+            (project.resources().join("templates"), [("layout.hbs", crate::templates::HBS_LAYOUT), ("welcome.hbs", crate::templates::HBS_WELCOME)])
+        };
+        for (file, text) in files {
+            if !on_disk(&dir.join(file)) {
+                writes.push((dir.join(file), text.to_string()));
+            }
+        }
+    }
+    if name == "mail" {
+        let (files, note) = mail_files(project, build)?;
+        writes.extend(files);
+        mail_note = note;
+    }
+    if name == "storage" {
+        writes.extend(module_file(project, "storage/StorageModule.java", crate::templates::STORAGE_MODULE, "StorageModule", "storage")?);
+        // Anchored, so the app's own storage package isn't ignored too.
+        let gitignore = project.root.join(".gitignore");
+        let text = std::fs::read_to_string(&gitignore).unwrap_or_default();
+        if !text.lines().any(|l| matches!(l.trim(), "/storage/" | "/storage" | "storage/")) {
+            writes.push((gitignore, format!("{}\n\n# Files kept by local storage (marlin add storage)\n/storage/\n", text.trim_end())));
+        }
+    }
+    Ok((writes, lock_note, mail_note))
 }
 
 /// What `marlin add ops` does about a token for `marlin dev`.
@@ -650,7 +693,7 @@ fn is_key_at_or_above(line: &str, indent: usize) -> bool {
 fn auth_module(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let file = base.join("auth/AuthModule.java");
-    if file.exists() {
+    if on_disk(&file) {
         return Ok(vec![]);
     }
     let source = crate::templates::fill(crate::templates::SECURITY_AUTH_MODULE, &[
@@ -683,7 +726,7 @@ fn access_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
 
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let file = base.join("access/AccessModule.java");
-    if file.exists() {
+    if on_disk(&file) {
         return Ok(writes);
     }
     let (db_module, db_import) = database_module(project, &mut writes);
@@ -725,7 +768,7 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
 
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let values = [("basePkg", project.base_package.as_str())];
-    let module_fqn = match find_class(project, "AccountsModule") {
+    let module_fqn = match existing_class(project, "AccountsModule") {
         Some(existing) => class_fqn(&existing, "AccountsModule"),
         None => {
             // The controllers go where the layout puts controllers: accounts/controller in layer,
@@ -741,12 +784,12 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
                 if pkg != module_pkg {
                     source = crate::generate::add_import(&source, &format!("{pkg}.{class}"));
                 }
-                if find_class(project, class).is_none() {
+                if existing_class(project, class).is_none() {
                     controllers.push((dir.join(format!("{class}.java")), crate::templates::fill(template, &values).replace("{{pkg}}", &pkg)));
                 }
             }
             with_dtos(project, "accounts", &pkg, crate::templates::ACCOUNTS_DTOS, controllers, &mut writes);
-            if find_test(project, "AccountsControllerTest").is_none() {
+            if existing_test(project, "AccountsControllerTest").is_none() {
                 writes.push((project.test_dir_for(&dir).join("AccountsControllerTest.java"),
                     crate::templates::fill(crate::templates::ACCOUNTS_TEST, &values).replace("{{pkg}}", &pkg)));
             }
@@ -776,7 +819,7 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let values = [("basePkg", project.base_package.as_str())];
     // Apps from before layouts applied to `marlin add` have it in accounts/; leave it there.
-    let module_fqn = match find_class(project, "OAuth2Module") {
+    let module_fqn = match existing_class(project, "OAuth2Module") {
         Some(existing) => class_fqn(&existing, "OAuth2Module"),
         None => {
             let (dir, pkg) = placed(project, "oauth2", Role::Controller);
@@ -792,11 +835,11 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
             if pkg != module_pkg {
                 source = crate::generate::add_import(&source, &format!("{pkg}.OAuth2Controller"));
             }
-            if find_class(project, "OAuth2Controller").is_none() {
+            if existing_class(project, "OAuth2Controller").is_none() {
                 let controller = crate::templates::fill(crate::templates::OAUTH2_CONTROLLER, &values).replace("{{pkg}}", &pkg);
                 with_dtos(project, "oauth2", &pkg, crate::templates::OAUTH2_DTOS, vec![(dir.join("OAuth2Controller.java"), controller)], &mut writes);
             }
-            if find_test(project, "OAuth2ControllerTest").is_none() {
+            if existing_test(project, "OAuth2ControllerTest").is_none() {
                 writes.push((project.test_dir_for(&dir).join("OAuth2ControllerTest.java"),
                     crate::templates::fill(crate::templates::OAUTH2_TEST, &values).replace("{{pkg}}", &pkg)));
             }
@@ -833,7 +876,7 @@ fn with_dtos(project: &Project, feature: &str, controller_pkg: &str, dtos: &[(&s
     }
     for (name, template) in dtos.iter().filter(|(n, _)| used.contains(n)) {
         let path = dto_dir.join(format!("{name}.java"));
-        if !path.exists() {
+        if !on_disk(&path) {
             writes.push((path, template.replace("{{pkg}}", &dto_pkg)));
         }
     }
@@ -944,7 +987,7 @@ const QUEUE_BACKING: Backing = Backing {
 fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(Writes, Option<String>)> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let file = base.join(format!("{}/{}.java", backing.package, backing.class));
-    if file.exists() {
+    if on_disk(&file) {
         return Ok((vec![], None));
     }
     let mut writes = Vec::new();
@@ -1001,7 +1044,7 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
 /// Nothing when the module exists, so reruns keep edits.
 fn kafka_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
-    if base.join("kafka/KafkaModule.java").exists() {
+    if on_disk(&base.join("kafka/KafkaModule.java")) {
         return Ok((vec![], None));
     }
     if !build.contains("// marlin:postgres") {
@@ -1033,7 +1076,7 @@ fn kafka_files(project: &Project, build: &str) -> Result<(Writes, Option<String>
 /// email template for its engine. Nothing when the module exists, so reruns keep edits.
 fn mail_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
-    if base.join("mail/MailModule.java").exists() {
+    if on_disk(&base.join("mail/MailModule.java")) {
         return Ok((vec![], None));
     }
     let mut imports = String::new();
@@ -1055,7 +1098,7 @@ fn mail_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)
             } else {
                 (project.resources().join("templates/emails/welcome.hbs"), crate::templates::MAIL_WELCOME_HBS)
             };
-            if !path.exists() {
+            if !on_disk(&path) {
                 writes.push((path, text.to_string()));
             }
         }
@@ -1096,7 +1139,7 @@ fn mail_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)
 fn module_file(project: &Project, path: &str, template: &str, class: &str, package: &str) -> Result<Vec<(std::path::PathBuf, String)>> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let file = base.join(path);
-    if file.exists() {
+    if on_disk(&file) {
         return Ok(vec![]);
     }
     let mut writes = vec![(file, crate::templates::fill(template, &[("basePkg", project.base_package.as_str())]))];
@@ -1159,11 +1202,17 @@ fn has_line(build: &str, line: &str) -> bool {
     })
 }
 
+/// Removes a capability: its lines and blocks in the build and config files, the files its `add`
+/// created that are still as written and that nothing else uses, its modules from AppModule's
+/// imports, and the services it brought from the deployment files you haven't edited. Edited files,
+/// migrations and data are kept, and code that still uses it is listed by file and line.
 pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     find(name)?;
-    let mut changed = Vec::new();
+    let build_path = project.root.join("build.gradle.kts");
+    let build_before = std::fs::read_to_string(&build_path).unwrap_or_default();
+    let mut updates: Writes = Vec::new();
     for path in [
-        project.root.join("build.gradle.kts"),
+        build_path.clone(),
         project.resources().join("application.yml"),
         project.resources().join("application-dev.yml"),
         project.resources().join("application-test.yml"),
@@ -1172,98 +1221,263 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let stripped = strip_markers(&text, name);
         if stripped != text {
-            changed.push(project.relative(&path));
-            if !dry_run {
-                std::fs::write(&path, stripped)?;
+            updates.push((path, stripped));
+        }
+    }
+    let build_after = updates.iter().find(|(p, _)| *p == build_path).map(|(_, t)| t.clone()).unwrap_or_else(|| build_before.clone());
+    let mut record = crate::added::load(project);
+    let plan = removal_plan(project, name, &build_before, &mut record);
+    if updates.is_empty() && plan.delete.is_empty() && plan.edited.is_empty() && plan.used.is_empty() {
+        return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} isn't added; nothing to remove.")));
+    }
+
+    // AppModule without the modules being deleted.
+    let app_module = project.base_dir().join("AppModule.java");
+    let mut unregistered = Vec::new();
+    if let Ok(mut text) = std::fs::read_to_string(&app_module) {
+        let before = text.clone();
+        for path in plan.delete.iter().filter(|p| p.extension().is_some_and(|e| e == "java")) {
+            let class = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if let Some(updated) = crate::generate::unregister(&text, "imports", &class, &class_fqn(path, &class)) {
+                text = updated;
+                unregistered.push(class);
+            }
+        }
+        if text != before {
+            updates.push((app_module.clone(), text));
+        }
+    }
+    let still_uses = usages(project, name, &build_before, &build_after, &plan);
+    let migrations = kept_migrations(project, name);
+
+    if !dry_run {
+        for (path, text) in &updates {
+            std::fs::write(path, text)?;
+        }
+        for path in &plan.delete {
+            std::fs::remove_file(path).with_context(|| format!("cannot delete {}", project.relative(path)))?;
+            record.forget(project, path);
+            remove_empty_parents(project, path);
+        }
+        record.save(project)?;
+    }
+    let deploy = if dry_run { None } else { Some(crate::deploy::refresh(project)?) };
+
+    let (updated, deleted, keep) = if dry_run { ("Would update", "Would delete", "Would keep") } else { ("Updated", "Deleted", "Kept") };
+    let mut text = String::new();
+    for (path, _) in &updates {
+        let why = if *path == app_module && !unregistered.is_empty() {
+            format!(" (took {} out of its imports)", unregistered.join(", "))
+        } else {
+            String::new()
+        };
+        text.push_str(&format!("{updated} {}{why}\n", project.relative(path)));
+    }
+    for path in &plan.delete {
+        text.push_str(&format!("{deleted} {}\n", project.relative(path)));
+    }
+    for path in &plan.edited {
+        text.push_str(&format!("{keep} {}: you've edited it. Delete it if you don't need it.\n", project.relative(path)));
+    }
+    for (path, user) in &plan.used {
+        text.push_str(&format!("{keep} {}: {} uses it.\n", project.relative(path), project.relative(user)));
+    }
+    if let Some(deploy) = &deploy {
+        text.push_str(deploy);
+    } else if project.root.join("compose.yaml").exists() || project.root.join("k8s").is_dir() {
+        text.push_str("Then compose.yaml and k8s/ are refreshed, except files you've edited.\n");
+    }
+    if !migrations.is_empty() {
+        text.push_str(&format!(
+            "{keep} {}: the tables stay. Drop them in a new migration if you want them gone.\n",
+            migrations.join(", ")
+        ));
+    }
+    if let Some(note) = data_note(name) {
+        text.push_str(&format!("{note}\n"));
+    }
+    if !still_uses.is_empty() {
+        text.push_str(&format!("Code that still uses {name}, which won't compile until you change it:\n"));
+        for (file, line, code) in still_uses.iter().take(15) {
+            text.push_str(&format!("  {file}:{line}  {code}\n"));
+        }
+        if still_uses.len() > 15 {
+            text.push_str(&format!("  and {} more lines\n", still_uses.len() - 15));
+        }
+    }
+    let rel = |paths: &[std::path::PathBuf]| paths.iter().map(|p| project.relative(p)).collect::<Vec<_>>();
+    Ok(Output::new(
+        json!({
+            "capability": name,
+            "dryRun": dry_run,
+            "changed": updates.iter().map(|(p, _)| project.relative(p)).collect::<Vec<_>>(),
+            "deleted": rel(&plan.delete),
+            "kept": plan.edited.iter().map(|p| json!({ "file": project.relative(p), "reason": "edited" }))
+                .chain(plan.used.iter().map(|(p, u)| json!({ "file": project.relative(p), "reason": "used", "by": project.relative(u) })))
+                .collect::<Vec<_>>(),
+            "unregistered": unregistered,
+            "migrationsKept": migrations,
+            "stillUses": still_uses.iter().map(|(f, l, c)| json!({ "file": f, "line": l, "code": c })).collect::<Vec<_>>(),
+        }),
+        text,
+    ))
+}
+
+/// The files a capability's `add` created, sorted by what `remove` does with them.
+#[derive(Default)]
+struct Removal {
+    /// Still as `add` wrote them, and used only by each other and AppModule.
+    delete: Vec<std::path::PathBuf>,
+    /// Changed since.
+    edited: Vec<std::path::PathBuf>,
+    /// As written, but a file that stays uses them.
+    used: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+}
+
+fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::added::Record) -> Removal {
+    let app_module = project.base_dir().join("AppModule.java");
+    let mut plan = Removal::default();
+    let mut seen = std::collections::HashSet::new();
+    // Recorded by `add`: compared with the fingerprint of what it wrote.
+    for (path, fingerprint) in record.files_of(project, name) {
+        seen.insert(path.clone());
+        let Ok(current) = std::fs::read_to_string(&path) else {
+            record.forget(project, &path);
+            continue;
+        };
+        if crate::added::fingerprint(project, &current) == fingerprint { plan.delete.push(path) } else { plan.edited.push(path) }
+    }
+    // Apps from before the record: compared with what this CLI's `add` would write.
+    let mut expected = fresh_files(project, name, build);
+    if name == "postgres" {
+        expected.push((project.base_dir().join("database/DatabaseModule.java"),
+            crate::templates::fill(crate::templates::ACCESS_DATABASE_MODULE, &[("basePkg", project.base_package.as_str())])));
+    }
+    for (path, content) in expected {
+        if path == app_module || !crate::added::recorded_kind(&path) || crate::added::owner(name, &path) != name || !seen.insert(path.clone()) {
+            continue;
+        }
+        let Ok(current) = std::fs::read_to_string(&path) else { continue };
+        if current == content { plan.delete.push(path) } else { plan.edited.push(path) }
+    }
+    // A class that a file staying uses stays too, and so on until nothing changes.
+    let others: Vec<(std::path::PathBuf, String)> = java_files(project)
+        .into_iter()
+        .filter(|p| *p != app_module)
+        .filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)))
+        .collect();
+    loop {
+        let staying = |p: &std::path::PathBuf| !plan.delete.contains(p);
+        let found = plan.delete.iter().filter(|p| p.extension().is_some_and(|e| e == "java")).find_map(|candidate| {
+            let class = candidate.file_stem()?.to_string_lossy().to_string();
+            others.iter().find(|(p, t)| p != candidate && staying(p) && mentions(t, &class)).map(|(p, _)| (candidate.clone(), p.clone()))
+        });
+        let Some((kept, user)) = found else { break };
+        plan.delete.retain(|p| *p != kept);
+        plan.used.push((kept, user));
+    }
+    plan
+}
+
+/// Every .java file under src/main/java and src/test/java.
+fn java_files(project: &Project) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut stack = vec![project.java_main(), project.java_test()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "java") {
+                files.push(path);
             }
         }
     }
-    if changed.is_empty() {
-        return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} isn't added; nothing to remove.")));
+    files.sort();
+    files
+}
+
+/// The lines of code that stays which use a Black Marlin module this removal takes out of the
+/// build: `file`, line number, the line.
+fn usages(project: &Project, name: &str, before: &str, after: &str, plan: &Removal) -> Vec<(String, usize, String)> {
+    let tag = format!("// marlin:{name}");
+    let packages: Vec<String> = before
+        .lines()
+        .filter(|l| l.trim_end().ends_with(&tag))
+        .filter_map(|l| {
+            let artifact = l.split("dev.blackmarlin:").nth(1)?.split(['"', ':']).next()?.to_string();
+            (!after.contains(&format!("dev.blackmarlin:{artifact}"))).then_some(artifact)
+        })
+        .filter_map(|artifact| {
+            let module = artifact.strip_prefix("marlin-")?;
+            let module = module.strip_prefix("style-").unwrap_or(module);
+            Some(format!("dev.blackmarlin.{}.", module.replace('-', ".")))
+        })
+        .collect();
+    if packages.is_empty() {
+        return Vec::new();
     }
-    let verb = if dry_run { "Would update" } else { "Updated" };
-    let mut text: String = changed.iter().map(|c| format!("{verb} {c}\n")).collect();
-    let auth = project.java_main().join(project.base_package.replace('.', "/")).join("auth/AuthModule.java");
-    if name == "security" && auth.exists() {
-        text.push_str(&format!(
-            "Next: {} uses marlin-security, so delete it and AuthModule from AppModule's imports, or provide your own Authenticator.\n",
-            project.relative(&auth)
-        ));
+    let mut lines = Vec::new();
+    for path in java_files(project) {
+        if plan.delete.contains(&path) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        for (i, line) in text.lines().enumerate() {
+            if packages.iter().any(|p| line.contains(p.as_str())) {
+                lines.push((project.relative(&path), i + 1, line.trim().to_string()));
+            }
+        }
     }
-    let redis = project.java_main().join(project.base_package.replace('.', "/")).join("redis/RedisModule.java");
-    if name == "redis" && redis.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and RedisModule from AppModule's imports, and any RedisSessionStore you use.\n",
-            project.relative(&redis)
-        ));
+    lines
+}
+
+/// The migrations a capability's `add` wrote: never deleted, since their tables may hold data.
+fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
+    let suffixes: &[&str] = match name {
+        "access" => &["marlin_access"],
+        "accounts" => &["marlin_accounts", "marlin_sessions"],
+        "oauth2" => &["marlin_oauth2"],
+        "queue" => &["marlin_queue"],
+        "scheduler" => &["marlin_scheduler"],
+        "kafka" => &["marlin_outbox"],
+        _ => &[],
+    };
+    let mut found: Vec<String> = std::fs::read_dir(project.resources().join("db/migration"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|f| suffixes.iter().any(|s| f.ends_with(&format!("__{s}.sql"))))
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// What stays outside the project when a capability goes.
+fn data_note(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "queue" => "Jobs still in the queue's store stay there.",
+        "mail" => "Emails still waiting in the mail queue stay there.",
+        "storage" => "Stored files stay where they are.",
+        "oauth2" => "Accounts created through a provider have no password until they set one.",
+        _ => return None,
+    })
+}
+
+/// Deletes the folders a deleted file leaves empty, up to the base package or the resources folder.
+fn remove_empty_parents(project: &Project, file: &std::path::Path) {
+    let stops = [project.base_dir(), project.test_dir_for(&project.base_dir()), project.resources(), project.root.clone()];
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if stops.iter().any(|s| s == d) || std::fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
     }
-    if let Some(kafka) = find_class(project, "KafkaModule").filter(|_| name == "kafka") {
-        text.push_str(&format!(
-            "Next: delete {} and KafkaModule from AppModule's imports, and the @Event records, @Consumer methods and \
-             events.publish calls, which won't compile without marlin-kafka.\n",
-            project.relative(&kafka)
-        ));
-    }
-    if let Some(accounts) = find_class(project, "AccountsModule").filter(|_| name == "accounts") {
-        text.push_str(&format!(
-            "Next: delete {} (and AccountsController and MfaController) and AccountsModule from AppModule's imports. The marlin_accounts tables stay; drop them in a new migration if you want them gone.\n",
-            project.relative(&accounts)
-        ));
-    }
-    if let Some(oauth2) = find_class(project, "OAuth2Module").filter(|_| name == "oauth2") {
-        text.push_str(&format!(
-            "Next: delete {} (and OAuth2Controller) and OAuth2Module from AppModule's imports. The marlin_external_identities \
-             table stays; accounts created through a provider have no password until they set one.\n",
-            project.relative(&oauth2)
-        ));
-    }
-    let templates = project.java_main().join(project.base_package.replace('.', "/")).join("template/TemplateModule.java");
-    if (name == "template" || name == "handlebars") && templates.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and TemplateModule from AppModule's imports, the templates, and the routes that return View, \
-             which no longer render.\n",
-            project.relative(&templates)
-        ));
-    }
-    let mail = project.java_main().join(project.base_package.replace('.', "/")).join("mail/MailModule.java");
-    if name == "mail" && mail.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and MailModule from AppModule's imports, and the code that uses Mailer, which no longer compiles. \
-             Queued emails still in the mail queue stay there.\n",
-            project.relative(&mail)
-        ));
-    }
-    let storage = project.java_main().join(project.base_package.replace('.', "/")).join("storage/StorageModule.java");
-    if name == "storage" && storage.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and StorageModule from AppModule's imports, and the code that uses Storage, which no longer compiles. \
-             Stored files stay where they are.\n",
-            project.relative(&storage)
-        ));
-    }
-    let queue = project.java_main().join(project.base_package.replace('.', "/")).join("queue/QueueModule.java");
-    if name == "queue" && queue.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and QueueModule from AppModule's imports, and the @Worker methods, which no longer compile. \
-             Jobs still in the store stay there.\n",
-            project.relative(&queue)
-        ));
-    }
-    let scheduler = project.java_main().join(project.base_package.replace('.', "/")).join("scheduler/SchedulerModule.java");
-    if name == "scheduler" && scheduler.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and SchedulerModule from AppModule's imports, and the @Cron and @Every annotations, which no longer compile.\n",
-            project.relative(&scheduler)
-        ));
-    }
-    let access = project.java_main().join(project.base_package.replace('.', "/")).join("access/AccessModule.java");
-    if name == "access" && access.exists() {
-        text.push_str(&format!(
-            "Next: delete {} and AccessModule from AppModule's imports. The marlin_* tables stay; drop them in a new migration if you want them gone.\n",
-            project.relative(&access)
-        ));
-    }
-    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed }), text))
 }
 
 fn insert_before(text: &str, marker: &str, line: &str) -> Option<String> {
@@ -1557,5 +1771,79 @@ mod tests {
         assert!(super::has_line(build, "runtimeOnly(\"c:d\")"));
         assert!(!super::has_line(build, "implementation(\"c:d\")"));
         assert!(!super::has_line(build, "implementation(\"a:bcd\")"));
+    }
+
+    #[test]
+    fn remove_deletes_what_add_wrote_and_takes_it_out_of_app_module() {
+        let project = app("rm-recorded");
+        super::add(&project, "redis", false).unwrap();
+        assert!(read(&project, ".marlin/generated.json").contains("src/main/java/{{basePkg}}/redis/RedisModule.java"));
+        let dry = super::remove(&project, "redis", true).unwrap();
+        assert!(dry.text.contains("Would delete src/main/java/com/acme/shop/redis/RedisModule.java"), "{}", dry.text);
+        assert!(project.base_dir().join("redis/RedisModule.java").exists(), "a dry run changes nothing");
+
+        let out = super::remove(&project, "redis", false).unwrap();
+        assert!(out.text.contains("(took RedisModule out of its imports)"), "{}", out.text);
+        assert!(!project.base_dir().join("redis").exists(), "the file and its empty folder go");
+        let app_module = read(&project, "src/main/java/com/acme/shop/AppModule.java");
+        assert!(app_module.contains("@Module(imports = {})") && !app_module.contains("RedisModule"), "{app_module}");
+        assert!(!read(&project, ".marlin/generated.json").contains("RedisModule"));
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn remove_keeps_edited_files_and_files_still_used() {
+        let project = app("rm-kept");
+        super::add(&project, "redis", false).unwrap();
+        super::add(&project, "queue", false).unwrap();
+        let out = super::remove(&project, "redis", false).unwrap();
+        assert!(out.text.contains("Kept src/main/java/com/acme/shop/redis/RedisModule.java: src/main/java/com/acme/shop/queue/QueueModule.java uses it."), "{}", out.text);
+        assert!(out.text.contains("Code that still uses redis") && out.text.contains("queue/QueueModule.java:"), "{}", out.text);
+        assert!(read(&project, "src/main/java/com/acme/shop/AppModule.java").contains("RedisModule.class"));
+
+        let queue = project.base_dir().join("queue/QueueModule.java");
+        std::fs::write(&queue, format!("{}// mine\n", std::fs::read_to_string(&queue).unwrap())).unwrap();
+        let out = super::remove(&project, "queue", false).unwrap();
+        assert!(out.text.contains("Kept src/main/java/com/acme/shop/queue/QueueModule.java: you've edited it."), "{}", out.text);
+        assert!(queue.exists());
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn remove_without_a_record_compares_with_what_add_writes() {
+        let project = app("rm-legacy");
+        super::add(&project, "handlebars", false).unwrap();
+        std::fs::remove_file(project.root.join(".marlin/generated.json")).unwrap();
+        let out = super::remove(&project, "handlebars", false).unwrap();
+        assert!(out.text.contains("Deleted src/main/java/com/acme/shop/template/TemplateModule.java"), "{}", out.text);
+        assert!(out.text.contains("Deleted src/main/resources/templates/layout.hbs"), "{}", out.text);
+        assert!(!project.resources().join("templates").exists());
+        let again = super::remove(&project, "handlebars", false).unwrap();
+        assert_eq!(again.text, "handlebars isn't added; nothing to remove.");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn remove_lists_code_that_still_uses_it() {
+        let project = app_in("rm-usages", None, "    implementation(\"dev.blackmarlin:marlin-cache\") // marlin:cache\n");
+        let service = project.base_dir().join("products/ProductService.java");
+        std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+        std::fs::write(&service, "package com.acme.shop.products;\n\nimport dev.blackmarlin.cache.Cached;\n\nclass ProductService {}\n").unwrap();
+        let out = super::remove(&project, "cache", false).unwrap();
+        assert!(out.text.contains("  src/main/java/com/acme/shop/products/ProductService.java:3  import dev.blackmarlin.cache.Cached;"), "{}", out.text);
+        assert!(service.exists(), "your code is never deleted");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn remove_keeps_migrations() {
+        let project = app_in("rm-migrations", None, "    implementation(\"x\") // marlin:postgres\n    implementation(\"dev.blackmarlin:marlin-queue\") // marlin:queue\n");
+        let migrations = project.resources().join("db/migration");
+        std::fs::create_dir_all(&migrations).unwrap();
+        std::fs::write(migrations.join("V1__marlin_queue.sql"), "create table marlin_queue_jobs (id bigint);\n").unwrap();
+        let out = super::remove(&project, "queue", false).unwrap();
+        assert!(out.text.contains("Kept V1__marlin_queue.sql: the tables stay."), "{}", out.text);
+        assert!(migrations.join("V1__marlin_queue.sql").exists());
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 }

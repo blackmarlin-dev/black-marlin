@@ -41,6 +41,24 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 YAML keys go inside the sections the file already has: a `db:` block lands under your existing
 `db:`, never as a second one.
 
+The files `marlin add` creates, such as `redis/RedisModule.java` or a template, are recorded in
+`.marlin/generated.json` with a fingerprint of what was written. Commit it, so a teammate's
+`marlin remove` knows them too. `marlin remove <capability>`:
+
+- takes its lines and blocks out of `build.gradle.kts`, the `application*.yml` files and
+  `.env.example`;
+- deletes the files it created that are still as written, and takes their modules out of
+  `AppModule`'s imports;
+- keeps a file you've edited, and a file that code you keep still uses, and says which;
+- refreshes `compose.yaml` and `k8s/` for the services the app still uses, except files you've
+  edited (`compose.yaml` goes when no service is left);
+- keeps migrations, since their tables may hold data, and says so;
+- lists, by file and line, your code that still uses the capability and won't compile until you
+  change it. Your own code is never deleted.
+
+`marlin remove <capability> --dry-run` shows all of it first. For apps from before the record, a
+file counts as unedited when it's exactly what this CLI's `marlin add` would write.
+
 Running `marlin add` again is safe. Lines already in `build.gradle.kts`, tagged or written by hand,
 are kept, and anything a newer CLI adds to the capability is filled in. After you upgrade the CLI,
 rerun `marlin add <capability>` to pick up new pieces.

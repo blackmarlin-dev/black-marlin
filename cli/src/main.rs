@@ -4,6 +4,7 @@
 //! explains an app from the `marlin-metadata.json` the annotation processor writes. `marlin mcp`
 //! exposes the inspection and generation commands to coding agents over MCP.
 
+mod added;
 mod arch;
 mod capabilities;
 mod config_cmd;

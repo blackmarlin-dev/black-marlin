@@ -1218,6 +1218,99 @@ pub fn register(source: &str, key: &str, simple: &str, fqn: &str, module_pkg: &s
     Ok(Some(updated))
 }
 
+/// The reverse of [`register`]: `source` without `simple.class` in the @Module's `key` list, and
+/// without `import fqn;`. None when the class isn't listed there.
+pub fn unregister(source: &str, key: &str, simple: &str, fqn: &str) -> Option<String> {
+    let at = source.find("@Module")?;
+    let after = at + "@Module".len();
+    if !source[after..].trim_start().starts_with('(') {
+        return None;
+    }
+    let open = after + source[after..].find('(')?;
+    let close = matching(source, open, b'(', b')')?;
+    let args = &source[open + 1..close];
+    let entry = format!("{simple}.class");
+    let (start, end) = value_of(args, key)?;
+    let value = &args[start..end];
+    let new_value = if value.starts_with('{') {
+        let inner = &value[1..value.len() - 1];
+        let items = top_level_items(inner);
+        let i = items.iter().position(|&(a, b)| inner[a..b].trim() == entry)?;
+        let (cut_from, cut_to) = if i + 1 < items.len() {
+            (items[i].0, items[i + 1].0)
+        } else if i > 0 {
+            (items[i - 1].1, items[i].1)
+        } else {
+            (0, inner.len())
+        };
+        format!("{{{}{}}}", &inner[..cut_from], &inner[cut_to..])
+    } else if value.trim() == entry {
+        "{}".to_string()
+    } else {
+        return None;
+    };
+    let mut updated = format!("{}{}{}{}{}", &source[..open + 1], &args[..start], new_value, &args[end..], &source[close..]);
+    let import = format!("import {fqn};");
+    if let Some(line) = updated.lines().find(|l| l.trim() == import).map(str::to_string) {
+        updated = updated.replacen(&format!("{line}\n"), "", 1);
+    }
+    Some(updated)
+}
+
+/// Where the value of `key = ...` is in @Module's arguments: from its first character to the end
+/// of the value (the closing brace of a list).
+fn value_of(args: &str, key: &str) -> Option<(usize, usize)> {
+    let bytes = args.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'{' => depth += 1,
+            b')' | b'}' => depth -= 1,
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+            }
+            _ if depth == 0 && args[i..].starts_with(key) && (i == 0 || !is_ident(bytes[i - 1])) => {
+                let rest = &args[i + key.len()..];
+                let trimmed = rest.trim_start();
+                if !rest.is_empty() && !is_ident(rest.as_bytes()[0]) && trimmed.starts_with('=') {
+                    let value_start = i + key.len() + (rest.len() - trimmed.len()) + 1;
+                    let v = value_start + (args[value_start..].len() - args[value_start..].trim_start().len());
+                    if bytes.get(v) == Some(&b'{') {
+                        return Some((v, matching(args, v, b'{', b'}')? + 1));
+                    }
+                    let end = top_level_end(args, v);
+                    return Some((v, v + args[v..end].trim_end().len()));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The spans of the comma-separated items at the top level of `s`, each trimmed.
+fn top_level_items(s: &str) -> Vec<(usize, usize)> {
+    let mut items = Vec::new();
+    let mut from = 0;
+    loop {
+        let end = top_level_end(s, from);
+        let raw = &s[from..end];
+        let lead = raw.len() - raw.trim_start().len();
+        if !raw.trim().is_empty() {
+            items.push((from + lead, from + lead + raw.trim().len()));
+        }
+        if end >= s.len() {
+            return items;
+        }
+        from = end + 1;
+    }
+}
+
 fn add_to_args(args: &str, key: &str, entry: &str) -> String {
     let bytes = args.as_bytes();
     let mut depth = 0i32;
@@ -1423,6 +1516,26 @@ fn collect_modules(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unregister_takes_a_module_out_of_imports() {
+        let app = "package a;\n\nimport a.b.B;\nimport a.c.C;\nimport dev.blackmarlin.annotations.Module;\n\n@Module(imports = {A.class, B.class, C.class})\nclass App {}\n";
+        let middle = super::unregister(app, "imports", "B", "a.b.B").unwrap();
+        assert!(middle.contains("@Module(imports = {A.class, C.class})") && !middle.contains("import a.b.B;"), "{middle}");
+        let last = super::unregister(app, "imports", "C", "a.c.C").unwrap();
+        assert!(last.contains("@Module(imports = {A.class, B.class})") && !last.contains("import a.c.C;"), "{last}");
+        let first = super::unregister(app, "imports", "A", "a.A").unwrap();
+        assert!(first.contains("@Module(imports = {B.class, C.class})"), "{first}");
+
+        let only = "@Module(imports = {B.class})\nclass App {}\n";
+        assert!(super::unregister(only, "imports", "B", "a.b.B").unwrap().contains("@Module(imports = {})"));
+        let single = "@Module(imports = B.class, exports = X.class)\nclass App {}\n";
+        assert!(super::unregister(single, "imports", "B", "a.b.B").unwrap().contains("@Module(imports = {}, exports = X.class)"));
+        let lines = "@Module(imports = {\n    A.class,\n    B.class,\n})\nclass App {}\n";
+        assert_eq!(super::unregister(lines, "imports", "B", "a.b.B").unwrap(), "@Module(imports = {\n    A.class,\n})\nclass App {}\n");
+        assert!(super::unregister(app, "imports", "D", "a.D").is_none());
+        assert!(super::unregister(app, "imports", "BB", "a.BB").is_none(), "whole names only");
+    }
+
     #[test]
     fn controllers_say_who_may_call_them() {
         let controller = "package a;\n\nimport dev.blackmarlin.annotations.Controller;\n\n{{access}}\n@Controller(\"/x\")\nclass X {}\n";
