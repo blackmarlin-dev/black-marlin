@@ -95,3 +95,19 @@ for other setups:
 - `--from <url>` fetches with curl, as `marlin contract check` does, and sends the token header
   on curl's stdin, so it isn't in the process list. `--from` runs without a `marlin.yml`, and
   then `--out` is needed every time.
+
+## As built (T2)
+- `--package <name> --out <folder>` writes `package.json`, `index.js` and `index.d.ts`. The
+  generator writes each part three ways: as TypeScript, as JavaScript with the types left out,
+  and as `export declare` declarations. All three come from one route table.
+- The runtime's JavaScript and declarations are compiled once from `runtime.ts` by
+  `cli/templates/ts-client/compile.sh` and checked in, so `marlin` needs no Node or TypeScript.
+  The e2e compiles them again and fails, naming the script, when they differ.
+- The version is `--version`, else `app.version` (from the contract with `--from`, or the
+  config's `prod` profile), else `version` in `build.gradle.kts`. The name and version are
+  checked against npm's rules before anything is written.
+- A package's folder isn't saved as `ts-client.out`: CI writes it, and `marlin dev` keeps the
+  `.ts` client current.
+- The e2e packs the package with `npm pack`, installs it in a separate ES-module frontend,
+  type-checks the same calls as the `.ts` client against `index.d.ts`, and runs them against the
+  app.

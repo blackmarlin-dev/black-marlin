@@ -1,0 +1,249 @@
+/** How a route is called, from the app's metadata. */
+export interface RouteDef {
+    method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+    path: string;
+    /** Parameters by name, and where each goes. */
+    params: Record<string, "path" | "query" | "header">;
+    /** How the body is sent, if the route takes one. */
+    body?: "json" | "form" | "multipart";
+    /** What comes back: JSON, nothing, a file, text, or JSON that's null on 404. */
+    returns: "json" | "void" | "blob" | "text" | "optional";
+    /** An @Idempotent route: each call gets an Idempotency-Key, which retries reuse. */
+    idempotent?: boolean;
+    /** Checks the body before it's sent. */
+    validate?: (value: unknown) => Validation;
+}
+/** The fields that failed a check, each with its message, as `ApiError.fields` has them. */
+export type Validation = {
+    ok: true;
+} | {
+    ok: false;
+    fields: Record<string, string>;
+};
+export interface ClientOptions {
+    /** The API's address, such as `https://api.example.com`. */
+    baseUrl: string;
+    /** Adds credentials to requests, and recovers when they're refused. */
+    auth?: Auth;
+    /** Headers for every request, or a function that gives them. */
+    headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+    /** Retries of a call that's safe to repeat, after a network error, 429, 502, 503 or 504. Default 2. */
+    retries?: number;
+    /** Milliseconds before a call is abandoned, per attempt. Default 30000. */
+    timeout?: number;
+    /** Check request bodies against the server's constraints before sending them. Default true. */
+    validate?: boolean;
+    /** Changes or replaces each request before it's sent. */
+    onRequest?: (request: Request) => Request | void | Promise<Request | void>;
+    /** Sees each response, for logging or metrics. */
+    onResponse?: (response: Response, request: Request) => void | Promise<void>;
+    /**
+     * Sees each call that fails, once, after its retries: one place to show a message, sign out,
+     * or report errors. The call still fails with the same error.
+     */
+    onError?: (error: ApiError, call: {
+        method: string;
+        path: string;
+    }) => void | Promise<void>;
+    /** The fetch to use. Default: the global one. */
+    fetch?: typeof fetch;
+}
+export interface CallOptions {
+    signal?: AbortSignal;
+    timeout?: number;
+    retries?: number;
+    headers?: Record<string, string>;
+    validate?: boolean;
+    /** false: don't add the client's credentials, such as when refreshing them. Default true. */
+    auth?: boolean;
+    /** false: a refused call fails at once, without the auth refreshing or stepping up. Default true. */
+    recover?: boolean;
+}
+/** Credentials for requests, such as `bearer(token)` or the generated `tokens()` and `session()`. */
+export interface Auth {
+    /** Adds credentials to a request about to be sent. */
+    apply(headers: Headers, method: string): void | Promise<void>;
+    /** Whether requests carry cookies. */
+    credentials?: RequestCredentials;
+    /**
+     * Called with a refused response (401 or 403) and the request that got it. Return true to send
+     * the request again, such as after refreshing a token.
+     */
+    recover?(response: Response, problem: Problem, request: Request): Promise<boolean>;
+    /** Sees every response. */
+    observe?(response: Response): void;
+    /** Sees what each call that succeeded returned, such as tokens or a CSRF token to keep. */
+    received?(data: unknown, route: RouteDef): void | Promise<void>;
+    /** Called once with the client that uses it, for calls of its own such as refreshing. */
+    attach?(client: Client): void;
+}
+/** Sends `Authorization: Bearer <token>`, with a fixed token or one read on each request. */
+export declare function bearer(token: string | (() => string | null | undefined | Promise<string | null | undefined>)): Auth;
+/** An RFC 9457 problem document, as the server answers errors. */
+export interface Problem {
+    type?: string;
+    title?: string;
+    status?: number;
+    detail?: string;
+    errors?: {
+        field: string;
+        message: string;
+    }[];
+    [extension: string]: unknown;
+}
+/**
+ * A call that failed: the server answered an error (`status` and its problem document), the
+ * body failed its checks before sending (400, with `fields`), or the server couldn't be reached
+ * (status 0, with `cause`).
+ */
+export declare class ApiError extends Error {
+    readonly status: number;
+    readonly title: string;
+    readonly detail: string | undefined;
+    readonly type: string | undefined;
+    readonly problem: Problem;
+    /** Each invalid field and its message, such as `fields.email`. */
+    readonly fields: Record<string, string>;
+    /** The response, when the server answered. */
+    readonly response: Response | undefined;
+    constructor(status: number, problem: Problem, response?: Response, cause?: unknown);
+    /** Whether `error` is an ApiError, and with `status` when one is given. */
+    static is(error: unknown, status?: number): error is ApiError;
+}
+/** How a call ended, from `.result()`: `data` when `ok`, `error` when not. */
+export type Result<T> = {
+    ok: true;
+    data: T;
+    error: null;
+    status: number;
+    response: Response;
+} | {
+    ok: false;
+    data: null;
+    error: ApiError;
+    status: number;
+    response: Response | undefined;
+};
+/**
+ * A call on its way: await it for the data, which throws an ApiError when the call fails, or
+ * await `.result()` for `{ ok, data, error, status, response }`, which doesn't throw.
+ */
+export interface Pending<T> extends Promise<T> {
+    result(): Promise<Result<T>>;
+}
+/** A file for a form: a File or Blob in browsers, or `{ uri, name, type }` in React Native. */
+export type Upload = Blob | {
+    uri: string;
+    name: string;
+    type: string;
+};
+/** One page of a keyset-paged route. */
+export interface Slice<T> {
+    items: T[];
+    next: string | null;
+}
+/** Sends calls for a generated client. */
+export declare class Client {
+    readonly options: ClientOptions;
+    private readonly base;
+    constructor(options: ClientOptions);
+    call(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): Pending<unknown>;
+    private exchange;
+    /** Every page of a keyset-paged route, following `next` until there's none. */
+    pages<T>(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): AsyncGenerator<Slice<T>>;
+    /** The address of a route with these arguments, plus `query`, such as for a link to open. */
+    href(route: RouteDef, args?: Record<string, unknown>, query?: Record<string, string>): string;
+    private url;
+    private send;
+}
+/** Where tokens are kept: localStorage, sessionStorage, AsyncStorage, or memory (the default). */
+export interface TokenStore {
+    getItem(key: string): string | null | Promise<string | null>;
+    setItem(key: string, value: string): void | Promise<void>;
+    removeItem(key: string): void | Promise<void>;
+}
+/** Keeps tokens in memory only: signed out when the page or app reloads. */
+export declare function memoryStore(): TokenStore;
+/**
+ * Asked for a code when a route needs a recent second factor. Resolve with the method and the code
+ * the user typed, or null to give up (the call then fails with its 401). After a wrong code it's
+ * asked again with `error`.
+ */
+export type StepUp = (challenge: {
+    problem: Problem;
+    /** Seconds since the last second factor that the route accepts, from WWW-Authenticate. */
+    maxAge?: number;
+    /** Why the last code didn't work. */
+    error?: ApiError;
+}) => Promise<{
+    method: string;
+    code: string;
+} | null | undefined>;
+export interface TokensOptions {
+    /** Where to keep the tokens. Default: memory. */
+    store?: TokenStore;
+    /** The key in the store. Default "marlin.tokens". */
+    key?: string;
+    /** Called when the client signs out: by signOut(), or because the refresh token stopped working. */
+    onSignedOut?: () => void;
+    /** Called for a code when a route needs a recent second factor. */
+    onStepUp?: StepUp;
+}
+export interface SessionOptions {
+    /** Called when the session ends: by signOut(), or a 401 after being signed in. */
+    onSignedOut?: () => void;
+    /** Called for a code when a route needs a recent second factor. */
+    onStepUp?: StepUp;
+}
+export interface TokenAuth extends Auth {
+    /** Whether tokens are kept. */
+    signedIn(): Promise<boolean>;
+    /** Ends the refresh token on the server, then forgets the tokens. */
+    signOut(): Promise<void>;
+}
+export interface SessionAuth extends Auth {
+    /** Ends the session on the server, which deletes the cookie. */
+    signOut(): Promise<void>;
+}
+/** The app's sign-in routes, found in its metadata. */
+export interface AuthRoutes {
+    refresh?: RouteDef;
+    signOut?: RouteDef;
+    stepUp?: RouteDef;
+    csrf?: RouteDef;
+    endSession?: RouteDef;
+}
+/**
+ * Bearer tokens from any call that returns them (sign-in, a second factor, refresh, step-up, an
+ * OAuth2 exchange), refreshed before they expire and after a 401. Concurrent calls wait for one
+ * refresh; in browsers, so do other tabs (Web Locks), because refresh tokens are single-use.
+ */
+export declare function tokenAuth(routes: AuthRoutes, options?: TokensOptions): TokenAuth;
+/**
+ * A session cookie, for a browser on the API's site (or with CORS credentials): cookies are sent,
+ * and the CSRF token from the session routes goes with each request that changes things. After a
+ * reload it's read again from the session route.
+ */
+export declare function sessionAuth(routes: AuthRoutes, options?: SessionOptions): SessionAuth;
+/** One constraint of a field, as the metadata records it. */
+export type Check = {
+    check: "NotNull" | "NotBlank" | "NotEmpty" | "Email" | "Positive" | "PositiveOrZero";
+    message?: string;
+} | {
+    check: "Size";
+    min?: number;
+    max?: number;
+    message?: string;
+} | {
+    check: "Min" | "Max";
+    value: number;
+    message?: string;
+} | {
+    check: "Pattern";
+    regexp: string;
+    message?: string;
+};
+/** Adds a message to `out` for each check `value` fails, under `field`, as the server's validator does. */
+export declare function check(out: Record<string, string>, field: string, value: unknown, checks: Check[]): void;
+/** Joins a path and a field the way the server names nested fields: `items[0].name`. */
+export declare function at(path: string, field: string | number): string;

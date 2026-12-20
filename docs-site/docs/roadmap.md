@@ -42,8 +42,8 @@ changes within a major version.
   downtime, and `marlin config check --strict` before a deploy.
 - **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, log, cache, queue, Kafka and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
   server for AI coding agents), `marlin-ai`, Docker, Kubernetes and CI files, and
-  `marlin ts-client`, a typed TypeScript client for frontends, with sign-in by tokens or a
-  session cookie, second factors and step-up.
+  `marlin ts-client`, a typed TypeScript client for frontends (one file, read from a running
+  app, or an npm package), with sign-in by tokens or a session cookie, second factors and step-up.
 
 ## Next
 

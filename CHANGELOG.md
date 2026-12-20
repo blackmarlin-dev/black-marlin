@@ -18,7 +18,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 - **TypeScript client:** `marlin ts-client --out src/api.ts` writes one file; a folder still
   gets the separate files. `--from https://staging.example.com` (or a contract file) writes it
   from a running app's `/_marlin/client.json`, on in dev and token-protected elsewhere, so
-  frontend developers don't need the backend's code.
+  frontend developers don't need the backend's code. `--package @acme/orders-api --out
+  build/client` writes an npm package (`index.js`, `index.d.ts`, `package.json` with the app's
+  version) for CI to `npm publish`.
 - **Changed:** a list in a later config file (a profile file, `./config/` or an import) replaces
   the earlier list instead of merging item by item, and `[]` clears it.
 

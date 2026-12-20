@@ -153,6 +153,13 @@ enum Command {
         /// The environment variable holding the token a running app asks for its contract.
         #[arg(long, requires = "from")]
         token_env: Option<String>,
+        /// Write an npm package with this name into --out (package.json, index.js, index.d.ts),
+        /// for CI to publish: --package @acme/orders-api --out build/client.
+        #[arg(long, requires = "out")]
+        package: Option<String>,
+        /// The package's version, instead of the app's (app.version, or the Gradle version).
+        #[arg(long = "version", requires = "package")]
+        package_version: Option<String>,
     },
 
     /// The services in this folder (or beside this project): each one's dev port and what it calls.
@@ -421,12 +428,19 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 },
             }
         }
-        Command::TsClient { out, check, from, token_env } => {
+        Command::TsClient { out, check, from, token_env, package, package_version } => {
             let project = match from {
                 Some(_) => project::Project::find(dir.as_deref()).ok(),
                 None => Some(project::Project::find(dir.as_deref())?),
             };
-            let options = tsclient::Options { out: out.as_deref(), check, from: from.as_deref(), token_env: token_env.as_deref() };
+            let options = tsclient::Options {
+                out: out.as_deref(),
+                check,
+                from: from.as_deref(),
+                token_env: token_env.as_deref(),
+                package: package.as_deref(),
+                version: package_version.as_deref(),
+            };
             tsclient::run(project.as_ref(), options).map(Some)
         }
         Command::Services { graph } => {
