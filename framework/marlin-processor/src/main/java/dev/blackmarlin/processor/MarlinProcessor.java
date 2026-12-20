@@ -1772,7 +1772,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             grpcJson.put(service.serviceName(), "{\"service\":" + q(service.serviceName()) + ",\"class\":" + q(source)
                 + ",\"grpc\":" + q(grpcClass) + ",\"module\":" + q(module.getQualifiedName().toString())
                 + ",\"rpcs\":[" + String.join(",", rpcJson) + "]}");
-            return "        dev.blackmarlin.grpc.GrpcServices.of(" + containerVar + ").service(" + grpcClass + ".SERVICE_NAME, " + q(source)
+            return "        dev.blackmarlin.grpc.GrpcServices.of(" + containerVar + ").service(" + grpcClass + ".getServiceDescriptor(), " + q(source)
                 + (calls.isEmpty() ? "" : ",\n" + String.join(",\n", calls)) + ");";
         }
 

@@ -190,7 +190,8 @@ Marlin's other exceptions map from their HTTP status:
 | 401 | `UNAUTHENTICATED` |
 | 403 | `PERMISSION_DENIED` |
 | 404 | `NOT_FOUND` |
-| 409 | `ABORTED` |
+| 409 for a unique key that's taken (marlin-data's repositories, or SQLSTATE 23505 from JDBC) | `ALREADY_EXISTS` |
+| other 409 | `ABORTED` |
 | 412, other 4xx | `FAILED_PRECONDITION` |
 | 429 | `RESOURCE_EXHAUSTED` |
 | 501 | `UNIMPLEMENTED` |
@@ -275,6 +276,8 @@ HTTP clients.
 | Key | Default | What it does |
 | --- | --- | --- |
 | `marlin.grpc.port` | the app's port | A port of its own for gRPC, for clusters that route HTTP and gRPC differently. |
+| `marlin.grpc.max-message-size` | `4MB` | The largest request message an rpc takes. A larger one ends the call with `RESOURCE_EXHAUSTED`. |
+| `marlin.grpc.reflection` | on in `dev` | The reflection service, which lets `grpcurl` and Postman list and call rpcs without the `.proto` files. |
 | `marlin.grpc.clients.<name>.url`, `.urls` or `.service` | | Where a `@GrpcClient("<name>")` calls; set one. |
 | `marlin.grpc.clients.<name>.deadline` | `10s` | How long a call may take when the stub sets no deadline. |
 | `marlin.grpc.clients.<name>.token` | | A bearer token sent with every call. |
@@ -286,6 +289,50 @@ TLS ends at the ingress or the service mesh, as for HTTP.
 
 gRPC needs the Helidon engine. marlin-grpc brings it, and the app fails at startup if
 `marlin.server.engine: jdk` is set.
+
+The message size limit is checked as each message arrives. Helidon has read the whole message
+by then, so it guards your handlers but not the server's memory. To stop very large messages
+before they reach the app, set a limit at the ingress or the mesh as well.
+
+## Health and reflection
+
+Every app that serves gRPC also serves the standard `grpc.health.v1.Health` service. It reports
+the checks behind `/health/ready`: `SERVING` when they pass, `NOT_SERVING` when one fails or the
+app is shutting down. Ask with an empty service name for the whole app, or with a service's full
+name, such as `shop.Greeter`. `Watch` sends the status again when it changes. Kubernetes' `grpc`
+probes and gRPC load balancers use this service.
+
+In `dev`, the reflection service (`grpc.reflection.v1`) answers with the app's services and their
+`.proto` schemas:
+
+```bash
+grpcurl -plaintext localhost:8080 list
+grpcurl -plaintext -d '{"name": "Ada"}' localhost:8080 shop.Greeter/SayHello
+```
+
+Reflection stays off in other profiles unless you set `marlin.grpc.reflection: true`.
+
+## Checking the contract
+
+`marlin contract check` compares each `@GrpcClient`'s copy of a `.proto` file with the copy in the
+project that serves the service, matched by full service name. It looks at the projects listed in
+`marlin.yml` and at the projects beside this one in a services folder.
+
+```text
+orders calls stock over gRPC (acme.stock.v1.Stock): 2 rpcs checked
+  error: rpc Reserve: stock doesn't serve it, so calls answer UNIMPLEMENTED. Put it back in stock, or remove it from src/main/proto/acme/stock/v1/stock.proto and stop calling it.
+  warning: message Item: field `colour` (7) is gone from stock's copy, and the number isn't reserved there, so a later field could reuse it with another meaning. Add `reserved 7;` to Item in src/main/proto/acme/stock/v1/stock.proto.
+1 error, 1 warning
+```
+
+These are errors:
+- an rpc the server no longer has;
+- an rpc whose request or response type changed, or which streams differently;
+- a field whose number or type changed.
+
+A field the server removed is a warning when its number isn't `reserved`. Renaming a field is
+fine, because only the number goes over the wire. Messages are compared when both copies define
+them in the same file.
 
 ## Testing
 
@@ -354,6 +401,8 @@ class CheckoutTest {
   GRPC    shop.Greeter/Chat            PUBLIC     Greeter.chat                 stream HelloRequest -> stream HelloReply
   ```
 
+- The Dev UI's Routes section lists each rpc after the HTTP routes, marked `gRPC`, with how it
+  streams and the method that handles it.
 - Each call logs a line such as `gRPC shop.Greeter/SayHello OK in 3 ms`.
 - Metrics: `grpc.server.calls` (by method and status), `grpc.server.duration` (by method) and
   `grpc.server.messages` (streamed messages, by method). Clients add `grpc.client.calls` (by
@@ -363,5 +412,9 @@ class CheckoutTest {
 - `marlin-metadata.json` lists the services and the clients under `grpc`. The OpenAPI document
   covers HTTP routes only.
 
-The health and reflection services, the Dev UI, and `.proto` checks in `marlin contract check`
-come next (see the [roadmap](../roadmap.md)).
+## Kubernetes
+
+`marlin add kubernetes` sets `appProtocol: kubernetes.io/h2c` on the Service's port when the app
+uses marlin-grpc. Ingress controllers and meshes that read it then forward HTTP/2 to the app,
+which gRPC needs. Plain HTTP requests keep working on the same port. If you set
+`marlin.grpc.port`, add that port to the Deployment and the Service yourself.

@@ -1,6 +1,6 @@
 # 0037. gRPC: services from `.proto` files, checked at build time, on the Helidon engine
 
-**Status:** accepted; G1 and G2 built · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
+**Status:** accepted; built (G1–G3) · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
 
 ## Context
 ADR 0013 left protocols to the engines and the programming model to Marlin, with gRPC last in
@@ -259,8 +259,9 @@ static BillingGrpc.BillingBlockingStub billing(GrpcChannel channel) {
   `@QueryBudget`, which are HTTP-only.
 - **`GrpcContext.caller()`** is empty on `@Public` rpcs, which don't authenticate.
 - **Errors.** Every 409 maps to `ABORTED`; a unique-key 409 isn't told apart as
-  `ALREADY_EXISTS` yet. An unknown method answers Helidon's `NOT_FOUND`, not `UNIMPLEMENTED`.
-- **No size limit yet.** `marlin.grpc.max-message-size` isn't read in G1.
+  `ALREADY_EXISTS` yet (done in G3). An unknown method was noted here as answering `NOT_FOUND`;
+  G3 found that came from Helidon's client, and the server answers `UNIMPLEMENTED`.
+- **No size limit yet.** `marlin.grpc.max-message-size` isn't read in G1 (done in G3).
 - **Tests** use `app.grpc(GreeterGrpc::newBlockingStub)` and `app.grpcAs(user, ...)`, not
   `.as(user)`. The channel uses grpc-java's OkHttp transport: Helidon's gRPC client drops the
   status description and the trailers, so tests couldn't see error messages. G2's clients will
@@ -306,3 +307,43 @@ static BillingGrpc.BillingBlockingStub billing(GrpcChannel channel) {
   check will build on it. `marlin services` marks gRPC clients "over gRPC", and `marlin explain`
   lists a module's rpcs and gRPC clients. `marlin g grpc` and `g grpc-client` run
   `marlin add grpc` when it's missing.
+
+## As built (G3)
+- **Health.** `grpc.health.v1.Health` is served beside the app's services. `Check` answers from
+  `MarlinApp.health()`, the report behind `/health/ready`: `SERVING`, or `NOT_SERVING` when a
+  check fails or shutdown has begun. The empty name stands for the app, each served service's full
+  name for itself, and other names get `NOT_FOUND`. `Watch` sends the status, then sends it again
+  when it changes, checking every five seconds.
+- **Reflection** is Helidon's `GrpcReflectionFeature`, on when `marlin.grpc.reflection` is true,
+  which by default means in `dev`. Helidon's reflection needs each route's `.proto` file
+  descriptor, so services are registered with the one the generated `getServiceDescriptor()`
+  carries. The wiring passes the `ServiceDescriptor` now, not the `SERVICE_NAME`. Helidon's
+  `list` names a service once per method, so `grpc.health.v1.Health` shows twice in `grpcurl list`.
+- **Message size.** Helidon has no per-message limit: `GrpcConfig.maxReadBufferSize` only decides
+  when a large read buffer is replaced. A message that fails to parse is logged and the call
+  dropped without a status. So marlin-grpc checks each request's serialized size as it arrives,
+  against `marlin.grpc.max-message-size` (4MB), and ends the call with `RESOURCE_EXHAUSTED`,
+  naming the setting. Helidon has read the message by then, so this protects handlers, not memory.
+- **Streamed requests** are all asked for at once. Helidon queues what the client sends without
+  bound anyway, and calls `onHalfClose` after handing over only the messages asked for. Asking for
+  one at a time lost the messages still queued when the client finished, which showed up as a
+  flaky client-streaming test. Replies still wait while the client isn't ready.
+- **`ALREADY_EXISTS`.** marlin-data's repositories keep the database error as the cause of the
+  409 they throw for SQLSTATE 23505. `GrpcErrors` looks for that state in the causes, of a 409 or
+  of an untranslated error, and answers `ALREADY_EXISTS`. Other 409s stay `ABORTED`.
+- **Dev UI.** marlin-grpc answers `/_marlin/api/grpc` in dev with each rpc's full method name,
+  kind, handler and access. The Routes section adds a `gRPC` row per rpc after the HTTP routes,
+  naming how it streams.
+- **Kubernetes.** `marlin add kubernetes` adds `appProtocol: kubernetes.io/h2c` to the Service
+  port when build.gradle.kts has marlin-grpc. `marlin add grpc` says to rerun it when
+  `k8s/base/service.yaml` exists.
+- **Contract check.** `cli/src/proto.rs` also reads message fields (number, name, type, with
+  `repeated` and `map<K, V>`, through `oneof`s and nested messages) and `reserved` numbers and
+  names. `marlin contract check` reads every project's `src/main/proto`. It compares a pair when
+  one side's metadata has a `@GrpcClient` for a service the other side's metadata serves. The
+  projects compared are those in marlin.yml, and siblings in the services folder whose files
+  define a service this project's files also define. Types are compared relative to each file's
+  package. Fields match by number, then by name to report a moved number. A renamed field is
+  fine; a removed one is a warning unless the server reserves its number or name. Messages are
+  compared when both copies define them in the file that has the service. The JSON output gains
+  `grpc` reports.

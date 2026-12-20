@@ -1,7 +1,8 @@
 //! A reader for the parts of a `.proto` file the CLI needs (ADR 0037): the package, the Java
-//! options, the top-level types and each service's rpcs. `marlin g grpc-client` uses it to name
-//! the classes protoc will generate. It isn't a full parser: it skips what it doesn't need, such
-//! as field definitions and options inside blocks.
+//! options, the top-level types, each service's rpcs, and each message's fields and reserved
+//! numbers. `marlin g grpc-client` uses it to name the classes protoc will generate, and
+//! `marlin contract check` to compare a client's copy with the serving project's. It isn't a full
+//! parser: it skips what it doesn't need, such as options, enums' values and extensions.
 
 use anyhow::{bail, Result};
 
@@ -15,6 +16,32 @@ pub struct Proto {
     /// Top-level messages and enums.
     pub types: Vec<String>,
     pub services: Vec<Service>,
+    /// Every message, nested ones named `Outer.Inner`.
+    pub messages: Vec<Message>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Message {
+    pub name: String,
+    pub fields: Vec<Field>,
+    /// Reserved numbers, as inclusive ranges.
+    pub reserved: Vec<(u32, u32)>,
+    pub reserved_names: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub number: u32,
+    /// As written, with `repeated ` in front for lists and `map<K, V>` for maps; `optional` and
+    /// `required` are left out, since they don't change what's on the wire.
+    pub ty: String,
+}
+
+impl Message {
+    pub fn reserves(&self, number: u32, name: &str) -> bool {
+        self.reserved.iter().any(|(from, to)| (*from..=*to).contains(&number)) || self.reserved_names.iter().any(|n| n == name)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -187,7 +214,11 @@ pub fn parse(text: &str, file: &str) -> Result<Proto> {
                 }
                 i += 4;
             }
-            "message" | "enum" => {
+            "message" => {
+                proto.types.push(at(i + 1).to_string());
+                i = message(&t, i, "", &mut proto.messages);
+            }
+            "enum" => {
                 proto.types.push(at(i + 1).to_string());
                 i = skip_block(&t, i + 2);
             }
@@ -224,6 +255,83 @@ fn skip_block(t: &[String], mut i: usize) -> usize {
         i += 1;
     }
     i
+}
+
+/// The largest field number protobuf allows, which `max` in a reserved range stands for.
+const MAX_FIELD: u32 = 536_870_911;
+
+/// Reads the message that starts at `i` (its `message` word) and the ones nested in it into
+/// `out`; returns the index after its block.
+fn message(t: &[String], i: usize, prefix: &str, out: &mut Vec<Message>) -> usize {
+    let at = |i: usize| t.get(i).map(String::as_str).unwrap_or("");
+    let name = format!("{prefix}{}", at(i + 1));
+    let end = skip_block(t, i + 2);
+    let mut m = Message { name: name.clone(), fields: Vec::new(), reserved: Vec::new(), reserved_names: Vec::new() };
+    let mut j = i + 2;
+    while j < end && at(j) != "{" {
+        j += 1;
+    }
+    j += 1;
+    // Up to the message's closing brace; a oneof's braces are stepped over, its fields kept.
+    let until = |j: usize, stop: &str| (j..end).find(|&k| at(k) == stop).unwrap_or(end);
+    while j + 1 < end {
+        match at(j) {
+            "message" => j = message(t, j, &format!("{name}."), out),
+            "enum" | "extend" => j = skip_block(t, j),
+            "oneof" => j += 3,
+            "}" | ";" => j += 1,
+            "option" | "extensions" => j = until(j, ";") + 1,
+            "reserved" => {
+                let semi = until(j, ";");
+                let mut k = j + 1;
+                while k < semi {
+                    let word = at(k);
+                    if let Some(name) = word.strip_prefix('"') {
+                        m.reserved_names.push(name.to_string());
+                    } else if let Ok(from) = word.parse::<u32>() {
+                        let to = if at(k + 1) == "to" {
+                            k += 2;
+                            if at(k) == "max" { MAX_FIELD } else { at(k).parse().unwrap_or(from) }
+                        } else {
+                            from
+                        };
+                        m.reserved.push((from, to));
+                    }
+                    k += 1;
+                }
+                j = semi + 1;
+            }
+            _ => {
+                let semi = until(j, ";");
+                let brace = until(j, "{");
+                if brace < semi {
+                    // A proto2 group, or something else with a body: not a plain field.
+                    j = skip_block(t, j);
+                    continue;
+                }
+                let w: Vec<&str> = (j..semi).map(at).collect();
+                let w = match w.first() {
+                    Some(&"optional") | Some(&"required") => &w[1..],
+                    _ => &w[..],
+                };
+                let parsed = if w.first() == Some(&"map") && w.len() >= 9 && w[5] == ">" && w[7] == "=" {
+                    w[8].parse().ok().map(|n| Field { name: w[6].into(), number: n, ty: format!("map<{}, {}>", w[2], w[4]) })
+                } else if w.first() == Some(&"repeated") && w.len() >= 5 && w[3] == "=" {
+                    w[4].parse().ok().map(|n| Field { name: w[2].into(), number: n, ty: format!("repeated {}", w[1]) })
+                } else if w.len() >= 4 && w[2] == "=" {
+                    w[3].parse().ok().map(|n| Field { name: w[1].into(), number: n, ty: w[0].into() })
+                } else {
+                    None
+                };
+                if let Some(field) = parsed {
+                    m.fields.push(field);
+                }
+                j = semi + 1;
+            }
+        }
+    }
+    out.push(m);
+    end
 }
 
 fn rpcs(t: &[String], start: usize, service: &str, file: &str) -> Result<(Vec<Rpc>, usize)> {
@@ -337,6 +445,24 @@ enum Currency { CURRENCY_UNSPECIFIED = 0; }
         assert_eq!(clash.outer_class("stock.proto"), "StockOuterClass");
         let named = parse("option java_outer_classname = \"StockApi\";\nmessage Item {}\n", "stock.proto").unwrap();
         assert_eq!(named.message_class("Item", "stock.proto").as_deref(), Some("StockApi.Item"));
+    }
+
+    #[test]
+    fn reads_fields_and_reserved_numbers() {
+        let p = parse(BILLING, "billing.proto").unwrap();
+        let names: Vec<&str> = p.messages.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["ChargeRequest.Line", "ChargeRequest", "ChargeReply", "Receipt"]);
+        let request = &p.messages[1];
+        let fields: Vec<(&str, u32, &str)> = request.fields.iter().map(|f| (f.name.as_str(), f.number, f.ty.as_str())).collect();
+        assert_eq!(fields, vec![("customer_id", 1, "string"), ("tags", 2, "map<string, string>"), ("lines", 3, "repeated Line")]);
+        assert_eq!(p.messages[0].fields[0].ty, "int64");
+
+        let p = parse("message Order {\n  reserved 2, 9 to 11, 40 to max;\n  reserved \"note\";\n  optional string id = 1 [deprecated = true];\n  \
+                       oneof pay { string card = 3; string iban = 4; }\n  option (x) = 1;\n}\n", "o.proto").unwrap();
+        let order = &p.messages[0];
+        assert_eq!(order.fields.iter().map(|f| (f.number, f.ty.as_str())).collect::<Vec<_>>(), vec![(1, "string"), (3, "string"), (4, "string")]);
+        assert!(order.reserves(2, "x") && order.reserves(10, "x") && order.reserves(1_000, "x") && order.reserves(5, "note"));
+        assert!(!order.reserves(5, "x") && !order.reserves(12, "x"));
     }
 
     #[test]

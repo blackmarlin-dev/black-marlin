@@ -17,6 +17,8 @@ dependencies {
     api(libs.grpc.api)
     api(libs.grpc.stub)
     api(libs.grpc.protobuf)
+    // The standard grpc.health.v1 service and its generated classes.
+    implementation(libs.grpc.services)
     api(libs.protobuf.java)
     constraints {
         // grpc-java's Guava 33.3 uses sun.misc.Unsafe, which Java 25 warns about on every run.

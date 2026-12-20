@@ -437,7 +437,7 @@ final class DevUiPage {
                   <p id="modules-status" class="hint" role="status"></p>
                   <div class="scroll"><table class="data" id="modules-table" hidden><thead><tr><th scope="col">Module</th><th scope="col">Imports</th><th scope="col">Providers</th><th scope="col">Controllers</th><th scope="col">Exports</th></tr></thead><tbody id="module-rows"></tbody></table></div>
                 </section>
-                <section id="routes-section"><h2>Routes</h2><table><thead><tr><th>Method</th><th>Path</th><th>Handler</th></tr></thead><tbody id="routes"></tbody></table></section>
+                <section id="routes-section"><h2 id="routes-title">Routes</h2><div class="scroll"><table aria-labelledby="routes-title"><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Handler</th></tr></thead><tbody id="routes"></tbody></table></div></section>
                 <section id="typed-config-section" aria-labelledby="typed-config-title">
                   <div class="head">
                     <div><h2 id="typed-config-title">Typed config</h2>
@@ -928,10 +928,19 @@ final class DevUiPage {
                   document.getElementById("info").replaceChildren(...[`v${i.version}`, `Profiles: ${i.profiles.join(", ") || "none"}`,
                     `Java ${i.java}`, `Up ${span(i.uptimeSeconds)}`].map(text => el("span", {}, text)));
                 });
+                const STREAMS = { SERVER_STREAMING: "stream of replies", CLIENT_STREAMING: "stream of requests", BIDI_STREAMING: "streams both ways" };
                 fetch("/_marlin/api/routes").then(r => r.json()).then(routes => {
                   const body = document.getElementById("routes");
                   routes.filter(r => !r.internal).forEach(r => { const tr = document.createElement("tr"); tr.append(cell(r.method, "method"), cell(r.path), cell(r.source)); body.append(tr); });
-                });
+                  // gRPC methods, when the app serves any (marlin-grpc answers this in dev).
+                  return fetch("/_marlin/api/grpc").then(r => r.ok ? r.json() : null).then(grpc => {
+                    (grpc ? grpc.rpcs : []).forEach(r => {
+                      const path = cell(r.method);
+                      if (STREAMS[r.kind]) path.append(el("div", { className: "hint" }, STREAMS[r.kind]));
+                      const tr = document.createElement("tr"); tr.append(cell("gRPC", "method"), path, cell(r.source)); body.append(tr);
+                    });
+                  });
+                }).catch(() => {});
                 function loadTypedConfig() {
                   return fetch("/_marlin/api/config/records").then(r => r.json()).then(data => {
                   const records = data.records;

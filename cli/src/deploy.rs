@@ -55,6 +55,12 @@ fn has_ops(project: &Project) -> bool {
     build.contains("dev.blackmarlin:marlin-ops")
 }
 
+/// Whether the app serves gRPC (marlin-grpc), which needs HTTP/2 from whatever sits in front of it.
+fn has_grpc(project: &Project) -> bool {
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    build.contains("dev.blackmarlin:marlin-grpc")
+}
+
 fn uses(services: &[&Service], name: &str) -> bool {
     services.iter().any(|s| s.name == name)
 }
@@ -152,6 +158,11 @@ pub fn hint_after_capability(project: &Project, capability: &str) -> Option<Stri
     if capability == "ops" {
         return project.root.join("k8s/base/deployment.yaml").exists().then(|| {
             "Run `marlin add kubernetes` to add the Prometheus scrape annotations to k8s/base/deployment.yaml.".to_string()
+        });
+    }
+    if capability == "grpc" {
+        return project.root.join("k8s/base/service.yaml").exists().then(|| {
+            "Run `marlin add kubernetes` so k8s/base/service.yaml tells ingresses and meshes to speak HTTP/2 to the app.".to_string()
         });
     }
     if !SERVICES.iter().any(|s| s.capability == capability) {
@@ -334,7 +345,13 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
         deployment
     };
     files.push((k8s.join("base/deployment.yaml"), deployment));
-    files.push((k8s.join("base/service.yaml"), SERVICE.replace("{{name}}", &n)));
+    let service = SERVICE.replace("{{name}}", &n);
+    let service = if has_grpc(project) {
+        service.replace("      targetPort: http\n", "      targetPort: http\n      # gRPC and HTTP share the port: ingresses and meshes that read this speak HTTP/2 to it.\n      appProtocol: kubernetes.io/h2c\n")
+    } else {
+        service
+    };
+    files.push((k8s.join("base/service.yaml"), service));
 
     // Secrets: the keys of .env.example, so every setting the app reads has a place.
     let keys = env_keys(project);
@@ -982,6 +999,28 @@ mod tests {
         std::fs::create_dir_all(root.join("k8s/base")).unwrap();
         std::fs::write(root.join("k8s/base/deployment.yaml"), "").unwrap();
         assert!(hint_after_capability(&project, "ops").unwrap().contains("marlin add kubernetes"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_kubernetes_service_speaks_http2_to_apps_with_marlin_grpc() {
+        let root = std::env::temp_dir().join(format!("marlin-deploy-grpc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n}\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let service = |p: &Project| kubernetes(p).into_iter().find(|(f, _)| f.ends_with("base/service.yaml")).unwrap().1;
+        assert!(!service(&project).contains("appProtocol"));
+        assert_eq!(hint_after_capability(&project, "grpc"), None, "no k8s files yet");
+
+        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n    implementation(\"dev.blackmarlin:marlin-grpc\") // marlin:grpc\n}\n").unwrap();
+        let with_grpc = service(&project);
+        assert!(with_grpc.contains("      targetPort: http\n      # gRPC and HTTP share the port"), "{with_grpc}");
+        assert!(with_grpc.ends_with("      appProtocol: kubernetes.io/h2c\n"), "{with_grpc}");
+        std::fs::create_dir_all(root.join("k8s/base")).unwrap();
+        std::fs::write(root.join("k8s/base/service.yaml"), "").unwrap();
+        assert!(hint_after_capability(&project, "grpc").unwrap().contains("marlin add kubernetes"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

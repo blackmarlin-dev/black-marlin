@@ -1273,7 +1273,7 @@ cd "$work"
     || { echo "error: marlin add docker didn't run Kafka in compose.yaml" >&2; exit 1; }
 )
 
-step "marlin add grpc, g grpc and g grpc-client: a signed-in test calls the generated service over HTTP/2 on the app's port; marlin routes and the access lock list its rpc; a client for another service passes its StubGrpc test"
+step "marlin add grpc, g grpc and g grpc-client: a signed-in test calls the generated service over HTTP/2 on the app's port; marlin routes and the access lock list its rpc; a client for another service passes its StubGrpc test; contract check compares .proto copies; the Kubernetes Service asks for HTTP/2"
 cd "$work"
 "$marlin" new greet-api >/dev/null
 (
@@ -1324,6 +1324,29 @@ PROTO
     || { echo "error: greet-api's StockGrpcClientModuleTest failed" >&2; exit 1; }
   grep -q '"name":"stock","service":"acme.stock.v1.Stock"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
     || { echo "error: the metadata doesn't record the stock gRPC client" >&2; exit 1; }
+  # A sibling that serves a service greet-api calls: contract check compares the two .proto copies.
+  (
+    cd .. && "$marlin" new stock-api >/dev/null && cd stock-api
+    "$marlin" add grpc >/dev/null
+    git add -A && git commit --quiet -m "gRPC"
+    "$marlin" g grpc stock >/dev/null
+  )
+  served_proto=src/main/proto/com/example/stockapi/stock/stock.proto
+  git add -A && git commit --quiet -m "stock client"
+  "$marlin" g grpc-client inventory --proto "../stock-api/$served_proto" >/dev/null
+  "$marlin" contract check > ../grpc-contract.txt \
+    || { echo "error: marlin contract check fails on matching .proto copies" >&2; cat ../grpc-contract.txt >&2; exit 1; }
+  grep -q "greet-api calls stock-api over gRPC (com.example.stockapi.stock.Stock): 1 rpc checked" ../grpc-contract.txt \
+    || { echo "error: marlin contract check didn't compare greet-api's copy of stock.proto" >&2; cat ../grpc-contract.txt >&2; exit 1; }
+  perl -pi -e 's/^(  rpc Hello .*)$/$1\n  rpc Gone (HelloRequest) returns (HelloReply);/' "$served_proto"
+  if "$marlin" contract check > ../grpc-contract.txt; then
+    echo "error: marlin contract check passed a client copy with an rpc stock-api doesn't serve" >&2; exit 1
+  fi
+  grep -q "error: rpc Gone: stock-api doesn't serve it" ../grpc-contract.txt \
+    || { echo "error: marlin contract check didn't name the rpc stock-api doesn't serve" >&2; cat ../grpc-contract.txt >&2; exit 1; }
+  "$marlin" add kubernetes >/dev/null
+  grep -q "appProtocol: kubernetes.io/h2c" k8s/base/service.yaml \
+    || { echo "error: the Service of an app with marlin-grpc doesn't ask for HTTP/2" >&2; exit 1; }
 )
 
 step "OK: generated apps build and pass their tests ($work)"
