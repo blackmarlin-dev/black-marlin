@@ -10,7 +10,8 @@ final class DevUiPage {
      * The page. Java caps one string constant at 64 KB, so it's written in parts and joined
      * once, when the class loads.
      */
-    static final String HTML = String.join("", Parts.HEAD, Parts.PAGE, Parts.SECTIONS, Parts.END);
+    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, Parts.HEAD_END, Parts.PAGE, DevUiData.MARKUP,
+        Parts.SCRIPTS, Parts.SECTIONS, DevUiData.SCRIPT, Parts.END);
 
     private static final class Parts {
 
@@ -290,11 +291,14 @@ final class DevUiPage {
                   .filters input { width: 100%; }
                   .filters label:last-child { flex: 1 1 12rem; }
                 }
+            """;
+
+        static final String HEAD_END = """
               </style>
             </head>
             """;
 
-        /** The markup, and the scripts for queries, jobs, queues, mail and config. */
+        /** The sidebar and the sections' markup. */
         static final String PAGE = """
             <body>
               <aside class="side">
@@ -454,6 +458,10 @@ final class DevUiPage {
                   <table id="typed-config" hidden><thead><tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Value</th><th scope="col">Source</th></tr></thead></table>
                 </section>
                 <section id="config-section"><h2>Configuration</h2><table><thead><tr><th>Key</th><th>Value</th><th>Source</th></tr></thead><tbody id="config"></tbody></table></section>
+            """;
+
+        /** The end of the sections, and the scripts for queries, jobs, queues, mail and config. */
+        static final String SCRIPTS = """
               </main>
               <script>
                 const cell = (text, cls) => { const td = document.createElement("td"); const c = document.createElement("code"); c.textContent = text; if (cls) c.className = cls; td.append(c); return td; };
@@ -1018,7 +1026,7 @@ final class DevUiPage {
 
         /** The overview, logs, caches, health and modules sections, and the section links. */
         static final String SECTIONS = """
-                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["events", "Events"], ["mail", "Mail"],
+                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["events", "Events"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
                 // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
                 const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);
@@ -1036,7 +1044,8 @@ final class DevUiPage {
                 }
                 function route() {
                   const list = available();
-                  const target = list.find(([id]) => "#" + id === location.hash) || list[0];
+                  // A section's own views follow a slash: #data/entities/Order.
+                  const target = list.find(([id]) => "#" + id === location.hash.split("/")[0]) || list[0];
                   const id = target ? target[0] : null;
                   SECTIONS.forEach(([s]) => document.getElementById(s).classList.toggle("away", s !== id));
                   document.querySelectorAll("#sections a").forEach(a => {

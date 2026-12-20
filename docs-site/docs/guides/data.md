@@ -161,6 +161,9 @@ cascades to other tables. A unique, foreign-key or check violation becomes a 409
 constraint. A duplicate in a unique index the record [declares](#indexes-and-unique-values) names
 the field instead.
 
+To see each repository method's SQL without opening the generated class, use the Dev UI's
+[Data section](dev-mode.md#entities-and-repositories).
+
 ## Indexes and unique values
 
 Declare the indexes a table needs on its record, next to the queries that rely on them:

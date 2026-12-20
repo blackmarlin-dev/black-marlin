@@ -709,6 +709,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             writeResources();
             SchemaCheck.writeQueries(processingEnv, repositories == null ? List.of() : repositories.queries());
             if (repositories != null) {
+                repositories.writeCatalog();
                 repositories.writeDraft();
             } else if (processingEnv.getOptions().get(SchemaCheck.DRAFT_OPTION) != null) {
                 SchemaCheck.load(processingEnv).writeDraft();

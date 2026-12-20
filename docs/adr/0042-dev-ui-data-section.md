@@ -1,6 +1,6 @@
 # 0042. A Data section in the Dev UI: entities, repositories and a SQL console
 
-**Status:** proposed, for later · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
+**Status:** accepted; E1 built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
 
 ## Context
 To see how the app maps to its database, or to look at the data, people open a separate client
@@ -126,3 +126,20 @@ replace them.
   Explain from the query timeline and Repositories. Also the Javadoc fix and the `marlin doctor`
   warning.
 - **Q2:** `writes`, with confirmation; the tenant picker.
+
+## As built (E1)
+
+- The processor's `DataCatalog` writes `marlin-data.json` at the end of the build, from what the
+  repository generator already checked. Entities that only a result shape reads, with no
+  repository of their own, are listed too. Each repository method lists the statements it runs, in
+  order: its own select first, then each result-shape loader.
+- `DataFeature` in marlin-data serves `GET /_marlin/api/data`, merging the files of every jar on the
+  classpath. The section's markup and script live in marlin-dev (`DevUiData`), like the other
+  sections, and stay hidden when the route answers 404.
+- Methods show their signature, not their source file and line. The processor only sees line
+  numbers through javac's internal tree API, which framework code doesn't use.
+- `db/schema.json` doesn't record when it was written. The header names the Postgres version and the
+  migrations it was synced from, the latest last.
+- `marlin new` (through `marlin add dev-ui` and `openapi`) writes the `marlin.dev` and
+  `marlin.openapi` switches into `application-dev.yml`, with a comment on each, so they can be found
+  and turned off. `marlin remove` takes them out again.

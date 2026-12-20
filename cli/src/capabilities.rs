@@ -411,6 +411,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     let fill = |s: &str| s.replace("{{name}}", &crate::names::snake(&project.name));
     for (path, block) in [
         (project.resources().join("application.yml"), cap.config),
+        (project.resources().join("application-dev.yml"), dev_config(name)),
         (project.resources().join("application-test.yml"), cap.test_config),
         (project.root.join(".env.example"), cap.env),
     ] {
@@ -580,6 +581,16 @@ fn ops_dev_token(project: &Project, build: &str) -> OpsDevToken {
 /// Puts a capability's YAML block inside the sections the file already has, so `db:` under an
 /// existing `db:` (or `marlin:` under `marlin:`) never becomes a duplicate key. Only the keys the
 /// file lacks are written, between `# marlin:<name>:start/end` markers at the right indent.
+/// Keys a capability writes to application-dev.yml: the switches that are on by default in the dev
+/// profile, written out so they can be found and turned off.
+fn dev_config(name: &str) -> &'static str {
+    match name {
+        "dev-ui" => "marlin:\n  dev:\n    # The Dev UI at /_marlin. On in this profile; off in others unless set to true.\n    enabled: true\n    data:\n      # Its Data section: the @Table records and repositories, read from the build. No database access.\n      enabled: true\n",
+        "openapi" => "marlin:\n  openapi:\n    # /openapi.json, and Swagger UI at /docs. On in this profile; off in others unless set to true.\n    enabled: true\n    ui: true\n",
+        _ => "",
+    }
+}
+
 pub(crate) fn merge_yaml(text: &str, block: &str, name: &str) -> String {
     let mut lines: Vec<String> = text.trim_end().lines().map(str::to_string).collect();
     let mut block: Vec<String> = block.lines().map(str::to_string).collect();
@@ -1149,6 +1160,7 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     for path in [
         project.root.join("build.gradle.kts"),
         project.resources().join("application.yml"),
+        project.resources().join("application-dev.yml"),
         project.resources().join("application-test.yml"),
         project.root.join(".env.example"),
     ] {
@@ -1420,9 +1432,23 @@ mod tests {
     }
 
     #[test]
+    fn the_dev_ui_writes_its_switches_into_the_dev_profile_and_takes_them_back() {
+        let dev = crate::templates::P_APPLICATION_DEV;
+        let merged = super::merge_yaml(dev, super::dev_config("dev-ui"), "dev-ui");
+        let merged = super::merge_yaml(&merged, super::dev_config("openapi"), "openapi");
+        let values = crate::yaml::flatten(&merged);
+        assert_eq!(values.get("marlin.server.host").map(String::as_str), Some("127.0.0.1"), "{merged}");
+        assert_eq!(values.get("marlin.dev.enabled").map(String::as_str), Some("true"), "{merged}");
+        assert_eq!(values.get("marlin.dev.data.enabled").map(String::as_str), Some("true"), "{merged}");
+        assert_eq!(values.get("marlin.openapi.ui").map(String::as_str), Some("true"), "{merged}");
+        let removed = super::strip_markers(&super::strip_markers(&merged, "openapi"), "dev-ui");
+        assert_eq!(removed.trim_end(), dev.trim_end());
+    }
+
+    #[test]
     fn every_yaml_block_has_one_root_key() {
         for cap in super::CAPABILITIES {
-            for block in [cap.config, cap.test_config] {
+            for block in [cap.config, cap.test_config, super::dev_config(cap.name)] {
                 let roots = block.lines().filter(|l| !l.starts_with(' ') && !l.starts_with('#') && !l.is_empty()).count();
                 assert!(block.is_empty() || roots == 1, "{}: YAML blocks need exactly one root key", cap.name);
             }
@@ -1433,7 +1459,7 @@ mod tests {
     fn yaml_values_that_yaml_would_misread_are_quoted() {
         // A plain value ending in ':' or containing ': ' is read as a mapping, so the app wouldn't start.
         for cap in super::CAPABILITIES {
-            for block in [cap.config, cap.test_config] {
+            for block in [cap.config, cap.test_config, super::dev_config(cap.name)] {
                 for line in block.lines() {
                     let line = line.split(" #").next().unwrap_or("").trim();
                     let Some((_, value)) = line.split_once(": ") else { continue };

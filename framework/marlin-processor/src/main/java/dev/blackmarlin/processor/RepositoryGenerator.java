@@ -131,6 +131,8 @@ final class RepositoryGenerator {
     private final Map<String, Map<String, List<String>>> uniqueIndexes = new HashMap<>();
     /** Every @Query as the generated code runs it, for {@code marlin db sync} to describe. */
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
+    /** The entities and repositories, for the Dev UI's Data section. */
+    private final DataCatalog catalog = new DataCatalog();
 
     RepositoryGenerator(ProcessingEnvironment env) {
         this.env = env;
@@ -145,6 +147,11 @@ final class RepositoryGenerator {
 
     List<SchemaCheck.Query> queries() {
         return queries;
+    }
+
+    /** Writes {@code marlin-data.json} for the Dev UI, when the app has repositories. */
+    void writeCatalog() {
+        catalog.write(env, schema.summary());
     }
 
     /** Writes the drafted migration, when {@code marlin g migration} asked for one. */
@@ -251,16 +258,21 @@ final class RepositoryGenerator {
                 }
                 continue;
             }
+            w.begin(method.getSimpleName().toString());
+            String kind = "query";
             if (hasQuery) {
                 ok &= w.query(method, fail);
             } else {
                 Boolean loads = w.loads(method, fail);
+                kind = loads != null ? "loads" : "derived";
                 ok &= loads != null ? loads : w.derived(method, fail);
             }
+            w.end(method, kind);
         }
         if (!ok) {
             return Optional.empty();
         }
+        catalog.repository(w.describe(simple, softRepo));
         if (env.getElementUtils().getTypeElement(impl) == null) {
             write(repo, entityType, impl, w.render(repo));
         }
@@ -293,10 +305,51 @@ final class RepositoryGenerator {
             if (ok) {
                 declaredIndexes.put(key, declared);
                 uniqueIndexes.put(key, Indexes.uniques(declared, names));
+                catalog.entity(describe(entity, declared));
             }
             entities.put(key, ok ? Optional.of(entity) : Optional.empty());
         }
         return entities.get(key).orElse(null);
+    }
+
+    /** The entity as the Dev UI shows it: components with their columns and markers, and its indexes. */
+    private DataCatalog.Entity describe(Entity entity, List<Indexes.Declared> declared) {
+        SchemaCheck.TableView table = schema.describe(entity.table());
+        List<DataCatalog.Column> columns = new ArrayList<>();
+        for (Prop p : entity.props()) {
+            SchemaCheck.ColumnView c = table == null ? null : table.columns().stream()
+                .filter(x -> x.name().equalsIgnoreCase(p.column())).findFirst().orElse(null);
+            List<String> markers = new ArrayList<>();
+            if (p.id()) {
+                markers.add("@Id");
+            }
+            for (String[] m : new String[][] {{"Version", "@Version"}, {"CreatedAt", "@CreatedAt"}, {"UpdatedAt", "@UpdatedAt"},
+                {"CreatedBy", "@CreatedBy"}, {"UpdatedBy", "@UpdatedBy"}, {"DeletedAt", "@DeletedAt"}, {"TenantId", "@TenantId"},
+                {"Json", "@Json"}}) {
+                if (has(p.element(), D + m[0])) {
+                    markers.add(m[1]);
+                }
+            }
+            if (p.encrypted()) {
+                markers.add(p.index() == null ? "@Encrypt" : "@Encrypt(searchable, index " + p.index() + ")");
+            }
+            if (has(p.element(), "dev.blackmarlin.core.json.Mask")) {
+                markers.add("@Mask");
+            }
+            if (StoredEnums.info(env, p.type()).isPresent()) {
+                markers.add("@Stored");
+            }
+            columns.add(new DataCatalog.Column(p.name(), shortType(p.type().toString()), p.column(),
+                c == null ? null : c.type(), c == null ? null : c.nullable(), c == null ? null : c.defaultValue(), markers));
+        }
+        List<DataCatalog.Declared> indexes = declared.stream()
+            .map(d -> new DataCatalog.Declared(d.name(), d.definition(), d.unique())).toList();
+        return new DataCatalog.Entity(entity.simple(), entity.qualified(), entity.table(), columns, indexes, table);
+    }
+
+    /** {@code java.util.List<com.acme.Order>} as {@code List<Order>}. */
+    static String shortType(String type) {
+        return type.replaceAll("\\b(?:[a-z_][\\w]*\\.)+([A-Z][\\w]*)", "$1");
     }
 
     /** The entity's @Index and @Unique declarations; null after reporting what's wrong. */
@@ -635,6 +688,15 @@ final class RepositoryGenerator {
         private final Map<String, String> constants = new LinkedHashMap<>();
         private final List<String> methods = new ArrayList<>();
         private final Map<String, String> mappers = new LinkedHashMap<>();
+        /**
+         * Who the next statements belong to, for the Dev UI: CrudRepository's methods, then each
+         * method of the repository, and the result-shape loaders being written for it.
+         */
+        private final java.util.Deque<String> owners = new java.util.ArrayDeque<>(List.of(BUILT_IN));
+        /** The statements each owner runs, by constant name. */
+        private final Map<String, Set<String>> uses = new LinkedHashMap<>();
+        private final List<DataCatalog.Method> described = new ArrayList<>();
+        private static final String BUILT_IN = "#crud";
 
         Writer(Entity e, String impl, TypeElement repo, boolean softRepo) {
             this.e = e;
@@ -645,6 +707,42 @@ final class RepositoryGenerator {
             mappers.put(e.qualified(), mapper("map", e.qualified(), e.props().stream()
                 .map(p -> new Column(p.column(), p.codec())).toList()));
             crud();
+            owners.clear();
+        }
+
+        /** The statements written from here on belong to {@code method}. */
+        void begin(String method) {
+            owners.clear();
+            owners.push(method);
+        }
+
+        void end(ExecutableElement m, String kind) {
+            String name = m.getSimpleName().toString();
+            String params = String.join(", ", m.getParameters().stream()
+                .map(p -> shortType(p.asType().toString()) + " " + p.getSimpleName()).toList());
+            // In the order they run: the method's own statement, then the result shape's loaders.
+            Set<String> loaded = new java.util.HashSet<>();
+            uses.forEach((owner, keys) -> {
+                if (owner.startsWith("#shape ")) {
+                    loaded.addAll(keys);
+                }
+            });
+            List<String> statements = new ArrayList<>(uses.getOrDefault(name, Set.of()));
+            statements.sort(java.util.Comparator.comparing(loaded::contains));
+            described.add(new DataCatalog.Method(name, shortType(m.getReturnType().toString()) + " " + name + "(" + params + ")",
+                kind, statements));
+            owners.clear();
+        }
+
+        DataCatalog.Repository describe(String simple, boolean soft) {
+            List<DataCatalog.Statement> statements = new ArrayList<>();
+            constants.forEach((k, v) -> {
+                if (!k.equals("SORTABLE_MARKER")) {
+                    statements.add(new DataCatalog.Statement(k, v));
+                }
+            });
+            return new DataCatalog.Repository(simple, repoName, e.qualified(), soft, statements,
+                List.copyOf(uses.getOrDefault(BUILT_IN, Set.of())), described);
         }
 
         private record Column(String label, Codec codec) {
@@ -668,6 +766,9 @@ final class RepositoryGenerator {
                 key = name + "_" + i;
             }
             constants.put(key, sql);
+            for (String owner : owners) {
+                uses.computeIfAbsent(owner, o -> new java.util.LinkedHashSet<>()).add(key);
+            }
             return key;
         }
 
@@ -1246,6 +1347,11 @@ final class RepositoryGenerator {
         private String loader(TypeElement shape, Entity root, BiConsumer<Element, String> fail) {
             String key = shape.getQualifiedName().toString();
             if (loaders.containsKey(key)) {
+                // Its statements were written for an earlier method; they run for this one too.
+                Set<String> loads = uses.getOrDefault("#shape " + key, Set.of());
+                for (String owner : owners) {
+                    uses.computeIfAbsent(owner, o -> new java.util.LinkedHashSet<>()).addAll(loads);
+                }
                 return loaders.get(key);
             }
             if (!resolving.add(key)) {
@@ -1254,6 +1360,7 @@ final class RepositoryGenerator {
                     + " own record, such as EmployeeView(Employee employee, List<Employee> reports).");
                 return null;
             }
+            owners.push("#shape " + key);
             try {
                 List<Relation> relations = new ArrayList<>();
                 boolean ok = true;
@@ -1282,6 +1389,7 @@ final class RepositoryGenerator {
                 return name;
             } finally {
                 resolving.remove(key);
+                owners.pop();
             }
         }
 
