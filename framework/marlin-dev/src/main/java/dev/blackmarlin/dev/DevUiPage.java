@@ -520,11 +520,18 @@ final class DevUiPage {
                       el("td", { role: "cell" }, track),
                       el("td", { className: "num", role: "cell" }, ms(s.ms)),
                       el("td", { className: "num", role: "cell" }, s.failed ? el("span", { className: "failed-text" }, "failed") : String(s.rows)),
-                      el("td", { className: "sql", role: "cell" }, again ? el("span", { className: "again", title: "The same SQL ran " + again.times + " times in this request" }, again.times + "×", el("span", { className: "sr" }, " same SQL in this request")) : null, el("code", {}, s.sql))));
+                      el("td", { className: "sql", role: "cell" }, again ? el("span", { className: "again", title: "The same SQL ran " + again.times + " times in this request" }, again.times + "×", el("span", { className: "sr" }, " same SQL in this request")) : null, el("code", {}, s.sql), toConsole(s.sql))));
                   });
                   const th = (text, cls) => el("th", { className: cls || "", role: "columnheader", scope: "col" }, text);
                   return el("div", { className: "scroll" }, el("table", { className: "statements", role: "table" },
                     el("thead", {}, el("tr", { role: "row" }, th("#", "num"), th("Timeline"), th("Time", "num"), th("Rows", "num"), th("SQL"))), body));
+                }
+                // With the Data section's console on, a statement opens there to run or explain again.
+                function toConsole(sql) {
+                  if (!window.openInConsole) return null;
+                  const b = el("button", { type: "button", className: "link open-console", textContent: "Open in console" });
+                  b.addEventListener("click", () => window.openInConsole(sql, false));
+                  return el("div", {}, b);
                 }
                 function calls(r) {
                   const span = Math.max(r.ms, ...r.calls.map(c => c.startMs + c.ms), 0.01);

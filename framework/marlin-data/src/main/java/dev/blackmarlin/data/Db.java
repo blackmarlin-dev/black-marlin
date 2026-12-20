@@ -266,6 +266,15 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
         }
     }
 
+    /**
+     * A connection outside the pool, with the current credentials, for the Dev UI's console: its
+     * queries never take a connection requests need. The caller closes it.
+     */
+    Connection connectAlone() throws SQLException {
+        Login now = login;
+        return DriverManager.getConnection(url, now.user(), now.password());
+    }
+
     private void release(Connection connection, boolean healthy) {
         try {
             if (healthy && current(connection, login) && !connection.isClosed() && idle.offer(new Pooled(connection, System.nanoTime()))) {

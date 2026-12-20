@@ -98,6 +98,43 @@ says so. Run [`marlin db sync`](data.md#checking-entities-and-sql-against-the-sc
 Each entity and repository has its own address, such as `/_marlin#data/entities/Order`, and
 `GET /_marlin/api/data` returns the same data as JSON.
 
+## The SQL console
+
+The Data section's **Console** tab runs SQL against the app's database, so most look-at-the-data
+work needs no separate client and no second copy of the credentials:
+
+- **Browse rows** on an entity runs `select * from <table> order by <id> limit 50`.
+- **Open in console** on a repository's statement, or on a statement in the
+  [query timeline](#the-query-timeline), puts its SQL in the console with a field for each `?`.
+  Fill them in (an empty field is null) and choose **Run** or **Explain**. The timeline never keeps
+  the values a request sent, since they can hold personal data.
+- **Explain** runs `explain (analyze, buffers)`, so the plan shows real timings. A statement that
+  changes data isn't run while writes are off: you get its plan without timings.
+- **Ctrl+Enter** (⌘+Enter on a Mac) runs the query, and adding Shift explains it. **Cancel**, or
+  Esc, stops a long one. The last 50 queries are kept in your browser, never on the server.
+
+The console is built so that switching it on by mistake can't hurt anything:
+
+- **Dev only.** It runs only in the `dev` profile. If `marlin.dev.console.enabled: true` is set in
+  another profile, the app doesn't start, and the error tells you to remove the key.
+- **Your machine only.** It answers requests from `127.0.0.1` and `::1` only, so a dev app bound to
+  `0.0.0.0` on a shared network doesn't expose it. Running a query needs the `X-Marlin-Dev` header,
+  which the Dev UI sends, so another website can't trigger one.
+- **Read-only.** Every query runs in a read-only transaction that's rolled back.
+- **Away from your requests.** It uses one connection of its own, opened on the first query and
+  closed after 5 minutes idle, so your requests never wait for the console.
+- **Limited.** Each query stops after `timeout` (`statement_timeout`), and at most `max-rows` rows
+  come back. Rows past that are counted, up to 10,000, not sent.
+
+```yaml
+marlin:
+  dev:
+    console:
+      enabled: true    # on with the Dev UI in dev; false removes the tab and its routes
+      timeout: 5s
+      max-rows: 500
+```
+
 ## Turning parts off
 
 `marlin new` writes the switches into `application-dev.yml`, so you can turn each part off:
@@ -111,10 +148,13 @@ marlin:
     enabled: true   # the Dev UI at /_marlin
     data:
       enabled: true # its Data section
+    console:
+      enabled: true # the SQL console in it
 ```
 
 `marlin.dev.enabled: false` turns the whole Dev UI off, with the sections other modules add.
-`marlin.dev.data.enabled: false` removes only the Data section. Outside the `dev` profile, all of
+`marlin.dev.data.enabled: false` removes only the Data section, and
+`marlin.dev.console.enabled: false` only its console. Outside the `dev` profile, all of
 these are off unless set to `true`.
 
 ## Overview, logs, caches, health and modules
