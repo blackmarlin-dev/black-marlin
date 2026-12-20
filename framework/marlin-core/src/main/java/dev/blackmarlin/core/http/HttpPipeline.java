@@ -294,11 +294,11 @@ public final class HttpPipeline implements RequestDispatcher {
             cause = cause.getCause();
         }
         if (cause instanceof ValidationException invalid) {
-            Map<String, Object> problem = Problem.of(400, invalid.getMessage());
+            Map<String, Object> problem = Problem.of(invalid.status(), invalid.getMessage());
             problem.put("errors", invalid.violations().stream()
                 .map(v -> Map.of("field", v.field(), "message", v.message()))
                 .toList());
-            send(ctx, 400, problem);
+            send(ctx, invalid.status(), problem);
             return;
         }
         if (cause instanceof HttpStatusException http) {

@@ -34,6 +34,7 @@ pub struct GenerateArgs {
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
+    #[arg(default_value = "", required_unless_present = "list_undeclared")]
     pub name: String,
 
     /// For `test`: the class to write tests for, after its kind (`marlin g test c OrdersController`).
@@ -58,6 +59,10 @@ pub struct GenerateArgs {
     /// For a migration: write an empty one, without drafting SQL from the @Table records.
     #[arg(long)]
     pub empty: bool,
+
+    /// For a migration: list the indexes in db/schema.json that no @Index or @Unique declares, and write nothing.
+    #[arg(long)]
+    pub list_undeclared: bool,
 
     /// Give each class that does work (controller, service, repository, guard, interceptor,
     /// middleware, validator) an SLF4J logger, `log`.
@@ -208,6 +213,12 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
         bail!("unexpected '{extra}': `marlin g {}` takes one name", args.kind);
     }
     let kind = Kind::parse(&args.kind)?;
+    if args.list_undeclared {
+        if kind != Kind::Migration {
+            bail!("--list-undeclared lists indexes for migrations: `marlin g migration --list-undeclared`.");
+        }
+        return crate::db::undeclared(project);
+    }
     if names::words(&args.name).is_empty() {
         bail!("give the item a name, for example `marlin g {} payments`", args.kind);
     }
@@ -1481,7 +1492,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, log: false, topic: None, event: None, proto: None }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {

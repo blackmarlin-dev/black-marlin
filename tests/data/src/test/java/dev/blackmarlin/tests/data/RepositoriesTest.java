@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.http.HttpStatusException;
+import dev.blackmarlin.core.validation.ValidationException;
+import dev.blackmarlin.core.validation.Violation;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Page;
 import dev.blackmarlin.data.PageRequest;
@@ -88,12 +90,29 @@ class RepositoriesTest {
     }
 
     @Test
-    void uniqueViolationsAre409NamingTheConstraint(Orders orders) {
+    void aDeclaredUniqueAnswers409NamingTheField(Orders orders) {
         orders.insert(Order.of("DUP", "a@example.com", Status.NEW, "1.00"));
-        HttpStatusException conflict = assertThrows(HttpStatusException.class,
+        ValidationException conflict = assertThrows(ValidationException.class,
             () -> orders.insert(Order.of("DUP", "b@example.com", Status.NEW, "1.00")));
         assertEquals(409, conflict.status());
-        assertTrue(conflict.getMessage().contains("orders_reference_key"), conflict.getMessage());
+        assertEquals("A Order with this reference already exists.", conflict.getMessage());
+        assertEquals(List.of(new Violation("reference", "is already taken")), conflict.violations());
+        assertTrue(conflict.getCause() instanceof dev.blackmarlin.data.DataException, "the database error stays the cause");
+    }
+
+    @Test
+    void anUndeclaredUniqueAnswers409NamingTheConstraint(Orders orders, Db db) {
+        db.update("create unique index orders_email_once on orders (customer_email)");
+        try {
+            orders.insert(Order.of("E-1", "same@example.com", Status.NEW, "1.00"));
+            HttpStatusException conflict = assertThrows(HttpStatusException.class,
+                () -> orders.insert(Order.of("E-2", "same@example.com", Status.NEW, "1.00")));
+            assertEquals(409, conflict.status());
+            assertFalse(conflict instanceof ValidationException, conflict.toString());
+            assertTrue(conflict.getMessage().contains("(orders_email_once)"), conflict.getMessage());
+        } finally {
+            db.update("drop index orders_email_once");
+        }
     }
 
     @Test

@@ -22,8 +22,9 @@ changes within a major version.
   OIDC provider, OAuth2 tokens for calls between services, CORS, rate limits, security headers, values masked in
   responses.
 - **Data:** the compile-time data layer on Postgres (repositories, query checks against the
-  schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns
-  with key rotation) and Flyway migrations.
+  schema, result shapes with many-to-many, `@Index` and `@Unique` checked against the schema,
+  tenancy, soft delete, audit columns, query budgets, encrypted columns with key rotation) and
+  Flyway migrations.
 - **Services:** generated HTTP clients, Redis, `@Cached` method results (in memory or Redis,
   evicted after commit on every instance), scheduled jobs (cron, or readable schedules such as every three months on the last day at
   18:00, checked at build time), background job queues, streamed

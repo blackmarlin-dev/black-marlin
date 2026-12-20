@@ -1,6 +1,6 @@
 # 0041. Indexes, unique values and many-to-many in marlin-data, and what Postgres features come later
 
-**Status:** proposed · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md)
+**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md)
 
 ## Context
 An entity says which columns it has, but not which indexes or unique rules the table needs.
@@ -109,3 +109,29 @@ snapshot can record triggers so the build and the Dev UI show them.
 One step: `@Index` and `@Unique` with their checks (and a failing-build test for each), the
 snapshot's indexes, the migration drafts, named unique violations, `@Via(table)` many-to-many,
 and the guide.
+
+## As built
+- `@Index` and `@Unique` repeat through nested `List` containers (`@Index.List`), and go on the
+  record or a component. The processor reads them in `Indexes`; `SchemaCheck` compares them with
+  the snapshot. Each check has a failing-build test in `IndexesTest`.
+- Beyond the checks above, the build rejects `desc` on an index method that keeps no order, a
+  name Postgres would fold or longer than 63 characters (a default name that long asks for
+  `name`), two indexes with one name, and an index on an `@Encrypt` component.
+- The snapshot's `indexes` lists every index but the primary key: key columns (an expression's
+  text for expression indexes, without `include` columns), `descending`, `unique`, the access
+  method and the predicate, as `pg_get_indexdef` and `pg_get_expr` print them. `unique` stays as
+  it was, for older processors.
+- A declared index matches the one with its name, or else any index with the same columns,
+  order, uniqueness, method and predicate. The 409 then uses the name the database has.
+- `marlin g migration` drafts `create [unique] index name on table [using m] (...) [where ...]`,
+  after the `create table` for a new table, and `drop index` then `create` for one declared
+  differently. `--list-undeclared` reads a list the draft build writes next to the draft
+  (`draft.sql.undeclared`), for the tables of the checked records.
+- The named 409 is a `ValidationException` with status 409, so it renders `errors` like a 400.
+  `ValidationException` gained that constructor; HTTP keeps its status, and gRPC answers
+  `ALREADY_EXISTS` with the fields as `BadRequest` details. Undeclared constraints keep the
+  generic message.
+- Many-to-many loads `select t.*, j.<from> as marlin_via_key from <target> t join <join> j on
+  j.<to> = t.id where j.<from> = any(?)` (with the target's soft-delete and tenant filters), and
+  groups rows by that key. A shape built around the related record (`List<TagUse>`) works too,
+  and so does the reverse direction.

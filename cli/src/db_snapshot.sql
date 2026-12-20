@@ -1,6 +1,8 @@
 -- The schema as JSON, for db/schema.json. Run by `marlin db sync` on a database that has every
 -- migration applied. Types are format_type names ("integer", "text[]", "timestamp with time
 -- zone"), with domains resolved to their base type; ordering is stable so the file diffs well.
+-- "indexes" holds every index but the primary key: key columns (or expressions), their order,
+-- uniqueness, method and partial-index predicate, for @Index and @Unique.
 select json_build_object(
   'postgres', current_setting('server_version'),
   'enums', coalesce((
@@ -43,6 +45,21 @@ select json_build_object(
             from pg_index i join pg_class ic on ic.oid = i.indexrelid
             where i.indrelid = c.oid and i.indisunique and not i.indisprimary
               and i.indpred is null and 0 <> all(i.indkey::int2[])) u), '[]'::json),
+        'indexes', coalesce((
+          select json_agg(json_build_object(
+              'name', ic.relname,
+              'columns', (select json_agg(pg_get_indexdef(i.indexrelid, k.ord, true) order by k.ord)
+                          from generate_series(1, i.indnkeyatts::int) k(ord)),
+              'descending', (select json_agg((i.indoption[k.ord - 1] & 1) = 1 order by k.ord)
+                             from generate_series(1, i.indnkeyatts::int) k(ord)),
+              'unique', i.indisunique,
+              'method', am.amname,
+              'where', pg_get_expr(i.indpred, i.indrelid, true))
+            order by ic.relname)
+          from pg_index i
+          join pg_class ic on ic.oid = i.indexrelid
+          join pg_am am on am.oid = ic.relam
+          where i.indrelid = c.oid and not i.indisprimary), '[]'::json),
         'foreignKeys', coalesce((
           select json_agg(json_build_object(
               'name', co.conname,

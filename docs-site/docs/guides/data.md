@@ -158,7 +158,55 @@ public final class OrdersModule {
 
 Writes are explicit: there's no `save` that guesses between insert and update, and nothing
 cascades to other tables. A unique, foreign-key or check violation becomes a 409 naming the
-constraint.
+constraint. A duplicate in a unique index the record [declares](#indexes-and-unique-values) names
+the field instead.
+
+## Indexes and unique values
+
+Declare the indexes a table needs on its record, next to the queries that rely on them:
+
+```java
+@Table("users")
+@Index({"tenantId", "createdAt desc"})                  // several columns, with order
+@Index(value = "tags", using = Index.Using.GIN)         // arrays and jsonb
+@Unique({"tenantId", "handle"})                         // unique together
+public record User(@Id UUID id, @Unique String email, @Index UUID teamId, UUID tenantId, String handle,
+                   List<String> tags, Instant createdAt) {
+}
+```
+
+- On a component, `@Index` and `@Unique` cover that column. On the record, they name components,
+  each with `asc` or `desc` if the order matters, and repeat for several indexes.
+- `using` takes `BTREE` (the default), `HASH`, `GIN`, `GIST` and `BRIN`. `where` makes a partial
+  index, in SQL: `@Unique(where = "deleted_at is null")`.
+- The name defaults to Postgres's pattern, `users_team_id_idx` and `users_email_key`; `name`
+  sets another.
+- The build rejects what Postgres would: an unknown component (with the closest name), `HASH`
+  over several columns, a unique index that isn't `BTREE`, `desc` on an index that keeps no
+  order, a name longer than 63 characters, and an index on an `@Encrypt` column.
+
+With [`db/schema.json`](#checking-entities-and-sql-against-the-schema), the build checks each
+declaration against the table, and [`marlin g migration`](#drafting-migrations) drafts the
+missing ones:
+
+```text
+User.java:9: error: users needs the index (tenant_id, created_at desc) for @Index on User. Run
+`marlin g migration` to draft it, or remove the @Index.
+```
+
+An index with the same columns, order, method and predicate counts under any name. The table can
+hold more indexes than the records declare; `marlin g migration --list-undeclared` lists them.
+
+A duplicate in a declared unique index answers 409 naming the field, in the same `errors` list
+as a validation failure, so a sign-up form can show it next to the input:
+
+```json
+{ "status": 409, "detail": "A User with this email already exists.",
+  "errors": [{ "field": "email", "message": "is already taken" }] }
+```
+
+The [TypeScript client](frontend-client.md) reads it as `error.fields.email`. Over gRPC it's
+`ALREADY_EXISTS`, with the field in its details.
 
 ## Queries by method name
 
@@ -355,7 +403,23 @@ error: BookDetails.author could follow books.author_id or books.editor_id. Say w
 
 Without a snapshot, the build can't tell whether a key on the related table is unique, so a
 single-row component checks it when loading. Two rows with the same key fail with a message
-naming the column.
+naming the column. A `@Unique` on that component of the related record settles it at build time.
+
+### Many-to-many
+
+When a join table holds only the two keys, name it with `@Via(table = ...)`; there's no entity for
+it:
+
+```java
+public record OrderView(Order order, @Via(table = "order_tags") List<Tag> tags) {
+}
+```
+
+The build finds the join table's foreign keys to `orders` and `tags` in `db/schema.json`. Without
+a snapshot, or when a table links to itself, name the columns:
+`@Via(table = "order_tags", from = "order_id", to = "tag_id")`. It's one query for the component,
+however many orders: the tags joined to `order_tags` where `order_id = any(?)`, the only join
+there is. It reads only: add and remove links with an entity for the join table, or a `@Query`.
 
 A full-SQL `@Query` can return a shape too, when it selects the entity's columns:
 `@Query("select * from orders where ...") List<OrderDetails> late()`. A method that takes the
@@ -439,8 +503,9 @@ Extend `SoftDeleteRepository<Memo, UUID>` instead only when you also want `resto
 - A full-SQL `@Query` that selects from the table must mention `deleted_at` itself, with
   `deleted_at is null` or `deleted_at is not null`, or the build fails and says so.
 
-Unique constraints still see deleted rows. If a value must be reusable after a delete, use a
-partial index: `create unique index on memos (slug) where deleted_at is null`.
+Unique constraints still see deleted rows. If a value must be reusable after a delete, make the
+index partial: `@Unique(where = "deleted_at is null")`. A `@Unique` on a soft-delete record
+without `where` warns at build time.
 
 ## Who changed a row
 
@@ -582,6 +647,10 @@ migration and run `marlin db sync`.
 | Generated columns | A component maps to a `generated always as` column, which inserts can't write |
 | Postgres enums | A column is a `create type ... as enum`; marlin-data stores enums as text, so use text with a check constraint |
 | Stored codes | An enum with numeric `@Stored` values maps to a text column, or one with text values maps to a number column |
+| Indexes | An `@Index` or `@Unique` the table lacks, or has with other columns, order, method, uniqueness or predicate (predicates compared as Postgres prints them, ignoring case, spaces and brackets) |
+
+A snapshot written before indexes were recorded skips the index checks with a warning until you
+run `marlin db sync` again.
 
 ### `@Query` SQL
 
@@ -644,6 +713,7 @@ into SQL, so the draft fixes exactly what the build would report:
 | A database-generated id without a default | an identity column that starts after the highest id |
 | A `NOT NULL` column the record doesn't map | `drop not null`, with the `drop column` alternative in a comment |
 | A foreign key a result shape needs | the key, with an index for a `List` |
+| A declared `@Index` or `@Unique` the table lacks | `create [unique] index`, with its method, order and predicate; one declared differently is dropped and created again. A comment suggests `create index concurrently`, in a migration of its own, for large tables |
 
 ```sql
 -- add_order_priority
@@ -656,8 +726,8 @@ alter table orders add column priority integer not null default 0;
 
 Columns are `NOT NULL` unless the component has an annotation named `Nullable` (JSpecify's,
 Jakarta's or your own). A primitive never holds null. Read the draft before you commit it: it
-never drops a column or a table, and it doesn't write indexes, unique constraints or foreign keys
-other than those shapes need. Then run `marlin db sync`, which applies it to a throwaway database,
+never drops a column or a table, and it doesn't write indexes other than the declared ones, or
+foreign keys other than those shapes need. Then run `marlin db sync`, which applies it to a throwaway database,
 and build. When the records already match, the migration is written empty for your own SQL, as
 it is with `--empty` or without a snapshot. Problems a migration can't fix, such as an `@Id` that
 isn't the primary key, still fail with their usual message.
@@ -671,4 +741,7 @@ several repositories commits or rolls back all of them together. See
 ## Coming next
 
 MySQL behind the same API, as ADR 0014 (`docs/adr/0014-compile-time-data-layer.md` in the
-repository) plans, and `@Cached` reads backed by Redis (ADR 0016).
+repository) plans, and `@Cached` reads backed by Redis (ADR 0016). After that, in this order
+(ADR 0041): aggregates, conditions on related rows and Postgres operators in `select()`;
+pgvector; PostGIS points; typed calls to stored procedures; and composite primary keys. Until
+then, a `@Query` does each of these, checked against Postgres at build time.

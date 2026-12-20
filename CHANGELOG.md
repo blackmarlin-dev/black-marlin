@@ -23,6 +23,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
   version) for CI to `npm publish`. Each response carries the API's fingerprint in a
   `Marlin-Api` header (exposed by CORS); a client generated for another version warns once,
   or calls `onStaleApi`.
+- **Indexes and unique values in marlin-data:** `@Index` (several columns, order, partial,
+  GIN/GiST/BRIN/hash) and `@Unique` on `@Table` records, checked against `db/schema.json` and
+  drafted by `marlin g migration`; `--list-undeclared` lists the rest. A duplicate in a declared
+  unique index answers 409 naming the field (`errors: [{field: "email", message: "is already
+  taken"}]`). Run `marlin db sync` again so the snapshot records indexes.
+- **Many-to-many:** `@Via(table = "order_tags")` loads related rows through a join table, in one
+  query, without an entity for it.
 - **Changed:** a list in a later config file (a profile file, `./config/` or an import) replaces
   the earlier list instead of merging item by item, and `[]` clears it.
 

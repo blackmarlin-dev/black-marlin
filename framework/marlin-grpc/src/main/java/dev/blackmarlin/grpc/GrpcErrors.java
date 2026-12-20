@@ -42,8 +42,11 @@ final class GrpcErrors {
                 BadRequest.Builder details = BadRequest.newBuilder();
                 invalid.violations().forEach(v -> details.addFieldViolations(
                     BadRequest.FieldViolation.newBuilder().setField(v.field()).setDescription(v.message())));
+                // A taken unique value is a 409 with its fields: ALREADY_EXISTS, still with the fields.
+                Status.Code code = invalid.status() == 409 && uniqueViolation(invalid) ? Status.Code.ALREADY_EXISTS
+                    : invalid.status() == 400 ? Status.Code.INVALID_ARGUMENT : code(invalid.status());
                 com.google.rpc.Status rich = com.google.rpc.Status.newBuilder()
-                    .setCode(Status.Code.INVALID_ARGUMENT.value())
+                    .setCode(code.value())
                     .setMessage(invalid.getMessage())
                     .addDetails(Any.pack(details.build()))
                     .build();

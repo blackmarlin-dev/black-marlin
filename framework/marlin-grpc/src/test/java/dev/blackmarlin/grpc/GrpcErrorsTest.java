@@ -1,10 +1,14 @@
 package dev.blackmarlin.grpc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.http.HttpStatusException;
+import dev.blackmarlin.core.validation.ValidationException;
+import dev.blackmarlin.core.validation.Violation;
 import io.grpc.Status;
 import java.sql.SQLException;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Errors that only gRPC tells apart. */
@@ -21,6 +25,20 @@ class GrpcErrorsTest {
         // Straight from JDBC code that didn't translate it.
         assertEquals(Status.Code.ALREADY_EXISTS,
             GrpcErrors.of(new RuntimeException("insert failed", DUPLICATE), "m", false).status().getCode());
+    }
+
+    @Test
+    void aTakenFieldIsAlreadyExistsWithTheField() {
+        // A declared @Unique: a 409 naming its fields, with the database error as its cause.
+        ValidationException taken = new ValidationException(409, "A User with this email already exists.",
+            List.of(new Violation("email", "is already taken")), new RuntimeException("insert failed", DUPLICATE));
+        GrpcErrors.Outcome outcome = GrpcErrors.of(taken, "m", false);
+        assertEquals(Status.Code.ALREADY_EXISTS, outcome.status().getCode());
+        com.google.rpc.Status rich = io.grpc.protobuf.StatusProto.fromStatusAndTrailers(outcome.status(), outcome.trailers());
+        assertTrue(rich.toString().contains("is already taken") && rich.toString().contains("email"), rich.toString());
+        // A plain validation failure stays INVALID_ARGUMENT.
+        ValidationException invalid = new ValidationException(List.of(new Violation("email", "must not be blank")));
+        assertEquals(Status.Code.INVALID_ARGUMENT, GrpcErrors.of(invalid, "m", false).status().getCode());
     }
 
     @Test

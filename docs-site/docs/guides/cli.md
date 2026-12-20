@@ -19,7 +19,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
 | `marlin defaults [set\|unset <key>]` | Choices saved on this machine for `marlin new`, such as `package-prefix` |
 | `marlin routes` | Every route, who may call it, handler and guards; gRPC rpcs as `GRPC` rows ([gRPC](grpc.md#seeing-it)) |
-| `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json`, which the build checks entities and queries against |
+| `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json` (tables, columns, keys and indexes), which the build checks entities, `@Index` and `@Unique`, and queries against |
 | `marlin ts-client [--out FILE.ts\|DIR] [--from URL\|FILE] [--token-env VAR] [--package NAME [--version V]] [--check]` | Write a typed TypeScript client for the routes into a frontend, as one file or a folder; `--from` reads the API from a running app or a contract file instead of this project; `--package` writes an npm package (JavaScript and declarations) into `--out` for CI to publish; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
 | `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |
 | `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, the Kafka events it consumes with the services that publish them, and its gRPC clients' `.proto` copies with the services that serve them; exits 1 when a call or an event would break ([contracts between services](http-client.md#contracts-between-services), [events](kafka.md#seeing-it), [gRPC](grpc.md#checking-the-contract)) |
@@ -57,7 +57,7 @@ rerun `marlin add <capability>` to pick up new pieces.
 | validator | `va` | `providers` |
 | interceptor, middleware | `itc`, `mi` | register with `.use(...)` in Main |
 | entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
-| migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip) |
+| migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip); `marlin g migration --list-undeclared` lists the indexes no `@Index` or `@Unique` declares, and writes nothing |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 | test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
 

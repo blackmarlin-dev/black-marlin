@@ -11,7 +11,8 @@ import dev.blackmarlin.data.Tenants;
 public final class DataTestModule {
 
     private static final String SCHEMA = """
-        drop table if exists orders, events, notes, chapters, covers, book_notes, books, authors, memos, customers, tickets;
+        drop table if exists orders, events, notes, chapters, covers, book_notes, book_tags, tags, books, authors, memos, customers,
+            tickets;
         create table orders (
             id uuid primary key,
             reference text not null constraint orders_reference_key unique,
@@ -54,6 +55,13 @@ public final class DataTestModule {
             tenant_id text not null,
             book_id uuid not null references books (id),
             text text not null);
+        create table tags (
+            id uuid primary key,
+            label text not null);
+        create table book_tags (
+            book_id uuid not null references books (id),
+            tag_id uuid not null references tags (id),
+            primary key (book_id, tag_id));
         create table memos (
             id uuid primary key,
             body text not null,

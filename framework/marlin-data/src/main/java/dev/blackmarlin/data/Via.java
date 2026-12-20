@@ -18,6 +18,14 @@ import java.lang.annotation.Target;
  * For one related row, the column is on the entity ({@code books.author_id} references
  * {@code authors.id}) or on the related table ({@code covers.book_id} references
  * {@code books.id}); for a {@code List}, it is on the related table.
+ *
+ * <p>For many-to-many, name the join table instead. Its two foreign keys are found in the
+ * snapshot, or named with {@code from} and {@code to}. It's read-only: add and remove links with
+ * an entity for the join table, or a {@code @Query}.
+ *
+ * <pre>{@code
+ * record OrderView(Order order, @Via(table = "order_tags") List<Tag> tags) {}
+ * }</pre>
  */
 @Documented
 @Retention(RetentionPolicy.CLASS)
@@ -25,5 +33,14 @@ import java.lang.annotation.Target;
 public @interface Via {
 
     /** The column, such as {@code author_id}. */
-    String value();
+    String value() default "";
+
+    /** A join table linking the two, such as {@code order_tags}, for many-to-many. */
+    String table() default "";
+
+    /** The join table's column holding the entity's id, such as {@code order_id}. */
+    String from() default "";
+
+    /** The join table's column holding the related row's id, such as {@code tag_id}. */
+    String to() default "";
 }

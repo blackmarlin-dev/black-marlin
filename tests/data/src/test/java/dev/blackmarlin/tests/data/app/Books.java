@@ -34,6 +34,23 @@ public interface Books extends CrudRepository<Book, UUID> {
     record Annotated(Book book, @Via("book_id") List<BookNote> notes) {
     }
 
+    /** Many-to-many: the book's tags through book_tags, in one query. */
+    record Tagged(Book book, @Via(table = "book_tags", from = "book_id", to = "tag_id") List<Tag> tags) {
+    }
+
+    /** Through the join table and back: each tag with every book that has it. */
+    record TaggedShelf(Book book, @Via(table = "book_tags", from = "book_id", to = "tag_id") List<TagUse> tags) {
+    }
+
+    record TagUse(Tag tag, @Via(table = "book_tags", from = "tag_id", to = "book_id") List<Book> books) {
+    }
+
+    Optional<Tagged> findTaggedById(UUID id);
+
+    List<Tagged> tagged(List<Book> books);
+
+    Optional<TaggedShelf> findTaggedShelfById(UUID id);
+
     Optional<BookDetails> findDetailsById(UUID id);
 
     List<BookDetails> findByAuthorIdOrderByTitle(UUID authorId);
