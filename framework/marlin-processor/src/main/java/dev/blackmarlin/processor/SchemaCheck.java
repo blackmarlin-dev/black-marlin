@@ -61,7 +61,7 @@ final class SchemaCheck {
     }
 
     private record Column(String name, String type, boolean isEnum, boolean nullable, boolean hasDefault,
-                          boolean identity, boolean generated) {
+                          boolean identity, boolean generated, String defaultValue) {
     }
 
     /** A single-column foreign key: {@code column} of the owning table references {@code references} of {@code target}. */
@@ -98,6 +98,9 @@ final class SchemaCheck {
     private Map<String, Table> tables;
     /** The snapshot's query descriptions by key. */
     private Map<String, Map<?, ?>> described = Map.of();
+    /** The Postgres version and migration files the snapshot was written from, for the Dev UI. */
+    private String postgres;
+    private List<String> migrationFiles = List.of();
     /** In a draft build, the SQL drafted per table; null otherwise. */
     private Map<String, List<String>> draft;
 
@@ -145,6 +148,14 @@ final class SchemaCheck {
             }
         }
         check.tables = tables(root.get("tables"));
+        check.postgres = root.get("postgres") instanceof String v ? v : null;
+        if (root.get("migrations") instanceof List<?> files) {
+            check.migrationFiles = files.stream().<String>mapMulti((f, out) -> {
+                if (f instanceof Map<?, ?> m && m.get("file") instanceof String name) {
+                    out.accept(name);
+                }
+            }).sorted().toList();
+        }
         Map<String, Map<?, ?>> queries = new LinkedHashMap<>();
         if (root.get("queries") instanceof List<?> list) {
             for (Object item : list) {
@@ -225,6 +236,65 @@ final class SchemaCheck {
         return table != null && (table.primaryKey().equals(List.of(c)) || table.unique().contains(List.of(c)));
     }
 
+    // ------------------------------------------------------------------ for the Dev UI
+
+    /** What the build checked the entities against: the snapshot's Postgres and migrations; null without one. */
+    record Summary(String postgres, List<String> migrations, List<String> tables) {
+    }
+
+    /** One column as the snapshot records it. */
+    record ColumnView(String name, String type, boolean nullable, String defaultValue, boolean identity, boolean generated) {
+    }
+
+    /** A single-column foreign key between two tables, by their qualified names. */
+    record LinkView(String table, String column, String target, String references) {
+    }
+
+    /** An index other than the primary key, as {@code create index} would write it after the table. */
+    record IndexView(String name, String definition, boolean unique) {
+    }
+
+    /** A table in the snapshot: its columns, primary key, foreign keys out and in, and indexes (null for an old snapshot). */
+    record TableView(String name, List<ColumnView> columns, List<String> primaryKey, List<LinkView> out, List<LinkView> in,
+                     List<IndexView> indexes) {
+    }
+
+    Summary summary() {
+        if (tables == null) {
+            return null;
+        }
+        return new Summary(postgres, migrationFiles, tables.values().stream().map(Table::qualified).toList());
+    }
+
+    /** The snapshot's view of {@code tableName}, or null without a snapshot or when it has no such table. */
+    TableView describe(String tableName) {
+        Table table = tables == null ? null : tables.get(key(tableName));
+        if (table == null) {
+            return null;
+        }
+        List<ColumnView> columns = table.columns().values().stream()
+            .map(c -> new ColumnView(c.name(), c.type(), c.nullable(), c.defaultValue(), c.identity(), c.generated())).toList();
+        List<LinkView> out = table.links().stream()
+            .map(l -> new LinkView(table.qualified(), l.column(), qualified(l.target()), l.references())).toList();
+        List<LinkView> in = new ArrayList<>();
+        String self = table.schema() + "." + table.name();
+        for (Table other : tables.values()) {
+            for (Link l : other.links()) {
+                if (l.target().equals(self)) {
+                    in.add(new LinkView(other.qualified(), l.column(), table.qualified(), l.references()));
+                }
+            }
+        }
+        List<IndexView> indexes = table.indexes() == null ? null
+            : table.indexes().stream().map(i -> new IndexView(i.name(), i.definition(), i.unique())).toList();
+        return new TableView(table.qualified(), columns, table.primaryKey(), out, in, indexes);
+    }
+
+    /** {@code public.orders} as {@code orders}; other schemas keep theirs. */
+    private static String qualified(String key) {
+        return key.startsWith("public.") ? key.substring("public.".length()) : key;
+    }
+
     // ------------------------------------------------------------------ staleness
 
     /** What changed between the snapshot's migrations and the folder, or null when nothing did. */
@@ -286,7 +356,8 @@ final class SchemaCheck {
                         String name = (String) m.get("name");
                         columns.put(name, new Column(name, (String) m.get("type"), Boolean.TRUE.equals(m.get("enum")),
                             !Boolean.FALSE.equals(m.get("nullable")), m.get("default") != null,
-                            Boolean.TRUE.equals(m.get("identity")), Boolean.TRUE.equals(m.get("generated"))));
+                            Boolean.TRUE.equals(m.get("identity")), Boolean.TRUE.equals(m.get("generated")),
+                            m.get("default") instanceof String d ? d : null));
                     }
                 }
             }

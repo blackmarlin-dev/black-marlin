@@ -376,6 +376,18 @@ grep -q "public interface OrdersRepository extends CrudRepository<Order, UUID>" 
   || { echo "error: marlin g res didn't write a @Repository interface in the postgres app" >&2; exit 1; }
 find agent-api/build/generated -name OrdersRepository_Impl.java | grep -q . \
   || { echo "error: the processor didn't generate OrdersRepository_Impl" >&2; exit 1; }
+# The Dev UI's Data section reads marlin-data.json: the entity and its repository's SQL.
+grep -q '"name": "Order", "type": "com.example.agentapi.orders.entity.Order", "table": "orders"' \
+  agent-api/build/classes/java/main/META-INF/marlin/marlin-data.json \
+  && grep -q '"name": "OrdersRepository"' agent-api/build/classes/java/main/META-INF/marlin/marlin-data.json \
+  || { echo "error: the processor didn't describe Order and OrdersRepository in marlin-data.json" >&2; exit 1; }
+# marlin new writes the Dev UI's and Swagger's switches into the dev profile, so they can be turned off.
+python3 - agent-api/src/main/resources/application-dev.yml <<'PY' || { echo "error: application-dev.yml lacks the Dev UI and Swagger switches" >&2; exit 1; }
+import sys
+text = open(sys.argv[1]).read()
+for line in ("  dev:\n    # The Dev UI at /_marlin.", "    enabled: true\n    data:\n", "  openapi:\n"):
+    assert line in text, line
+PY
 
 step "marlin security lock, then diff fails when a route becomes more open"
 (

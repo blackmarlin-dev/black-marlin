@@ -29,7 +29,7 @@ In the `dev` profile:
 | `/docs` | Swagger UI, bundled (no CDN), generated from compile-time route metadata |
 | `/openapi.json` | The OpenAPI 3.1 spec |
 | `/asyncapi.json` | The AsyncAPI 3 document, when the app has [Kafka events](kafka.md#seeing-it) |
-| `/_marlin` | Dev UI: totals, the SQL recent requests ran, logs, caches, queues, [Kafka events](kafka.md#seeing-it), health, modules, routes, effective config with sources |
+| `/_marlin` | Dev UI: totals, the SQL recent requests ran, your entities and repositories, logs, caches, queues, [Kafka events](kafka.md#seeing-it), health, modules, routes, effective config with sources |
 | `/health`, `/health/live`, `/health/ready` | Always on; see [health](health-and-shutdown.md) |
 
 The Dev UI shows one section at a time, picked from the sidebar, and the address names it
@@ -76,6 +76,46 @@ run, its last run (time, statements and error) and a **Run now** button.
 
 Apps with [queues](queue.md) get a **Queues** section: counts per state for each queue, the jobs
 behind each count with their payload and error, and **Retry** and **Remove** for failed jobs.
+
+## Entities and repositories
+
+Apps with [marlin-data](data.md) get a **Data** section. Everything in it comes from what the
+processor read when the app was built, so it opens no connection and runs no SQL. Rebuild to see
+changes.
+
+- **Entities** lists each `@Table` record, including ones only a result shape reads. Each entity shows:
+  - its table, repository and module;
+  - each component with its column, Java type, SQL type, whether it's nullable, its default and its markers (`@Id`, `@Version`, `@TenantId`, `@Encrypt`, `@Mask`, ...);
+  - the foreign keys to and from its table;
+  - its indexes. Ones that exist in the database but aren't declared with `@Index` or `@Unique` are marked **Not declared**.
+- **Repositories** lists each repository's methods: the signature, how the SQL was written (`@Query`,
+  from the method's name, or a loader for a [result shape](data.md#related-rows)), and the SQL each
+  one runs, in order. A method that returns a result shape shows the query for each relation too.
+  CrudRepository's own statements (`findById`, `insert`, ...) are folded away at the end.
+
+SQL types, foreign keys and indexes come from `db/schema.json`. If the build had none, the section
+says so. Run [`marlin db sync`](data.md#checking-entities-and-sql-against-the-schema) to fill them in.
+Each entity and repository has its own address, such as `/_marlin#data/entities/Order`, and
+`GET /_marlin/api/data` returns the same data as JSON.
+
+## Turning parts off
+
+`marlin new` writes the switches into `application-dev.yml`, so you can turn each part off:
+
+```yaml
+marlin:
+  openapi:
+    enabled: true   # /openapi.json
+    ui: true        # Swagger UI at /docs
+  dev:
+    enabled: true   # the Dev UI at /_marlin
+    data:
+      enabled: true # its Data section
+```
+
+`marlin.dev.enabled: false` turns the whole Dev UI off, with the sections other modules add.
+`marlin.dev.data.enabled: false` removes only the Data section. Outside the `dev` profile, all of
+these are off unless set to `true`.
 
 ## Overview, logs, caches, health and modules
 

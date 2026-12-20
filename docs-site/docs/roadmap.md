@@ -41,21 +41,19 @@ changes within a major version.
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
   files in git, Vault, AWS Secrets Manager and Google Secret Manager, credentials rotated without
   downtime, and `marlin config check --strict` before a deploy.
-- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, log, cache, queue, Kafka and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
+- **Tools:** OpenAPI and Swagger UI, the Dev UI (with request, entity and repository, log, cache, queue, Kafka and health views), `@MarlinTest`, the `marlin` CLI (also as an MCP
   server for AI coding agents), `marlin-ai`, Docker, Kubernetes and CI files, and
   `marlin ts-client`, a typed TypeScript client for frontends (one file, read from a running
   app, or an npm package), with sign-in by tokens or a session cookie, second factors and step-up.
 
 ## Next
 
-Nothing is scheduled yet; the next step is chosen from the list below.
+A SQL console in the Dev UI's Data section (ADR 0042): read-only by default, with Run and
+Explain on any statement in the query timeline or a repository, and writes behind a second
+switch. It has its own switch, `marlin.dev.console.enabled`, and only runs in the `dev` profile.
 
 ## Later
 
-- A Data section in the Dev UI (ADR 0042): the `@Table` records with their columns, relations,
-  indexes and markers, each repository method with the SQL it runs, and a SQL console that's
-  read-only by default, with Run or Explain on any statement in the query timeline. The console
-  has its own switch, `marlin.dev.console.enabled`, and only runs in the `dev` profile.
 - Postgres beyond plain columns in marlin-data (ADR 0041 lists the order): projections,
   aggregates, conditions on related rows and Postgres operators (arrays, jsonb, `ilike`,
   full-text search) in `select()`; pgvector columns with nearest-neighbour queries; PostGIS
