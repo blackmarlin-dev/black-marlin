@@ -281,8 +281,8 @@ class ConfigRecordsTest {
     @Test
     void aRecordIsntListedInProviders() {
         compile("PaymentsConfig", PAYMENTS, "AppModule", "@Module(providers = PaymentsConfig.class)\npublic final class AppModule {}")
-            .assertError("PaymentsConfig is a @Config record: it's read from config wherever a constructor asks for it, so no module"
-                + " lists it. Remove it from providers.");
+            .assertError("PaymentsConfig is a @Config record: it's read from config wherever a constructor asks for it, so it isn't"
+                + " a provider. Remove it from providers, or move it to config to scope it to AppModule.");
     }
 
     @Test
@@ -347,5 +347,77 @@ class ConfigRecordsTest {
     void constraintsFitTheirComponent() {
         compile("Settings", "@Config(\"settings\")\npublic record Settings(@Email int port) {}")
             .assertError("Settings.port");
+    }
+
+    private static final String PAYMENTS_SERVICE = "public class Payments {\n    public Payments(PaymentsConfig config) {}\n}";
+    private static final String ORDERS_SERVICE = "public class Orders {\n    public Orders(PaymentsConfig config) {}\n}";
+
+    @Test
+    void aScopedRecordIsWiredForItsModuleAndNamedInTheMetadataAndReader() throws Exception {
+        Compilation c = compile("PaymentsConfig", PAYMENTS, "Payments", PAYMENTS_SERVICE,
+            "PaymentsModule", "@Module(providers = Payments.class, config = PaymentsConfig.class)\npublic final class PaymentsModule {}");
+        c.assertSucceeded();
+        assertTrue(c.generatedSource("shop.PaymentsModule_Wiring").contains("shop.PaymentsConfig_Config.READER"));
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("{\"record\":\"shop.PaymentsConfig\",\"prefix\":\"payments\",\"module\":\"shop.PaymentsModule\""), metadata);
+        assertTrue(metadata.contains("\"config\":[\"shop.PaymentsConfig\"]"), metadata);
+        ConfigReader<?> reader = (ConfigReader<?>) c.load("shop.PaymentsConfig_Config").getField("READER").get(null);
+        assertEquals("shop.PaymentsModule", reader.module());
+    }
+
+    @Test
+    void anotherModuleCantAskForAScopedRecord() {
+        compile("PaymentsConfig", PAYMENTS, "Payments", PAYMENTS_SERVICE, "Orders", ORDERS_SERVICE,
+            "PaymentsModule", "@Module(providers = Payments.class, config = PaymentsConfig.class)\npublic final class PaymentsModule {}",
+            "OrdersModule", "@Module(providers = Orders.class)\npublic final class OrdersModule {}")
+            .assertError("Orders asks for PaymentsConfig, which is scoped to PaymentsModule. Ask for it from a provider in PaymentsModule,"
+                + " or add PaymentsConfig to PaymentsModule's exports and import PaymentsModule into OrdersModule.");
+    }
+
+    @Test
+    void aModuleThatExportsTheRecordOnlyNeedsImporting() {
+        String payments = "@Module(providers = Payments.class, config = PaymentsConfig.class, exports = PaymentsConfig.class)\n"
+            + "public final class PaymentsModule {}";
+        compile("PaymentsConfig", PAYMENTS, "Payments", PAYMENTS_SERVICE, "Orders", ORDERS_SERVICE, "PaymentsModule", payments,
+            "OrdersModule", "@Module(providers = Orders.class)\npublic final class OrdersModule {}")
+            .assertError("Orders asks for PaymentsConfig, which is scoped to PaymentsModule. Ask for it from a provider in PaymentsModule,"
+                + " or import PaymentsModule into OrdersModule.");
+        compile("PaymentsConfig", PAYMENTS, "Payments", PAYMENTS_SERVICE, "Orders", ORDERS_SERVICE, "PaymentsModule", payments,
+            "OrdersModule", "@Module(imports = PaymentsModule.class, providers = Orders.class)\npublic final class OrdersModule {}")
+            .assertSucceeded();
+    }
+
+    @Test
+    void aModuleThatAlreadyImportsTheOwnerIsToldToExportIt() {
+        compile("PaymentsConfig", PAYMENTS, "Payments", PAYMENTS_SERVICE, "Orders", ORDERS_SERVICE,
+            "PaymentsModule", "@Module(providers = Payments.class, config = PaymentsConfig.class)\npublic final class PaymentsModule {}",
+            "OrdersModule", "@Module(imports = PaymentsModule.class, providers = Orders.class)\npublic final class OrdersModule {}")
+            .assertError("Orders asks for PaymentsConfig, which is scoped to PaymentsModule. Ask for it from a provider in PaymentsModule,"
+                + " or add PaymentsConfig to PaymentsModule's exports.");
+    }
+
+    @Test
+    void aRecordHasOneOwner() {
+        compile("PaymentsConfig", PAYMENTS,
+            "PaymentsModule", "@Module(config = PaymentsConfig.class)\npublic final class PaymentsModule {}",
+            "BillingModule", "@Module(config = PaymentsConfig.class)\npublic final class BillingModule {}")
+            .assertError("PaymentsConfig is in the config of both BillingModule and PaymentsModule. A record has one owner: keep it in"
+                + " BillingModule's config and exports, and import BillingModule into PaymentsModule.");
+    }
+
+    @Test
+    void onlyConfigRecordsGoInConfig() {
+        compile("Payments", PAYMENTS_SERVICE.replace("PaymentsConfig config", ""),
+            "PaymentsModule", "@Module(config = Payments.class)\npublic final class PaymentsModule {}")
+            .assertError("Payments is listed in PaymentsModule's config, but only @Config records go there. Annotate it with"
+                + " @Config(\"prefix\"), or move it to providers.");
+    }
+
+    @Test
+    void aRecordIsExportedOnlyByTheModuleThatScopesIt() {
+        compile("PaymentsConfig", PAYMENTS,
+            "PaymentsModule", "@Module(exports = PaymentsConfig.class)\npublic final class PaymentsModule {}")
+            .assertError("PaymentsModule exports PaymentsConfig, which isn't in its config. Add PaymentsConfig to config to scope it to"
+                + " PaymentsModule, or remove it from exports: a record no module lists can be asked for anywhere.");
     }
 }

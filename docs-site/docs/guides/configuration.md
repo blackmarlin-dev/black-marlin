@@ -94,8 +94,41 @@ payments:
   those. Anything else fails the build and lists these.
 - **Validation annotations** work as they do on request bodies: `@Min`, `@Max`, `@Pattern`,
   `@NotBlank`, `@Email`, `@Size` and the rest.
-- **No module lists the record.** The generated reader, `PaymentsConfig_Config`, is plain Java
-  you can open. The record is read once, the first time a constructor asks for it.
+- **Any provider can ask for it**, unless a module scopes it (below). The generated reader,
+  `PaymentsConfig_Config`, is plain Java you can open. The record is read once, the first time a
+  constructor asks for it.
+
+### Config scoped to a module
+
+In an app with several modules, list a record in a module's `config` so only that module can
+read it, as NestJS's `ConfigModule.forFeature` does:
+
+```java
+@Module(
+    providers = PaymentsService.class,
+    config = PaymentsConfig.class,
+    exports = PaymentsService.class
+)
+public final class PaymentsModule {}
+```
+
+A provider in another module that asks for `PaymentsConfig` fails the build:
+
+```
+OrdersService asks for PaymentsConfig, which is scoped to PaymentsModule. Ask for it from a provider in
+PaymentsModule, or add PaymentsConfig to PaymentsModule's exports and import PaymentsModule into OrdersModule.
+```
+
+- **Share it like a provider:** add the record to `exports` too, and modules that import
+  `PaymentsModule` can ask for it.
+- **One owner:** a record in two modules' `config` fails the build. Keep it in one, export it,
+  and import that module.
+- **Keys don't change:** `payments.gateway-url` is still `PAYMENTS_GATEWAY_URL`. Scoping decides
+  who can inject the record, not what its keys are called.
+- **Records no module lists** can be asked for anywhere, as before.
+
+`marlin config`, `marlin explain PaymentsModule` and the Dev UI's Typed config section show which
+module a record belongs to.
 
 ### Mistakes stop startup, all at once
 

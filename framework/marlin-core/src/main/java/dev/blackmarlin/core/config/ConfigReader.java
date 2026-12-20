@@ -25,6 +25,15 @@ public interface ConfigReader<T> {
     String prefix();
 
     /**
+     * The module whose {@code config} lists the record, such as {@code com.acme.payments.PaymentsModule}.
+     *
+     * @return the module's class name, or empty when any module can ask for the record
+     */
+    default String module() {
+        return "";
+    }
+
+    /**
      * Every key the record reads, nested records included.
      *
      * @return the keys in component order

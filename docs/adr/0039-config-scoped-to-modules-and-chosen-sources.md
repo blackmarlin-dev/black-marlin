@@ -1,6 +1,6 @@
 # 0039. Config scoped to modules, and choosing where config comes from
 
-**Status:** proposed · **Date:** 2026-12-20 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md)
+**Status:** accepted; C1 built · **Date:** 2026-12-20 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md)
 
 ## Context
 People coming from NestJS look for `ConfigModule` and `ConfigService`. Most of what they offer is
@@ -106,3 +106,12 @@ Three things are missing:
   `marlin config`, `marlin explain` and the Dev UI.
 - **C2:** `marlin.config.env-files`, `marlin.config.import`, `config.get(key, Type)`, and the
   guide's "Coming from NestJS" section.
+
+## As built (C1)
+- The processor learns each record's owner from every `@Module(config = ...)` in the round before
+  it writes readers, so the generated reader returns it from `ConfigReader.module()`, and the
+  metadata's `config` entries and module entries carry it.
+- A record owned by a module from a library is found through the imported module's `config`.
+- The error for a record listed in `providers` now also offers `config`.
+- When there are two owners, the first by name keeps the record and the other module gets the
+  error.

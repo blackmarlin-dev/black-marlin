@@ -23,6 +23,15 @@ public @interface Module {
     /** Providers this module creates. They are private unless exported. */
     Class<?>[] providers() default {};
 
-    /** Providers other modules may use when they import this module. */
+    /**
+     * Providers, and {@code @Config} records listed in {@link #config()}, that other modules may use
+     * when they import this module.
+     */
     Class<?>[] exports() default {};
+    /**
+     * {@code @Config} records scoped to this module: only its providers and controllers may ask for
+     * them, and modules that import it when they're also in {@link #exports()}. A record that no
+     * module lists can be asked for anywhere.
+     */
+    Class<?>[] config() default {};
 }

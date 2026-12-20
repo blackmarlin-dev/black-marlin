@@ -131,6 +131,7 @@ public final class DevModeFeature implements Feature {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("record", bound.reader().type().getSimpleName());
         out.put("prefix", bound.reader().prefix());
+        out.put("module", bound.reader().module());
         out.put("keys", keys);
         return out;
     }

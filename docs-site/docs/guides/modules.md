@@ -20,6 +20,8 @@ public final class UsersModule {}
 - **providers**: objects the module creates. They're private unless exported.
 - **exports**: what importing modules may use.
 - **controllers**: classes with route methods.
+- **config**: [`@Config` records](configuration.md#config-scoped-to-a-module) only this module may
+  read; add one to `exports` to share it.
 
 Providers use constructor injection, with exactly one public constructor.
 
@@ -119,6 +121,7 @@ NestJS: a cycle means two classes share something that belongs in a third.
 | Cycle | `Dependency cycle: A -> B -> A. Break it by moving shared logic into a third provider.` |
 | Modules importing each other | `Module import cycle: OrdersModule -> PaymentsModule -> OrdersModule. ... Move the providers they share into a module both import, and drop one of the imports.` |
 | Wrong parameter | `@Param("uid") doesn't match the path /users/{id}. Path parameters: [id].` |
+| Config read outside its module | `OrdersService asks for PaymentsConfig, which is scoped to PaymentsModule. Ask for it from a provider in PaymentsModule, or add PaymentsConfig to PaymentsModule's exports and import PaymentsModule into OrdersModule.` |
 | Two constructors | `UsersService has 2 public constructors. Keep exactly one: Black Marlin injects through it.` |
 | Route conflict | Fails at startup, naming both handlers. |
 | Two providers of an injected interface | `Checkout needs PaymentGateway, and StripeGateway and FakeGateway are all PaymentGateway. Inject the one you want by its class, or keep one of them in providers.` |
