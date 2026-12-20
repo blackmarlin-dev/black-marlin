@@ -90,6 +90,35 @@ enums and unions, without config keys, modules or access rules.
 { "scripts": { "api": "marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN --out src/api.ts" } }
 ```
 
+### As an npm package
+
+When several frontends use one API, or the frontend team would rather `npm i` a client than
+generate one, the backend's CI publishes it:
+
+```bash
+marlin ts-client --package @acme/orders-api --out build/client
+npm publish build/client
+```
+
+The folder holds `package.json`, `index.js` and `index.d.ts`: the same client as the `.ts` file,
+already compiled, so the frontend needs neither Marlin nor a TypeScript build step for it. The
+package is an ES module with `"sideEffects": false`, so bundlers drop what isn't used.
+
+- The version is the app's: `app.version` in the config, or else `version` in
+  `build.gradle.kts`. `--version 1.4.0-beta.1` sets another.
+- Marlin doesn't publish. The registry token belongs to CI, with `npm publish`.
+- `--package` works with `--from` too, to package the API of a running app.
+- `--check` with the same flags exits 1 when the package in the folder is out of date.
+
+The frontend installs it and imports from it like the file:
+
+```ts
+import { createClient, type Order } from "@acme/orders-api";
+```
+
+After an upgrade, every call the API changed under is a type error, so it shows up in the
+frontend's build, not in front of users.
+
 ## Calls
 
 `OrdersController` becomes `api.orders`, and each handler a method with its own name. When two
@@ -338,4 +367,5 @@ call still fails with the same error, so the code that made it can handle it too
 
 The single file imports nothing. The folder's files import each other without extensions
 (`./runtime`), which Vite, Next.js, webpack and React Native's Metro all resolve. To run either in
-Node without a bundler, compile it with `tsc`, or use a runner such as `tsx`.
+Node without a bundler, compile it with `tsc`, or use a runner such as `tsx`. The
+[npm package](#as-an-npm-package) is JavaScript already and runs in Node as it is.

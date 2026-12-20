@@ -1,0 +1,595 @@
+// The runtime of a client written by `marlin ts-client`: requests, errors, retries, idempotency
+// keys, forms and paging. It's the same in every generated client; don't edit it.
+/** Sends `Authorization: Bearer <token>`, with a fixed token or one read on each request. */
+export function bearer(token) {
+    return {
+        async apply(headers) {
+            const value = typeof token === "function" ? await token() : token;
+            if (value)
+                headers.set("Authorization", `Bearer ${value}`);
+        },
+    };
+}
+/**
+ * A call that failed: the server answered an error (`status` and its problem document), the
+ * body failed its checks before sending (400, with `fields`), or the server couldn't be reached
+ * (status 0, with `cause`).
+ */
+export class ApiError extends Error {
+    status;
+    title;
+    detail;
+    type;
+    problem;
+    /** Each invalid field and its message, such as `fields.email`. */
+    fields;
+    /** The response, when the server answered. */
+    response;
+    constructor(status, problem, response, cause) {
+        const title = problem.title ?? (status === 0 ? "The server couldn't be reached" : `HTTP ${status}`);
+        super(problem.detail ? `${title}: ${problem.detail}` : title, cause === undefined ? undefined : { cause });
+        this.name = "ApiError";
+        this.status = status;
+        this.title = title;
+        this.detail = problem.detail;
+        this.type = problem.type;
+        this.problem = problem;
+        this.response = response;
+        const fields = {};
+        for (const e of problem.errors ?? []) {
+            if (!(e.field in fields))
+                fields[e.field] = e.message;
+        }
+        this.fields = fields;
+    }
+    /** Whether `error` is an ApiError, and with `status` when one is given. */
+    static is(error, status) {
+        return error instanceof ApiError && (status === undefined || error.status === status);
+    }
+}
+function pending(exchange) {
+    const data = exchange.then((r) => r.data);
+    // A call used only through result() shouldn't report its error as unhandled.
+    data.catch(() => { });
+    return Object.assign(data, {
+        result: () => exchange.then((r) => ({ ok: true, data: r.data, error: null, status: r.response?.status ?? 200, response: r.response }), (e) => {
+            if (!(e instanceof ApiError))
+                throw e;
+            return { ok: false, data: null, error: e, status: e.status, response: e.response };
+        }),
+    });
+}
+const RETRIED = new Set([429, 502, 503, 504]);
+/** Sends calls for a generated client. */
+export class Client {
+    options;
+    base;
+    constructor(options) {
+        if (!options || !options.baseUrl) {
+            throw new TypeError("createClient needs a baseUrl, such as createClient({ baseUrl: \"https://api.example.com\" }).");
+        }
+        this.options = options;
+        this.base = options.baseUrl.replace(/\/+$/, "");
+        options.auth?.attach?.(this);
+    }
+    call(route, args, options = {}) {
+        return pending(this.exchange(route, args, options).catch(async (e) => {
+            if (e instanceof ApiError)
+                await this.options.onError?.(e, { method: route.method, path: route.path });
+            throw e;
+        }));
+    }
+    async exchange(route, args, options) {
+        const values = args ?? {};
+        const url = this.url(route, values);
+        const headers = new Headers();
+        for (const [name, where] of Object.entries(route.params)) {
+            const value = values[name];
+            if (where === "header" && value !== undefined && value !== null)
+                headers.set(name, String(value));
+        }
+        let body;
+        if (route.body) {
+            const value = values.body;
+            if ((options.validate ?? this.options.validate ?? true) && route.validate && value !== undefined) {
+                const result = route.validate(value);
+                if (!result.ok) {
+                    const errors = Object.entries(result.fields).map(([field, message]) => ({ field, message }));
+                    throw new ApiError(400, { title: "Invalid request", status: 400, detail: "Some fields aren't valid; nothing was sent.", errors });
+                }
+            }
+            body = encode(route.body, value, headers);
+        }
+        if (route.idempotent)
+            headers.set("Idempotency-Key", uuid());
+        const retries = isSafe(route) ? options.retries ?? this.options.retries ?? 2 : 0;
+        return this.send(route, url, headers, body, options, retries);
+    }
+    /** Every page of a keyset-paged route, following `next` until there's none. */
+    async *pages(route, args, options) {
+        let cursor = args?.cursor ?? undefined;
+        for (;;) {
+            const page = (await this.call(route, { ...args, cursor }, options));
+            yield page;
+            if (!page.next)
+                return;
+            cursor = page.next;
+        }
+    }
+    /** The address of a route with these arguments, plus `query`, such as for a link to open. */
+    href(route, args, query) {
+        const url = this.url(route, args ?? {});
+        const extra = new URLSearchParams(query ?? {}).toString();
+        return extra ? url + (url.includes("?") ? "&" : "?") + extra : url;
+    }
+    url(route, values) {
+        let path = route.path;
+        const query = new URLSearchParams();
+        for (const [name, where] of Object.entries(route.params)) {
+            const value = values[name];
+            if (where === "path") {
+                if (value === undefined || value === null || value === "") {
+                    throw new TypeError(`${route.method} ${route.path} needs ${name}.`);
+                }
+                path = path.replace(`{${name}}`, encodeURIComponent(String(value)));
+            }
+            else if (where === "query" && value !== undefined && value !== null) {
+                for (const item of Array.isArray(value) ? value : [value])
+                    query.append(name, String(item));
+            }
+        }
+        const search = query.toString();
+        return this.base + path + (search ? `?${search}` : "");
+    }
+    async send(route, url, headers, body, options, retries) {
+        const auth = options.auth === false ? undefined : this.options.auth;
+        let recoveries = 0;
+        for (let attemptNo = 0;; attemptNo++) {
+            const h = new Headers(headers);
+            const shared = typeof this.options.headers === "function" ? await this.options.headers() : this.options.headers;
+            for (const [k, v] of Object.entries(shared ?? {}))
+                if (!h.has(k))
+                    h.set(k, v);
+            for (const [k, v] of Object.entries(options.headers ?? {}))
+                h.set(k, v);
+            if (!h.has("Accept"))
+                h.set("Accept", "application/json, application/problem+json");
+            await auth?.apply(h, route.method);
+            const timeout = options.timeout ?? this.options.timeout ?? 30_000;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), timeout);
+            const onAbort = () => controller.abort(options.signal?.reason);
+            options.signal?.addEventListener("abort", onAbort, { once: true });
+            let request = new Request(url, {
+                method: route.method,
+                headers: h,
+                body,
+                signal: controller.signal,
+                credentials: this.options.auth?.credentials,
+            });
+            request = (await this.options.onRequest?.(request)) ?? request;
+            let response;
+            try {
+                response = await (this.options.fetch ?? fetch)(request);
+            }
+            catch (e) {
+                clearTimeout(timer);
+                options.signal?.removeEventListener("abort", onAbort);
+                if (options.signal?.aborted)
+                    throw e;
+                if (attemptNo < retries) {
+                    await sleep(backoff(attemptNo));
+                    continue;
+                }
+                const timedOut = controller.signal.aborted;
+                throw new ApiError(0, {
+                    title: timedOut ? "The server didn't answer in time" : "The server couldn't be reached",
+                    detail: timedOut ? `No answer within ${timeout} ms.` : `${route.method} ${url}`,
+                }, undefined, e);
+            }
+            clearTimeout(timer);
+            options.signal?.removeEventListener("abort", onAbort);
+            this.options.auth?.observe?.(response);
+            await this.options.onResponse?.(response, request);
+            if (response.ok) {
+                const data = await read(route, response);
+                await this.options.auth?.received?.(data, route);
+                return { data, response };
+            }
+            if (route.returns === "optional" && response.status === 404)
+                return { data: null, response };
+            if (RETRIED.has(response.status) && attemptNo < retries) {
+                await sleep(response.status === 429 ? retryAfter(response) ?? backoff(attemptNo) : backoff(attemptNo));
+                continue;
+            }
+            const problem = await readProblem(response);
+            // Twice at most: a refresh, then a step-up.
+            if ((response.status === 401 || response.status === 403) && recoveries < 2 && options.recover !== false && auth?.recover) {
+                recoveries++;
+                if (await auth.recover(response, problem, request)) {
+                    attemptNo--;
+                    continue;
+                }
+            }
+            throw new ApiError(response.status, problem, response);
+        }
+    }
+}
+/** Keeps tokens in memory only: signed out when the page or app reloads. */
+export function memoryStore() {
+    const items = new Map();
+    return {
+        getItem: (k) => items.get(k) ?? null,
+        setItem: (k, v) => void items.set(k, v),
+        removeItem: (k) => void items.delete(k),
+    };
+}
+/** Refreshed this long before the access token expires, so a call doesn't race the expiry. */
+const EARLY = 30_000;
+/**
+ * Bearer tokens from any call that returns them (sign-in, a second factor, refresh, step-up, an
+ * OAuth2 exchange), refreshed before they expire and after a 401. Concurrent calls wait for one
+ * refresh; in browsers, so do other tabs (Web Locks), because refresh tokens are single-use.
+ */
+export function tokenAuth(routes, options = {}) {
+    const store = options.store ?? memoryStore();
+    const key = options.key ?? "marlin.tokens";
+    let client;
+    let refreshing = null;
+    // Read from the store each time: another tab may have refreshed.
+    const load = async () => {
+        const text = await store.getItem(key);
+        if (!text)
+            return null;
+        try {
+            return JSON.parse(text);
+        }
+        catch {
+            return null;
+        }
+    };
+    const forget = async () => {
+        await store.removeItem(key);
+        options.onSignedOut?.();
+    };
+    const fresh = (t) => t.expiresAt - EARLY > Date.now();
+    const refresh = (stale) => {
+        refreshing ??= locked(key, async () => {
+            const now = await load();
+            if (!now)
+                return false;
+            if (now.accessToken !== stale && fresh(now))
+                return true; // refreshed meanwhile
+            if (!routes.refresh || !client)
+                return false;
+            try {
+                // received() keeps the new tokens.
+                await client.call(routes.refresh, { body: { refreshToken: now.refreshToken } }, { auth: false, retries: 0 });
+                return true;
+            }
+            catch (e) {
+                // Refused: the refresh token expired, was used already, or the account was signed out.
+                if (ApiError.is(e) && e.status >= 400 && e.status < 500)
+                    await forget();
+                return false;
+            }
+        }).finally(() => {
+            refreshing = null;
+        });
+        return refreshing;
+    };
+    return {
+        attach(c) {
+            client = c;
+        },
+        async apply(headers) {
+            let t = await load();
+            if (t && !fresh(t)) {
+                await refresh(t.accessToken);
+                t = await load();
+            }
+            if (t)
+                headers.set("Authorization", `Bearer ${t.accessToken}`);
+        },
+        async received(data, route) {
+            if (isTokens(data)) {
+                const kept = { accessToken: data.accessToken, refreshToken: data.refreshToken, expiresAt: Date.now() + data.expiresIn * 1000 };
+                await store.setItem(key, JSON.stringify(kept));
+            }
+            else if (route === routes.signOut) {
+                await store.removeItem(key);
+            }
+        },
+        async recover(response, problem, request) {
+            if (response.status !== 401)
+                return false;
+            if (stepUpNeeded(response))
+                return stepUp(client, routes, options.onStepUp, response, problem);
+            const sent = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+            return sent ? refresh(sent) : false;
+        },
+        async signedIn() {
+            return (await load()) !== null;
+        },
+        async signOut() {
+            const t = await load();
+            if (t && routes.signOut && client) {
+                await client.call(routes.signOut, { body: { refreshToken: t.refreshToken } }, { auth: false, retries: 0 }).result();
+            }
+            await forget();
+        },
+    };
+}
+/**
+ * A session cookie, for a browser on the API's site (or with CORS credentials): cookies are sent,
+ * and the CSRF token from the session routes goes with each request that changes things. After a
+ * reload it's read again from the session route.
+ */
+export function sessionAuth(routes, options = {}) {
+    let client;
+    let csrf = null;
+    let signedIn = false;
+    let fetching = null;
+    const load = () => {
+        if (!routes.csrf || !client)
+            return Promise.resolve(null);
+        // received() keeps the token; not signed in leaves it null.
+        fetching ??= client.call(routes.csrf, {}, { recover: false, retries: 0 }).result()
+            .then(() => csrf)
+            .finally(() => {
+            fetching = null;
+        });
+        return fetching;
+    };
+    return {
+        credentials: "include",
+        attach(c) {
+            client = c;
+        },
+        async apply(headers, method) {
+            if (method === "GET" || method === "HEAD")
+                return;
+            if (csrf === null)
+                await load();
+            if (csrf)
+                headers.set("X-CSRF-Token", csrf);
+        },
+        received(data, route) {
+            if (data !== null && typeof data === "object" && typeof data.csrfToken === "string") {
+                csrf = data.csrfToken;
+                signedIn = true;
+            }
+            else if (route === routes.endSession) {
+                csrf = null;
+                signedIn = false;
+            }
+        },
+        async recover(response, problem, request) {
+            if (response.status === 401) {
+                if (stepUpNeeded(response))
+                    return stepUp(client, routes, options.onStepUp, response, problem);
+                if (signedIn) {
+                    csrf = null;
+                    signedIn = false;
+                    options.onSignedOut?.();
+                }
+                return false;
+            }
+            // A 403 on a change may be a CSRF token that went stale: read it again, and repeat if it changed.
+            if (response.status === 403 && request.method !== "GET" && request.method !== "HEAD") {
+                const sent = request.headers.get("X-CSRF-Token");
+                csrf = null;
+                const now = await load();
+                return now !== null && now !== sent;
+            }
+            return false;
+        },
+        async signOut() {
+            if (routes.endSession && client)
+                await client.call(routes.endSession, {}, { recover: false }).result();
+            csrf = null;
+            signedIn = false;
+            options.onSignedOut?.();
+        },
+    };
+}
+function isTokens(data) {
+    if (data === null || typeof data !== "object")
+        return false;
+    const d = data;
+    return typeof d.accessToken === "string" && typeof d.refreshToken === "string" && typeof d.expiresIn === "number";
+}
+/** RFC 9470: the route needs a more recent second factor, not other credentials. */
+function stepUpNeeded(response) {
+    return (response.headers.get("WWW-Authenticate") ?? "").includes("insufficient_user_authentication");
+}
+/** Asks the app for a code and posts it to the step-up route; the next sign-in comes back through received(). */
+async function stepUp(client, routes, ask, response, problem) {
+    if (!client || !routes.stepUp || !ask)
+        return false;
+    const age = /max_age=(\d+)/.exec(response.headers.get("WWW-Authenticate") ?? "")?.[1];
+    let error;
+    for (let tries = 0; tries < 5; tries++) {
+        const answer = await ask({ problem, maxAge: age === undefined ? undefined : Number(age), error });
+        if (!answer)
+            return false;
+        const done = await client.call(routes.stepUp, { body: answer }, { recover: false, retries: 0 }).result();
+        if (done.ok)
+            return true;
+        if (done.error.status !== 400 && done.error.status !== 401)
+            throw done.error;
+        error = done.error;
+    }
+    return false;
+}
+/** Runs `task` alone across this page's tabs when the browser has Web Locks, else alone in this client. */
+function locked(name, task) {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(name, task) : task();
+}
+function isSafe(route) {
+    return route.method === "GET" || route.method === "HEAD" || route.idempotent === true;
+}
+function encode(kind, value, headers) {
+    if (value === undefined)
+        return undefined;
+    if (kind === "json") {
+        headers.set("Content-Type", "application/json");
+        return JSON.stringify(value);
+    }
+    const entries = Object.entries((value ?? {})).filter(([, v]) => v !== undefined && v !== null);
+    if (kind === "form") {
+        const form = new URLSearchParams();
+        for (const [k, v] of entries)
+            for (const item of Array.isArray(v) ? v : [v])
+                form.append(k, String(item));
+        return form;
+    }
+    const form = new FormData();
+    for (const [k, v] of entries) {
+        for (const item of Array.isArray(v) ? v : [v]) {
+            if (typeof Blob !== "undefined" && item instanceof Blob) {
+                form.append(k, item, item.name ?? k);
+            }
+            else if (item && typeof item === "object" && "uri" in item) {
+                // React Native's FormData takes { uri, name, type } for a file.
+                form.append(k, item);
+            }
+            else {
+                form.append(k, String(item));
+            }
+        }
+    }
+    return form;
+}
+async function read(route, response) {
+    if (route.returns === "void" || response.status === 204)
+        return undefined;
+    if (route.returns === "blob")
+        return response.blob();
+    if (route.returns === "text")
+        return response.text();
+    const text = await response.text();
+    return text === "" ? undefined : JSON.parse(text);
+}
+async function readProblem(response) {
+    const text = await response.text().catch(() => "");
+    try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === "object")
+            return parsed;
+    }
+    catch {
+        // Not JSON: a proxy's error page, say.
+    }
+    return { status: response.status, title: response.statusText || `HTTP ${response.status}`, detail: text.slice(0, 200) || undefined };
+}
+function retryAfter(response) {
+    const value = response.headers.get("Retry-After");
+    if (!value)
+        return undefined;
+    const seconds = Number(value);
+    const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+    return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), 30_000) : undefined;
+}
+function backoff(attemptNo) {
+    return Math.min(200 * 2 ** attemptNo, 5_000) * (0.5 + Math.random() / 2);
+}
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function uuid() {
+    const c = globalThis.crypto;
+    if (c?.randomUUID)
+        return c.randomUUID();
+    const bytes = new Uint8Array(16);
+    if (c?.getRandomValues)
+        c.getRandomValues(bytes);
+    else
+        for (let i = 0; i < 16; i++)
+            bytes[i] = Math.floor(Math.random() * 256);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s.]+$/;
+/** Adds a message to `out` for each check `value` fails, under `field`, as the server's validator does. */
+export function check(out, field, value, checks) {
+    const add = (message, fallback) => {
+        if (!(field in out))
+            out[field] = message || fallback;
+    };
+    for (const c of checks) {
+        switch (c.check) {
+            case "NotNull":
+                if (value === undefined || value === null)
+                    add(c.message, "is required");
+                break;
+            case "NotBlank":
+                if (value === undefined || value === null)
+                    add(c.message, "is required");
+                else if (typeof value === "string" && value.trim() === "")
+                    add(c.message, "must not be blank");
+                break;
+            case "NotEmpty":
+                if (value === undefined || value === null)
+                    add(c.message, "is required");
+                else if (size(value) === 0)
+                    add(c.message, "must not be empty");
+                break;
+            case "Size": {
+                if (value === undefined || value === null)
+                    break;
+                const n = size(value);
+                const min = c.min ?? 0;
+                const max = c.max ?? Number.MAX_SAFE_INTEGER;
+                if (n === undefined || (n >= min && n <= max))
+                    break;
+                const unit = typeof value === "string" ? "characters" : "items";
+                if (c.max === undefined)
+                    add(c.message, `must have at least ${min} ${unit}`);
+                else if (min === 0)
+                    add(c.message, `must have at most ${max} ${unit}`);
+                else
+                    add(c.message, `must have between ${min} and ${max} ${unit}`);
+                break;
+            }
+            case "Min":
+                if (typeof value === "number" && value < c.value)
+                    add(c.message, `must be at least ${c.value}`);
+                break;
+            case "Max":
+                if (typeof value === "number" && value > c.value)
+                    add(c.message, `must be at most ${c.value}`);
+                break;
+            case "Positive":
+                if (typeof value === "number" && !(value > 0))
+                    add(c.message, "must be greater than 0");
+                break;
+            case "PositiveOrZero":
+                if (typeof value === "number" && !(value >= 0))
+                    add(c.message, "must be 0 or more");
+                break;
+            case "Email":
+                if (typeof value === "string" && !EMAIL.test(value))
+                    add(c.message, "must be a valid email address");
+                break;
+            case "Pattern":
+                if (typeof value === "string" && !new RegExp(`^(?:${c.regexp})$`).test(value))
+                    add(c.message, `must match ${c.regexp}`);
+                break;
+        }
+    }
+}
+function size(value) {
+    if (typeof value === "string" || Array.isArray(value))
+        return value.length;
+    if (value && typeof value === "object")
+        return Object.keys(value).length;
+    return undefined;
+}
+/** Joins a path and a field the way the server names nested fields: `items[0].name`. */
+export function at(path, field) {
+    return typeof field === "number" ? `${path}[${field}]` : path ? `${path}.${field}` : field;
+}

@@ -311,10 +311,38 @@ sed 's#"./api/runtime"#"./api"#' "$repo/scripts/e2e/ts-client/check.ts" > ../web
   --module commonjs --outDir ../web-one/dist ../web-one/check.ts
 node ../web-one/dist/check.js "http://127.0.0.1:$port" > ts-one-run.txt 2>&1 || true
 cat ts-one-run.txt
+# An npm package, as backend CI publishes it: packed, installed in another frontend, type-checked
+# against its declarations and run as JavaScript.
+"$marlin" ts-client --package @acme/tsshop-api --out build/client > ts-package.txt 2>&1 \
+  || { cat ts-package.txt; echo "error: marlin ts-client --package failed" >&2; exit 1; }
+gradle_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
+grep -q "\"version\": \"$gradle_version\"" build/client/package.json \
+  || { cat build/client/package.json; echo "error: the package didn't take the app's version $gradle_version" >&2; exit 1; }
+"$marlin" ts-client --package @acme/tsshop-api --out build/client --check >/dev/null \
+  || { echo "error: the package isn't current right after writing it" >&2; exit 1; }
+mkdir -p ../web-pkg
+(cd build/client && npm pack --silent --pack-destination ../../../web-pkg >/dev/null)
+(cd ../web-pkg && printf '{ "name": "web-pkg", "private": true, "type": "module" }\n' > package.json \
+  && npm install --silent --no-audit --no-fund ./acme-tsshop-api-*.tgz >/dev/null)
+sed 's#"./api/runtime"#"@acme/tsshop-api"#; s#"./api"#"@acme/tsshop-api"#' "$repo/scripts/e2e/ts-client/check.ts" > ../web-pkg/check.ts
+../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
+  --module nodenext --moduleResolution nodenext --outDir ../web-pkg/dist ../web-pkg/check.ts
+node ../web-pkg/dist/check.js "http://127.0.0.1:$port" > ts-pkg-run.txt 2>&1 || true
+cat ts-pkg-run.txt
 kill "$app_pid"; wait "$app_pid" 2>/dev/null || true
 trap - EXIT
 grep -q "^ts-client OK" ts-run.txt || { cat app.log; echo "error: the TypeScript client's calls failed" >&2; exit 1; }
 grep -q "^ts-client OK" ts-one-run.txt || { cat app.log; echo "error: the one-file TypeScript client's calls failed" >&2; exit 1; }
+grep -q "^ts-client OK" ts-pkg-run.txt || { cat app.log; echo "error: the packaged client's calls failed" >&2; exit 1; }
+# The package's runtime.js and runtime.d.ts are compiled from runtime.ts and checked in.
+"$repo/cli/templates/ts-client/compile.sh" "$PWD/../ts-tools/node_modules/.bin/tsc" "$PWD/../web-pkg" >/dev/null
+for f in runtime.js runtime.d.ts; do
+  cmp -s "../web-pkg/$f" "$repo/cli/templates/ts-client/$f" || {
+    diff "../web-pkg/$f" "$repo/cli/templates/ts-client/$f" | head -20
+    echo "error: cli/templates/ts-client/$f doesn't match runtime.ts. Run cli/templates/ts-client/compile.sh <path to tsc> and commit both files." >&2
+    exit 1
+  }
+done
 
 step "marlin new with postgres, security and ai features, and JSON logs"
 cd "$work"
