@@ -489,8 +489,7 @@ public final class MarlinApp {
         healthRoutes = new HealthRoutes(() -> state, this::healthChecks, config.getDuration("marlin.health.timeout", Duration.ofSeconds(5)),
             config.getBoolean("marlin.health.details", devOrTest));
         healthRoutes.register(this);
-        ClientContract.register(this, config, Thread.currentThread().getContextClassLoader() != null
-            ? Thread.currentThread().getContextClassLoader() : MarlinApp.class.getClassLoader());
+        ClientContract.register(this, config, classLoader());
         for (Map.Entry<String, StartupTask> task : beforeListen.entrySet()) {
             try {
                 task.getValue().run();
@@ -648,7 +647,8 @@ public final class MarlinApp {
     /**
      * The global middleware with CORS from {@code marlin.cors.*} and the security headers added
      * first, after the request logger, so preflight requests are answered before anything can
-     * refuse them and every response, errors too, carries the headers.
+     * refuse them and every response, errors too, carries the headers. The {@code Marlin-Api}
+     * header with the API's fingerprint goes first of all.
      */
     private List<Middleware> withDefaults(List<Middleware> global) {
         List<Middleware> out = new ArrayList<>(global);
@@ -672,7 +672,14 @@ public final class MarlinApp {
                 out.add(at, headers.get());
             }
         }
+        int first = out.indexOf(dev.blackmarlin.core.http.Middlewares.REQUEST_LOGGER) + 1;
+        ClientContract.fingerprint(classLoader()).ifPresent(f -> out.add(first, ClientContract.header(f)));
         return out;
+    }
+
+    private static ClassLoader classLoader() {
+        ClassLoader context = Thread.currentThread().getContextClassLoader();
+        return context != null ? context : MarlinApp.class.getClassLoader();
     }
 
     private static int indexOf(List<Middleware> list, Class<?> type) {

@@ -938,7 +938,7 @@ impl<'a> Gen<'a> {
         let t = |typed: &'static str, plain: &'static str| if ts { typed } else { plain };
         out.push_str(&format!(
             "\n/** A client for the API: `createClient({{ baseUrl: \"https://api.example.com\" }})`. */\n\
-             export function createClient({}){} {{\n  const client = new Client(options);\n  \
+             export function createClient({}){} {{\n  const client = new Client(options{});\n  \
              const call = ({}) =>\n    \
              Object.assign(({}) => client.call(routes[route], args, o), {{\n      \
              key: ({}) => [group, name, args ?? {{}}]{},\n      \
@@ -952,6 +952,7 @@ impl<'a> Gen<'a> {
              return client.call(routes[route], args, o);\n  }};\n",
             t("options: ClientOptions", "options"),
             t(": Api", ""),
+            crate::metadata::fingerprint(self.meta).map(|f| format!(", \"{f}\"")).unwrap_or_default(),
             t("route: keyof typeof routes, group: string, name: string", "route, group, name"),
             t("args?: Record<string, unknown>, o?: CallOptions", "args, o"),
             t("args?: unknown", "args"),
@@ -1247,6 +1248,11 @@ mod tests {
         assert!(text.contains("    find: Call<{ id: string }, Order | null>;"), "{text}");
         assert_eq!(text.matches("export function createClient(").count(), 1);
         assert!(text.contains("export function createClient(options: ClientOptions): Api {\n"), "{text}");
+        assert!(text.contains("  const client = new Client(options);\n"), "no fingerprint, none passed: {text}");
+        let mut with = meta();
+        with["fingerprint"] = json!("0123456789abcdef");
+        let text = generate_single(&with, "shop").unwrap();
+        assert!(text.contains("  const client = new Client(options, \"0123456789abcdef\");\n"), "{text}");
     }
 
     #[test]

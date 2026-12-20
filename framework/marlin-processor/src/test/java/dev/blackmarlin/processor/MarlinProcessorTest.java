@@ -1,10 +1,14 @@
 package dev.blackmarlin.processor;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -200,6 +204,36 @@ class MarlinProcessorTest {
         String wiring = compilation.generatedSource("ctx.AppModule_Wiring");
         assertTrue(wiring.contains("public void wire(Container container, MarlinApp app)"), wiring);
         assertTrue(wiring.contains("context -> {"), wiring);
+    }
+
+    // ------------------------------------------------------------------ client fingerprint
+
+    private static String fingerprint(String controllers, String ordersPath) {
+        Compilation compilation = Compilation.compile(Map.of(
+            "app.AppModule", "package app; @dev.blackmarlin.annotations.Module(controllers = {" + controllers + "}) public final class AppModule {}",
+            "app.Orders", """
+                package app;
+                @dev.blackmarlin.annotations.Public
+                @dev.blackmarlin.annotations.Controller("%s")
+                public class Orders { @dev.blackmarlin.annotations.Get public String list() { return ""; } }
+                """.formatted(ordersPath),
+            "app.Users", """
+                package app;
+                @dev.blackmarlin.annotations.Public
+                @dev.blackmarlin.annotations.Controller("/users")
+                public class Users { @dev.blackmarlin.annotations.Get public String list() { return ""; } }
+                """));
+        compilation.assertSucceeded();
+        Matcher m = Pattern.compile("\"fingerprint\": \"([0-9a-f]{16})\"").matcher(compilation.resource("META-INF/marlin/marlin-metadata.json"));
+        assertTrue(m.find(), "no fingerprint");
+        return m.group(1);
+    }
+
+    @Test
+    void theClientFingerprintFollowsTheRoutesNotTheirOrder() {
+        String first = fingerprint("Orders.class, Users.class", "/orders");
+        assertEquals(first, fingerprint("Users.class, Orders.class", "/orders"));
+        assertNotEquals(first, fingerprint("Orders.class, Users.class", "/purchases"));
     }
 
     // ------------------------------------------------------------------ modules

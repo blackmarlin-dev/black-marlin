@@ -43,9 +43,24 @@ class ClientContractTest {
             assertEquals("shop", contract.get("app"));
             List<Map<String, Object>> routes = (List<Map<String, Object>>) contract.get("routes");
             assertTrue(routes.stream().anyMatch(r -> "/orders/{id}".equals(r.get("path"))), routes.toString());
-            assertEquals(List.of("marlin", "app", "routes", "schemas", "enums", "unions"),
+            assertEquals(List.of("marlin", "app", "fingerprint", "routes", "schemas", "enums", "unions"),
                 contract.keySet().stream().filter(k -> !k.equals("version")).toList());
             assertFalse(ok.body().contains("\"config\""), "config keys stay out of the contract");
+            assertEquals(contract.get("fingerprint"), ok.header("Marlin-Api").orElseThrow());
+        }
+    }
+
+    @Test
+    void everyResponseCarriesTheApiFingerprintEvenWithTheContractOff() {
+        try (TestApp app = TestApp.builder(DevTestModule.class)
+                .property("marlin.cors.origins", "https://shop.example.com")
+                .start()) {
+            TestResponse missing = app.client().get("/_marlin/client.json");
+            assertEquals(404, missing.status());
+            assertTrue(missing.header("Marlin-Api").orElseThrow().matches("[0-9a-f]{16}"), missing.header("Marlin-Api").toString());
+            TestResponse cors = app.client().withHeader("Origin", "https://shop.example.com").get("/orders/1");
+            assertTrue(cors.header("Access-Control-Expose-Headers").orElseThrow().contains("Marlin-Api"), cors.header("Access-Control-Expose-Headers").toString());
+            assertEquals(missing.header("Marlin-Api"), cors.header("Marlin-Api"));
         }
     }
 

@@ -90,6 +90,28 @@ enums and unions, without config keys, modules or access rules.
 { "scripts": { "api": "marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN --out src/api.ts" } }
 ```
 
+### When the API changes
+
+Each build of the app has a fingerprint of its API: the routes, records, enums and unions the
+client is made from. The client carries the fingerprint it was generated for, and the app sends
+its own with every response, in the `Marlin-Api` header. When they differ, the client warns
+once in the console. Its calls still go ahead: an older client often still works with a newer
+API, and a mobile app in users' hands can't be regenerated anyway. To handle it yourself:
+
+```ts
+const api = createClient({
+  baseUrl,
+  onStaleApi: ({ client, server }) => report(`API changed: client ${client}, server ${server}`),
+});
+```
+
+To catch it before it ships, run `--check` in the frontend's CI. It exits 1 when the committed
+client doesn't match the running app:
+
+```bash
+marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN --out src/api.ts --check
+```
+
 ### As an npm package
 
 When several frontends use one API, or the frontend team would rather `npm i` a client than
@@ -359,7 +381,8 @@ const api = createClient({
 });
 ```
 
-`onRequest` and `onResponse` see every attempt, retries included. `onError` sees each call that
+`onStaleApi` is told once when the server's API isn't the one the client was generated for
+([when the API changes](#when-the-api-changes)). `onRequest` and `onResponse` see every attempt, retries included. `onError` sees each call that
 fails, once, after its retries, including bodies that failed their checks before sending. The
 call still fails with the same error, so the code that made it can handle it too.
 
