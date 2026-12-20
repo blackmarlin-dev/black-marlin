@@ -137,14 +137,22 @@ enum Command {
         action: SecurityAction,
     },
 
-    /// Write a TypeScript client for this app's routes into a frontend (ADR 0033).
+    /// Write a TypeScript client for this app's routes into a frontend (ADR 0033, 0040).
     TsClient {
-        /// The folder to write it to, such as ../web/src/api. Saved in marlin.yml.
+        /// Where to write it: a file such as ../web/src/api.ts, or a folder for one file per part.
+        /// Saved in marlin.yml when run in the backend project.
         #[arg(long)]
         out: Option<String>,
         /// Only check that the written client matches the API; exit 1 when it doesn't.
         #[arg(long)]
         check: bool,
+        /// Read the API from a running app (https://staging.example.com) or a contract or
+        /// marlin-metadata.json file, instead of this project. Needs no backend code or Java.
+        #[arg(long)]
+        from: Option<String>,
+        /// The environment variable holding the token a running app asks for its contract.
+        #[arg(long, requires = "from")]
+        token_env: Option<String>,
     },
 
     /// The services in this folder (or beside this project): each one's dev port and what it calls.
@@ -413,9 +421,13 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 },
             }
         }
-        Command::TsClient { out, check } => {
-            let project = project::Project::find(dir.as_deref())?;
-            tsclient::run(&project, out.as_deref(), check).map(Some)
+        Command::TsClient { out, check, from, token_env } => {
+            let project = match from {
+                Some(_) => project::Project::find(dir.as_deref()).ok(),
+                None => Some(project::Project::find(dir.as_deref())?),
+            };
+            let options = tsclient::Options { out: out.as_deref(), check, from: from.as_deref(), token_env: token_env.as_deref() };
+            tsclient::run(project.as_ref(), options).map(Some)
         }
         Command::Services { graph } => {
             let start = match dir.as_deref() {

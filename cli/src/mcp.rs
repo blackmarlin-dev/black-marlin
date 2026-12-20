@@ -132,7 +132,15 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
             crate::metadata::explain(&project, module)
         }
         "marlin_doctor" => crate::doctor::run(&project),
-        "marlin_ts_client" => crate::tsclient::run(&project, args["out"].as_str(), args["check"].as_bool().unwrap_or(false)),
+        "marlin_ts_client" => crate::tsclient::run(
+            Some(&project),
+            crate::tsclient::Options {
+                out: args["out"].as_str(),
+                check: args["check"].as_bool().unwrap_or(false),
+                from: args["from"].as_str(),
+                token_env: None,
+            },
+        ),
         "marlin_contract_check" => crate::contract::check(&project, args["service"].as_str()),
         "marlin_config" => crate::config_cmd::run(&project, args["profile"].as_str()),
         "marlin_config_check" => crate::config_cmd::check(&project, args["profile"].as_str(), args["strict"].as_bool().unwrap_or(false), None),
