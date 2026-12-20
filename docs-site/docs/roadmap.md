@@ -85,6 +85,11 @@ Nothing is scheduled yet; the next step is chosen from the list below.
   logs, the audit events and outgoing HTTP calls; they'd also travel with gRPC calls, events and
   jobs.
 - Circuit breakers for HTTP and gRPC clients, beside the instance ejection they do now.
+- A query cache in the TypeScript client (ADR 0043, proposed): what frontends use TanStack Query
+  for, with query keys generated from the routes and invalidation by path or by `@Reads` and
+  `@Changes` tags on the backend, React hooks (then Vue, Svelte and Angular), and options for
+  teams that keep TanStack. It meets the backend cache through ETags and 304s tied to `@Cached`,
+  and later through change notices over server-sent events.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
 - MySQL, behind the same data API.
