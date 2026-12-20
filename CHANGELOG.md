@@ -3,6 +3,14 @@
 All notable changes to Black Marlin are recorded here. Versions follow
 [semantic versioning](https://semver.org); before 1.0, a minor version can change the API.
 
+## Unreleased
+
+- **Scheduler:** readable schedules. `@Every` takes weeks, months and years (`2w`, `3mo`, `1y`, or
+  words such as `"3 months"`), `on` for weekdays, days of the month (`last`, `first MON`) and dates
+  (`MAR 15`), several `at` times and a `from` date, all checked at build time. `Repeat` constants
+  name the common ones (`Repeat.QUARTERLY`). The Dev UI describes each schedule in words and
+  shows its next three runs. `1M` is refused as ambiguous: write `1m` or `1mo`.
+
 ## 0.1.0 (2026-12-20)
 
 The first public release.

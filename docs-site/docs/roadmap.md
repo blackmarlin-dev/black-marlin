@@ -25,7 +25,8 @@ changes within a major version.
   schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns
   with key rotation) and Flyway migrations.
 - **Services:** generated HTTP clients, Redis, `@Cached` method results (in memory or Redis,
-  evicted after commit on every instance), scheduled jobs, background job queues, streamed
+  evicted after commit on every instance), scheduled jobs (cron, or readable schedules such as every three months on the last day at
+  18:00, checked at build time), background job queues, streamed
   downloads and `@Form` uploads, file storage, server-rendered pages with jte or Handlebars,
   email, Kafka events (typed `@Event` records, `@Consumer` methods checked at build time, retries,
   dead-letter topics, an outbox in Postgres for events published inside transactions, an AsyncAPI
@@ -45,9 +46,6 @@ changes within a major version.
 
 ## Next
 
-- **Readable schedules** for the [scheduler](guides/scheduler.md): intervals such as every three
-  months on a given day and time, and a `Repeat` enum for common ones, checked at build time and
-  turned into the cron expressions the scheduler already runs.
 - **Config the NestJS way:** what NestJS's `ConfigModule` offers that Marlin's `Config` and
   `@Config` records don't yet, such as config scoped to a module and choosing which sources are
   read (environment, `.env`, YAML files or several of them).

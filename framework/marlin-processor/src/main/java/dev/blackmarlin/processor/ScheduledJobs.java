@@ -30,7 +30,7 @@ final class ScheduledJobs {
     private static final List<String> MACROS = List.of("@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly");
 
     /** One schedule as written. */
-    record Spec(boolean cron, String expression, String at, String zone) {
+    record Spec(boolean cron, String expression, List<String> on, List<String> at, String from, String zone) {
     }
 
     /** One job method, checked: it runs at each of its schedules. */
@@ -80,22 +80,14 @@ final class ScheduledJobs {
                 name = given;
             }
             String expression = stringValue(a, "value").strip();
-            String at = cron ? "" : stringValue(a, "at").strip();
+            List<String> on = cron ? List.of() : stringValues(a, "on");
+            List<String> at = cron ? List.of() : stringValues(a, "at");
+            String from = cron ? "" : stringValue(a, "from").strip();
             String zone = stringValue(a, "zone").strip();
             String label = (cron ? "@Cron" : "@Every") + " on " + where + ": ";
-            if (!expression.contains("${") && !expression.equals("-")) {
-                String problem = cron ? cronProblem(expression) : everyProblem(expression);
-                if (problem == null && !at.isEmpty() && !wholeDays(expression)) {
-                    problem = "a time of day (at = \"" + at + "\") needs an interval in whole days, such as 1d or 10d, not "
-                        + expression + ".";
-                }
-                if (problem != null) {
-                    fail.accept(m, label + problem);
-                    return null;
-                }
-            }
-            if (!at.isEmpty() && !at.matches("(?i)(\\d{1,2}:\\d{2}(:\\d{2})?|\\d{1,2}(:\\d{2})?\\s*(am|pm))")) {
-                fail.accept(m, label + "\"" + at + "\" isn't a time of day. Use 10:00, 22:30, 10am or 6:30pm.");
+            String problem = cron ? (literal(expression) ? cronProblem(expression) : null) : everyProblem(expression, on, at, from);
+            if (problem != null) {
+                fail.accept(m, label + problem);
                 return null;
             }
             if (!zone.isEmpty()) {
@@ -106,7 +98,7 @@ final class ScheduledJobs {
                     return null;
                 }
             }
-            specs.add(new Spec(cron, expression, at, zone));
+            specs.add(new Spec(cron, expression, on, at, from, zone));
         }
         return new Method(m, name.isEmpty() ? owner.getSimpleName() + "." + m.getSimpleName() : name, context, specs);
     }
@@ -118,24 +110,27 @@ final class ScheduledJobs {
             + RepositoryGenerator.q(job.name()) + ", jobContext -> " + call + ", "
             + RepositoryGenerator.q(owner.getSimpleName() + "#" + job.method().getSimpleName()) + ")");
         for (Spec spec : job.schedules()) {
-            s.append("\n            ").append(spec.cron()
-                ? ".cron(" + RepositoryGenerator.q(spec.expression()) + ", " + RepositoryGenerator.q(spec.zone()) + ")"
-                : ".every(" + RepositoryGenerator.q(spec.expression()) + ", " + RepositoryGenerator.q(spec.at()) + ", "
-                    + RepositoryGenerator.q(spec.zone()) + ")");
+            String q = RepositoryGenerator.q(spec.expression());
+            s.append("\n            ");
+            if (spec.cron()) {
+                s.append(".cron(").append(q).append(", ").append(RepositoryGenerator.q(spec.zone())).append(")");
+            } else if (spec.on().isEmpty() && spec.from().isEmpty() && spec.at().size() <= 1) {
+                s.append(".every(").append(q).append(", ").append(RepositoryGenerator.q(spec.at().isEmpty() ? "" : spec.at().getFirst()))
+                    .append(", ").append(RepositoryGenerator.q(spec.zone())).append(")");
+            } else {
+                s.append(".every(").append(q).append(", ").append(list(spec.on())).append(", ").append(list(spec.at())).append(", ")
+                    .append(RepositoryGenerator.q(spec.from())).append(", ").append(RepositoryGenerator.q(spec.zone())).append(")");
+            }
         }
         return s.append(";").toString();
     }
 
-    private static boolean wholeDays(String interval) {
-        String t = interval.toLowerCase(Locale.ROOT);
-        if (t.matches("\\d+\\s*d")) {
-            return true;
-        }
-        try {
-            return java.time.Duration.parse(interval).toMillis() % 86_400_000L == 0;
-        } catch (RuntimeException e) {
-            return false;
-        }
+    private static String list(List<String> values) {
+        return "java.util.List.of(" + String.join(", ", values.stream().map(RepositoryGenerator::q).toList()) + ")";
+    }
+
+    private static boolean literal(String value) {
+        return !value.contains("${") && !value.equals("-");
     }
 
     /** The annotation and those inside its repeat container, in source order. */
@@ -167,18 +162,205 @@ final class ScheduledJobs {
 
     // ---------------------------------------------------------------- syntax
 
-    /** What's wrong with an interval, or null. The scheduler parses it the same way at startup. */
-    static String everyProblem(String text) {
-        String t = text.toLowerCase(Locale.ROOT);
-        if (t.matches("\\d+\\s*(ms|s|m|h|d)")) {
-            return t.matches("0+\\s*\\D+") || t.matches("[0-9]\\s*ms") ? "\"" + text + "\" is too short; the shortest interval is 10ms." : null;
+    /** What an interval is: shorter than a day, whole days, or weeks, months or years ({@code unit}). */
+    private record Interval(boolean subDay, String unit) {
+    }
+
+    /**
+     * What's wrong with an {@code @Every}, or null. The scheduler reads the same forms at startup
+     * (CalendarSpec), where values from configuration are checked.
+     */
+    static String everyProblem(String text, List<String> on, List<String> at, String from) {
+        Interval interval = null;
+        if (literal(text)) {
+            Object read = interval(text.strip());
+            if (read instanceof String problem) {
+                return problem;
+            }
+            interval = (Interval) read;
+        }
+        List<String> times = new ArrayList<>();
+        for (String time : at) {
+            if (!literal(time)) {
+                continue;
+            }
+            String normal = timeOfDay(time);
+            if (normal == null) {
+                return "\"" + time + "\" isn't a time of day. Use 10:00, 22:30, 10am or 6:30pm.";
+            }
+            if (times.contains(normal)) {
+                return "at lists " + normal.substring(0, 5) + " twice. Keep one.";
+            }
+            times.add(normal);
+        }
+        if (literal(from) && !from.isEmpty()) {
+            try {
+                java.time.LocalDate.parse(from);
+            } catch (java.time.format.DateTimeParseException e) {
+                return "from = \"" + from + "\" isn't a date. Write it as 2027-02-01.";
+            }
+        }
+        if (interval == null) {
+            return null;
+        }
+        if (interval.subDay()) {
+            if (!at.isEmpty()) {
+                return "a time of day (at = \"" + String.join("\", \"", at) + "\") needs an interval of a day or more, such as 1d, 1w"
+                    + " or 1mo, not " + text + ".";
+            }
+            if (!on.isEmpty()) {
+                return "on = \"" + on.getFirst() + "\" needs an interval in weeks, months or years, such as 1w or 3mo, not " + text + ".";
+            }
+            return from.isEmpty() ? null : "from needs an interval of a day or more, such as 1d, 1w or 1mo, not " + text + ".";
+        }
+        if (interval.unit() == null) {
+            return on.isEmpty() ? null
+                : "on = \"" + on.getFirst() + "\" needs an interval in weeks, months or years, such as 1w or 3mo. For days, leave on"
+                    + " out.";
+        }
+        for (String day : on) {
+            if (literal(day)) {
+                String problem = dayProblem(interval.unit(), day.strip());
+                if (problem != null) {
+                    return problem;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** An {@link Interval}, or what's wrong as a String. */
+    private static Object interval(String t) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\s*([A-Za-z]+)").matcher(t);
+        if (m.matches()) {
+            String word = m.group(2);
+            if (word.equals("M")) {
+                return "\"" + t + "\" could mean minutes or months. Write " + m.group(1) + "m for minutes or " + m.group(1)
+                    + "mo for months.";
+            }
+            long n;
+            try {
+                n = Long.parseLong(m.group(1));
+            } catch (NumberFormatException e) {
+                return "\"" + t + "\" is too long an interval.";
+            }
+            String unit = switch (word.toLowerCase(Locale.ROOT)) {
+                case "ms", "millis", "millisecond", "milliseconds" -> "ms";
+                case "s", "sec", "secs", "second", "seconds", "m", "min", "mins", "minute", "minutes",
+                     "h", "hr", "hrs", "hour", "hours" -> "short";
+                case "d", "day", "days" -> "days";
+                case "w", "wk", "week", "weeks" -> "weeks";
+                case "mo", "month", "months" -> "months";
+                case "y", "yr", "year", "years" -> "years";
+                default -> null;
+            };
+            if (unit == null) {
+                return wrongInterval(t);
+            }
+            if (n == 0) {
+                return "\"" + t + "\" is no interval at all. Use 1 or more.";
+            }
+            if (unit.equals("ms") && n < 10) {
+                return "\"" + t + "\" is too short; the shortest interval is 10ms.";
+            }
+            if (!unit.equals("ms") && !unit.equals("short") && n > 10_000) {
+                return "\"" + t + "\" is too long an interval.";
+            }
+            return switch (unit) {
+                case "ms", "short" -> new Interval(true, null);
+                case "days" -> new Interval(false, null);
+                default -> new Interval(false, unit);
+            };
         }
         try {
-            java.time.Duration.parse(text);
-            return null;
+            java.time.Duration d = java.time.Duration.parse(t);
+            if (d.toMillis() < 10) {
+                return "\"" + t + "\" is too short; the shortest interval is 10ms.";
+            }
+            return new Interval(d.toMillis() % 86_400_000L != 0, null);
         } catch (RuntimeException e) {
-            return "\"" + text + "\" isn't an interval. Use 500ms, 30s, 5m, 1h, 1d or ISO-8601 such as PT90S.";
+            return wrongInterval(t);
         }
+    }
+
+    private static String wrongInterval(String t) {
+        return "\"" + t + "\" isn't an interval. Use 500ms, 30s, 5m, 1h, 1d, 2w, 3mo, 1y, words such as \"3 months\", or ISO-8601"
+            + " such as PT90S.";
+    }
+
+    private static final List<String> NTH = List.of("last", "first", "second", "third", "fourth");
+
+    /** What's wrong with one {@code on} value for {@code unit} (weeks, months or years), or null. */
+    private static String dayProblem(String unit, String t) {
+        String[] w = t.split("\\s+");
+        switch (unit) {
+            case "weeks" -> {
+                return w.length == 1 && weekday(w[0]) ? null
+                    : "on = \"" + t + "\" isn't a weekday. With weeks, name days: MON, TUE, WED, THU, FRI, SAT or SUN.";
+            }
+            case "months" -> {
+                boolean ok = w.length == 1 && (w[0].equalsIgnoreCase("last")
+                        || w[0].matches("\\d{1,2}") && Integer.parseInt(w[0]) >= 1 && Integer.parseInt(w[0]) <= 31)
+                    || w.length == 2 && NTH.contains(w[0].toLowerCase(Locale.ROOT)) && weekday(w[1]);
+                return ok ? null : "on = \"" + t + "\" isn't a day of the month. With months, write a day from 1 to 31, last, or a"
+                    + " weekday such as first MON or last FRI (first to fourth, or last).";
+            }
+            default -> {
+                if (w.length == 2) {
+                    java.time.Month month = month(w[0]);
+                    String day = w[1];
+                    if (month == null) {
+                        month = month(w[1]);
+                        day = w[0];
+                    }
+                    if (month != null && day.matches("\\d{1,2}")) {
+                        int d = Integer.parseInt(day);
+                        return d >= 1 && d <= month.maxLength() ? null : "on = \"" + t + "\": "
+                            + month.getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH) + " has no day " + d + ".";
+                    }
+                }
+                return "on = \"" + t + "\" isn't a date. With years, write a month and a day, such as MAR 15.";
+            }
+        }
+    }
+
+    private static boolean weekday(String word) {
+        String w = word.toUpperCase(Locale.ROOT);
+        for (java.time.DayOfWeek d : java.time.DayOfWeek.values()) {
+            if (d.name().equals(w) || d.name().substring(0, 3).equals(w)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static java.time.Month month(String word) {
+        String w = word.toUpperCase(Locale.ROOT);
+        for (java.time.Month m : java.time.Month.values()) {
+            if (m.name().equals(w) || m.name().substring(0, 3).equals(w)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    /** A time of day as HH:MM:SS, as the scheduler reads it, or null. */
+    private static String timeOfDay(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,2})(?::(\\d{2}))?(?::(\\d{2}))?\\s*(am|pm)?")
+            .matcher(text.strip().toLowerCase(Locale.ROOT));
+        if (!m.matches() || m.group(2) == null && m.group(4) == null) {
+            return null;
+        }
+        int hour = Integer.parseInt(m.group(1));
+        int minute = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+        int second = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
+        if (m.group(4) != null) {
+            if (hour < 1 || hour > 12) {
+                return null;
+            }
+            hour = hour % 12 + (m.group(4).equals("pm") ? 12 : 0);
+        }
+        return hour > 23 || minute > 59 || second > 59 ? null : String.format(Locale.ROOT, "%02d:%02d:%02d", hour, minute, second);
     }
 
     /** What's wrong with a cron expression, or null. The scheduler parses it fully at startup. */
@@ -259,6 +441,23 @@ final class ScheduledJobs {
             }
         }
         return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> stringValues(AnnotationMirror mirror, String key) {
+        for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry
+            : env.getElementUtils().getElementValuesWithDefaults(mirror).entrySet()) {
+            if (entry.getKey().getSimpleName().contentEquals(key)) {
+                Object value = entry.getValue().getValue();
+                if (value instanceof List<?> list) {
+                    return ((List<? extends AnnotationValue>) list).stream().map(v -> String.valueOf(v.getValue()).strip())
+                        .filter(v -> !v.isEmpty()).toList();
+                }
+                String one = String.valueOf(value).strip();
+                return one.isEmpty() ? List.of() : List.of(one);
+            }
+        }
+        return List.of();
     }
 
     private String stringValue(AnnotationMirror mirror, String key) {

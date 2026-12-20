@@ -10,7 +10,7 @@ import java.util.List;
  *
  * <pre>{@code
  * Jobs.of(c).job("Catalogue.sync", jobContext -> catalogue.sync(), "Catalogue#sync")
- *     .every("10d", "10:00", "")
+ *     .every("3mo", java.util.List.of("last"), java.util.List.of("18:00"), "", "")
  *     .cron("0 0 18 * * FRI", "");
  * }</pre>
  */
@@ -71,6 +71,12 @@ public final class Jobs {
         /** Also runs at an interval; {@code at} is a time of day for intervals in days, else empty. */
         public synchronized Builder every(String interval, String at, String zone) {
             schedules.add(Job.Schedule.every(interval, at, zone));
+            return this;
+        }
+
+        /** Also runs at an interval, on the {@code on} days, at the {@code at} times, from {@code from} (ADR 0038). */
+        public synchronized Builder every(String interval, List<String> on, List<String> at, String from, String zone) {
+            schedules.add(Job.Schedule.every(interval, on, at, from, zone));
             return this;
         }
     }

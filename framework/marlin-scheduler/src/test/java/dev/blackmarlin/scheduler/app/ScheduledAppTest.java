@@ -44,7 +44,7 @@ class ScheduledAppTest {
             List<Map<String, Object>> jobs = (List<Map<String, Object>>) page.get("jobs");
             assertEquals(List.of("Cleanup.sweep", "nightly-report"), jobs.stream().map(j -> j.get("name")).toList());
             assertEquals("every 100ms", jobs.get(0).get("schedule"));
-            assertEquals("0 0 3 * * * (Europe/Paris) and every 7d at 18:30 (Europe/Paris)", jobs.get(1).get("schedule"));
+            assertEquals("0 0 3 * * * (Europe/Paris) and every 7 days at 18:30 (Europe/Paris)", jobs.get(1).get("schedule"));
 
             assertEquals(403, app.client().post("/_marlin/api/jobs/run?name=Cleanup.sweep", null).status(),
                 "another site's page can't start jobs");

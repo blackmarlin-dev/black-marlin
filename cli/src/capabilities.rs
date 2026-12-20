@@ -149,12 +149,13 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-scheduler\")"],
         build_block: "",
-        config: "marlin:\n  scheduler:\n    # The time zone of @Cron and @Every(at = ...) jobs that don't name one.\n    zone: UTC\n",
+        config: "marlin:\n  scheduler:\n    # The time zone of @Cron and calendar @Every jobs that don't name one.\n    zone: UTC\n",
         test_config: "",
         env: "",
         note: "Put @Cron(\"0 0 3 * * *\") or @Every(\"5m\") on a public method of a provider; stack several on one method \
-               to run it at each of them, and use @Every(value = \"7d\", at = \"09:00\") for a time of day. Jobs are off in \
-               the test profile, and the Dev UI lists them with a Run now button.",
+               to run it at each of them, use @Every(value = \"1d\", at = \"09:00\") for a time of day, and \
+               @Every(value = \"3mo\", on = \"last\", at = \"18:00\") for days of the week, month or year. Jobs are off \
+               in the test profile, and the Dev UI lists them with their next runs and a Run now button.",
     },
     Capability {
         name: "queue",
