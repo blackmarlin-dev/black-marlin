@@ -31,9 +31,10 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * Runs one rpc of a {@link GrpcService}: each call gets its own virtual thread, which runs the
  * access check and the handler as a request (so authenticators, tenancy and audit work as for
- * routes) and answers with a gRPC status. Streamed requests are asked for one at a time as the
- * handler reads them, and replies wait while the client isn't ready, so neither side fills
- * memory. A deadline that passes, or a client that cancels, interrupts the handler's thread.
+ * routes) and answers with a gRPC status. Streamed requests are taken as they arrive (Helidon
+ * holds them in memory either way, and tells us the client is done only after handing over the
+ * ones asked for), and replies wait while the client isn't ready. A deadline that passes, or a
+ * client that cancels, interrupts the handler's thread.
  */
 final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
 
@@ -49,11 +50,13 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
     private final MarlinApp app;
     private final GrpcCalls.Call<Q, R> call;
     private final boolean expose;
+    private final int maxMessageSize;
 
-    CallHandler(MarlinApp app, GrpcCalls.Call<Q, R> call, boolean expose) {
+    CallHandler(MarlinApp app, GrpcCalls.Call<Q, R> call, boolean expose, int maxMessageSize) {
         this.app = app;
         this.call = call;
         this.expose = expose;
+        this.maxMessageSize = maxMessageSize;
     }
 
     @Override
@@ -99,7 +102,10 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
             }
             boolean streamingIn = call.kind() == GrpcCalls.Kind.CLIENT_STREAMING || call.kind() == GrpcCalls.Kind.BIDI_STREAMING;
             if (streamingIn) {
-                withLock(() -> serverCall.request(1));
+                // All of them: Helidon queues what the client sends without bound anyway, and
+                // signals half-close after delivering only what was asked for, so asking one at a
+                // time would lose the messages still queued when the client finishes.
+                withLock(() -> serverCall.request(Integer.MAX_VALUE));
                 startWorker();
             } else {
                 // Two, so a client that sends a second message to a unary rpc is caught.
@@ -113,7 +119,18 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
         public void onMessage(Q message) {
             lock.lock();
             try {
+                if (finished) {
+                    return;
+                }
                 received++;
+                // Helidon reads a whole message before handing it over, and has no limit of its own.
+                if (message instanceof com.google.protobuf.MessageLite lite && lite.getSerializedSize() > maxMessageSize) {
+                    finishLocked(Status.RESOURCE_EXHAUSTED.withDescription(method + " takes messages up to "
+                        + size(maxMessageSize) + ", but the client sent " + size(lite.getSerializedSize()) + ". Send less per"
+                        + " message, or raise marlin.grpc.max-message-size."), new Metadata());
+                    interruptWorkerLocked();
+                    return;
+                }
                 if (call.kind() == GrpcCalls.Kind.UNARY || call.kind() == GrpcCalls.Kind.SERVER_STREAMING) {
                     if (received > 1) {
                         finishLocked(Status.INTERNAL.withDescription(method + " takes one request, but the client sent more."),
@@ -268,7 +285,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
             }
         }
 
-        /** The streamed requests, asked for one at a time as the handler reads them. */
+        /** The streamed requests, in the order the client sent them. */
         private Requests<Q> requests() {
             return new Requests<>() {
                 private boolean taken;
@@ -307,12 +324,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                             }
                             lock.lock();
                             try {
-                                Q message = inbox.poll();
-                                // Also after the client finished sending: messages it sent before may still wait.
-                                if (!finished) {
-                                    serverCall.request(1);
-                                }
-                                return message;
+                                return inbox.poll();
                             } finally {
                                 lock.unlock();
                             }
@@ -361,6 +373,12 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                 serverCall.close(status, trailers);
             } catch (RuntimeException e) {
                 LOG.log(System.Logger.Level.DEBUG, "Couldn't close " + method + "; the client may have gone", e);
+            }
+        }
+
+        private void interruptWorkerLocked() {
+            if (worker != null) {
+                worker.interrupt();
             }
         }
 
@@ -419,6 +437,22 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
             SocketAddress address = serverCall.getAttributes().get(Grpc.TRANSPORT_ATTR_REMOTE_ADDR);
             return address instanceof InetSocketAddress inet ? inet.getHostString() : "unknown";
         }
+    }
+
+    /** A byte count as people write it: 512 bytes, 4KB, 4.5MB. */
+    static String size(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " bytes";
+        }
+        if (bytes < 1024 * 1024) {
+            return trim(bytes / 1024.0) + "KB";
+        }
+        return trim(bytes / (1024.0 * 1024)) + "MB";
+    }
+
+    private static String trim(double value) {
+        String text = String.format(Locale.ROOT, "%.1f", value);
+        return text.endsWith(".0") ? text.substring(0, text.length() - 2) : text;
     }
 
     /** The metadata by lower-case key, without binary values. */

@@ -62,6 +62,7 @@ testcontainers-kafka = { module = "org.testcontainers:testcontainers-kafka", ver
 kafka-clients = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka" }
 helidon-webserver-grpc = { module = "io.helidon.webserver:helidon-webserver-grpc", version.ref = "helidon" }
 grpc-okhttp = { module = "io.grpc:grpc-okhttp", version.ref = "grpc" }
+grpc-services = { module = "io.grpc:grpc-services", version.ref = "grpc" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 grpc-api = { module = "io.grpc:grpc-api", version.ref = "grpc" }
 grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }

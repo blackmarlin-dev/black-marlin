@@ -54,15 +54,30 @@ final class GrpcErrors {
                 if (http.responseStatus() >= 500) {
                     LOG.log(System.Logger.Level.WARNING, method + " answered " + http.responseStatus() + ": " + http.getMessage());
                 }
-                return new Outcome(code(http.responseStatus()).toStatus()
-                    .withDescription(expose ? http.getMessage() : http.detail()), new Metadata());
+                Status.Code code = http.responseStatus() == 409 && uniqueViolation(http)
+                    ? Status.Code.ALREADY_EXISTS : code(http.responseStatus());
+                return new Outcome(code.toStatus().withDescription(expose ? http.getMessage() : http.detail()), new Metadata());
             }
             default -> {
+                if (uniqueViolation(cause)) {
+                    return new Outcome(Status.ALREADY_EXISTS.withDescription(expose ? cause.getMessage()
+                        : "A row with this id or another unique value already exists."), new Metadata());
+                }
                 LOG.log(System.Logger.Level.ERROR, "Unhandled error in " + method, cause);
                 return new Outcome(Status.INTERNAL.withDescription(expose ? cause.toString() : "Unexpected error. See the server log."),
                     new Metadata());
             }
         }
+    }
+
+    /** Whether a database unique violation (SQLSTATE 23505) is among the causes. */
+    static boolean uniqueViolation(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The gRPC code for an HTTP status, as ADR 0037's table has it. */

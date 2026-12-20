@@ -23,6 +23,8 @@ class GrpcServicesTest {
         public final class GreeterGrpc {
             public static final String SERVICE_NAME = "shop.Greeter";
 
+            public static io.grpc.ServiceDescriptor getServiceDescriptor() { return null; }
+
             @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + "/SayHello", requestType = Hello.class,
                 responseType = Reply.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
             public static io.grpc.MethodDescriptor<Hello, Reply> getSayHelloMethod() { return null; }

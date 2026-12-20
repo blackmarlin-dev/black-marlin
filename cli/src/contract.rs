@@ -19,6 +19,10 @@
 //! project (one in marlin.yml, or a sibling in the same services folder that declares `@Event`s),
 //! the records the side with `@Consumer`s reads are compared with the records the other side
 //! publishes.
+//!
+//! gRPC services (ADR 0037) are checked from the `.proto` files: for each `@GrpcClient` that calls a
+//! service another Marlin project serves (one in marlin.yml, or a sibling with `.proto` files),
+//! the client's copy of the file is compared with the serving project's, by full service name.
 
 use std::path::{Path, PathBuf};
 
@@ -647,6 +651,182 @@ fn event_peers(project: &Project, links: &[Link]) -> Vec<Project> {
     out
 }
 
+// ------------------------------------------------------------------ gRPC: .proto files
+
+struct ProtoFile {
+    /// From the project's root, for messages.
+    path: String,
+    proto: crate::proto::Proto,
+}
+
+/// The `.proto` files under the project's `src/main/proto`. One that can't be read is left out:
+/// the build reports it.
+fn proto_files(project: &Project) -> Vec<ProtoFile> {
+    let mut out = Vec::new();
+    let mut stack = vec![project.root.join("src/main/proto")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "proto") {
+                let shown = path.strip_prefix(&project.root).unwrap_or(&path).display().to_string();
+                if let Some(proto) = std::fs::read_to_string(&path).ok().and_then(|t| crate::proto::parse(&t, &shown).ok()) {
+                    out.push(ProtoFile { path: shown, proto });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn full_name(package: &Option<String>, name: &str) -> String {
+    match package {
+        Some(p) => format!("{p}.{name}"),
+        None => name.to_string(),
+    }
+}
+
+/// The file that defines a service, by full name, and the service.
+fn find_service<'a>(files: &'a [ProtoFile], full: &str) -> Option<(&'a ProtoFile, &'a crate::proto::Service)> {
+    files.iter().find_map(|f| f.proto.services.iter().find(|s| full_name(&f.proto.package, &s.name) == full).map(|s| (f, s)))
+}
+
+/// A type as written in a file, relative to the file's package: `.acme.v1.Item` and `Item` read
+/// the same in `package acme.v1`.
+fn local_type(ty: &str, package: &Option<String>) -> String {
+    let (prefix, base) = match ty.strip_prefix("repeated ") {
+        Some(rest) => ("repeated ", rest),
+        None => ("", ty),
+    };
+    let base = base.trim_start_matches('.');
+    let base = match package {
+        Some(p) => base.strip_prefix(&format!("{p}.")).unwrap_or(base),
+        None => base,
+    };
+    format!("{prefix}{base}")
+}
+
+fn streams(streams_in: bool, streams_out: bool) -> &'static str {
+    match (streams_in, streams_out) {
+        (false, false) => "takes one request and answers once",
+        (false, true) => "streams its replies",
+        (true, false) => "streams its requests",
+        (true, true) => "streams both ways",
+    }
+}
+
+/// The client's copy of a service against the serving project's.
+fn compare_proto(client: &ProtoFile, cs: &crate::proto::Service, server: &ProtoFile, ss: &crate::proto::Service,
+                 server_name: &str) -> Vec<Problem> {
+    let mut out = Vec::new();
+    let fix = format!("Copy {server_name}'s {} over {}, then fix the calls to it.", server.path, client.path);
+    let (cp, sp) = (&client.proto.package, &server.proto.package);
+    for rpc in &cs.rpcs {
+        let call = format!("rpc {}", rpc.name);
+        let Some(served) = ss.rpcs.iter().find(|r| r.name == rpc.name) else {
+            out.push(Problem { level: Level::Error, call, text: format!(
+                "{server_name} doesn't serve it, so calls answer UNIMPLEMENTED. Put it back in {server_name}, or remove it from {} \
+                 and stop calling it.", client.path) });
+            continue;
+        };
+        for (side, mine, theirs) in [("takes", &rpc.request, &served.request), ("answers", &rpc.response, &served.response)] {
+            let (mine, theirs) = (local_type(mine, cp), local_type(theirs, sp));
+            if mine != theirs {
+                out.push(Problem { level: Level::Error, call: call.clone(), text: format!(
+                    "{side} {mine} in this copy but {theirs} in {server_name}'s. {fix}") });
+            }
+        }
+        if (rpc.streams_in, rpc.streams_out) != (served.streams_in, served.streams_out) {
+            out.push(Problem { level: Level::Error, call: call.clone(), text: format!(
+                "{} in this copy but {} in {server_name}'s. {fix}", streams(rpc.streams_in, rpc.streams_out),
+                streams(served.streams_in, served.streams_out)) });
+        }
+    }
+    for message in &client.proto.messages {
+        let Some(theirs) = server.proto.messages.iter().find(|m| m.name == message.name) else { continue };
+        let call = format!("message {}", message.name);
+        for field in &message.fields {
+            let mine = local_type(&field.ty, cp);
+            if let Some(same) = theirs.fields.iter().find(|f| f.number == field.number) {
+                let other = local_type(&same.ty, sp);
+                if mine != other {
+                    out.push(Problem { level: Level::Error, call: call.clone(), text: format!(
+                        "field {} is `{mine} {}` in this copy but `{other} {}` in {server_name}'s, so the two sides misread it. {fix}",
+                        field.number, field.name, same.name) });
+                }
+            } else if let Some(moved) = theirs.fields.iter().find(|f| f.name == field.name) {
+                out.push(Problem { level: Level::Error, call: call.clone(), text: format!(
+                    "field `{}` is number {} in this copy but {} in {server_name}'s, so its value is lost on the way. {fix}",
+                    field.name, field.number, moved.number) });
+            } else if !theirs.reserves(field.number, &field.name) {
+                out.push(Problem { level: Level::Warning, call: call.clone(), text: format!(
+                    "field `{}` ({}) is gone from {server_name}'s copy, and the number isn't reserved there, so a later field \
+                     could reuse it with another meaning. Add `reserved {};` to {} in {}.",
+                    field.name, field.number, field.number, message.name, server.path) });
+            }
+        }
+    }
+    out
+}
+
+struct GrpcReport {
+    service: String,
+    caller: String,
+    server: String,
+    rpcs: usize,
+    problems: Vec<Problem>,
+}
+
+/// The services `caller`'s `@GrpcClient`s call that `server` serves, compared.
+fn compare_grpc(caller: &Value, caller_files: &[ProtoFile], caller_name: &str,
+                server: &Value, server_files: &[ProtoFile], server_name: &str) -> Vec<GrpcReport> {
+    let served: Vec<String> = server["grpc"]["services"].as_array().cloned().unwrap_or_default().iter()
+        .filter_map(|s| s["service"].as_str().map(str::to_string)).collect();
+    let mut called: Vec<String> = caller["grpc"]["clients"].as_array().cloned().unwrap_or_default().iter()
+        .filter_map(|c| c["service"].as_str().map(str::to_string)).collect();
+    called.dedup();
+    let mut out = Vec::new();
+    for service in called.into_iter().filter(|s| served.contains(s)) {
+        let (Some((cf, cs)), Some((sf, ss))) = (find_service(caller_files, &service), find_service(server_files, &service)) else {
+            continue;
+        };
+        out.push(GrpcReport { problems: compare_proto(cf, cs, sf, ss, server_name), service, caller: caller_name.to_string(),
+                              server: server_name.to_string(), rpcs: cs.rpcs.len() });
+    }
+    out
+}
+
+/// The other Marlin projects to compare `.proto` files with: those marlin.yml links to, and the
+/// siblings in the same services folder that define a service this project's files also define.
+fn grpc_peers(project: &Project, links: &[Link], ours: &[ProtoFile]) -> Vec<Project> {
+    let names: Vec<String> = ours.iter()
+        .flat_map(|f| f.proto.services.iter().map(|s| full_name(&f.proto.package, &s.name))).collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let shares = |other: &Project| proto_files(other).iter()
+        .any(|f| f.proto.services.iter().any(|s| names.contains(&full_name(&f.proto.package, &s.name))));
+    let own = project.root.canonicalize().unwrap_or_else(|_| project.root.clone());
+    let mut seen = vec![own];
+    let mut out = Vec::new();
+    let mut candidates: Vec<Project> = links.iter()
+        .filter_map(|l| match source(project, &l.source) { Ok(Source::Marlin(p)) => Some(p), _ => None }).collect();
+    if let Some(folder) = crate::services::folder(&project.root) {
+        candidates.extend(crate::services::projects_in(&folder).iter().filter_map(|d| Project::load(d).ok()));
+    }
+    for other in candidates {
+        let path = other.root.canonicalize().unwrap_or_else(|_| other.root.clone());
+        if !seen.contains(&path) && shares(&other) {
+            seen.push(path);
+            out.push(other);
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------------ marlin.yml and sources
 
 struct Link {
@@ -729,12 +909,16 @@ pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
     } else {
         Vec::new()
     };
-    if links.is_empty() && peers.is_empty() {
+    let our_protos = proto_files(project);
+    let grpc_peers: Vec<Project> =
+        grpc_peers(project, &links, &our_protos).into_iter().filter(|p| only.is_none_or_eq(&p.name)).collect();
+    if links.is_empty() && peers.is_empty() && grpc_peers.is_empty() {
         bail!(
             "marlin.yml lists no {}. Add the services this app calls, and the apps that call it:\n\n\
              services:\n  payments:\n    contract: ../payments   # a project folder, or an OpenAPI JSON file or URL\n\
              consumers:\n  orders: ../orders\n\n\
-             Kafka events are compared with these projects too, and with the projects beside this one that declare @Event records.",
+             Kafka events and .proto files are compared with these projects too, and with the projects beside this one that \
+             declare @Event records or share a gRPC service.",
             only.map(|o| format!("service or consumer named {o}")).unwrap_or_else(|| "services or consumers".into())
         );
     }
@@ -804,6 +988,29 @@ pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
             }));
         }
     }
+    let mut grpc_reports = Vec::new();
+    for peer in &grpc_peers {
+        let theirs = metadata::compiled(peer, "check", "marlin contract check")?;
+        let their_protos = proto_files(peer);
+        let mut found = compare_grpc(&ours, &our_protos, &project.name, &theirs, &their_protos, &peer.name);
+        found.extend(compare_grpc(&theirs, &their_protos, &peer.name, &ours, &our_protos, &project.name));
+        for report in found {
+            text.push_str(&format!("{} calls {} over gRPC ({}): {} rpc{} checked\n", report.caller, report.server, report.service,
+                report.rpcs, if report.rpcs == 1 { "" } else { "s" }));
+            for p in &report.problems {
+                let level = if p.level == Level::Error { "error" } else { "warning" };
+                text.push_str(&format!("  {level}: {}: {}\n", p.call, p.text));
+            }
+            errors += report.problems.iter().filter(|p| p.level == Level::Error).count();
+            warnings += report.problems.iter().filter(|p| p.level == Level::Warning).count();
+            grpc_reports.push(json!({
+                "service": report.service, "caller": report.caller, "server": report.server, "rpcs": report.rpcs,
+                "problems": report.problems.iter().map(|p| json!({
+                    "level": if p.level == Level::Error { "error" } else { "warning" }, "at": p.call, "text": p.text
+                })).collect::<Vec<_>>(),
+            }));
+        }
+    }
     text.push_str(&format!(
         "{} error{}, {} warning{}\n",
         errors,
@@ -811,7 +1018,7 @@ pub fn check(project: &Project, only: Option<&str>) -> Result<Output> {
         warnings,
         if warnings == 1 { "" } else { "s" }
     ));
-    let output = Output::new(json!({ "contracts": reports, "events": event_reports, "errors": errors, "warnings": warnings }), text);
+    let output = Output::new(json!({ "contracts": reports, "events": event_reports, "grpc": grpc_reports, "errors": errors, "warnings": warnings }), text);
     Ok(if errors > 0 { output.failing() } else { output })
 }
 
@@ -1037,6 +1244,74 @@ mod tests {
             "schemas": { "a.Payment": [{ "name": "id", "type": "java.lang.String", "required": false }] }
         });
         assert!(compare(&calls(&consumer, "payments"), &routes, "payments", "orders").is_empty());
+    }
+
+    const SERVED: &str = r#"syntax = "proto3";
+package acme.stock.v1;
+service Stock {
+  rpc Get (ItemRequest) returns (Item);
+  rpc Watch (ItemRequest) returns (stream Item);
+}
+message ItemRequest { string sku = 1; }
+message Item {
+  reserved 4;
+  string sku = 1;
+  int64 count = 3;
+  repeated string tags = 5;
+}
+"#;
+
+    fn file(path: &str, text: &str) -> ProtoFile {
+        ProtoFile { path: path.into(), proto: crate::proto::parse(text, path).unwrap() }
+    }
+
+    fn grpc_meta(serves: &[&str], calls: &[&str]) -> Value {
+        json!({ "grpc": {
+            "services": serves.iter().map(|s| json!({ "service": s })).collect::<Vec<_>>(),
+            "clients": calls.iter().map(|s| json!({ "name": "stock", "service": s })).collect::<Vec<_>>(),
+        } })
+    }
+
+    fn grpc_texts(client_copy: &str) -> Vec<String> {
+        let reports = compare_grpc(&grpc_meta(&[], &["acme.stock.v1.Stock"]), &[file("src/main/proto/acme/stock/v1/stock.proto", client_copy)],
+            "orders", &grpc_meta(&["acme.stock.v1.Stock"], &[]), &[file("src/main/proto/stock.proto", SERVED)], "stock");
+        assert_eq!(reports.len(), 1);
+        reports[0].problems.iter()
+            .map(|p| format!("{}: {}: {}", if p.level == Level::Error { "error" } else { "warning" }, p.call, p.text)).collect()
+    }
+
+    #[test]
+    fn a_matching_proto_copy_has_no_problems() {
+        assert!(grpc_texts(SERVED).is_empty());
+        // Fully qualified names, a field renamed and a removed field the server reserves are all fine.
+        let copy = SERVED.replace("rpc Get (ItemRequest) returns (Item)", "rpc Get (.acme.stock.v1.ItemRequest) returns (acme.stock.v1.Item)")
+            .replace("int64 count = 3;", "int64 quantity = 3;\n  string old = 4;");
+        assert!(grpc_texts(&copy).is_empty(), "{:?}", grpc_texts(&copy));
+    }
+
+    #[test]
+    fn breaking_proto_changes_are_errors() {
+        let copy = SERVED.replace("rpc Watch (ItemRequest) returns (stream Item);", "rpc Watch (ItemRequest) returns (Item);\n  rpc Delete (ItemRequest) returns (Item);")
+            .replace("rpc Get (ItemRequest) returns (Item)", "rpc Get (Item) returns (Item)")
+            .replace("int64 count = 3;", "int32 count = 3;")
+            .replace("repeated string tags = 5;", "repeated string tags = 6;\n  string colour = 7;");
+        let texts = grpc_texts(&copy);
+        let has = |needle: &str| assert!(texts.iter().any(|t| t.contains(needle)), "no {needle:?} in {texts:#?}");
+        has("error: rpc Get: takes Item in this copy but ItemRequest in stock's. Copy stock's src/main/proto/stock.proto over");
+        has("error: rpc Watch: takes one request and answers once in this copy but streams its replies in stock's.");
+        has("error: rpc Delete: stock doesn't serve it, so calls answer UNIMPLEMENTED.");
+        has("error: message Item: field 3 is `int32 count` in this copy but `int64 count` in stock's");
+        has("error: message Item: field `tags` is number 6 in this copy but 5 in stock's");
+        has("warning: message Item: field `colour` (7) is gone from stock's copy, and the number isn't reserved there");
+        has("Add `reserved 7;` to Item in src/main/proto/stock.proto.");
+        assert_eq!(texts.len(), 6, "{texts:#?}");
+    }
+
+    #[test]
+    fn only_services_one_side_calls_and_the_other_serves_are_compared() {
+        let ours = [file("a.proto", SERVED)];
+        assert!(compare_grpc(&grpc_meta(&[], &[]), &ours, "orders", &grpc_meta(&["acme.stock.v1.Stock"], &[]), &ours, "stock").is_empty());
+        assert!(compare_grpc(&grpc_meta(&[], &["acme.stock.v1.Stock"]), &ours, "orders", &grpc_meta(&[], &[]), &ours, "stock").is_empty());
     }
 
     #[test]

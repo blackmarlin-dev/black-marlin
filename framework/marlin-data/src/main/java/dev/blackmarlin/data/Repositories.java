@@ -35,8 +35,9 @@ public final class Repositories {
     public static RuntimeException translate(DataException e, String entity) {
         String constraint = e.constraint() == null ? "" : " (" + e.constraint() + ")";
         return switch (e.sqlState() == null ? "" : e.sqlState()) {
-            case "23505" -> HttpStatusException.conflict("A " + entity + " with this id or another unique value already"
-                + " exists" + constraint + ".");
+            // The database error stays the cause, so gRPC can answer ALREADY_EXISTS instead of ABORTED.
+            case "23505" -> new HttpStatusException(409, "A " + entity + " with this id or another unique value already"
+                + " exists" + constraint + ".", e);
             case "23503" -> HttpStatusException.conflict("This " + entity + " refers to a row that doesn't exist, or other"
                 + " rows still refer to it" + constraint + ".");
             case "23514" -> HttpStatusException.conflict("This " + entity + " breaks a check in the database" + constraint + ".");

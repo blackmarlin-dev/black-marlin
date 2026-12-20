@@ -43,6 +43,27 @@ class GrpcAppTest {
     }
 
     @Test
+    void aMethodTheAppDoesntServeIsUnimplemented() {
+        io.grpc.Channel channel = app.grpc(c -> c);
+        for (String method : List.of("marlin.test.Greeter/Nope", "marlin.test.Nobody/SayHello")) {
+            var descriptor = GreeterGrpc.getSayHelloMethod().toBuilder().setFullMethodName(method).build();
+            StatusRuntimeException e = assertThrows(StatusRuntimeException.class,
+                () -> io.grpc.stub.ClientCalls.blockingUnaryCall(channel, descriptor, io.grpc.CallOptions.DEFAULT, named("Ada")));
+            assertEquals(Status.Code.UNIMPLEMENTED, e.getStatus().getCode(), method + ": " + e.getStatus());
+        }
+    }
+
+    @Test
+    void reflectionIsOffOutsideDev() {
+        var call = app.grpc(io.grpc.reflection.v1.ServerReflectionGrpc::newBlockingV2Stub).serverReflectionInfo();
+        io.grpc.StatusException e = assertThrows(io.grpc.StatusException.class, () -> {
+            call.write(io.grpc.reflection.v1.ServerReflectionRequest.newBuilder().setListServices("").build());
+            call.read();
+        });
+        assertEquals(Status.Code.UNIMPLEMENTED, e.getStatus().getCode(), e.getStatus().toString());
+    }
+
+    @Test
     void aUnaryRpcIsServedOnTheAppsPortBesideHttp() {
         GreeterGrpc.GreeterBlockingStub greeter = app.grpc(GreeterGrpc::newBlockingStub);
         assertEquals("Hello Ada", greeter.sayHello(named("Ada")).getMessage());
