@@ -1,6 +1,6 @@
 # 0038. Readable schedules: weeks, months and years in `@Every`, and `Repeat` constants
 
-**Status:** proposed · **Date:** 2026-12-20 · **Builds on:** [0019](0019-scheduler-from-annotations-with-optional-locks.md)
+**Status:** accepted · **Date:** 2026-12-20 · **Builds on:** [0019](0019-scheduler-from-annotations-with-optional-locks.md)
 
 ## Context
 `@Every` takes intervals up to days: `30s`, `5m`, `10d`, with `at` for a time of day. Anything
