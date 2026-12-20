@@ -283,7 +283,9 @@ cp "$repo/scripts/e2e/ts-client/check.ts" ../web/check.ts
   --module commonjs --outDir ../web/dist ../web/check.ts
 ./gradlew --quiet installDist
 port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-build/install/tsshop/bin/tsshop --marlin.server.port="$port" > app.log 2>&1 &
+# The client contract is on, with a token, so the frontend side can read it like staging.
+build/install/tsshop/bin/tsshop --marlin.server.port="$port" --marlin.client.contract.enabled=true \
+  --marlin.client.contract.token=e2e-contract > app.log 2>&1 &
 app_pid=$!
 trap 'kill "$app_pid" 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do
@@ -292,9 +294,27 @@ for _ in $(seq 1 60); do
 done
 node ../web/dist/check.js "http://127.0.0.1:$port" > ts-run.txt 2>&1 || true
 cat ts-run.txt
+# One file, read from the running app as a frontend developer would, without the backend.
+mkdir -p ../web-one
+(cd ../web-one && CONTRACT_TOKEN=e2e-contract "$marlin" ts-client --from "http://127.0.0.1:$port" \
+  --token-env CONTRACT_TOKEN --out api.ts > ../tsshop/ts-one.txt 2>&1) || { cat ts-one.txt; echo "error: marlin ts-client --from the running app failed" >&2; exit 1; }
+(cd ../web-one && CONTRACT_TOKEN=e2e-contract "$marlin" ts-client --from "http://127.0.0.1:$port" \
+  --token-env CONTRACT_TOKEN --out api.ts --check >/dev/null) || { echo "error: the client written --from the app isn't current" >&2; exit 1; }
+set +e
+(cd ../web-one && "$marlin" ts-client --from "http://127.0.0.1:$port" --out api.ts > ../tsshop/ts-denied.txt 2>&1)
+code=$?
+set -e
+[ "$code" != 0 ] && grep -q "needs the contract token" ts-denied.txt \
+  || { cat ts-denied.txt; echo "error: the contract was read without its token" >&2; exit 1; }
+sed 's#"./api/runtime"#"./api"#' "$repo/scripts/e2e/ts-client/check.ts" > ../web-one/check.ts
+../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
+  --module commonjs --outDir ../web-one/dist ../web-one/check.ts
+node ../web-one/dist/check.js "http://127.0.0.1:$port" > ts-one-run.txt 2>&1 || true
+cat ts-one-run.txt
 kill "$app_pid"; wait "$app_pid" 2>/dev/null || true
 trap - EXIT
 grep -q "^ts-client OK" ts-run.txt || { cat app.log; echo "error: the TypeScript client's calls failed" >&2; exit 1; }
+grep -q "^ts-client OK" ts-one-run.txt || { cat app.log; echo "error: the one-file TypeScript client's calls failed" >&2; exit 1; }
 
 step "marlin new with postgres, security and ai features, and JSON logs"
 cd "$work"

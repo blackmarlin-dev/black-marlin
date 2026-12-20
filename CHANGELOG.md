@@ -15,6 +15,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   files (`[]` for none), `marlin.config.import` adds YAML files (`optional:`, `classpath:`,
   `{profile}`), and `config.get(key, Type.class)` reads one key with the records' conversions.
   The guide has a "Coming from NestJS" table.
+- **TypeScript client:** `marlin ts-client --out src/api.ts` writes one file; a folder still
+  gets the separate files. `--from https://staging.example.com` (or a contract file) writes it
+  from a running app's `/_marlin/client.json`, on in dev and token-protected elsewhere, so
+  frontend developers don't need the backend's code.
 - **Changed:** a list in a later config file (a profile file, `./config/` or an import) replaces
   the earlier list instead of merging item by item, and `[]` clears it.
 

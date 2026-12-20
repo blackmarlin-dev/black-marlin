@@ -1,6 +1,6 @@
 # 0040. The TypeScript client for teams: one file, from a running app, as a package
 
-**Status:** proposed · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md)
+**Status:** accepted; T1 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md)
 
 ## Context
 `marlin ts-client` (ADR 0033) writes six files into a frontend folder from the backend's compiled
@@ -81,3 +81,17 @@ for other setups:
 - **T2:** `--package` (JavaScript, declarations and `package.json`).
 - **T3:** the fingerprint, the `Marlin-Api` header and `onStaleApi`, `--check --from`, and the
   guide's "Working in a team" section.
+
+## As built (T1)
+- The single file is the runtime followed by the schemas, route table, client and sign-in
+  helpers, without the imports that joined the files. Records are named directly (`Order`, not
+  `S.Order`). A record or enum named like one of the client's own names (`Problem`, `Client`,
+  `Result`) gets a `_` added. That applies to the folder too, where `export *` used to hide such a
+  record silently.
+- `/_marlin/client.json` is served by core, next to the health routes. It merges the routes,
+  schemas, enums and unions of every `marlin-metadata.json` on the classpath, and adds `app` and
+  `version` from `app.name` and `app.version`. The token is compared in constant time.
+- Turned on outside `dev` without a token, startup fails naming the fix.
+- `--from <url>` fetches with curl, as `marlin contract check` does, and sends the token header
+  on curl's stdin, so it isn't in the process list. `--from` runs without a `marlin.yml`, and
+  then `--out` is needed every time.

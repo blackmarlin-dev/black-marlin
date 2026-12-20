@@ -11,8 +11,8 @@ TypeScript with no dependencies, so it runs anywhere `fetch` does: browsers, Rea
 Node 18+, Deno and Bun.
 
 ```bash
-marlin ts-client --out ../web/src/api     # write it; the folder is saved in marlin.yml
-marlin ts-client --check                   # exit 1 when the written client is out of date (CI)
+marlin ts-client --out ../web/src/api.ts   # write it; the path is saved in marlin.yml
+marlin ts-client --check                    # exit 1 when the written client is out of date (CI)
 ```
 
 ```ts
@@ -30,7 +30,18 @@ the command after changing the API, or keep `marlin dev` running: with `ts-clien
 `marlin.yml`, it writes the client again after each build that changed it. TypeScript then marks
 every call the change broke.
 
-## What's in the folder
+## What's in the file
+
+One file holds the runtime (requests, errors, retries, forms), a type per record and enum with a
+validator for each record that has constraints, the route table, `createClient` and the `Api`
+type, and `tokens()` and `session()` when the app has marlin-accounts' sign-in routes. Bundlers
+leave out what you don't import.
+
+Commit it with the frontend. Don't edit it: it says it's generated, and the next run replaces
+it. A record whose name is taken by the client itself, such as `Problem` or `Client`, gets a `_`
+added (`Problem_`).
+
+`--out` naming a folder instead (`--out ../web/src/api`) writes the same parts as separate files:
 
 | File | What it has |
 | --- | --- |
@@ -41,8 +52,43 @@ every call the change broke.
 | `runtime.ts` | Requests, errors, retries and forms, the same in every client |
 | `index.ts` | What you import |
 
-Commit the folder with the frontend. Don't edit it: each file says it's generated, and the next
-run replaces it.
+## Working in a team
+
+When the backend and the frontend are different people, or different repositories, the frontend
+doesn't need the backend's code, Java or a build. It reads the API from a running app:
+
+```bash
+marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN --out src/api.ts
+marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN --out src/api.ts --check   # in CI
+```
+
+The app serves what the client is made from at `/_marlin/client.json`: the routes, records,
+enums and unions, without config keys, modules or access rules.
+
+- In the `dev` profile it's on, with no token, so `--from http://localhost:8080` works against a
+  backend developer's machine.
+- Elsewhere it's off. Staging turns it on with a token, since it lists every route:
+
+  ```yaml
+  # application-staging.yml
+  marlin:
+    client:
+      contract:
+        enabled: true
+        token: ${CLIENT_CONTRACT_TOKEN}
+  ```
+
+  Without the token the app doesn't start, and asked without it, the contract answers 401.
+- `--token-env` names the environment variable holding the token, so it stays out of shell
+  history and CI logs.
+
+`--from` also takes a file: the contract saved from a running app, or the backend's
+`build/classes/java/main/META-INF/marlin/marlin-metadata.json`. Run from a frontend folder,
+`--out` is needed every time, so keep the command in a `package.json` script:
+
+```json
+{ "scripts": { "api": "marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN --out src/api.ts" } }
+```
 
 ## Calls
 
@@ -290,6 +336,6 @@ call still fails with the same error, so the code that made it can handle it too
 
 ## Without a bundler
 
-The files import each other without extensions (`./runtime`), which Vite, Next.js, webpack and
-React Native's Metro all resolve. To run the client in Node without a bundler, compile it with
-`tsc --module commonjs`, or use a runner such as `tsx`.
+The single file imports nothing. The folder's files import each other without extensions
+(`./runtime`), which Vite, Next.js, webpack and React Native's Metro all resolve. To run either in
+Node without a bundler, compile it with `tsc`, or use a runner such as `tsx`.

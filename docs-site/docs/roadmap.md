@@ -51,6 +51,12 @@ Nothing is scheduled yet; the next step is chosen from the list below.
 
 ## Later
 
+- An AI assistant in the CLI, with your own model key: `marlin ai login anthropic|openai|gemini`
+  keeps the key in the system keychain (never in a file), `marlin ask` answers questions about
+  the project from its metadata, ADRs and docs, and `marlin fix` runs the build and proposes a
+  diff for its errors, which you review before it's applied. Model names stay configuration.
+  Meanwhile `marlin mcp` and the generated `AGENTS.md` give Claude Code, Codex, Gemini CLI and
+  others the same knowledge.
 - `marlin-gateway`: a gateway on the same core that routes HTTP/1.1, HTTP/2 and gRPC traffic to
   services by name.
 - A system of services from one command: `marlin new fintech-backend --services user-service,payment-service`

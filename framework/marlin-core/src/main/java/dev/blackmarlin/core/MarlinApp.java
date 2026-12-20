@@ -489,6 +489,8 @@ public final class MarlinApp {
         healthRoutes = new HealthRoutes(() -> state, this::healthChecks, config.getDuration("marlin.health.timeout", Duration.ofSeconds(5)),
             config.getBoolean("marlin.health.details", devOrTest));
         healthRoutes.register(this);
+        ClientContract.register(this, config, Thread.currentThread().getContextClassLoader() != null
+            ? Thread.currentThread().getContextClassLoader() : MarlinApp.class.getClassLoader());
         for (Map.Entry<String, StartupTask> task : beforeListen.entrySet()) {
             try {
                 task.getValue().run();
