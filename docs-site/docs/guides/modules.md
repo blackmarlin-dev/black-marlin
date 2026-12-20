@@ -110,10 +110,14 @@ public void wire(Container c, MarlinApp app) {
 
 ## Build-time checks
 
+Cycles fail the build, between providers and between modules, so there's no `forwardRef` as in
+NestJS: a cycle means two classes share something that belongs in a third.
+
 | Mistake | Error |
 | --- | --- |
 | Missing provider | `UsersService needs Db, but UsersModule doesn't provide it and none of its imports export it. Add Db to providers, or import a module that exports it.` |
 | Cycle | `Dependency cycle: A -> B -> A. Break it by moving shared logic into a third provider.` |
+| Modules importing each other | `Module import cycle: OrdersModule -> PaymentsModule -> OrdersModule. ... Move the providers they share into a module both import, and drop one of the imports.` |
 | Wrong parameter | `@Param("uid") doesn't match the path /users/{id}. Path parameters: [id].` |
 | Two constructors | `UsersService has 2 public constructors. Keep exactly one: Black Marlin injects through it.` |
 | Route conflict | Fails at startup, naming both handlers. |

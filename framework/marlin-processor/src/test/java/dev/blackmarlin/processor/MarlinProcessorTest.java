@@ -362,6 +362,29 @@ class MarlinProcessorTest {
             .assertError("Dependency cycle: A -> B -> A", "moving shared logic into a third provider");
     }
 
+    @Test
+    void moduleImportCycle() {
+        compile(
+            "AppModule", "@Module(imports = {AModule.class, BModule.class}) public final class AppModule {}",
+            "AModule", "@Module(imports = BModule.class, providers = A.class, exports = A.class) public final class AModule {}",
+            "BModule", "@Module(imports = CModule.class, providers = B.class, exports = B.class) public final class BModule {}",
+            "CModule", "@Module(imports = AModule.class) public final class CModule {}",
+            "A", "public class A { public A() {} }",
+            "B", "public class B { public B(A a) {} }")
+            .assertError("Module import cycle: AModule -> BModule -> CModule -> AModule", "into a module both import");
+    }
+
+    @Test
+    void aModuleImportedTwiceIsNoCycle() {
+        compile(
+            "AppModule", "@Module(imports = {AModule.class, BModule.class}) public final class AppModule {}",
+            "AModule", "@Module(imports = SharedModule.class) public final class AModule {}",
+            "BModule", "@Module(imports = SharedModule.class) public final class BModule {}",
+            "SharedModule", "@Module(providers = S.class, exports = S.class) public final class SharedModule {}",
+            "S", "public class S { public S() {} }")
+            .assertSucceeded();
+    }
+
     // ------------------------------------------------------------------ routes
 
     private static Compilation controller(String body, String... extra) {

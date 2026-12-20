@@ -868,6 +868,31 @@ public final class MarlinProcessor extends AbstractProcessor {
             this.wiringName = module.getSimpleName() + "_Wiring";
         }
 
+        /** The import path from {@code at} back to {@code start}, ending with {@code start}, or null when there's none. */
+        private List<String> importCycle(TypeElement start, TypeElement at, List<String> path, Set<String> seen) {
+            AnnotationMirror annotation = annotation(at, A + "Module");
+            if (annotation == null) {
+                return null;
+            }
+            for (TypeElement next : classes(annotation, "imports")) {
+                String name = next.getQualifiedName().toString();
+                if (next.equals(start)) {
+                    List<String> cycle = new ArrayList<>(path);
+                    cycle.add(name);
+                    return cycle;
+                }
+                if (seen.add(name)) {
+                    path.add(name);
+                    List<String> found = importCycle(start, next, path, seen);
+                    if (found != null) {
+                        return found;
+                    }
+                    path.removeLast();
+                }
+            }
+            return null;
+        }
+
         void generate() {
             if (module.getEnclosingElement().getKind() != ElementKind.PACKAGE) {
                 error(module, "@Module classes must be top-level classes. Move " + module.getSimpleName() + " into its own file.");
@@ -880,6 +905,17 @@ public final class MarlinProcessor extends AbstractProcessor {
             List<TypeElement> exports = classes(annotation, "exports");
             controllers.forEach(c -> listedControllers.add(c.getQualifiedName().toString()));
             chooseLocalNames(List.of(imports, providers, controllers, exports));
+
+            List<String> importCycle = importCycle(module, module, new ArrayList<>(List.of(module.getQualifiedName().toString())),
+                new HashSet<>());
+            // Reported once, on the cycle's first module by name, not on each module in it.
+            if (importCycle != null && importCycle.subList(0, importCycle.size() - 1).stream().min(String::compareTo)
+                    .orElseThrow().equals(module.getQualifiedName().toString())) {
+                fail(module, "Module import cycle: " + String.join(" -> ", importCycle.stream().map(MarlinProcessor::simple).toList())
+                    + ". Each module is wired after the ones it imports, so one of them would start before what it needs. Move the"
+                    + " providers they share into a module both import, and drop one of the imports.");
+                return;
+            }
 
             Set<String> external = new LinkedHashSet<>();
             for (TypeElement imported : imports) {
