@@ -1,6 +1,6 @@
 # 0042. A Data section in the Dev UI: entities, repositories and a SQL console
 
-**Status:** accepted; E1 built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
+**Status:** accepted; E1 and Q1 built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
 
 ## Context
 To see how the app maps to its database, or to look at the data, people open a separate client
@@ -143,3 +143,25 @@ replace them.
 - `marlin new` (through `marlin add dev-ui` and `openapi`) writes the `marlin.dev` and
   `marlin.openapi` switches into `application-dev.yml`, with a comment on each, so they can be found
   and turned off. `marlin remove` takes them out again.
+
+## As built (Q1)
+
+- `DataConsole` in marlin-data serves `POST /_marlin/api/data/query` and `/cancel`. Both need the
+  `X-Marlin-Dev` header and answer 404 to anyone but loopback, including a loopback proxy that
+  forwards a request from elsewhere (`X-Forwarded-For`). `/_marlin/api/data` reports the console's
+  settings only to loopback requests, so the tab shows only there.
+- `Db.connectAlone()` opens the console's connection with the pool's URL and current credentials,
+  outside the pool. Each query runs in `set transaction read only` with `set local
+  statement_timeout`, and is rolled back.
+- Without parameters a query runs as a plain statement, so a `?` stays SQL (jsonb's `?` operator)
+  and a script of several statements returns each result. With parameters, each value is sent
+  untyped, so Postgres infers its type from where it's used, as psql does.
+- Values come back as psql shows them: Postgres's text for most types, numbers and booleans as
+  such, `int8` beyond 2^53 as digits, `bytea` as a short hex prefix, and long text cut at 2,000
+  characters.
+- **Different from the decision:** Run and Explain from the query timeline don't fill in the values
+  the request used. The timeline never records them, since they can hold personal data, so the
+  console asks for each `?` instead.
+- In Explain, a write in a read-only transaction fails with SQLSTATE 25006. The console then shows
+  plain `explain`, the plan without timings, and says the statement wasn't run.
+- `marlin new` writes `marlin.dev.console.enabled: true` into `application-dev.yml`.

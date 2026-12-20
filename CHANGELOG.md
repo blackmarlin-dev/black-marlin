@@ -11,6 +11,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `META-INF/marlin/marlin-data.json`. Switched by `marlin.dev.data.enabled`. `marlin new` (and
   `marlin add dev-ui` / `openapi`) now writes the Dev UI and Swagger switches into
   `application-dev.yml`.
+- **Dev UI SQL console:** the Data section's Console tab runs SQL against the app's database in a
+  read-only transaction, on a connection of its own, with a timeout and a row cap. It has Explain,
+  Browse rows, and Open in console from the query timeline and repositories. It's only in the
+  `dev` profile (the app refuses to start with `marlin.dev.console.enabled: true` elsewhere), and
+  answers only requests from this machine.
 - **Scheduler:** readable schedules. `@Every` takes weeks, months and years (`2w`, `3mo`, `1y`, or
   words such as `"3 months"`), `on` for weekdays, days of the month (`last`, `first MON`) and dates
   (`MAR 15`), several `at` times and a `from` date, all checked at build time. `Repeat` constants

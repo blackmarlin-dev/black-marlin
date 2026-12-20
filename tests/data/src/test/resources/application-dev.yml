@@ -1,0 +1,4 @@
+# Lets tests add the dev profile, as DevUiConsoleTest does: the SQL console only runs in dev.
+marlin:
+  dev:
+    enabled: true

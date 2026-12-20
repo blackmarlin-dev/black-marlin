@@ -20,7 +20,9 @@ import java.util.Map;
  * The Dev UI's Data section (ADR 0042): the {@code @Table} records and repositories the processor
  * described in {@code META-INF/marlin/marlin-data.json}. Installed only when the Dev UI is on
  * ({@code marlin.dev.enabled}, on in the dev profile) and {@code marlin.dev.data.enabled} isn't
- * false. It reads build output only: no connection, no SQL.
+ * false. That part reads build output only: no connection, no SQL. The SQL console
+ * ({@link DataConsole}) has its own switch, {@code marlin.dev.console.enabled}, and runs only in
+ * the dev profile.
  */
 public final class DataFeature implements Feature {
 
@@ -34,13 +36,24 @@ public final class DataFeature implements Feature {
     @Override
     public void install(MarlinApp app) {
         Config config = app.config();
-        boolean dev = config.getBoolean("marlin.dev.enabled", config.hasProfile("dev"));
-        if (!dev || !config.getBoolean("marlin.dev.data.enabled", true)) {
+        boolean devUi = config.getBoolean("marlin.dev.enabled", config.hasProfile("dev"));
+        // Checked first: the console switched on outside dev stops the app, whatever else is off.
+        boolean console = DataConsole.enabled(config, devUi && config.getBoolean("marlin.dev.data.enabled", true));
+        if (!devUi || !config.getBoolean("marlin.dev.data.enabled", true)) {
             return;
         }
         ClassLoader loader = Thread.currentThread().getContextClassLoader() != null
             ? Thread.currentThread().getContextClassLoader() : DataFeature.class.getClassLoader();
-        app.internalRoute(HttpMethod.GET, "/_marlin/api/data", ctx -> ctx.json(catalog(loader)), "marlin-data#catalog");
+        DataConsole.Settings settings = console ? DataConsole.Settings.of(config) : null;
+        if (console) {
+            new DataConsole(() -> app.container().find(Db.class).orElse(null), settings).install(app);
+        }
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/data", ctx -> {
+            Map<String, Object> out = catalog(loader);
+            // The console answers only this machine, so only this machine is told it's there.
+            out.put("console", settings != null && DataConsole.local(ctx) ? settings.describe() : null);
+            ctx.json(out);
+        }, "marlin-data#catalog");
     }
 
     /**
