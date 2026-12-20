@@ -971,7 +971,7 @@ final class DevUiPage {
                   table.hidden = records.length === 0;
                   records.forEach(rec => {
                     const body = el("tbody");
-                    const head = el("th", { scope: "colgroup", colSpan: 4 }, rec.record, el("span", { className: "prefix" }, rec.prefix + ".*"));
+                    const head = el("th", { scope: "colgroup", colSpan: 4 }, rec.record, el("span", { className: "prefix" }, rec.prefix + ".*" + (rec.module ? " · scoped to " + rec.module.split(".").pop() : "")));
                     body.append(el("tr", { className: "record" }, head));
                     rec.keys.forEach(k => {
                       const key = cell(k.key);

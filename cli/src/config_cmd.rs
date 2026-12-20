@@ -163,7 +163,8 @@ pub fn run(project: &Project, profile: Option<&str>) -> Result<Output> {
     if !records.is_empty() {
         text.push_str("\nTyped config (@Config records):\n");
         for record in &records {
-            text.push_str(&format!("\n{} ({}.*)\n", record.simple_name(), record.prefix));
+            let scope = record.module.as_deref().map(|m| format!(", scoped to {}", metadata::simple(m))).unwrap_or_default();
+            text.push_str(&format!("\n{} ({}.*{scope})\n", record.simple_name(), record.prefix));
             let width = record.keys.iter().map(|k| k.key.len()).max().unwrap_or(10);
             for k in &record.keys {
                 let (shown, source) = match config.lookup(&k.key) {
@@ -182,7 +183,7 @@ pub fn run(project: &Project, profile: Option<&str>) -> Result<Output> {
                     (s, true) => format!("  ({s}, live)"),
                 };
                 text.push_str(&format!("  {:width$}  {:<14}  {shown}{note}\n", k.key, k.type_name));
-                typed.push(json!({ "record": record.record, "key": k.key, "type": k.type_name, "value": shown,
+                typed.push(json!({ "record": record.record, "module": record.module, "key": k.key, "type": k.type_name, "value": shown,
                     "source": source, "description": k.description, "live": k.live }));
             }
         }
@@ -494,6 +495,7 @@ mod tests {
         vec![ConfigRecord {
             record: "shop.PaymentsConfig".into(),
             prefix: "payments".into(),
+            module: None,
             keys: vec![
                 key("payments.gateway-url", "URI", "value", None, true),
                 key("payments.timeout", "Duration", "value", Some("10s"), false),

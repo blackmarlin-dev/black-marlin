@@ -118,6 +118,8 @@ impl ConfigKey {
 pub struct ConfigRecord {
     pub record: String,
     pub prefix: String,
+    /// The module whose `config` lists the record; `None` when any module can ask for it.
+    pub module: Option<String>,
     pub keys: Vec<ConfigKey>,
 }
 
@@ -143,6 +145,7 @@ pub fn config_records(value: &Value) -> Vec<ConfigRecord> {
                 .map(|r| ConfigRecord {
                     record: text(r, "record"),
                     prefix: text(r, "prefix"),
+                    module: r["module"].as_str().map(str::to_string),
                     keys: r["keys"]
                         .as_array()
                         .map(|keys| {
@@ -216,7 +219,7 @@ fn stale_note(m: &Metadata) -> &'static str {
     }
 }
 
-fn simple(name: &str) -> &str {
+pub fn simple(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
@@ -574,7 +577,7 @@ pub fn graph(project: &Project, format: &str) -> Result<Output> {
             let mut s = String::new();
             for module in &modules {
                 s.push_str(&format!("{}\n", module["name"].as_str().unwrap_or_default()));
-                for (label, key) in [("imports", "imports"), ("providers", "providers"), ("controllers", "controllers"), ("exports", "exports")] {
+                for (label, key) in [("imports", "imports"), ("providers", "providers"), ("controllers", "controllers"), ("exports", "exports"), ("config", "config")] {
                     let items: Vec<String> = strings(&module[key]).iter().map(|i| simple(i).to_string()).collect();
                     if !items.is_empty() {
                         s.push_str(&format!("  {label:<12} {}\n", items.join(", ")));
@@ -627,6 +630,9 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
     text.push_str(&format!("  Owns providers:   {}\n", list("providers")));
     text.push_str(&format!("  Controllers:      {}\n", list("controllers")));
     text.push_str(&format!("  Exports:          {}\n", list("exports")));
+    if !strings(&module["config"]).is_empty() {
+        text.push_str(&format!("  Config:           {}\n", list("config")));
+    }
     text.push_str(&format!("  Imports:          {}\n", list("imports")));
     text.push_str(&format!(
         "  Imported by:      {}\n",

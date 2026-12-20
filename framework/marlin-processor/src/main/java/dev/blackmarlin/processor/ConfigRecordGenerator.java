@@ -106,6 +106,20 @@ final class ConfigRecordGenerator {
         return (pkg.isEmpty() ? "" : pkg + ".") + local.replace('.', '_') + "_Config";
     }
 
+    /** Record → the modules whose config lists it; the first one owns it. */
+    private Map<String, List<String>> owners = Map.of();
+
+    /** Sets where each scoped record belongs, before readers are written. */
+    void owners(Map<String, List<String>> owners) {
+        this.owners = owners;
+    }
+
+    /** The module that owns {@code record}, or empty when any module can ask for it. */
+    private String owner(String record) {
+        List<String> list = owners.get(record);
+        return list == null || list.isEmpty() ? "" : list.getFirst();
+    }
+
     /** The JSON for marlin-metadata.json's {@code config} list. */
     List<String> metadata() {
         return List.copyOf(metadata.values());
@@ -161,7 +175,8 @@ final class ConfigRecordGenerator {
         if (!ok) {
             return;
         }
-        metadata.put(prefix, "{\"record\":" + MarlinProcessor.q(name) + ",\"prefix\":" + MarlinProcessor.q(prefix) + ",\"keys\":["
+        metadata.put(prefix, "{\"record\":" + MarlinProcessor.q(name) + ",\"prefix\":" + MarlinProcessor.q(prefix)
+            + (owner(name).isEmpty() ? "" : ",\"module\":" + MarlinProcessor.q(owner(name))) + ",\"keys\":["
             + String.join(",", keys.stream().map(Key::json).toList()) + "]}");
         write(record, prefix, keys, patternFields, methods, body, updates);
     }
@@ -386,6 +401,10 @@ final class ConfigRecordGenerator {
         s.append("    @Override\n    public Class<").append(type).append("> type() {\n        return ").append(type).append(".class;\n    }\n\n");
         s.append("    @Override\n    public String prefix() {\n        return PREFIX;\n    }\n\n");
         s.append("    @Override\n    public List<ConfigKey> keys() {\n        return KEYS;\n    }\n\n");
+        String owner = owner(record.getQualifiedName().toString());
+        if (!owner.isEmpty()) {
+            s.append("    @Override\n    public String module() {\n        return ").append(MarlinProcessor.q(owner)).append(";\n    }\n\n");
+        }
         s.append("    @Override\n    public ").append(type).append(" read(Config config) {\n");
         s.append("        ConfigRead in = new ConfigRead(config, ").append(MarlinProcessor.q(record.getSimpleName().toString()))
             .append(", PREFIX, KEYS);\n");

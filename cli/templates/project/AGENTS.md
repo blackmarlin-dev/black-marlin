@@ -54,8 +54,8 @@ Guidance for AI coding agents working in this Black Marlin project.
 - Config: `application.yml` + `application-<profile>.yml`; secrets come from `.env` or the
   environment through `${VAR}` placeholders. Never commit `.env`. Read a feature's settings
   through a record, not `config.getString`: `@Config("payments") record PaymentsConfig(URI
-  gatewayUrl, @Default("10s") Duration timeout) {}`, asked for in a constructor (no module lists
-  it). Keys are kebab case (`payments.gateway-url`, or `PAYMENTS_GATEWAY_URL`); unknown keys under
+  gatewayUrl, @Default("10s") Duration timeout) {}`, asked for in a constructor. List it in a
+  module's `config` (and `exports` to share it) when only that module should read it. Keys are kebab case (`payments.gateway-url`, or `PAYMENTS_GATEWAY_URL`); unknown keys under
   the prefix stop startup. Check a profile with `marlin config check --profile prod`. A value that
   must change without a restart is `Live<T>` (read it with `.get()` each time). Passwords and API
   keys are `Secret` components (call `.reveal()` where used; never log or store the result) and

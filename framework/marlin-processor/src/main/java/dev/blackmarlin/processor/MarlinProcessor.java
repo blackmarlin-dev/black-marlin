@@ -282,6 +282,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private boolean finished;
     private Validation validation;
     private ConfigRecordGenerator configRecords;
+    /** {@code @Config} record → the modules whose {@code config} lists it, by name; more than one is an error. */
+    private final Map<String, List<String>> configOwners = new HashMap<>();
     private TransactionalSubclass transactional;
     private CacheChecks cacheChecks;
 
@@ -491,6 +493,23 @@ public final class MarlinProcessor extends AbstractProcessor {
                     clients().ensure(type, this::error);
                 }
             }
+        }
+        // The module each scoped @Config record belongs to, before readers are written, since they name it.
+        TypeElement scopingModule = processingEnv.getElementUtils().getTypeElement(A + "Module");
+        if (scopingModule != null) {
+            for (Element element : round.getElementsAnnotatedWith(scopingModule)) {
+                AnnotationMirror mirror = annotation(element, A + "Module");
+                if (element instanceof TypeElement type && mirror != null) {
+                    for (TypeElement record : classes(mirror, "config")) {
+                        List<String> owners = configOwners.computeIfAbsent(record.getQualifiedName().toString(), k -> new ArrayList<>());
+                        if (!owners.contains(type.getQualifiedName().toString())) {
+                            owners.add(type.getQualifiedName().toString());
+                            owners.sort(null);
+                        }
+                    }
+                }
+            }
+            configRecords().owners(configOwners);
         }
         // Config records get their reader whether or not anything injects them yet.
         TypeElement configAnnotation = processingEnv.getElementUtils().getTypeElement(ConfigRecordGenerator.CONFIG);
@@ -868,6 +887,31 @@ public final class MarlinProcessor extends AbstractProcessor {
             this.wiringName = module.getSimpleName() + "_Wiring";
         }
 
+        /**
+         * The module whose config lists {@code record}: one compiled now, or an imported module from a
+         * library. Null when none does, so any module can ask for it.
+         */
+        private String configOwner(String record, List<TypeElement> imports) {
+            List<String> owners = configOwners.get(record);
+            if (owners != null && !owners.isEmpty()) {
+                return owners.getFirst();
+            }
+            for (TypeElement imported : imports) {
+                AnnotationMirror mirror = annotation(imported, A + "Module");
+                if (mirror != null && classes(mirror, "config").stream().anyMatch(t -> t.getQualifiedName().contentEquals(record))) {
+                    return imported.getQualifiedName().toString();
+                }
+            }
+            return null;
+        }
+
+        /** The types {@code module} (a qualified name) exports, or none when it isn't a module. */
+        private List<String> exportsOf(String module) {
+            TypeElement element = processingEnv.getElementUtils().getTypeElement(module);
+            AnnotationMirror mirror = element == null ? null : annotation(element, A + "Module");
+            return mirror == null ? List.of() : classes(mirror, "exports").stream().map(t -> t.getQualifiedName().toString()).toList();
+        }
+
         /** The import path from {@code at} back to {@code start}, ending with {@code start}, or null when there's none. */
         private List<String> importCycle(TypeElement start, TypeElement at, List<String> path, Set<String> seen) {
             AnnotationMirror annotation = annotation(at, A + "Module");
@@ -903,6 +947,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             List<TypeElement> providers = classes(annotation, "providers");
             List<TypeElement> controllers = classes(annotation, "controllers");
             List<TypeElement> exports = classes(annotation, "exports");
+            List<TypeElement> configs = classes(annotation, "config");
             controllers.forEach(c -> listedControllers.add(c.getQualifiedName().toString()));
             chooseLocalNames(List.of(imports, providers, controllers, exports));
 
@@ -926,6 +971,21 @@ public final class MarlinProcessor extends AbstractProcessor {
                     continue;
                 }
                 classes(importedModule, "exports").forEach(t -> external.add(t.getQualifiedName().toString()));
+            }
+
+            String self = module.getQualifiedName().toString();
+            for (TypeElement record : configs) {
+                if (!ConfigRecordGenerator.applies(record)) {
+                    fail(module, record.getSimpleName() + " is listed in " + module.getSimpleName() + "'s config, but only @Config records"
+                        + " go there. Annotate it with @Config(\"prefix\"), or move it to providers.");
+                    continue;
+                }
+                List<String> owners = configOwners.getOrDefault(record.getQualifiedName().toString(), List.of());
+                if (owners.size() > 1 && !owners.getFirst().equals(self)) {
+                    fail(module, record.getSimpleName() + " is in the config of both " + simple(owners.getFirst()) + " and "
+                        + module.getSimpleName() + ". A record has one owner: keep it in " + simple(owners.getFirst())
+                        + "'s config and exports, and import " + simple(owners.getFirst()) + " into " + module.getSimpleName() + ".");
+                }
             }
 
             Map<String, Node> provided = new LinkedHashMap<>();
@@ -962,8 +1022,20 @@ public final class MarlinProcessor extends AbstractProcessor {
             all.addAll(controllerNodes.values());
             for (Node node : all) {
                 for (String dep : node.deps()) {
-                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)
-                        || isConfigRecord(dep)) {
+                    if (isConfigRecord(dep) && !provided.containsKey(dep)) {
+                        String owner = configOwner(dep, imports);
+                        if (owner != null && !owner.equals(self) && !external.contains(dep)) {
+                            boolean exported = exportsOf(owner).contains(dep);
+                            boolean importsOwner = imports.stream().anyMatch(t -> t.getQualifiedName().contentEquals(owner));
+                            String export = "add " + simple(dep) + " to " + simple(owner) + "'s exports";
+                            String importIt = "import " + simple(owner) + " into " + module.getSimpleName();
+                            fail(node.origin(), simple(node.type()) + " asks for " + simple(dep) + ", which is scoped to "
+                                + simple(owner) + ". Ask for it from a provider in " + simple(owner) + ", or "
+                                + (importsOwner ? export : exported ? importIt : export + " and " + importIt) + ".");
+                        }
+                        continue;
+                    }
+                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)) {
                         continue;
                     }
                     if (dep.equals(RepositoryGenerator.TENANTS)) {
@@ -988,6 +1060,14 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             for (TypeElement export : exports) {
                 String type = export.getQualifiedName().toString();
+                if (ConfigRecordGenerator.applies(export)) {
+                    if (!configs.contains(export) && !external.contains(type)) {
+                        fail(module, module.getSimpleName() + " exports " + export.getSimpleName() + ", which isn't in its config."
+                            + " Add " + export.getSimpleName() + " to config to scope it to " + module.getSimpleName()
+                            + ", or remove it from exports: a record no module lists can be asked for anywhere.");
+                    }
+                    continue;
+                }
                 if (!provided.containsKey(type) && !external.contains(type) && !broken.contains(type)) {
                     fail(module, module.getSimpleName() + " exports " + export.getSimpleName()
                         + ", but neither provides it nor imports a module that exports it. Add " + export.getSimpleName()
@@ -1086,6 +1166,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"providers\":" + qList(List.copyOf(provided.keySet()))
                 + ",\"controllers\":" + qList(List.copyOf(controllerNodes.keySet()))
                 + ",\"exports\":" + qList(exports.stream().map(t -> t.getQualifiedName().toString()).toList())
+                + ",\"config\":" + qList(configs.stream().map(t -> t.getQualifiedName().toString()).toList())
                 + "}");
         }
 
@@ -1199,7 +1280,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             String name = type.getQualifiedName().toString();
             if (ConfigRecordGenerator.applies(type)) {
                 fail(module, type.getSimpleName() + " is a @Config record: it's read from config wherever a constructor asks for it,"
-                    + " so no module lists it. Remove it from " + list + ".");
+                    + " so it isn't a provider. Remove it from " + list + ", or move it to config to scope it to "
+                    + module.getSimpleName() + ".");
                 broken.add(name);
                 return null;
             }
