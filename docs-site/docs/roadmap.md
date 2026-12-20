@@ -52,6 +52,10 @@ Nothing is scheduled yet; the next step is chosen from the list below.
 
 ## Later
 
+- A Data section in the Dev UI (ADR 0042): the `@Table` records with their columns, relations,
+  indexes and markers, each repository method with the SQL it runs, and a SQL console that's
+  read-only by default, with Run or Explain on any statement in the query timeline. The console
+  has its own switch, `marlin.dev.console.enabled`, and only runs in the `dev` profile.
 - Postgres beyond plain columns in marlin-data (ADR 0041 lists the order): projections,
   aggregates, conditions on related rows and Postgres operators (arrays, jsonb, `ilike`,
   full-text search) in `select()`; pgvector columns with nearest-neighbour queries; PostGIS
