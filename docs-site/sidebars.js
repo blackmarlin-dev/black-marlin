@@ -39,6 +39,7 @@ module.exports = {
         'guides/agentic',
       ],
     },
+    'companies',
     'roadmap',
   ],
 };

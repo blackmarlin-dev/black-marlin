@@ -1,0 +1,14 @@
+# Who must approve changes to each area. Later lines win over earlier ones.
+# Add maintainers to the areas they own as they join (see GOVERNANCE.md).
+
+*                                   @dev-shedi
+
+# The contract between Java and the CLI: these change together.
+/framework/marlin-processor/        @dev-shedi
+/cli/src/metadata.rs                @dev-shedi
+
+# Security-sensitive code and the release pipeline.
+/framework/marlin-security/         @dev-shedi
+/framework/marlin-core/src/main/java/dev/blackmarlin/core/http/  @dev-shedi
+/.github/workflows/                 @dev-shedi
+/scripts/release/                   @dev-shedi
