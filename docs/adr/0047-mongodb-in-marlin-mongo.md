@@ -1,0 +1,84 @@
+# 0047. MongoDB in its own module, marlin-mongo
+
+**Status:** proposed, for later · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
+
+## Context
+Marlin's audience includes NestJS teams, and many of them use MongoDB through Mongoose: a schema
+per collection, validation, indexes, `populate()`, timestamps and soft-delete plugins, and
+middleware hooks. Marlin supports Postgres only ([0014](0014-compile-time-data-layer.md)); the
+roadmap lists MySQL behind the same data API, and nothing for documents.
+
+marlin-data can't simply gain a MongoDB mode. Its checks rest on SQL: `marlin db sync` snapshots
+the Postgres schema into `db/schema.json`, the processor checks generated and hand-written queries
+against it, Flyway applies SQL migrations, and the Dev UI console runs SQL. MongoDB has no fixed
+schema to snapshot, a different query language, and transactions only on a replica set. One API
+over both would hide those differences or weaken both.
+
+## Decision
+MongoDB support goes in its own module, `marlin-mongo`, on the official synchronous Java driver
+(blocking is fine: requests run on virtual threads). It borrows marlin-data's annotations and
+habits where they mean the same thing, and doesn't pretend to be SQL.
+
+### Documents
+- A `@Document("orders")` record is the collection's schema. Fields map to document fields, a
+  nested record to an embedded document, a list to an array; `@Id` is an `ObjectId` or a type
+  of the app's choosing.
+- **The build writes a codec per record** (a readable `Order_Codec` implementing the driver's
+  `Codec<Order>`), registered by the generated wiring. The driver's reflection-based POJO codec
+  isn't used.
+- Validation is Marlin's usual generated validation. The build also writes a `$jsonSchema`
+  validator from the record, which `marlin-mongo` applies to the collection, so the database
+  refuses documents that other tools write wrongly.
+- `@Index` and `@Unique` mean what they mean in marlin-data (fields, order, partial), plus TTL
+  indexes (`@Index(expireAfter = "30d")`). A duplicate in a unique index answers 409 naming the
+  field, as in marlin-data.
+- `@CreatedAt`, `@UpdatedAt`, `@CreatedBy`, `@UpdatedBy`, `@DeletedAt`, `@TenantId` and
+  `@Version` (optimistic locking) work as in marlin-data.
+
+### Repositories
+- `@Repository` interfaces get generated implementations: `CrudRepository` methods, derived
+  finders (`findByEmail`, `findByStatusAndCreatedAtAfter`), paging with `Page` and `Slice`, and
+  a typed filter builder whose field names are generated from the record, so a typo fails the
+  build.
+- `@Query("{ status: ?0 }")` and aggregation pipelines are checked for field names against the
+  records; there's no database to check them against.
+- **References:** a field marked `@Ref(Customer.class)` loads related documents in one batched
+  `$in` query per list, as `populate()` does, never one query per document.
+- No hidden hooks: what Mongoose does in `pre('save')` goes in the service or an interceptor.
+
+### Transactions, changes and tools
+- `@Transactional` works on a replica set. On a standalone server the app refuses to start
+  with a transactional method and says to run a one-node replica set (what `marlin add mongo`
+  sets up).
+- Changes to indexes, validators and data go in numbered migration classes run at startup and
+  recorded in a `marlin_migrations` collection, the way Flyway records SQL files.
+- `marlin add mongo`: the module, a `mongo.*` config block, a MongoDB service in `compose.yaml`
+  and `k8s/` started as a one-node replica set, and a health check. `marlin remove mongo` undoes
+  it.
+- The Dev UI's Data section lists each `@Document`, its indexes and each repository method with
+  the filter it sends; the console browses documents and runs read-only filters, with the same
+  dev-only and local-only rules as the SQL console.
+- `@MarlinTest` starts MongoDB through marlin-testcontainers.
+- Postgres and MongoDB can be used in one app: `Db` and the MongoDB client are different types.
+
+## Phases
+1. **M1:** `@Document` records with generated codecs, the client from config, `CrudRepository`,
+   derived finders, paging, `@Index`/`@Unique` and the generated validator, `marlin add mongo`.
+2. **M2:** typed filters and checked `@Query`/aggregations, `@Ref` loading, audit fields,
+   soft delete, tenancy, `@Version`, transactions.
+3. **M3:** migrations, the Dev UI documents section and console, change streams as events
+   (with marlin-kafka's outbox when both are present).
+
+## Not doing
+- Mongoose's API itself, or a schema written outside Java: the record is the schema.
+- Lazy loading, proxies or an object cache: documents are records, loaded when asked for.
+- Making marlin-data's SQL repositories work on MongoDB, or the reverse.
+- GridFS: files go through marlin-storage.
+
+## Consequences
+- NestJS teams coming from Mongoose keep MongoDB and gain build-time checks for field names,
+  generated codecs and the database enforcing the record's shape.
+- The checks are weaker than marlin-data's: they cover what the code says, not what's already
+  in the collection.
+- A second data module to maintain, with its own tests in CI against a MongoDB replica set.
+- Whether this comes before or after MySQL depends on what users ask for after the launch.
