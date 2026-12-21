@@ -48,7 +48,11 @@ changes within a major version.
 
 ## Next
 
-Nothing is scheduled yet; the next step is chosen from the list below.
+Hardening the request path (ADR 0044, proposed): a suite of hostile requests every engine must
+survive (malformed requests, request smuggling, oversized and slow requests), the server's limits
+as settings with documented defaults, and fuzzing of the parsers Marlin has above the socket
+(multipart, ranges, cookies, media types, forwarded headers). Then a performance programme that
+profiles the request path and measures each change.
 
 ## Later
 
