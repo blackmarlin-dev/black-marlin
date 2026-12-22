@@ -258,7 +258,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                 status = Status.OK;
                 finish(status, new Metadata());
             } catch (Throwable error) {
-                GrpcErrors.Outcome outcome = finishedAlready() ? null : GrpcErrors.of(error, method, expose);
+                GrpcErrors.Outcome outcome = finishedAlready() ? null : GrpcErrors.of(error, method, expose, app.errors());
                 status = outcome == null ? null : outcome.status();
                 if (outcome != null) {
                     finish(outcome.status(), outcome.trailers());

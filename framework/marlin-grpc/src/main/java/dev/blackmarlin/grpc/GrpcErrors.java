@@ -2,6 +2,9 @@ package dev.blackmarlin.grpc;
 
 import com.google.protobuf.Any;
 import com.google.rpc.BadRequest;
+import com.google.rpc.ErrorInfo;
+import dev.blackmarlin.core.errors.ErrorAnswer;
+import dev.blackmarlin.core.errors.Errors;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.validation.ValidationException;
 import io.grpc.Metadata;
@@ -9,8 +12,12 @@ import io.grpc.Status;
 import io.grpc.StatusException;
 import io.grpc.StatusRuntimeException;
 import io.grpc.protobuf.StatusProto;
+import java.util.Optional;
 
-/** How an rpc's exception becomes a gRPC status: from the HTTP status Marlin's exceptions carry. */
+/**
+ * How an rpc's exception becomes a gRPC status: from the app's own error answers
+ * ({@code @ErrorStatus}, {@code ErrorMapper}), then from the HTTP status Marlin's exceptions carry.
+ */
 final class GrpcErrors {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.grpc");
@@ -23,10 +30,19 @@ final class GrpcErrors {
     }
 
     static Outcome of(Throwable error, String method, boolean expose) {
+        return of(error, method, expose, null);
+    }
+
+    /** As {@link #of(Throwable, String, boolean)}, consulting the app's own error answers first (ADR 0051). */
+    static Outcome of(Throwable error, String method, boolean expose, Errors errors) {
         Throwable cause = error;
         while ((cause instanceof java.lang.reflect.InvocationTargetException || cause instanceof java.util.concurrent.ExecutionException)
             && cause.getCause() != null) {
             cause = cause.getCause();
+        }
+        Optional<ErrorAnswer> own = errors == null ? Optional.empty() : errors.answer(cause);
+        if (own.isPresent()) {
+            return answered(own.get(), cause, method);
         }
         switch (cause) {
             case GrpcException g -> {
@@ -71,6 +87,36 @@ final class GrpcErrors {
                     new Metadata());
             }
         }
+    }
+
+    /**
+     * An {@code @ErrorStatus} or mapper answer: the code for its status, its detail (shown, since
+     * the class was marked as safe to show), and its type, title and members as ErrorInfo.
+     */
+    private static Outcome answered(ErrorAnswer answer, Throwable cause, String method) {
+        if (answer.status() >= 500) {
+            LOG.log(System.Logger.Level.WARNING, method + " answered " + answer.status() + " for " + cause.getClass().getName()
+                + ": " + cause.getMessage());
+        }
+        Status.Code code = code(answer.status());
+        String description = answer.detail() != null ? answer.detail()
+            : answer.title() != null ? answer.title() : dev.blackmarlin.core.http.Problem.reason(answer.status());
+        if (answer.type() == null && answer.title() == null && answer.members().isEmpty()) {
+            return new Outcome(code.toStatus().withDescription(description), new Metadata());
+        }
+        ErrorInfo.Builder info = ErrorInfo.newBuilder()
+            .setReason(answer.title() != null ? answer.title() : dev.blackmarlin.core.http.Problem.reason(answer.status()));
+        if (answer.type() != null) {
+            info.setDomain(answer.type());
+        }
+        answer.members().forEach((k, v) -> info.putMetadata(k, String.valueOf(v)));
+        com.google.rpc.Status rich = com.google.rpc.Status.newBuilder()
+            .setCode(code.value())
+            .setMessage(description)
+            .addDetails(Any.pack(info.build()))
+            .build();
+        StatusException mapped = StatusProto.toStatusException(rich);
+        return new Outcome(mapped.getStatus(), mapped.getTrailers());
     }
 
     /** Whether a database unique violation (SQLSTATE 23505) is among the causes. */

@@ -59,7 +59,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
     "dev.blackmarlin.grpc.GrpcService",
-    "dev.blackmarlin.grpc.GrpcClient"})
+    "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.annotations.ErrorStatus"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -289,6 +289,9 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, List<String>> configOwners = new HashMap<>();
     private TransactionalSubclass transactional;
     private CacheChecks cacheChecks;
+    private ErrorStatuses errorStatuses;
+    /** Each mapped exception's ErrorMapper, so two for one exception fail the build. */
+    private final Map<String, String> errorMappers = new HashMap<>();
 
     private RepositoryGenerator repositories;
     private MongoRepositoryGenerator mongoRepositories;
@@ -327,6 +330,13 @@ public final class MarlinProcessor extends AbstractProcessor {
         return "@UseGuards on " + where + " can't work: an event has no caller to allow or deny, and the publisher was checked"
             + " when it published. Remove it; if the rule is about the event's content, use an interceptor that returns without"
             + " calling proceed() to skip the event.";
+    }
+
+    private ErrorStatuses errorStatuses() {
+        if (errorStatuses == null) {
+            errorStatuses = new ErrorStatuses(processingEnv);
+        }
+        return errorStatuses;
     }
 
     /** A public instance method of a {@code @GrpcService} class, which is an rpc (the class check reports any that isn't). */
@@ -734,6 +744,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             cacheChecks = new CacheChecks(processingEnv);
         }
         cacheChecks.collect(round, this::error);
+        errorStatuses().collect(round, this::error);
         if (round.processingOver()) {
             // Checked last so every module has been seen. Apps without modules create repositories themselves.
             seenRepositories.forEach((name, element) -> {
@@ -807,6 +818,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (round.processingOver() && !finished) {
             finished = true;
             writeResources();
+            errorStatuses().writeServices();
             SchemaCheck.writeQueries(processingEnv, repositories == null ? List.of() : repositories.queries());
             if (mongoRepositories != null) {
                 mongoRepositories.writeCatalog();
@@ -1211,6 +1223,12 @@ public final class MarlinProcessor extends AbstractProcessor {
                     continue;
                 }
                 boolean controller = controllerNodes.containsKey(node.type()) && !provided.containsKey(node.type());
+                if (!controller) {
+                    String mapperCode = errorMapper(node);
+                    if (mapperCode != null) {
+                        jobCode.add(mapperCode);
+                    }
+                }
                 for (ScheduledJobs.Method job : jobsOf(type)) {
                     if (controller) {
                         fail(job.method(), "@Cron and @Every go on a provider, not a controller. Move "
@@ -1959,6 +1977,34 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"stub\":" + (annotation(method, A + "ContractStub") != null)
                     + "}");
             }
+        }
+
+        /**
+         * The wiring that registers an {@code ErrorMapper} provider for the exception it maps
+         * (ADR 0051), or null when it isn't one or after reporting what's wrong.
+         */
+        private String errorMapper(Node node) {
+            TypeMirror type;
+            if (node.origin() instanceof TypeElement provider) {
+                type = provider.asType();
+            } else if (node.origin() instanceof ExecutableElement provides) {
+                type = provides.getReturnType();
+            } else {
+                return null;
+            }
+            String exception = errorStatuses().mapped(type, node.origin(), MarlinProcessor.this::error);
+            if (exception == null) {
+                return null;
+            }
+            String source = node.origin() instanceof TypeElement t ? t.getQualifiedName().toString()
+                : qualified(node.origin().getEnclosingElement()) + "#" + node.origin().getSimpleName();
+            String other = errorMappers.putIfAbsent(exception, source);
+            if (other != null && !other.equals(source)) {
+                fail(node.origin(), other + " and " + source + " both map " + exception + ". Keep one of them, or make one map"
+                    + " a subclass of it.");
+                return null;
+            }
+            return "        " + appVar + ".errors().mapper(" + exception + ".class, " + node.var() + ");";
         }
 
         /**
