@@ -173,7 +173,9 @@ don't need to pass a transaction around. A transactional method that calls anoth
 declares.
 
 The module needs a `Transactions` provider. `Db` is one, so importing the module that exports
-your `Db` is enough.
+your `Db` is enough. `Mongo` is one too (see [MongoDB](mongodb.md#transactions)). When a module can
+see both, name the one the class uses, such as `@Transactional(Mongo.class)`; the build asks for it.
+A class runs its transactions on one store, and no transaction spans two.
 
 ### How it works
 

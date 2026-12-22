@@ -58,7 +58,7 @@ public class OrdersController {
 
 Callers who aren't signed in get **401** with a `WWW-Authenticate` header and a message saying how
 to sign in. Signed-in callers without the role or permission get **403**: "This route needs roles
-ADMIN or SUPPORT." Both are [problem details](requests.md).
+ADMIN or SUPPORT." Both are [problem details](../core/error-handling.md).
 
 The build also catches mistakes such as `@Public` together with `@Roles`, an empty list like
 `@Roles({})`, a name with stray spaces, and `@CurrentUser` on a `@Public` route, where it would

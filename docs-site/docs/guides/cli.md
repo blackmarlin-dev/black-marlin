@@ -22,7 +22,10 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json` (tables, columns, keys and indexes), which the build checks entities, `@Index` and `@Unique`, and queries against |
 | `marlin ts-client [--out FILE.ts\|DIR] [--from URL\|FILE] [--token-env VAR] [--package NAME [--version V]] [--check]` | Write a typed TypeScript client for the routes into a frontend, as one file or a folder; `--from` reads the API from a running app or a contract file instead of this project; `--package` writes an npm package (JavaScript and declarations) into `--out` for CI to publish; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
 | `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |
-| `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, the Kafka events it consumes with the services that publish them, and its gRPC clients' `.proto` copies with the services that serve them; exits 1 when a call or an event would break ([contracts between services](http-client.md#contracts-between-services), [events](kafka.md#seeing-it), [gRPC](grpc.md#checking-the-contract)) |
+| `marlin contract prompt` / `lint <file>` | Print OpenAPI 3.1 authoring guidance, or check a contract before scaffolding |
+| `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, the Kafka events it consumes with the services that publish them, and its gRPC clients' `.proto` copies with the services that serve them; `--requested <file\|repo#api>` compares this app with the frontend's requested API ([API contracts](api-contracts.md), [contracts between services](http-client.md#contracts-between-services), [events](kafka.md#seeing-it), [gRPC](grpc.md#checking-the-contract)) |
+| `marlin scaffold --from <OpenAPI-file> [--dry-run]` | Create controllers, records, data resources and service stubs from an OpenAPI 3.1 contract ([API contracts](api-contracts.md)) |
+| `marlin contracts init` / `publish` | Initialize a shared contracts Git repository, or publish this app's OpenAPI and TypeScript client to it ([API contracts](api-contracts.md)) |
 | `marlin topics` | The Kafka topics, with each one's event, key and consumers; in a folder of services, every topic with who declares and who consumes it ([Kafka](kafka.md#seeing-it)) |
 | `marlin security lock` / `diff [--against <ref>]` | Record route and gRPC rpc access in `access.lock.json`; fail when one became more open |
 | `marlin graph [--format mermaid]` | The module graph |
@@ -76,6 +79,7 @@ rerun `marlin add <capability>` to pick up new pieces.
 | interceptor, middleware | `itc`, `mi` | register with `.use(...)` in Main |
 | entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
 | migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip); `marlin g migration --list-undeclared` lists the indexes no `@Index` or `@Unique` declares, and writes nothing |
+| mongo-migration | — | `src/main/java/<base-package>/migrations/V<n>Name.java`, a numbered `@Migration` class that runs before the app listens; automatically adds `marlin-mongo` if needed |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 | test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
 

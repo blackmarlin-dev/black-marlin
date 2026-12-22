@@ -1,6 +1,6 @@
 # 0047. MongoDB in its own module, marlin-mongo
 
-**Status:** proposed, for later · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
+**Status:** accepted; M1–M2 and M3 migrations built, Dev UI and change streams later · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
 
 ## Context
 Marlin's audience includes NestJS teams, and many of them use MongoDB through Mongoose: a schema
@@ -62,12 +62,47 @@ habits where they mean the same thing, and doesn't pretend to be SQL.
 - Postgres and MongoDB can be used in one app: `Db` and the MongoDB client are different types.
 
 ## Phases
-1. **M1:** `@Document` records with generated codecs, the client from config, `CrudRepository`,
+1. **M1 (built):** `@Document` records with generated codecs, the client from config, `CrudRepository`,
    derived finders, paging, `@Index`/`@Unique` and the generated validator, `marlin add mongo`.
-2. **M2:** typed filters and checked `@Query`/aggregations, `@Ref` loading, audit fields,
+2. **M2 (built):** typed filters and checked `@Query`/aggregations, `@Ref` loading, audit fields,
    soft delete, tenancy, `@Version`, transactions.
-3. **M3:** migrations, the Dev UI documents section and console, change streams as events
-   (with marlin-kafka's outbox when both are present).
+3. **M3 (partly built):** numbered startup migrations are built. The Dev UI documents section and
+   console, and change streams as events (with marlin-kafka's outbox when both are present), remain later work.
+
+## As built
+
+M1 and M2 are implemented in `marlin-mongo`. M1 provides generated codecs and JSON Schema
+validators, CRUD and derived `findBy` implementations, paging, indexes including unique and TTL,
+configuration, health checks and a MongoDB Testcontainers resource. M2 adds a generated component
+metamodel and typed filters, checked `@Query` and `@Aggregate` templates, eager batched `@Ref`
+loading, timestamps and subject audit fields, soft deletion, tenant scoping, optimistic versions
+and the existing `@Transactional` integration. A reference to a tenant-scoped or soft-deleted document must point at one
+that's visible (same tenant, not deleted) when it's written, and is loaded only when visible. The processor writes readable
+repository and codec source; it does not inspect records at runtime.
+
+The M2 query checker validates Extended JSON syntax, field paths it can infer from the document,
+placeholder indexes and that method arguments are used. It cannot validate a query against the
+live database. Aggregation output shapes are not generated. Repository reads batch each direct
+reference component; reference decoding through the raw driver does not hydrate references.
+Transactions need a replica set, and MongoDB and SQL transactions do not span stores. `marlin add
+docker` and the development Kubernetes overlay configure a one-node replica set. M3 migrations use
+numbered `@Migration` classes, generated service registrations and class checksums, ordered before
+the app listens and recorded in `marlin_migrations`; changed or missing applied migrations stop
+startup. The Dev UI document browser/console and change streams remain later M3 work.
+
+### Corrections after review (2026-12-22)
+- Repositories declare their validator and indexes while the app is wired; they're applied after
+  migrations and before the app listens (or on a repository's first use outside an app), so a
+  migration can fix data a new unique index would refuse. Duplicates left behind stop startup
+  with that fix.
+- `MongoTenants` is a `DataScope`, so `@Cached` entries and Kafka events are kept per tenant. With
+  marlin-data's `Tenants` too, `DataScope.combine` keys them by both.
+- A module that sees both `Db` and `Mongo` names the store: `@Transactional(Mongo.class)`
+  (failing-build tests cover the ambiguous, mixed and non-`Transactions` cases).
+- A list component that isn't required may be null in the generated validator, as in the record.
+- A duplicate in `insertAll` answers 409 naming the field, like `insert`.
+- Tests run on a one-node replica set, so transactions are tested; the processor depends on the
+  BSON library only, to parse query templates.
 
 ## Not doing
 - Mongoose's API itself, or a schema written outside Java: the record is the schema.

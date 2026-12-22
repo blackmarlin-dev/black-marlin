@@ -94,20 +94,19 @@ profiles the request path and measures each change.
   `@Changes` tags on the backend, React hooks (then Vue, Svelte and Angular), and options for
   teams that keep TanStack. It meets the backend cache through ETags and 304s tied to `@Cached`,
   and later through change notices over server-sent events.
-- The backend scaffolded from the frontend's contract (ADR 0045, proposed): the frontend writes
-  the API it needs as OpenAPI (often with an AI tool, from a design or its code), and
-  `marlin scaffold` writes the routes, records with their validation, access rules, errors, tables
-  with every field and their migrations, repositories and working create, read, update and
-  delete, leaving the business logic. Stubs answer with the contract's examples in dev, so the
-  frontend starts at once, and `marlin contract check --requested` reports what's left. A shared
-  contracts repository holds what was requested and what each backend publishes, with the
-  generated clients, for teams that don't use a registry.
+- Contract-first scaffolding and shared API contracts (ADR 0045, in progress): `marlin contract
+  prompt` and `lint`, `marlin scaffold --from`, `marlin contract check --requested`, and
+  `marlin contracts init` / `publish` are available. Scaffolding creates controllers, records,
+  access rules, CRUD data resources and migrations; unfinished service stubs can return supplied
+  examples in dev. A shared Git repository can hold requested contracts and published clients.
+  OpenAPI error responses are not generated into controller behavior yet. See the [API contracts
+  guide](guides/api-contracts.md) for current behavior and limits.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
-- MongoDB in its own module, `marlin-mongo` (ADR 0047, proposed): `@Document` records as the
-  schema, with generated codecs and a validator the database enforces, indexes, generated
-  repositories, references loaded in batches as Mongoose's `populate()` does, audit fields,
-  tenancy, transactions, migrations, `marlin add mongo` and a documents view in the Dev UI.
+- MongoDB in its own module, `marlin-mongo` (ADR 0047, M1–M2 and M3 migrations built): generated document codecs and
+  validators, repositories, typed filters and checked query templates, batched references, audit
+  and soft-delete fields, tenancy, optimistic locking, replica-set transactions and startup
+  migrations. Change streams and the documents view in the Dev UI remain planned.
 - MySQL and Oracle beside Postgres (ADR 0048, proposed): one relational database per app,
   chosen with `marlin new --db postgres|mysql|oracle` or `marlin add`, behind the same data API,
   with SQL, schema snapshots and build-time checks for each. An app has one database of each
