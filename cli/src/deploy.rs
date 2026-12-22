@@ -31,6 +31,7 @@ struct Service {
 }
 
 const SERVICES: &[Service] = &[
+    Service { name: "mongo", signs: &["// marlin:mongo", "dev.blackmarlin:marlin-mongo"], capability: "mongo" },
     Service { name: "postgres", signs: &["// marlin:postgres", "org.postgresql:postgresql"], capability: "postgres" },
     Service { name: "redis", signs: &["// marlin:redis", "dev.blackmarlin:marlin-redis"], capability: "redis" },
     Service { name: "consul", signs: &["// marlin:consul", "dev.blackmarlin:marlin-consul"], capability: "consul" },
@@ -38,10 +39,26 @@ const SERVICES: &[Service] = &[
 ];
 
 pub const POSTGRES_IMAGE: &str = "postgres:17-alpine";
+pub const MONGO_IMAGE: &str = "mongo:8.0";
 pub const REDIS_IMAGE: &str = "redis:8-alpine";
 pub const CONSUL_IMAGE: &str = "hashicorp/consul:1.22";
 /// The native (GraalVM) build: starts in about a second and has no JVM to size.
 pub const KAFKA_IMAGE: &str = "apache/kafka-native:4.4.0";
+
+const MONGO_COMPOSE: &str = r#"
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'try { rs.status(); } catch (e) { rs.initiate({_id: \"rs0\", members: [{_id: 0, host: \"mongo:27017\"}]}); }'"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+"#;
 
 /// The services the app uses, in a fixed order.
 fn services(project: &Project) -> Vec<&'static Service> {
@@ -308,6 +325,10 @@ fn compose(project: &Project, found: &[&Service]) -> String {
         s.push_str(&format!("      DB_URL: jdbc:postgresql://postgres:5432/{db}\n"));
         s.push_str("      DB_USER: ${DB_USER:-postgres}\n      DB_PASSWORD: ${DB_PASSWORD:-postgres}\n");
     }
+    if uses(found, "mongo") {
+        s.push_str("      MONGO_URL: mongodb://mongo:27017/?replicaSet=rs0\n");
+        s.push_str(&format!("      MONGO_DATABASE: {db}\n"));
+    }
     if uses(found, "redis") {
         s.push_str("      REDIS_URL: redis://redis:6379\n");
     }
@@ -332,6 +353,9 @@ fn compose(project: &Project, found: &[&Service]) -> String {
              healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U $${{POSTGRES_USER}} -d $${{POSTGRES_DB}}\"]\n      \
              interval: 2s\n      timeout: 5s\n      retries: 30\n"
         ));
+    }
+    if uses(found, "mongo") {
+        s.push_str(&MONGO_COMPOSE.replace("mongo:8.0", MONGO_IMAGE));
     }
     if uses(found, "redis") {
         s.push_str(&format!(
@@ -365,7 +389,7 @@ fn compose(project: &Project, found: &[&Service]) -> String {
              timeout: 5s\n      retries: 30\n"
         ));
     }
-    if uses(found, "postgres") || uses(found, "redis") {
+    if uses(found, "postgres") || uses(found, "redis") || uses(found, "mongo") {
         s.push_str("\nvolumes:\n");
     }
     if uses(found, "postgres") {
@@ -373,6 +397,9 @@ fn compose(project: &Project, found: &[&Service]) -> String {
     }
     if uses(found, "redis") {
         s.push_str("  redis-data:\n");
+    }
+    if uses(found, "mongo") {
+        s.push_str("  mongo-data:\n");
     }
     s
 }
@@ -417,6 +444,8 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
             "DB_URL" => format!("jdbc:postgresql://postgres:5432/{db}"),
             "DB_USER" => "postgres".into(),
             "DB_PASSWORD" => "postgres".into(),
+            "MONGO_URL" => "mongodb://mongo:27017/?replicaSet=rs0".into(),
+            "MONGO_DATABASE" => db.clone(),
             "REDIS_URL" => "redis://redis:6379".into(),
             "KAFKA_BOOTSTRAP_SERVERS" => "kafka:9092".into(),
             "JWT_SECRET" => "dev-only-secret-change-me-0123456789abcdef".into(),
@@ -464,6 +493,9 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
     }
     if uses(&found, "kafka") {
         files.push((k8s.join("overlays/dev/kafka.yaml"), KAFKA_K8S.replace("{{image}}", KAFKA_IMAGE)));
+    }
+    if uses(&found, "mongo") {
+        files.push((k8s.join("overlays/dev/mongo.yaml"), MONGO_K8S.replace("{{image}}", MONGO_IMAGE)));
     }
 
     files.push((k8s.join("overlays/prod/kustomization.yaml"), format!(
@@ -716,6 +748,50 @@ spec:
     - name: redis
       port: 6379
       targetPort: redis
+"#;
+
+const MONGO_K8S: &str = r#"# MongoDB replica set for the dev overlay only. Production uses a managed cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mongo
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mongo
+    spec:
+      containers:
+        - name: mongo
+          image: {{image}}
+          command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+          ports:
+            - name: mongo
+              containerPort: 27017
+          readinessProbe:
+            exec:
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - 'try { rs.status(); } catch (e) { rs.initiate({_id: "rs0", members: [{_id: 0, host: "mongo:27017"}]}); }'
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+spec:
+  selector:
+    app.kubernetes.io/name: mongo
+  ports:
+    - name: mongo
+      port: 27017
+      targetPort: mongo
 "#;
 
 const KAFKA_K8S: &str = r#"# Kafka for the dev overlay only: one broker that is its own controller, keeping nothing on
@@ -1126,6 +1202,35 @@ mod tests {
         assert!(find("overlays/dev/secrets.env.example").contains("KAFKA_BOOTSTRAP_SERVERS=kafka:9092\n"));
         assert!(find("overlays/prod/secrets.env.example").contains("KAFKA_BOOTSTRAP_SERVERS=\n"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compose_and_kubernetes_run_a_mongo_replica_set_for_apps_with_marlin_mongo() {
+        let root = std::env::temp_dir().join(format!("marlin-deploy-mongo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        std::fs::write(
+            root.join("build.gradle.kts"),
+            "dependencies {\n    implementation(\"dev.blackmarlin:marlin-mongo\") // marlin:mongo\n}\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(".env.example"), "MONGO_URL=mongodb://localhost:27017/?directConnection=true\nMONGO_DATABASE=shop\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let file = compose(&project, &services(&project));
+        assert!(file.contains("MONGO_URL: mongodb://mongo:27017/?replicaSet=rs0\n"), "{file}");
+        assert!(file.contains(&format!("image: {MONGO_IMAGE}")), "{file}");
+        assert!(file.contains("--replSet"), "{file}");
+        assert!(file.contains("mongo-data:/data/db"), "{file}");
+        assert!(file.contains("mongo:\n        condition: service_healthy"), "{file}");
+        let files = kubernetes(&project);
+        let dev = files.iter().find(|(path, _)| path.ends_with("overlays/dev/kustomization.yaml")).unwrap().1.clone();
+        assert!(dev.contains("  - mongo.yaml\n"), "{dev}");
+        let mongo = files.iter().find(|(path, _)| path.ends_with("overlays/dev/mongo.yaml")).unwrap().1.clone();
+        assert!(mongo.contains("--replSet"), "{mongo}");
+        let secrets = files.iter().find(|(path, _)| path.ends_with("overlays/dev/secrets.env.example")).unwrap().1.clone();
+        assert!(secrets.contains("MONGO_URL=mongodb://mongo:27017/?replicaSet=rs0\n"), "{secrets}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
 }

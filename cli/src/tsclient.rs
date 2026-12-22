@@ -151,7 +151,9 @@ fn shown(base: &Path, path: &Path) -> String {
 /// The client contract from a running app (`/_marlin/client.json`) or a file: the contract, or a
 /// whole marlin-metadata.json.
 fn contract(from: &str, token_env: Option<&str>) -> Result<Value> {
-    let (text, label) = if from.starts_with("http://") || from.starts_with("https://") {
+    let (text, label) = if from.contains('#') {
+        (crate::contracts::published_client(from)?, from.to_string())
+    } else if from.starts_with("http://") || from.starts_with("https://") {
         let url = if from.ends_with(".json") { from.to_string() } else { format!("{}/_marlin/client.json", from.trim_end_matches('/')) };
         let token = match token_env {
             Some(name) => Some(std::env::var(name).map_err(|_| {

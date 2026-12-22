@@ -29,7 +29,8 @@ use crate::templates::{self as t, fill};
 #[derive(clap::Args, Clone)]
 pub struct GenerateArgs {
     /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
-    /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), migration (mig), resource (res),
+    /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
+    /// Mongo migration (mongo-migration), resource (res),
     /// client (cl), event (ev), consumer (cons), grpc, grpc-client, or test: `marlin g test c|s|res <Class>`.
     pub kind: String,
 
@@ -56,11 +57,11 @@ pub struct GenerateArgs {
     #[arg(long)]
     pub force: bool,
 
-    /// For a migration: write an empty one, without drafting SQL from the @Table records.
+    /// For a SQL migration: write an empty one, without drafting SQL from the @Table records.
     #[arg(long)]
     pub empty: bool,
 
-    /// For a migration: list the indexes in db/schema.json that no @Index or @Unique declares, and write nothing.
+    /// For a SQL migration: list the indexes in db/schema.json that no @Index or @Unique declares, and write nothing.
     #[arg(long)]
     pub list_undeclared: bool,
 
@@ -97,6 +98,7 @@ pub enum Kind {
     Exception,
     Validator,
     Migration,
+    MongoMigration,
     Resource,
     Client,
     Event,
@@ -121,6 +123,7 @@ impl Kind {
             "exception" | "ex" => Kind::Exception,
             "validator" | "va" => Kind::Validator,
             "migration" | "mig" => Kind::Migration,
+            "mongo-migration" => Kind::MongoMigration,
             "resource" | "res" => Kind::Resource,
             "client" | "cl" => Kind::Client,
             "event" | "ev" => Kind::Event,
@@ -130,7 +133,7 @@ impl Kind {
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client or test."
+                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client or test."
             ),
         })
     }
@@ -161,7 +164,7 @@ impl Kind {
 
     fn role(self) -> Role {
         match self {
-            Kind::Module | Kind::Migration | Kind::Resource => Role::Module,
+            Kind::Module | Kind::Migration | Kind::MongoMigration | Kind::Resource => Role::Module,
             Kind::Controller => Role::Controller,
             Kind::Service => Role::Service,
             // A single generated repository is a concrete class.
@@ -229,6 +232,9 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     if kind == Kind::Client && !uses_client(project) {
         added = Some(("http-client", crate::capabilities::add(project, "http-client", args.dry_run)?));
     }
+    if kind == Kind::MongoMigration && !uses_mongo(project) {
+        added = Some(("mongo", crate::capabilities::add(project, "mongo", args.dry_run)?));
+    }
     if matches!(kind, Kind::Grpc | Kind::GrpcClient) && !uses_grpc(project) {
         added = Some(("grpc", crate::capabilities::add(project, "grpc", args.dry_run)?));
     }
@@ -250,7 +256,7 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
 
     let mut registered = Vec::new();
     let mut notes = plan.notes.clone();
-    if !project.architecture_set && kind != Kind::Migration {
+    if !project.architecture_set && !matches!(kind, Kind::Migration | Kind::MongoMigration) {
         notes.push(
             "marlin.yml has no `architecture`, so this used the flat feature layout. Add `architecture: layer` \
              (or hexagonal, modular) to marlin.yml for layout folders."
@@ -350,6 +356,22 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         return Ok(plan);
     }
 
+    if kind == Kind::MongoMigration {
+        let version = next_mongo_migration_version(&project.java_main());
+        let simple = names::pascal(&args.name);
+        let class = format!("V{version}{simple}");
+        let dir = args.path.as_deref().map(|path| resolve_path(project, path))
+            .transpose()?.unwrap_or_else(|| project.base_dir().join("migrations"));
+        let package = project.package_of(&dir);
+        let description = java_literal(&names::kebab(&args.name).replace('-', " "));
+        plan.files.push((dir.join(format!("{class}.java")), fill(t::MONGO_MIGRATION, &[
+            ("pkg", package.as_str()), ("version", &version.to_string()), ("Name", simple.as_str()),
+            ("description", description.as_str()),
+        ])));
+        plan.notes.push("Mongo migrations run before the app listens. Keep applied migrations unchanged; add the next version for later changes.".into());
+        return Ok(plan);
+    }
+
     if kind == Kind::Resource {
         return plan_resource(project, args, plan);
     }
@@ -412,7 +434,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
         Kind::Client => t::CLIENT,
-        Kind::Migration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
+        Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
     };
     let secured = has_security(project);
     plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(template, &values), secured)));
@@ -467,6 +489,57 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
 /// Whether `marlin add kafka` has run.
 fn uses_kafka(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-kafka"))
+}
+
+/// Whether `marlin add mongo` has run.
+fn uses_mongo(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts"))
+        .is_ok_and(|build| build.contains("dev.blackmarlin:marlin-mongo"))
+}
+
+/// The next Mongo migration version, read from existing Java migration classes.
+fn next_mongo_migration_version(java_root: &Path) -> u32 {
+    fn scan(dir: &Path, max: &mut u32) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                scan(&path, max);
+                continue;
+            }
+            if !path.extension().is_some_and(|extension| extension == "java") {
+                continue;
+            }
+            let Ok(source) = std::fs::read_to_string(path) else { continue };
+            for annotation in source.split("@Migration").skip(1) {
+                let Some(parameters) = annotation.split_once('(').map(|(_, rest)| rest) else { continue };
+                let Some(parameters) = parameters.split_once(')').map(|(inside, _)| inside) else { continue };
+                for parameter in parameters.split(',') {
+                    let Some((name, value)) = parameter.split_once('=') else { continue };
+                    if name.trim() == "version" {
+                        if let Ok(version) = value.trim().parse::<u32>() {
+                            *max = (*max).max(version);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut max = 0;
+    scan(java_root, &mut max);
+    max.saturating_add(1)
+}
+
+fn java_literal(value: &str) -> String {
+    let escaped = value.chars().flat_map(|character| match character {
+        '\\' => "\\\\".chars().collect::<Vec<_>>(),
+        '"' => "\\\"".chars().collect(),
+        '\n' => "\\n".chars().collect(),
+        '\r' => "\\r".chars().collect(),
+        '\t' => "\\t".chars().collect(),
+        other => vec![other],
+    }).collect::<String>();
+    format!("\"{escaped}\"")
 }
 
 /// A provider with a @Consumer method for `--event`, registered in the nearest module, and a test
@@ -1606,6 +1679,21 @@ mod tests {
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
         GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None }
+    }
+
+    #[test]
+    fn mongo_migration_scaffolds_the_next_numbered_java_class() {
+        let p = project_in("feature", "-mongo-migrations");
+        let migrations = p.base_dir().join("migrations");
+        std::fs::create_dir_all(&migrations).unwrap();
+        std::fs::write(migrations.join("V1CreateOrders.java"), "@Migration(version = 1, description = \"create orders\")\n").unwrap();
+
+        let planned = super::plan(&p, Kind::MongoMigration, &args("add-audit-field", None)).unwrap();
+        let source = file(&planned, &p, "migrations/V2AddAuditField.java");
+        assert!(source.contains("@Migration(version = 2, description = \"add audit field\")"), "{source}");
+        assert!(source.contains("public final class V2AddAuditField implements MongoMigration"), "{source}");
+        assert!(source.contains("void migrate(MongoDatabase database)"), "{source}");
+        assert_eq!(Kind::parse("mongo-migration").unwrap(), Kind::MongoMigration);
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {
