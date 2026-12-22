@@ -1,0 +1,82 @@
+# 0046. The performance programme: measure first, then the hot path, startup and the data path
+
+**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+
+## Context
+Marlin's design should make it fast and small: wiring generated at build time instead of
+scanning and proxies, records and generated codecs instead of reflection, virtual threads, and
+Helidon's server. The rule in `AGENTS.md` is that no performance claim is made until `benchmarks/`
+measures it.
+
+`benchmarks/` has three suites: `engines` (Helidon and JDK engines under load with `oha`), `data`
+(the data path on Postgres) and `frameworks` (Marlin, Spring Boot, Quarkus, NestJS and FastAPI on
+the same schema). They measure the whole app from outside. Two problems showed up:
+- A run on a throttled machine produced numbers two to five times worse for every framework
+  (results of 2026-12-20, left uncommitted), and nothing stopped it from being recorded.
+- Whole-app numbers say *whether* something got slower, not *where*. There are no
+  micro-benchmarks, no allocation measurements and no profiling guide.
+
+The goal for 2027 is to improve speed and memory aggressively, with contributors. Contributors
+need a way to prove a change helps without a lab. ADR 0044 hardens the request path first, so
+this programme measures a path that's already safe.
+
+## Decision
+
+### 1. Measurement anyone can trust
+- **A guard in every `run.sh`:** before recording, check that the machine isn't throttled (on
+  macOS `pmset -g therm` and the load average; on Linux the CPU governor and load), that nothing
+  else is busy, and print the JDK, CPU count and memory. A failed check refuses to write a result
+  file unless `--force`, and a forced result is marked as such.
+- **JMH micro-benchmarks** in `benchmarks/jmh` for the hot paths: routing, parameter binding and
+  validation, the JSON writer and reader, the middleware and interceptor chain, generated codecs
+  and row mapping. They run in CI in a short mode to catch breakage, and fully on demand.
+- **Allocation per request as a test:** a test in `tests/engines` sends a fixed set of requests
+  and measures bytes allocated per request with `ThreadMXBean.getThreadAllocatedBytes`. It fails
+  when allocation grows past a recorded baseline by more than a margin, so regressions are seen in
+  review rather than months later. The baseline file is updated in the commit that changes it,
+  with the reason.
+- **A profiling guide** for contributors: JFR recordings of a benchmark run, async-profiler flame
+  graphs, and how to read allocation profiles; `benchmarks/README.md` links it.
+- Results are committed with the environment they ran in. Claims in docs cite a committed result.
+
+### 2. The hot path, led by the profiles
+- Work found by profiling, not guessed: likely candidates are header and query parsing,
+  per-request maps and lists, exception-based control flow, string building in logs that are
+  off, and JSON writing straight to the output buffer. Each change lands with the JMH benchmark
+  or allocation test that shows it.
+- Readability stays a rule: generated code remains code a reader can follow. An optimisation that
+  makes it unreadable needs a benchmark showing it's worth it, and a comment saying why.
+
+### 3. Startup and memory
+- **The JDK's AOT cache** (Java 25's ahead-of-time class loading, linking and method profiles):
+  `marlin build` records a training run of the app's tests or a short smoke run, and the
+  Dockerfile `marlin add docker` writes uses the cache. Measured on the `frameworks` suite's
+  startup and first-request times.
+- **Native image** (already available through `marlin add native`): a CI job builds and runs the
+  example and the generated e2e app natively, so it keeps working; the `frameworks` suite gains
+  a native Marlin entry.
+- Memory: the suites record resident memory at idle and under load, and the guide covers heap
+  sizing for small containers.
+
+### 4. The data path
+- Profile `benchmarks/data`: statement preparation and caching, row mapping without boxing,
+  batch inserts, pool sizing for virtual threads, and the MongoDB codecs. The same rule: each
+  change with its measurement.
+
+## Phases
+1. The guard, JMH, the allocation test, the profiling guide, a fresh full run of the three suites
+   on a quiet machine.
+2. The hot-path pass.
+3. The AOT cache in `marlin build` and the Dockerfile; native in CI and in the suite.
+4. The data path.
+
+## Not doing
+- Claims before measurements, or comparisons on machines that failed the guard.
+- Rewriting Helidon's HTTP parsing: Marlin builds on it (ADR 0013); problems found there go
+  upstream.
+- Trading the no-reflection, readable-generated-code rules for speed.
+
+## Consequences
+- Every performance statement can be checked by anyone with the repository and a quiet machine.
+- CI gets a little longer (short JMH mode, the allocation test, a native build job).
+- Contributors get a clear way to propose a speed-up: a benchmark, a profile, a change.

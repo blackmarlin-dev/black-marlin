@@ -28,7 +28,7 @@ All notable changes to Black Marlin are recorded here. Versions follow
   module can see both a `Db` and a `Mongo`. The build asks for it and names both choices.
 - **Tenants on two stores:** an app with marlin-data's `Tenants` and `MongoTenants` keeps `@Cached`
   entries and Kafka events per tenant across both (it used to refuse to start with two).
-- **Contract-first scaffolding (ADR 0045, in progress):** `marlin contract prompt` and `lint`,
+- **Contract-first scaffolding (ADR 0045):** `marlin contract prompt` and `lint`,
   `marlin scaffold --from <openapi>` (controllers, records with validation, access rules, CRUD
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a

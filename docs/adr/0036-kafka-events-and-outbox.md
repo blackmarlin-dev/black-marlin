@@ -1,6 +1,6 @@
 # 0036. Kafka: typed events, consumers checked at build time, and an outbox
 
-**Status:** accepted; K1 and K2 built · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
+**Status:** accepted; built (K1–K3) · **Date:** 2026-12-19 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md)
 
 ## Context
 ADR 0016 put Kafka after the data layer, with an outbox, and sketched `@Consumer` methods, a

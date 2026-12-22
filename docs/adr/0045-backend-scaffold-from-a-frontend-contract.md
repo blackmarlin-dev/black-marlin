@@ -1,6 +1,6 @@
 # 0045. A backend scaffold from the frontend's contract, and a contracts repository
 
-**Status:** proposed, for later · **Date:** 2026-12-20 · **Builds on:** [0032](0032-service-names-and-contracts.md), [0040](0040-typescript-client-for-teams.md)
+**Status:** accepted; built (phases 1–4) · **Date:** 2026-12-20 · **Builds on:** [0032](0032-service-names-and-contracts.md), [0040](0040-typescript-client-for-teams.md)
 
 ## Context
 Marlin's contracts go one way today: the backend is built, its metadata describes it, and the
