@@ -15,6 +15,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 - **`@OnChange` listeners:** a provider method runs for each insert, update, replace or delete in
   a collection, read from MongoDB's change stream. Delivery is at least once, with retries; the
   position is saved so a restart resumes, and a lease runs each listener on one instance.
+- **Kafka outbox on MongoDB:** `MongoOutbox` keeps events published in a `@Transactional` method
+  in that MongoDB transaction until Kafka takes them. `marlin add kafka` writes it when the app has
+  MongoDB and not Postgres.
 - **Dev UI Documents section:** each `@Document`'s fields, indexes (built or not) and validator,
   each repository method's filter or pipeline, and a read-only document browser that's off until
   `marlin.dev.documents.enabled` is set, in dev only.

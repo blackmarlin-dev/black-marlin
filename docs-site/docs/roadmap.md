@@ -82,8 +82,8 @@ profiles the request path and measures each change.
   key per message, server keys published and rotated, messages bound to the session and device,
   and replays refused. The TypeScript client handles it; mobile apps use standard JOSE libraries.
 - Distributed locks for app code: a `Locks` API over Postgres or Redis, with leases and fencing
-  tokens, and leader election on top. Today only the scheduler (`JobLock`) and the Kafka outbox
-  have locks.
+  tokens, and leader election on top. Today the scheduler (`JobLock`), the Kafka outbox, MongoDB
+  migrations and change stream listeners have their own locks or leases.
 - Tracing across services: W3C trace context with trace and span IDs, exported over OpenTelemetry,
   through HTTP, gRPC, Kafka events and queue jobs. Request IDs (`X-Request-Id`) already reach the
   logs, the audit events and outgoing HTTP calls; they'd also travel with gRPC calls, events and
@@ -103,10 +103,11 @@ profiles the request path and measures each change.
   guide](guides/api-contracts.md) for current behavior and limits.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
-- MongoDB in its own module, `marlin-mongo` (ADR 0047, M1–M2 built; M3 migrations and Dev UI built): generated document codecs and
+- MongoDB in its own module, `marlin-mongo` (ADR 0047, M1–M3 built): generated document codecs and
   validators, repositories, typed filters and checked query templates, batched references, audit
   and soft-delete fields, tenancy, optimistic locking, replica-set transactions, startup
-  migrations, the Dev UI's Documents section with a read-only browser, and `@OnChange` listeners on change streams.
+  migrations, the Dev UI's Documents section with a read-only browser, `@OnChange` listeners on
+  change streams, and the Kafka outbox in MongoDB.
 - MySQL and Oracle beside Postgres (ADR 0048, proposed): one relational database per app,
   chosen with `marlin new --db postgres|mysql|oracle` or `marlin add`, behind the same data API,
   with SQL, schema snapshots and build-time checks for each. An app has one database of each

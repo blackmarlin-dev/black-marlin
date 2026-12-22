@@ -19,10 +19,13 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import org.bson.BsonDocument;
 import org.bson.BsonDocumentReader;
+import org.bson.BsonTimestamp;
 import org.bson.BsonValue;
 import org.bson.Document;
 import org.bson.codecs.DecoderContext;
@@ -31,7 +34,7 @@ import org.bson.conversions.Bson;
 
 /**
  * Runs the app's {@link OnChange} listeners: one virtual thread each, following its collection's
- * change stream. {@code MongoChangeFeature} starts it after the app listens and stops it on
+ * change stream. {@code MongoChangeFeature} starts it before the app listens and stops it on
  * shutdown.
  *
  * <p>Each listener's position (the change stream's resume token) is saved in
@@ -53,6 +56,10 @@ public final class ChangeStreamRunner implements AutoCloseable {
     private final Duration lease;
     private final String owner;
     private final List<Thread> threads = new ArrayList<>();
+    /** Listeners with a position: saved, or deliberately started again from now. */
+    private final Set<String> positioned = ConcurrentHashMap.newKeySet();
+    /** When the runner started: where a listener with no saved position begins, so it misses nothing written after. */
+    private volatile BsonTimestamp startedAt;
     private volatile boolean stopped;
 
     /**
@@ -65,7 +72,11 @@ public final class ChangeStreamRunner implements AutoCloseable {
         this.owner = ManagementFactory.getRuntimeMXBean().getName() + "/" + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    /** Starts one thread per listener. Fails when the server isn't a replica set, which change streams need. */
+    /**
+     * Starts one thread per listener. Fails when the server isn't a replica set, which change
+     * streams need. A listener without a saved position begins at this call, so
+     * {@code MongoChangeFeature} calls it before the app takes requests.
+     */
     public synchronized void start() {
         if (listeners.isEmpty()) {
             return;
@@ -76,6 +87,7 @@ public final class ChangeStreamRunner implements AutoCloseable {
             throw new IllegalStateException(first.name() + " is an @OnChange listener, and change streams need a replica set."
                 + " Run MongoDB as a one-node replica set (marlin add docker sets one up), or set marlin.mongo.changes.enabled: false.");
         }
+        startedAt = hello.get("operationTime") instanceof BsonTimestamp time ? time : null;
         for (ChangeStreams.Definition<?> listener : listeners) {
             threads.add(Thread.ofVirtual().name("marlin-change-" + listener.name()).start(() -> run(listener)));
         }
@@ -176,6 +188,9 @@ public final class ChangeStreamRunner implements AutoCloseable {
             .maxAwaitTime(WAIT_MS, TimeUnit.MILLISECONDS);
         if (token != null) {
             stream = stream.resumeAfter(token);
+            positioned.add(listener.name());
+        } else if (!positioned.contains(listener.name()) && startedAt != null) {
+            stream = stream.startAtOperationTime(startedAt);
         }
         long renewEvery = lease.toMillis() / 3;
         long renewed = System.currentTimeMillis();
@@ -189,6 +204,7 @@ public final class ChangeStreamRunner implements AutoCloseable {
                         LOG.log(System.Logger.Level.WARNING, "Collection " + listener.collection() + " was dropped or renamed, so "
                             + listener.name() + " starts again from now.");
                         state().updateOne(Filters.eq("_id", listener.name()), Updates.unset("token"));
+                        positioned.add(listener.name());
                         return;
                     }
                     deliver(listener, change);
@@ -218,6 +234,7 @@ public final class ChangeStreamRunner implements AutoCloseable {
                 LOG.log(System.Logger.Level.ERROR, listener.name() + "'s saved position is older than the oplog keeps, so changes"
                     + " made while it was stopped are lost and it starts again from now. Give the oplog more room to stop this.");
                 state().updateOne(Filters.eq("_id", listener.name()), Updates.unset("token"));
+                positioned.add(listener.name());
                 return;
             }
             throw e;
@@ -225,7 +242,7 @@ public final class ChangeStreamRunner implements AutoCloseable {
     }
 
     private <T> void deliver(ChangeStreams.Definition<T> listener, ChangeStreamDocument<Document> change) {
-        Object id = change.getDocumentKey() == null ? null : value(change.getDocumentKey().get("_id"));
+        Object id = change.getDocumentKey() == null ? null : listener.mapper().id(value(change.getDocumentKey().get("_id")));
         for (int attempt = 1; ; attempt++) {
             try {
                 listener.handler().handle(changeOf(listener, change, id));

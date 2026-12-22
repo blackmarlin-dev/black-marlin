@@ -22,7 +22,8 @@ marlin add kafka
 `KAFKA_BOOTSTRAP_SERVERS` and defaults to `localhost:9092`. It also writes `kafka/KafkaModule`,
 which provides `Events`. When the app uses Postgres, the module gets an
 [outbox](#inside-a-transaction-the-outbox) and the `marlin_outbox` migration, so events can be
-published inside transactions.
+published inside transactions. When it uses MongoDB and not Postgres, the outbox is in MongoDB
+instead.
 
 ## Events
 
@@ -125,6 +126,40 @@ static Events events(Config config, DatabaseOutbox outbox) {
   deleted the rows sends them again, so consumers must handle duplicates, as they already do.
 - **Outside a transaction,** `publish` sends at once, as without an outbox.
 
+#### On MongoDB
+
+An app on MongoDB without Postgres gets a `MongoOutbox`, which keeps the events in the
+`marlin_outbox` collection:
+
+```java
+@Provides
+static MongoOutbox outbox(Mongo mongo) {
+    return new MongoOutbox(mongo);
+}
+
+@Provides
+static Events events(Config config, MongoOutbox outbox) {
+    return Kafka.builder().fromConfig(config).outbox(outbox).build();
+}
+```
+
+It works as above, with these differences:
+
+- Publishing in a `@Transactional` method writes the event in that MongoDB transaction, so it
+  needs the replica set that MongoDB transactions need.
+- The collection and its indexes are created at startup with the app's other collections; there's
+  no migration to write.
+- Instead of a lock, the relaying instance holds a lease in `marlin_outbox_lease`, renewed with
+  each batch. It gives it up on shutdown, so another instance takes over at once. If it dies,
+  another takes over when the lease lapses after 60 seconds (`new MongoOutbox(mongo, lease)`
+  changes this; keep it longer than `marlin.kafka.send-timeout`).
+- The relay numbers each event when it first reads it, so `Outbox.Entry.id()` is a `long` as on
+  Postgres.
+
+An app with both Postgres and MongoDB gets the Postgres outbox. Events published inside a MongoDB
+transaction then fail and say so, since that outbox can't write in it. Give Kafka a `MongoOutbox`
+instead if MongoDB is where those transactions run.
+
 Without an outbox, publishing inside a transaction fails and says how to add one. The event would
 go out even if the transaction rolled back.
 
@@ -135,7 +170,8 @@ go out even if the transaction rolled back.
   keeps serving requests.
 - **Kafka will never take it** (it's larger than the broker allows, the topic name is invalid, or
   the app isn't authorized). The event is parked with the error, logged at error level, and the
-  relay goes on with the rest. Inject `DatabaseOutbox` to deal with parked events:
+  relay goes on with the rest. Inject `DatabaseOutbox` (or `MongoOutbox`) to deal with parked
+  events:
 
 ```java
 for (Outbox.Entry e : outbox.parked(50)) {

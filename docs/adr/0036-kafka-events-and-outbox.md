@@ -53,7 +53,8 @@ events.publish(new OrderPlaced(order.id(), order.customerId(), order.total()));
 - **Inside a transaction**, `publish` writes the event to the outbox in that transaction, and it's
   sent after the commit. A rollback discards it.
 - An app with a database whose `KafkaModule` has no outbox can't publish inside a transaction: the
-  call fails and names the fix (`marlin add kafka` writes the outbox when the app uses Postgres).
+  call fails and names the fix (`marlin add kafka` writes the outbox when the app uses Postgres,
+  or MongoDB without Postgres: see ADR 0047).
   Events are never silently sent after the commit without durability.
 - The current tenant (from `DataScope`) goes into a `marlin-tenant` header, and the trace context
   into `traceparent`.

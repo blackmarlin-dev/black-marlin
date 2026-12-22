@@ -73,6 +73,7 @@ templates! {
     REDIS_MODULE => "redis/RedisModule.java",
     KAFKA_MODULE => "kafka/KafkaModule.java",
     KAFKA_DATABASE_MODULE => "kafka/DatabaseKafkaModule.java",
+    KAFKA_MONGO_MODULE => "kafka/MongoKafkaModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",
     SCHEDULER_DATABASE_MODULE => "scheduler/DatabaseSchedulerModule.java",
     QUEUE_REDIS_MODULE => "queue/RedisQueueModule.java",

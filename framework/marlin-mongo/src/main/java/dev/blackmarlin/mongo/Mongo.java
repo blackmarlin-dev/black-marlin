@@ -75,8 +75,12 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
         return db;
     }
 
-    /** The active session, or null when the call is not inside @Transactional. */
-    ClientSession session() { return current.isBound() ? current.get().session : null; }
+    /**
+     * The session of the transaction running on this thread, or null outside one. Pass it to raw
+     * driver calls ({@code collection.insertOne(mongo.session(), document)}) so they're part of the
+     * {@code @Transactional} method's transaction; generated repositories do this already.
+     */
+    public ClientSession session() { return current.isBound() ? current.get().session : null; }
 
     /**
      * Verify at provider construction that this server supports multi-document transactions. The

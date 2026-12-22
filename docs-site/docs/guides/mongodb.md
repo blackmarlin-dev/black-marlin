@@ -289,7 +289,7 @@ A `DocumentChange<T>` carries:
 
 - `operation()`: `INSERT`, `UPDATE`, `REPLACE` or `DELETE`. `@OnChange` with no value runs for all
   four; name some to run for those only.
-- `id()`: the document's `_id`, for every operation.
+- `id()`: the document's id, as the record's `@Id` type, for every operation.
 - `document()`: the document as it is when the change is read, with `@Ref` targets loaded. It's
   null after a delete, and after an update of a document deleted since. A later write can show in
   it, so read `changedFields()` to see what this change did.
@@ -305,6 +305,8 @@ soft delete arrives as an `UPDATE` whose `changedFields()` includes the `@Delete
   `marlin_change_streams` under its name. After a restart it resumes from there, so a change that
   was being handled when the app stopped arrives again. Write listeners that can see a change
   twice.
+- **The first run.** A listener with no saved position starts from when the app started, before
+  it took requests, so it sees every write made after that. Writes from before aren't replayed.
 - **Retries.** A method that throws is called again after 1 s, then 2 s, up to `attempts` calls
   (default 3, set with `@OnChange(attempts = 5)`). After the last one the change is logged as an
   ERROR and skipped, and the listener goes on to the next change.
@@ -326,7 +328,9 @@ standalone server, an app with listeners stops at startup and says so.
 | `marlin.mongo.changes.lease` | `30s` | How long an instance holds a listener without renewing; it renews at a third of this. |
 
 To tell other services about a change, publish an event from the listener with marlin-kafka's
-`Events`.
+`Events`. To publish exactly what a transaction committed, publish inside the transaction instead:
+with Kafka on MongoDB, the event goes through the [outbox](kafka.md#on-mongodb) in that
+transaction. A change stream sees every writer but can't be part of the transaction that wrote.
 
 ## Current scope
 
@@ -334,4 +338,5 @@ The built MongoDB scope includes generated codecs and validators, CRUD, derived 
 indexes, typed filters, checked `@Query` and aggregation templates, batched references, audit and
 soft-delete fields, tenant scoping, optimistic locking, replica-set transactions and numbered
 startup migrations, and the Dev UI's [Documents section](dev-mode.md#mongodb-documents) with a
-read-only document browser, and [`@OnChange` listeners](#reacting-to-changes) on change streams.
+read-only document browser, [`@OnChange` listeners](#reacting-to-changes) on change streams, and
+marlin-kafka's [outbox in MongoDB](kafka.md#on-mongodb).

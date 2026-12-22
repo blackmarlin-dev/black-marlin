@@ -153,18 +153,12 @@ public final class DatabaseOutbox implements Outbox, HealthCheck, MetricsSource 
 
     @Override
     public Health check() {
-        Stats s = stats();
-        return Health.up().with("waiting", s.waiting())
-            .with("oldestSeconds", s.oldest().map(Duration::toSeconds).orElse(0L))
-            .with("parked", s.parked());
+        return OutboxReports.health(stats());
     }
 
     @Override
     public void registerMetrics(Metrics metrics) {
-        metrics.gauge("kafka.outbox.waiting", "Events in the outbox waiting to be sent", "", () -> stats().waiting());
-        metrics.gauge("kafka.outbox.oldest", "Age of the oldest event waiting in the outbox", "seconds",
-            () -> stats().oldest().map(d -> d.toMillis() / 1000.0).orElse(0.0));
-        metrics.gauge("kafka.outbox.parked", "Events in the outbox Kafka wouldn't take", "", () -> stats().parked());
+        OutboxReports.register(metrics, this::stats);
     }
 
     private static Entry entry(ResultSet r) throws SQLException {
