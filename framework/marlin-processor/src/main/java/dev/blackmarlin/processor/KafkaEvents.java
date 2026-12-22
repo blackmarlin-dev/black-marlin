@@ -356,7 +356,7 @@ final class KafkaEvents {
     }
 
     /** The wiring that registers {@code consumer} on provider {@code var}. */
-    String line(String container, String var, TypeElement owner, Method consumer) {
+    String line(String container, String var, TypeElement owner, Method consumer, List<String> interceptors) {
         String source = owner.getSimpleName() + "#" + consumer.method().getSimpleName();
         String call = var + "." + consumer.method().getSimpleName() + (consumer.context() ? "(kafkaEvent, kafkaContext)" : "(kafkaEvent)");
         consumersByTopic.computeIfAbsent(consumer.event().topic(), t -> new java.util.LinkedHashSet<>()).add("{\"source\":"
@@ -365,7 +365,8 @@ final class KafkaEvents {
             + ",\"attempts\":" + consumer.attempts() + "}");
         return "        dev.blackmarlin.kafka.Consumers.of(" + container + ").consumer(" + consumer.event().generated() + ".TYPE, "
             + RepositoryGenerator.q(consumer.group()) + ",\n            (kafkaEvent, kafkaContext) -> " + call + ", "
-            + RepositoryGenerator.q(source) + ", " + consumer.concurrency() + ", " + consumer.attempts() + ");";
+            + RepositoryGenerator.q(source) + ", " + consumer.concurrency() + ", " + consumer.attempts()
+            + (interceptors.isEmpty() ? "" : ", List.of(" + String.join(", ", interceptors) + ")") + ");";
     }
 
     /** The event types checked in this build. */

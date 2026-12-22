@@ -39,6 +39,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   with another of the same type. `Invocation.type()` says HTTP or GRPC, and
   `invocation.details(GrpcContext.class)` gives the call. `app.useInterceptor(i, HTTP, GRPC)`
   names the kinds a global interceptor runs on; without kinds it stays routes only.
+- **Interceptors on Kafka consumers (ADR 0050):** `@UseInterceptors` on a `@Consumer` method or its
+  class, and `app.useInterceptor(i, EVENT)` for every consumer. They run inside the event's
+  tenant; `invocation.payload()` is the event, so an interceptor can skip one by its content.
+  `@UseGuards` on a consumer fails the build. The Dev UI lists an rpc's guards and interceptors,
+  and a consumer's interceptors.
 - **Hardened request path (ADR 0044):** both engines pass a hostile-input suite (malformed
   requests, smuggling, oversized lines and headers, slow clients). New `marlin.server.*` limits:
   `max-request-line` and `max-header-size` (8KB), `header-timeout` (20s), `read-timeout` (30s),

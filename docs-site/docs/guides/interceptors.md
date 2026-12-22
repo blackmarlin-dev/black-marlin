@@ -52,16 +52,28 @@ returns decides the response:
 `invocation.handler()` names the route, such as `com.acme.orders.OrdersController#create`, and
 `invocation.context()` gives the request.
 
-The same interceptor can run around gRPC calls: put `@UseInterceptors` on a `@GrpcService`, or
-name the kinds of call when adding it globally. `app.useInterceptor(i)` alone is for routes only.
+The same interceptor can run around gRPC calls and Kafka consumers. Put `@UseInterceptors` on a
+`@GrpcService` or a `@Consumer`, or name the kinds of call when adding it globally.
+`app.useInterceptor(i)` alone is for routes only.
 
 ```java
-app.useInterceptor(new TimingInterceptor(), Invocation.Type.HTTP, Invocation.Type.GRPC);
+app.useInterceptor(new TimingInterceptor(), Invocation.Type.HTTP, Invocation.Type.GRPC, Invocation.Type.EVENT);
 ```
 
-`invocation.type()` says which kind of call it's in. `invocation.route()` is for HTTP only, so an
-interceptor that reads it checks the type first. See
-[gRPC: guards and interceptors](grpc.md#guards-and-interceptors).
+`invocation.type()` says which kind of call it's in:
+
+| | `HTTP` | `GRPC` | `EVENT` |
+| --- | --- | --- | --- |
+| `route()` | the route | throws | throws |
+| `context()` | the request | the request the call runs as | throws: an event has no request |
+| `details(...)` | empty | `GrpcContext`: method, metadata, deadline | `EventContext`: topic, key, headers, attempt |
+| `payload()` | empty | the request message, if there's one | the event |
+| `proceed()` returns | the JSON value | the reply, or null for a stream of replies | null |
+
+An interceptor that reads `route()` or `context()` checks the type first; otherwise the error
+names the handler and says what to do. See
+[gRPC: guards and interceptors](grpc.md#guards-and-interceptors) and
+[Kafka: interceptors](kafka.md#interceptors).
 
 ## Idempotent routes
 

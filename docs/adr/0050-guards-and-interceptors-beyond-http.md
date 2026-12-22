@@ -1,6 +1,6 @@
 # 0050. Guards and interceptors on gRPC services and Kafka consumers
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0015](0015-security-deny-by-default.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
+**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0015](0015-security-deny-by-default.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
 
 ## Context
 Routes have NestJS's request pipeline: middleware, then `Guard`s (`@UseGuards`), then
@@ -93,6 +93,30 @@ that Marlin doesn't have yet.
   interceptor that isn't a provider, a zero rate limit and `@RateLimit` on a method that isn't an
   rpc. `GrpcChainTest` covers each case over a real call.
 - The Dev UI list of guards and interceptors comes with phase 2, for rpcs and consumers together.
+
+### Phase 2 as built (2026-12-23)
+- `@UseInterceptors` on a `@Consumer` method or the class holding consumers. The wiring passes
+  them as `List.of(...)` to `Consumers.consumer(...)`. marlin-kafka puts the app's event
+  interceptors in front when the app starts. The chain runs inside the event's tenant scope, in
+  the real consumer loop and in `TestEvents` alike.
+- `@UseGuards` on a consumer method, or on a class that holds consumers, fails the build with the
+  reason and the interceptor to write instead.
+- **Changed from the decision:**
+  - Consumers don't run in a request context, and events don't carry a request ID, so there's no
+    context to give. For an event, `invocation.context()` throws, naming the consumer and pointing
+    to `details(EventContext.class)`, as `route()` does.
+  - An interceptor can't skip an event by its content without the event, so `Invocation` gained
+    `payload()`: the event, or a gRPC call's request message when there's one. It's empty for HTTP.
+- What an event interceptor returns is ignored. One that doesn't call `proceed()` skips the event,
+  and the offset is committed.
+- Dev UI: the Routes section shows an rpc's guards and interceptors under its handler, and the
+  Events section shows a consumer's interceptors in its facts line. Both come from the running
+  app (`/_marlin/api/grpc`, `/_marlin/api/events`), with the app's global interceptors included in
+  the order they run. Routes don't list theirs: a route's guards are anonymous middleware.
+- Tests: processor tests for wiring consumer interceptors, guards on a consumer method and class,
+  and an interceptor that isn't a provider. `ConsumerChainTest` covers skipping, the tenant, the
+  order, global interceptors by kind and the Dev UI endpoint. `GrpcChainTest` checks the rpc
+  endpoint.
 
 ## Not doing
 - WebSocket gateways: Marlin has no WebSockets yet; when it does, they join the same chain.

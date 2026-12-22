@@ -84,12 +84,22 @@ public final class GrpcFeature implements Feature {
                     rpc.put("kind", call.kind().name());
                     rpc.put("source", call.source());
                     rpc.put("public", call.access() == null);
+                    rpc.put("guards", call.guards().stream().map(g -> name(g.getClass())).toList());
+                    rpc.put("interceptors", call.chain(app.interceptors(dev.blackmarlin.core.http.Invocation.Type.GRPC)).stream()
+                        .map(i -> name(i.getClass())).toList());
                     rpcs.add(rpc);
                 }
             }
             int port = app.config().getInt("marlin.grpc.port", -1);
             ctx.json(Map.of("rpcs", rpcs, "port", port < 0 ? "the app's port" : String.valueOf(port)));
         }, "marlin-grpc#dev");
+    }
+
+    /** A class's name for the Dev UI; a lambda by the class it's written in. */
+    static String name(Class<?> type) {
+        String name = type.getName();
+        int lambda = name.indexOf("$$Lambda");
+        return lambda < 0 ? name : name.substring(0, lambda) + " (lambda)";
     }
 
     private static <Q, R> void add(ServerServiceDefinition.Builder definition, MarlinApp app, GrpcCalls.Call<Q, R> call,

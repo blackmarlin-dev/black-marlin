@@ -968,7 +968,12 @@ final class DevUiPage {
                     (grpc ? grpc.rpcs : []).forEach(r => {
                       const path = cell(r.method);
                       if (STREAMS[r.kind]) path.append(el("div", { className: "hint" }, STREAMS[r.kind]));
-                      const tr = document.createElement("tr"); tr.append(cell("gRPC", "method"), path, cell(r.source)); body.append(tr);
+                      const source = cell(r.source);
+                      const chain = [];
+                      if (r.guards && r.guards.length) chain.push("Guards: " + r.guards.map(simple).join(", "));
+                      if (r.interceptors && r.interceptors.length) chain.push("Interceptors: " + r.interceptors.map(simple).join(", "));
+                      if (chain.length) source.append(el("div", { className: "hint" }, chain.join(" · ")));
+                      const tr = document.createElement("tr"); tr.append(cell("gRPC", "method"), path, source); body.append(tr);
                     });
                   });
                 }).catch(() => {});
@@ -1293,6 +1298,7 @@ final class DevUiPage {
                 function reader(c) {
                   const facts = [c.group ? "group " + c.group : "the app's group", c.attempts + " attempts"];
                   if (c.concurrency > 1) facts.push(c.concurrency + " at once");
+                  if (c.interceptors && c.interceptors.length) facts.push("through " + c.interceptors.map(simple).join(", "));
                   const lag = c.lag === null || c.lag === undefined ? null
                     : el("span", { className: c.lag > 0 ? "lag-behind" : "" }, c.lag > 0 ? num(c.lag) + " behind" : "up to date");
                   return el("div", { className: "reader" }, el("code", {}, c.source),
