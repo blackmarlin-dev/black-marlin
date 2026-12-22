@@ -22,6 +22,19 @@ struct Capability {
 
 const CAPABILITIES: &[Capability] = &[
     Capability {
+        name: "mongo",
+        plugins: &[],
+        dependencies: &[
+            "implementation(\"dev.blackmarlin:marlin-mongo\")",
+            "testImplementation(\"dev.blackmarlin:marlin-testcontainers\")",
+        ],
+        build_block: "",
+        config: "mongo:\n  url: ${MONGO_URL:mongodb://localhost:27017/?directConnection=true}\n  database: ${MONGO_DATABASE:{{name}}}\n",
+        test_config: "",
+        env: "MONGO_URL=mongodb://localhost:27017/?directConnection=true\nMONGO_DATABASE={{name}}\n",
+        note: "mongo/MongoModule provides Mongo. @Document records and @Repository interfaces get readable generated codecs and repository implementations. MongoDB validators and indexes are applied at startup. Numbered @Migration classes run before the app listens. Tests start MongoDB in Docker.",
+    },
+    Capability {
         name: "postgres",
         plugins: &[],
         dependencies: &[
@@ -533,6 +546,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "access" {
         writes.extend(access_files(project)?);
+    }
+    if name == "mongo" {
+        writes.extend(module_file(project, "mongo/MongoModule.java", crate::templates::MONGO_MODULE, "MongoModule", "mongo")?);
     }
     if name == "accounts" {
         writes.extend(accounts_files(project)?);
@@ -1586,6 +1602,21 @@ mod tests {
         assert!(!project.root.join("src/main/java/com/acme/shop/oauth2").exists());
         let app = read(&project, "src/main/java/com/acme/shop/AppModule.java");
         assert!(app.contains("import com.acme.shop.accounts.OAuth2Module;"), "{app}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn mongo_adds_its_module_dependencies_config_and_local_defaults() {
+        let project = app_in("mongo", Some("layer"), "");
+        super::add(&project, "mongo", false).unwrap();
+        let build = read(&project, "build.gradle.kts");
+        assert!(build.contains("dev.blackmarlin:marlin-mongo"), "{build}");
+        assert!(build.contains("testImplementation(\"dev.blackmarlin:marlin-testcontainers\")"), "{build}");
+        let config = read(&project, "src/main/resources/application.yml");
+        assert!(config.contains("MONGO_URL:mongodb://localhost:27017/?directConnection=true"), "{config}");
+        assert!(config.contains("MONGO_DATABASE:shop"), "{config}");
+        assert!(read(&project, "src/main/java/com/acme/shop/mongo/MongoModule.java").contains("@Module(exports = Mongo.class)"));
+        assert!(read(&project, "src/main/java/com/acme/shop/AppModule.java").contains("MongoModule.class"));
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 

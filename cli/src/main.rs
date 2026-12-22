@@ -9,6 +9,7 @@ mod arch;
 mod capabilities;
 mod config_cmd;
 mod contract;
+mod contracts;
 mod db;
 mod defaults;
 mod deploy;
@@ -28,6 +29,7 @@ mod run;
 mod secrets;
 mod security;
 mod services;
+mod scaffold;
 mod templates;
 mod testgen;
 mod tsclient;
@@ -180,6 +182,22 @@ enum Command {
     Contract {
         #[command(subcommand)]
         action: ContractAction,
+    },
+
+    /// Create controllers, data resources and service stubs from an OpenAPI contract.
+    Scaffold {
+        /// OpenAPI 3.1 JSON or YAML file.
+        #[arg(long, value_name = "FILE")]
+        from: String,
+        /// Show the files and changes without writing them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Share requested and published APIs in a git repository.
+    Contracts {
+        #[command(subcommand)]
+        action: ContractsAction,
     },
 
     /// Database tools: `marlin db sync` writes db/schema.json, which the build checks entities against.
@@ -365,11 +383,43 @@ enum SecurityAction {
 
 #[derive(Subcommand)]
 enum ContractAction {
+    /// Print the OpenAPI contract rules and a starter example for an AI tool.
+    Prompt,
+    /// Check an OpenAPI 3.1 contract before generating code.
+    Lint {
+        /// JSON or YAML OpenAPI document.
+        file: String,
+    },
     /// Fails (exit 1) when a call between services would break: a route that isn't served, a
     /// required parameter or field that isn't sent, or a type or enum value the other side can't read.
     Check {
         /// Only this service or consumer from marlin.yml.
         service: Option<String>,
+        /// Compare the compiled app with the frontend's requested OpenAPI contract.
+        #[arg(long, value_name = "FILE")]
+        requested: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContractsAction {
+    /// Create the shared contracts repository layout in the current folder.
+    Init {
+        /// Overwrite existing Marlin contract files.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Publish this app's OpenAPI and TypeScript client into its contracts repository.
+    Publish {
+        /// Contracts repository folder.
+        #[arg(long)]
+        repository: Option<String>,
+        /// Version/tag to publish. Defaults to app.version, then the Gradle version.
+        #[arg(long)]
+        version: Option<String>,
+        /// Explain why this publish intentionally breaks a contract.
+        #[arg(long, requires = "version")]
+        breaking: Option<String>,
     },
 }
 
@@ -508,11 +558,30 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             }
         }
         Command::Contract { action } => {
-            let project = project::Project::find(dir.as_deref())?;
             match action {
-                ContractAction::Check { service } => contract::check(&project, service.as_deref()).map(Some),
+                ContractAction::Prompt => Ok(Some(contract::prompt())),
+                ContractAction::Lint { file } => contract::lint(&file).map(Some),
+                ContractAction::Check { service, requested } => {
+                    let project = project::Project::find(dir.as_deref())?;
+                    if let Some(requested) = requested {
+                        contract::check_requested(&project, &requested).map(Some)
+                    } else {
+                        contract::check(&project, service.as_deref()).map(Some)
+                    }
+                }
             }
         }
+        Command::Scaffold { from, dry_run } => {
+            let project = project::Project::find(dir.as_deref())?;
+            scaffold::run(&project, &from, dry_run).map(Some)
+        }
+        Command::Contracts { action } => match action {
+            ContractsAction::Init { force } => contracts::init(dir.as_deref(), force).map(Some),
+            ContractsAction::Publish { repository, version, breaking } => {
+                let project = project::Project::find(dir.as_deref())?;
+                contracts::publish(&project, repository.as_deref(), version.as_deref(), breaking.as_deref()).map(Some)
+            }
+        },
         Command::Db { action } => {
             let project = project::Project::find(dir.as_deref())?;
             match action {

@@ -189,7 +189,7 @@ fn newest_java(dir: &Path) -> SystemTime {
 }
 
 /// Finds `.globalPrefix("/api")` in the app's sources, since the prefix is set at runtime.
-fn global_prefix(project: &Project) -> String {
+pub(crate) fn global_prefix(project: &Project) -> String {
     let mut stack = vec![project.java_main()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else { continue };

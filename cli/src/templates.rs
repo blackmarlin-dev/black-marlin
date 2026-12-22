@@ -27,6 +27,7 @@ templates! {
     ENUM => "java/enum.java",
     MIGRATION => "java/migration.sql",
     MIGRATION_DRAFT => "java/migration-draft.sql",
+    MONGO_MIGRATION => "java/mongo-migration.java",
     CLIENT => "java/client.java",
     CLIENT_TEST => "java/client-test.java",
     EVENT => "java/event.java",
@@ -59,6 +60,7 @@ templates! {
     RES_HEX_CONTROLLER => "resource/HexController.java",
 
     SECURITY_AUTH_MODULE => "security/AuthModule.java",
+    MONGO_MODULE => "mongo/MongoModule.java",
     ACCESS_MODULE => "access/AccessModule.java",
     ACCESS_DATABASE_MODULE => "access/DatabaseModule.java",
     ACCOUNTS_MODULE => "accounts/AccountsModule.java",
