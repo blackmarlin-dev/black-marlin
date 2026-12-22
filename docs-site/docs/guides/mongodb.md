@@ -184,6 +184,19 @@ Indexes and the generated validator are applied once at startup, after migration
 app accepts requests. So a migration can fix data that a new index or validator would refuse, such
 as removing duplicates before a new `@Unique`; if duplicates remain, startup stops and says so.
 
+Creating collections, applying validators and building indexes needs the `dbAdmin` role, or the
+`createCollection`, `collMod` and `createIndex` actions. If the app's database user doesn't have
+them, and an administrator applies validators and indexes instead, turn this step off:
+
+```yaml
+mongo:
+  collections:
+    apply: false
+```
+
+At startup the app then logs which collections it didn't apply. Repositories still work, and
+MongoDB creates a collection on its first insert.
+
 ## Configuration and local development
 
 The generated defaults use `MONGO_URL` and `MONGO_DATABASE`:

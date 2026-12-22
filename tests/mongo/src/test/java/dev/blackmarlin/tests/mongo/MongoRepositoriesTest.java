@@ -271,6 +271,38 @@ class MongoRepositoriesTest {
         collection.drop();
     }
 
+    @Test
+    void withCollectionsApplyOffNothingIsCreated(dev.blackmarlin.core.config.Config config) {
+        String name = "unmanaged_" + new ObjectId().toHexString();
+        try (Mongo unmanaged = Mongo.builder().fromConfig(config).applyCollections(false).build()) {
+            unmanaged.prepare(name, new Document("bsonType", "object").append("required", List.of("email")),
+                List.of(new dev.blackmarlin.mongo.IndexSpec(new Document("email", 1), "email_uniq", true, "", null)));
+            unmanaged.applyCollections();
+            List<String> collections = unmanaged.database().listCollectionNames().into(new java.util.ArrayList<>());
+            assertFalse(collections.contains(name), "no collection, validator or index: " + collections);
+        }
+    }
+
+    @Test
+    void transactionsAskTheServerOnceWhetherItIsAReplicaSet(dev.blackmarlin.core.config.Config config) {
+        java.util.concurrent.atomic.AtomicInteger hellos = new java.util.concurrent.atomic.AtomicInteger();
+        var settings = com.mongodb.MongoClientSettings.builder()
+            .applyConnectionString(new com.mongodb.ConnectionString(config.getString("mongo.url", "")))
+            .addCommandListener(new com.mongodb.event.CommandListener() {
+                @Override
+                public void commandStarted(com.mongodb.event.CommandStartedEvent event) {
+                    if (event.getCommandName().equals("hello")) hellos.incrementAndGet();
+                }
+            })
+            .build();
+        try (Mongo counted = Mongo.of(com.mongodb.client.MongoClients.create(settings), config.getString("mongo.database", ""))) {
+            counted.verifyAvailable();
+            counted.inTransaction(() -> null);
+            counted.inTransaction(() -> null);
+            assertEquals(1, hellos.get());
+        }
+    }
+
     private static M2Order order(String status, Customer customer) {
         return new M2Order(null, status, customer, null, null, null, null, null, null, 0);
     }

@@ -28,7 +28,12 @@ import org.bson.codecs.configuration.CodecRegistries;
 public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCloseable {
     private final MongoClient client;
     private final String database;
+    private final boolean applyCollections;
     private final Map<Class<?>, Codec<?>> codecs = new ConcurrentHashMap<>();
+    /** The database with every registered codec; rebuilt only when a codec is registered. */
+    private volatile MongoDatabase withCodecs;
+    /** Set once the server has answered as a replica set, so transactions don't ask again. */
+    private volatile boolean transactionsVerified;
     private final Map<String, Declared> declared = new ConcurrentHashMap<>();
     private final java.util.Set<String> applied = ConcurrentHashMap.newKeySet();
     private final ScopedValue<Tx> current = ScopedValue.newInstance();
@@ -39,12 +44,13 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
         private Tx(ClientSession session) { this.session = session; }
     }
 
-    private Mongo(MongoClient client, String database) {
+    private Mongo(MongoClient client, String database, boolean applyCollections) {
         this.client = java.util.Objects.requireNonNull(client);
         if (database == null || database.isBlank()) {
             throw new IllegalArgumentException("Set mongo.database to the database name.");
         }
         this.database = database;
+        this.applyCollections = applyCollections;
     }
 
     public static Builder builder() {
@@ -53,29 +59,41 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
 
     /** Use a client created by the application. Closing this object closes the client. */
     public static Mongo of(MongoClient client, String database) {
-        return new Mongo(client, database);
+        return new Mongo(client, database, true);
     }
 
     public MongoDatabase database() {
-        List<Codec<?>> registered = new ArrayList<>(codecs.values());
-        var defaults = MongoClientSettings.getDefaultCodecRegistry();
-        var registry = registered.isEmpty() ? defaults : CodecRegistries.fromRegistries(
-            CodecRegistries.fromCodecs(registered), defaults);
-        return client.getDatabase(database).withCodecRegistry(registry);
+        MongoDatabase db = withCodecs;
+        if (db == null) {
+            List<Codec<?>> registered = new ArrayList<>(codecs.values());
+            var defaults = MongoClientSettings.getDefaultCodecRegistry();
+            var registry = registered.isEmpty() ? defaults : CodecRegistries.fromRegistries(
+                CodecRegistries.fromCodecs(registered), defaults);
+            db = client.getDatabase(database).withCodecRegistry(registry);
+            withCodecs = db;
+        }
+        return db;
     }
 
     /** The active session, or null when the call is not inside @Transactional. */
     ClientSession session() { return current.isBound() ? current.get().session : null; }
 
-    /** Verify at provider construction that this server supports multi-document transactions. */
+    /**
+     * Verify at provider construction that this server supports multi-document transactions. The
+     * answer is kept, so later transactions don't ask the server again.
+     */
     @Override
     public void verifyAvailable() {
+        if (transactionsVerified) {
+            return;
+        }
         try {
             Document hello = database().runCommand(new Document("hello", 1));
             if (!hello.containsKey("setName")) {
                 throw new IllegalStateException("MongoDB @Transactional methods need a replica set. Configure a one-node replica set, "+
                     "for example with `marlin add mongo`, or remove @Transactional from this provider.");
             }
+            transactionsVerified = true;
         } catch (com.mongodb.MongoException e) {
             throw new IllegalStateException("Couldn't verify MongoDB transaction support. Check mongo.url and use a replica set, "+
                 "for example with `marlin add mongo`.", e);
@@ -121,7 +139,9 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
 
     /** Register a generated codec for typed driver collections as well as repositories. */
     public void register(Codec<?> codec) {
-        codecs.putIfAbsent(codec.getEncoderClass(), codec);
+        if (codecs.putIfAbsent(codec.getEncoderClass(), codec) == null) {
+            withCodecs = null;
+        }
     }
 
     public <T> MongoCollection<T> collection(String name, Class<T> type) {
@@ -144,9 +164,19 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
     /**
      * Applies every declared validator and index that hasn't been applied yet. The app runs it
      * after MongoDB migrations and before it listens, so a migration can fix data (such as
-     * duplicates) before a new unique index is built.
+     * duplicates) before a new unique index is built. With {@code mongo.collections.apply: false}
+     * it applies nothing and logs what it skipped.
      */
     public void applyCollections() {
+        if (!applyCollections) {
+            if (!declared.isEmpty()) {
+                System.getLogger(Mongo.class.getName()).log(System.Logger.Level.INFO,
+                    "mongo.collections.apply is false, so the validators and indexes of " + String.join(", ",
+                        new java.util.TreeSet<>(declared.keySet())) + " weren't applied. Apply them with a user "
+                        + "that has the dbAdmin role, or set mongo.collections.apply: true once this app's user has it.");
+            }
+            return;
+        }
         for (String name : List.copyOf(declared.keySet())) {
             ensureApplied(name);
         }
@@ -154,7 +184,7 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
 
     /** Applies one declared collection's validator and indexes, once. Repositories call it before their first use. */
     void ensureApplied(String name) {
-        if (applied.contains(name)) {
+        if (!applyCollections || applied.contains(name)) {
             return;
         }
         Declared declaration = declared.get(name);
@@ -228,6 +258,7 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
     public static final class Builder {
         private String url = "mongodb://localhost:27017";
         private String database;
+        private boolean applyCollections = true;
 
         public Builder url(String url) {
             this.url = java.util.Objects.requireNonNull(url);
@@ -239,10 +270,21 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
             return this;
         }
 
-        /** Read mongo.url and mongo.database. */
+        /**
+         * Create collections, apply their generated validators and build their indexes at startup
+         * (the default). Turn it off when the app's database user can't run createCollection,
+         * collMod or createIndexes, and an administrator applies them instead.
+         */
+        public Builder applyCollections(boolean apply) {
+            this.applyCollections = apply;
+            return this;
+        }
+
+        /** Read mongo.url, mongo.database and mongo.collections.apply. */
         public Builder fromConfig(Config config) {
             url = config.getString("mongo.url", url);
             database = config.getString("mongo.database", database);
+            applyCollections = config.getBoolean("mongo.collections.apply", applyCollections);
             return this;
         }
 
@@ -250,7 +292,7 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
             if (database == null || database.isBlank()) {
                 throw new IllegalStateException("Set mongo.database to the database name before building Mongo.");
             }
-            return new Mongo(MongoClients.create(url), database);
+            return new Mongo(MongoClients.create(url), database, applyCollections);
         }
     }
 }
