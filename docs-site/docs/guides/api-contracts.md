@@ -70,6 +70,21 @@ tables, repositories, and a migration; when needed, the command adds the Postgre
 Review the generated migration and run `marlin db sync` so the build checks the entities against
 the database schema.
 
+How fields map to columns:
+
+- An array of strings, UUIDs or integers becomes a Postgres array column (`text[]`, `uuid[]`,
+  `integer[]` or `bigint[]`).
+- An array of objects becomes a child table.
+- An inline enum gets a named enum type, also inside an array. A field `genres` on `Book` becomes
+  `BookGenre`.
+- Any other list or map is stored as `jsonb`, in a record nested in the entity
+  (`@Json GenresJson genres`), because `@Json` stores records and classes. The service wraps and
+  unwraps it, so the API still sends a plain list or map.
+- `page` and `size` query parameters page the list, which answers either a plain array or an
+  `{items, page, size, total}` object.
+- `x-marlin-references` becomes a foreign key when the target is a CRUD resource in the same
+  contract. Otherwise the scaffold notes that no foreign key was generated.
+
 Existing files are kept. On a later run, files that differ from the generated version are reported
 for manual review. The scaffold does not replace edits to generated source.
 

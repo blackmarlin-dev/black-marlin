@@ -26,8 +26,8 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
 
 use crate::metadata;
 use crate::output::Output;
@@ -1456,11 +1456,13 @@ pub fn lint(path: &str) -> Result<Output> {
                         && names.contains(&"cursor")
                         && schema["type"] == "object"
                         && schema["properties"]["next"].is_object();
+                    // page/size answer a bare array or Marlin's Page shape: {items, page, size, total}.
                     let offset_paging = names.contains(&"page")
                         && names.contains(&"size")
-                        && schema["type"] == "array";
+                        && (schema["type"] == "array"
+                            || schema["properties"]["items"]["type"] == "array");
                     if !cursor_paging && !offset_paging {
-                        errors.push(format!("{label} returns a list without paging. Add `limit` and `cursor` parameters with an `items`/`next` response, or `page` and `size`."));
+                        errors.push(format!("{label} returns a list without paging. Add `page` and `size` query parameters (the response an array, or an object with `items`, `page`, `size` and `total`), or `limit` and `cursor` with an `items`/`next` response."));
                     }
                 }
                 let resource = list_items.as_ref().unwrap_or(&schema);
@@ -2065,6 +2067,55 @@ components:
     }
 
     #[test]
+    fn page_and_size_accept_an_array_or_marlins_page_shape() {
+        let root = std::env::temp_dir().join(format!("marlin-paging-lint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let contract = |response: &str| {
+            format!(
+                r##"
+openapi: 3.1.0
+info: {{ title: Books, version: "1" }}
+security: []
+paths:
+  /books:
+    get:
+      operationId: listBooks
+      parameters:
+        - {{ name: page, in: query, schema: {{ type: integer }} }}
+        - {{ name: size, in: query, schema: {{ type: integer }} }}
+      responses:
+        "200":
+          description: Books
+          content:
+            application/json:
+              schema: {response}
+components:
+  schemas:
+    Book:
+      type: object
+      properties:
+        id: {{ type: string, format: uuid }}
+"##
+            )
+        };
+        for response in [
+            r##"{ type: array, items: { $ref: "#/components/schemas/Book" } }"##,
+            r##"{ type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Book" } }, page: { type: integer }, size: { type: integer }, total: { type: integer } } }"##,
+        ] {
+            let file = root.join("api.yaml");
+            std::fs::write(&file, contract(response)).unwrap();
+            let output = lint(file.to_str().unwrap()).unwrap();
+            assert!(
+                !output.text.contains("without paging"),
+                "{response}: {}",
+                output.text
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn requested_contract_lint_catches_unprovided_required_create_fields() {
         let root = std::env::temp_dir().join(format!(
             "marlin-requested-create-lint-{}",
@@ -2190,20 +2241,16 @@ components:
 
     #[test]
     fn inter_service_openapi_three_zero_documents_remain_readable() {
-        assert!(
-            parse_document(
-                "openapi: 3.0.3\ninfo: {title: A, version: '1'}\npaths: {}\n",
-                "service.yaml"
-            )
-            .is_ok()
-        );
-        assert!(
-            parse_contract_text(
-                "openapi: 3.0.3\ninfo: {title: A, version: '1'}\npaths: {}\n",
-                "requested.yaml"
-            )
-            .is_ok()
-        );
+        assert!(parse_document(
+            "openapi: 3.0.3\ninfo: {title: A, version: '1'}\npaths: {}\n",
+            "service.yaml"
+        )
+        .is_ok());
+        assert!(parse_contract_text(
+            "openapi: 3.0.3\ninfo: {title: A, version: '1'}\npaths: {}\n",
+            "requested.yaml"
+        )
+        .is_ok());
     }
 
     /// orders publishes OrderPlaced and a sealed Shipment; billing consumes both, with its own copies.
@@ -2636,28 +2683,24 @@ message Item {
     #[test]
     fn only_services_one_side_calls_and_the_other_serves_are_compared() {
         let ours = [file("a.proto", SERVED)];
-        assert!(
-            compare_grpc(
-                &grpc_meta(&[], &[]),
-                &ours,
-                "orders",
-                &grpc_meta(&["acme.stock.v1.Stock"], &[]),
-                &ours,
-                "stock"
-            )
-            .is_empty()
-        );
-        assert!(
-            compare_grpc(
-                &grpc_meta(&[], &["acme.stock.v1.Stock"]),
-                &ours,
-                "orders",
-                &grpc_meta(&[], &[]),
-                &ours,
-                "stock"
-            )
-            .is_empty()
-        );
+        assert!(compare_grpc(
+            &grpc_meta(&[], &[]),
+            &ours,
+            "orders",
+            &grpc_meta(&["acme.stock.v1.Stock"], &[]),
+            &ours,
+            "stock"
+        )
+        .is_empty());
+        assert!(compare_grpc(
+            &grpc_meta(&[], &["acme.stock.v1.Stock"]),
+            &ours,
+            "orders",
+            &grpc_meta(&[], &[]),
+            &ours,
+            "stock"
+        )
+        .is_empty());
     }
 
     #[test]

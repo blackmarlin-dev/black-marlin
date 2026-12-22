@@ -101,6 +101,26 @@ pub fn run(project: &Project, from: &str, dry_run: bool) -> Result<Output> {
     };
     let mut registrations = Vec::<(PathBuf, String, String)>::new();
     let mut notes = Vec::new();
+    // An x-marlin-references hint becomes a foreign key only when its target is a CRUD resource here.
+    for resource in &resources {
+        for (wire, schema) in resource.schema["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            let explicit = schema["x-marlin-references"]
+                .as_str()
+                .or_else(|| schema["x-marlin"].get("references").and_then(Value::as_str));
+            if let Some(target) = explicit {
+                if referenced_resource(wire, schema, &resources).is_none() {
+                    notes.push(format!(
+                        "{}.{wire} references {target}, which isn't a create/read/update/delete resource in this contract, so no foreign key was generated. Add the foreign key in a migration once {target} has a table.",
+                        resource.entity
+                    ));
+                }
+            }
+        }
+    }
     for resource in &resources {
         add_resource(
             project,
@@ -551,7 +571,8 @@ fn normalize_component_schemas(doc: &mut Value) {
     let Some(original) = doc["components"]["schemas"].as_object().cloned() else {
         return;
     };
-    let mut pending = original.into_iter().collect::<Vec<_>>();
+    // Popped from the end, so reversed: the first schema in the contract names a shared enum.
+    let mut pending = original.into_iter().rev().collect::<Vec<_>>();
     let mut generated = BTreeMap::<String, Value>::new();
     let mut enum_names = BTreeMap::<String, String>::new();
     while let Some((owner, mut schema)) = pending.pop() {
@@ -586,6 +607,27 @@ fn normalize_inline_properties(
                 .entry(name.clone())
                 .or_insert_with(|| definition.clone());
             *definition = json!({"$ref":format!("#/components/schemas/{name}")});
+        } else if definition["type"] == "array" && definition["items"]["enum"].is_array() {
+            // An array of an inline enum: the enum gets a name, as a field's inline enum does.
+            let items = &definition["items"];
+            let key = serde_json::to_string(
+                &json!({"type":items["type"],"enum":items["enum"],"format":items["format"]}),
+            )
+            .unwrap_or_default();
+            let name = enum_names
+                .entry(key)
+                .or_insert_with(|| {
+                    format!(
+                        "{}{}",
+                        names::pascal(owner),
+                        names::pascal(&names::singular(field))
+                    )
+                })
+                .clone();
+            generated
+                .entry(name.clone())
+                .or_insert_with(|| items.clone());
+            definition["items"] = json!({"$ref":format!("#/components/schemas/{name}")});
         } else if definition["type"] == "array"
             && definition["items"]["type"] == "object"
             && definition["items"]["properties"].is_object()
@@ -871,7 +913,17 @@ fn add_controller(
     let service_pkg = project.package_of(&service_dir);
     let dto_pkg = project.package_of(&dto_dir);
     let mut request_records = Vec::new();
-    add_component_types(doc, &dto_dir, &dto_pkg, files, false, None)?;
+    // Only the records and enums these routes use (and what those refer to), not every schema.
+    let mut used = BTreeSet::new();
+    for op in ops {
+        for schema in [&op.body, &op.response].into_iter().flatten() {
+            add_schema_type_names(doc, schema, &mut used);
+        }
+        for parameter in &op.params {
+            add_schema_type_names(doc, &parameter.schema, &mut used);
+        }
+    }
+    add_component_types(doc, &dto_dir, &dto_pkg, files, false, Some(&used))?;
     for op in ops {
         if let Some(body) = &op.body {
             if named_schema(doc, body).is_none() {
@@ -907,17 +959,8 @@ fn add_controller(
         controller_dir.join(format!("{class}.java")),
         controller_source,
     );
-    let db_import = if std::fs::read_to_string(project.root.join("build.gradle.kts"))
-        .unwrap_or_default()
-        .contains("marlin-data")
-    {
-        String::new()
-    } else {
-        "".into()
-    };
-    let _ = db_import;
     let module_source = format!(
-        "package {};\n\nimport dev.blackmarlin.annotations.Module;\nimport {}.{}Controller;\nimport {}.{}Service;\n\n@Module(controllers = {class}.class, providers = {service}.class)\npublic final class {plural}Module {{\n}}\n",
+        "package {};\n\nimport dev.blackmarlin.annotations.Module;\nimport {}.{};\nimport {}.{};\n\n@Module(controllers = {class}.class, providers = {service}.class)\npublic final class {plural}Module {{\n}}\n",
         project.package_of(&module_dir),
         controller_pkg,
         class,
@@ -1228,7 +1271,11 @@ fn resource_service(
                             .map(|(field, _)| match field.as_str() {
                                 "items" => "items".to_string(),
                                 "next" => "page.next()".into(),
-                                "total" => "repository.count()".into(),
+                                "total" => count_value(
+                                    doc,
+                                    &page["properties"]["total"],
+                                    "repository.count()"
+                                ),
                                 "hasNext" => "page.hasNext()".into(),
                                 _ => "null".into(),
                             })
@@ -1241,6 +1288,27 @@ fn resource_service(
                         detail_mapping(&resource.children, &format!("{value}.items()"))
                     )
                 }
+            } else if wrapped {
+                // Marlin's Page shape: {items, page, size, total}, in the order the contract lists them.
+                format!(
+                    "        var result = repository.findAll(PageRequest.of(page == null ? 0 : page, size == null ? 25 : size));\n        var items = {};\n        return new {}({});",
+                    detail_mapping(&resource.children, "result.items()"),
+                    return_type,
+                    page["properties"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(field, _)| match field.as_str() {
+                            "items" => "items".to_string(),
+                            "page" => "result.page()".into(),
+                            "size" => "result.size()".into(),
+                            "total" =>
+                                count_value(doc, &page["properties"]["total"], "result.total()"),
+                            _ => "null".into(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
             } else {
                 format!(
                     "        var rows = repository.findAll(PageRequest.of(page == null ? 0 : page, size == null ? 25 : size)).items();\n        return {};",
@@ -1263,6 +1331,7 @@ fn resource_service(
             let args = constructor_values(
                 doc,
                 &resource.schema,
+                entity,
                 &request,
                 request_types,
                 &resource.children,
@@ -1270,6 +1339,7 @@ fn resource_service(
             );
             source.push_str(&format!("    public {response_name} create({request} request) {{\n        var row = repository.insert(new {entity}({args}));\n"));
             source.push_str(&child_write(
+                doc,
                 resource,
                 request_types,
                 &request,
@@ -1289,6 +1359,7 @@ fn resource_service(
             let args = constructor_values(
                 doc,
                 &resource.schema,
+                entity,
                 &request,
                 request_types,
                 &resource.children,
@@ -1319,10 +1390,12 @@ fn resource_service(
                 } else if name == "tenantId" {
                     "current.tenantId()".into()
                 } else if args.contains(&format!("request.{name}()")) {
+                    let value =
+                        to_entity(doc, definition, entity, &name, &format!("request.{name}()"));
                     if patch {
-                        format!("request.{name}() != null ? request.{name}() : current.{name}()")
+                        format!("request.{name}() != null ? {value} : current.{name}()")
                     } else {
-                        format!("request.{name}()")
+                        value
                     }
                 } else if patch {
                     format!("current.{name}()")
@@ -1335,6 +1408,7 @@ fn resource_service(
             let values = values.join(", ");
             source.push_str(&format!("    public {response_name} update({id_type} id, {request} request) {{\n        var current = repository.getById(id);\n        var row = repository.update(new {entity}({values}));\n"));
             source.push_str(&child_write(
+                doc,
                 resource,
                 request_types,
                 &request,
@@ -1372,10 +1446,16 @@ fn resource_service(
                     child.field,
                     names::pascal(&child.name)
                 )
-            } else if resource.children.is_empty() {
-                format!("row.{name}()")
             } else {
-                format!("row.order().{name}()")
+                let value = if resource.children.is_empty() {
+                    format!("row.{name}()")
+                } else {
+                    format!("row.{}().{name}()", java_ident(&resource.name))
+                };
+                match resource.schema["properties"].get(name) {
+                    Some(field) => from_entity(doc, field, name, &value),
+                    None => value,
+                }
             }
         })
         .collect::<Vec<_>>()
@@ -1399,7 +1479,8 @@ fn resource_service(
                 if definition["x-marlin-computed"] == true {
                     "null".into()
                 } else {
-                    format!("row.{}()", java_ident(wire))
+                    let name = java_ident(wire);
+                    from_entity(doc, definition, &name, &format!("row.{name}()"))
                 }
             })
             .collect::<Vec<_>>()
@@ -1424,6 +1505,7 @@ fn detail_mapping(children: &[ChildResource], entities: &str) -> String {
 }
 
 fn child_write(
+    doc: &Value,
     resource: &Resource,
     requests: &BTreeMap<String, (Value, String)>,
     request_name: &str,
@@ -1462,7 +1544,10 @@ fn child_write(
             .into_iter()
             .flatten()
             .filter(|(field, def)| *field != "id" && def["x-marlin-computed"] != true)
-            .map(|(field, _)| format!("item.{}()", java_ident(field)))
+            .map(|(field, def)| {
+                let name = java_ident(field);
+                to_entity(doc, def, &child.entity, &name, &format!("item.{name}()"))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let entity_args = if fields.is_empty() {
@@ -1781,12 +1866,9 @@ fn custom_service_methods(doc: &Value, ops: &[Operation], service_name: &str) ->
             } else {
                 source.push_str(&format!("        if (config.hasProfile(\"dev\")) return Json.read({escaped}, {ty}.class);\n"));
             }
-        } else {
-            source.push_str("        if (config.hasProfile(\"dev\")) {\n");
-            if ret.is_empty() {
-                source.push_str("            return;\n");
-            }
-            source.push_str("        }\n");
+        } else if ret.is_empty() {
+            // No body to show: in dev the call succeeds, so the frontend can carry on.
+            source.push_str("        if (config.hasProfile(\"dev\")) return;\n");
         }
         let expectation = response_type
             .as_ref()
@@ -1901,7 +1983,7 @@ fn record_source(
             annotation.push_str(&format!("@Max({maximum}) "));
         }
         if let Some(pattern) = definition["pattern"].as_str() {
-            annotation.push_str(&format!("@Pattern(\"{}\") ", java_escape(pattern)));
+            annotation.push_str(&format!("@Pattern(regexp = \"{}\") ", java_escape(pattern)));
         }
         fields.push(format!("    {annotation}{simple_ty} {field}"));
     }
@@ -2069,51 +2151,8 @@ fn entity_source(
         } else {
             java_type(doc, schema)
         };
-        for standard in [
-            "UUID",
-            "Instant",
-            "LocalDate",
-            "BigDecimal",
-            "List",
-            "Map",
-            "Upload",
-        ] {
-            let fqn = match standard {
-                "UUID" => Some("java.util.UUID"),
-                "Instant" => Some("java.time.Instant"),
-                "LocalDate" => Some("java.time.LocalDate"),
-                "BigDecimal" => Some("java.math.BigDecimal"),
-                "List" => Some("java.util.List"),
-                "Map" => Some("java.util.Map"),
-                "Upload" => Some("dev.blackmarlin.core.http.Upload"),
-                _ => None,
-            };
-            if ty.contains(standard) {
-                if let Some(fqn) = fqn {
-                    imports.insert(fqn.to_string());
-                }
-            }
-        }
-        if ty.chars().next().is_some_and(char::is_uppercase)
-            && ![
-                "String",
-                "UUID",
-                "Instant",
-                "LocalDate",
-                "BigDecimal",
-                "List",
-                "Map",
-                "Upload",
-                "Integer",
-                "Long",
-                "Double",
-                "Boolean",
-                "Object",
-            ]
-            .contains(&ty.as_str())
-        {
-            imports.insert(format!("{dto_pkg}.{ty}"));
-        }
+        type_imports(&ty, dto_pkg, &mut imports);
+        let ty = json_wrapper(doc, schema, &name).unwrap_or(ty);
         let mut annotation = String::new();
         if wire == "id" {
             annotation.push_str("@Id ");
@@ -2144,7 +2183,8 @@ fn entity_source(
         if matches!(
             resolve_schema(doc, schema)["type"].as_str(),
             Some("object" | "array")
-        ) {
+        ) && scalar_array_sql(doc, schema).is_none()
+        {
             annotation.push_str("@Json ");
         }
         if required.contains(wire.as_str()) || wire == "id" { /* SQL owns nullability. */ }
@@ -2154,11 +2194,17 @@ fn entity_source(
     for import in imports {
         source.push_str(&format!("import {import};\n"));
     }
+    let children = resource
+        .children
+        .iter()
+        .map(|child| child.field.clone())
+        .collect::<Vec<_>>();
     source.push_str(&format!(
-        "\n@Table(\"{}\")\npublic record {}(\n{}) {{\n}}\n",
+        "\n@Table(\"{}\")\npublic record {}(\n{}) {{\n{}}}\n",
         names::snake(&resource.plural),
         resource.entity,
-        parts.join(",\n")
+        parts.join(",\n"),
+        json_records(doc, properties, &children)
     ));
     Ok(source)
 }
@@ -2391,10 +2437,7 @@ fn migration(
     if !properties.contains_key("id") {
         columns.insert(0, "    id uuid primary key".into());
     }
-    let mut text = format!(
-        "-- Generated from the OpenAPI contract. Review before applying.\ncreate table {table} (\n{}\n);\n",
-        columns.join(",\n")
-    );
+    let mut text = format!("create table {table} (\n{}\n);\n", columns.join(",\n"));
     for index in indexes {
         text.push_str(&index);
         text.push('\n');
@@ -2455,6 +2498,41 @@ fn migration(
     text
 }
 
+/// A row count (a `long`) as the contract's `total` field type: an `int` when it says `integer`
+/// without `format: int64`.
+fn count_value(doc: &Value, schema: &Value, count: &str) -> String {
+    if java_type(doc, schema) == "Integer" {
+        format!("Math.toIntExact({count})")
+    } else {
+        count.to_string()
+    }
+}
+/// Adds the imports a field type needs: each type name in it (`List<OrderLinesItem>` holds two)
+/// from the JDK or Marlin, or from the DTO package for the contract's own records and enums.
+fn type_imports(ty: &str, dto_pkg: &str, imports: &mut BTreeSet<String>) {
+    for name in ty
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|t| !t.is_empty())
+    {
+        let fqn = match name {
+            "UUID" => "java.util.UUID".to_string(),
+            "Instant" => "java.time.Instant".to_string(),
+            "LocalDate" => "java.time.LocalDate".to_string(),
+            "BigDecimal" => "java.math.BigDecimal".to_string(),
+            "List" => "java.util.List".to_string(),
+            "Map" => "java.util.Map".to_string(),
+            "Upload" => "dev.blackmarlin.core.http.Upload".to_string(),
+            "String" | "Integer" | "Long" | "Double" | "Float" | "Short" | "Byte" | "Boolean"
+            | "Object" => continue,
+            other if other.chars().next().is_some_and(char::is_uppercase) => {
+                format!("{dto_pkg}.{other}")
+            }
+            _ => continue,
+        };
+        imports.insert(fqn);
+    }
+}
+
 fn child_entity_source(
     doc: &Value,
     resource: &Resource,
@@ -2477,42 +2555,13 @@ fn child_entity_source(
             continue;
         }
         let ty = java_type(doc, schema);
-        for (needle, fqn) in [
-            ("Instant", "java.time.Instant"),
-            ("LocalDate", "java.time.LocalDate"),
-            ("BigDecimal", "java.math.BigDecimal"),
-            ("List", "java.util.List"),
-            ("Map", "java.util.Map"),
-            ("Upload", "dev.blackmarlin.core.http.Upload"),
-        ] {
-            if ty.contains(needle) {
-                imports.insert(fqn.into());
-            }
-        }
-        if ty.chars().next().is_some_and(char::is_uppercase)
-            && ![
-                "String",
-                "UUID",
-                "Instant",
-                "LocalDate",
-                "BigDecimal",
-                "List",
-                "Map",
-                "Upload",
-                "Integer",
-                "Long",
-                "Double",
-                "Boolean",
-                "Object",
-            ]
-            .contains(&ty.as_str())
-        {
-            imports.insert(format!("{dto_pkg}.{ty}"));
-        }
+        type_imports(&ty, dto_pkg, &mut imports);
+        let ty = json_wrapper(doc, schema, &java_ident(wire)).unwrap_or(ty);
         let annotation = if matches!(
             resolve_schema(doc, schema)["type"].as_str(),
             Some("array" | "object")
-        ) {
+        ) && scalar_array_sql(doc, schema).is_none()
+        {
             "@Json "
         } else {
             ""
@@ -2523,11 +2572,16 @@ fn child_entity_source(
     for import in imports {
         source.push_str(&format!("import {import};\n"));
     }
+    let properties = child.schema["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     source.push_str(&format!(
-        "\n@Table(\"{}\")\npublic record {}(\n{}) {{\n}}\n",
+        "\n@Table(\"{}\")\npublic record {}(\n{}) {{\n{}}}\n",
         child.table,
         child.entity,
-        parts.join(",\n")
+        parts.join(",\n"),
+        json_records(doc, &properties, &["id".to_string()])
     ));
     Ok(source)
 }
@@ -2558,16 +2612,92 @@ fn relation_shape_source(
             )
         })
         .collect::<Vec<_>>();
-    let fields = std::iter::once(format!("    {} order", resource.entity))
-        .chain(fields)
-        .collect::<Vec<_>>()
-        .join(",\n");
+    let fields = std::iter::once(format!(
+        "    {} {}",
+        resource.entity,
+        java_ident(&resource.name)
+    ))
+    .chain(fields)
+    .collect::<Vec<_>>()
+    .join(",\n");
     let _ = id_type;
     source.push_str(&format!("\npublic record {shape}(\n{fields}\n) {{\n}}\n"));
     source
 }
 
+/// The Postgres array type for a list marlin-data stores as an array (`List` of `String`, `UUID`,
+/// `Integer` or `Long`), or None for a list stored as JSON.
+fn scalar_array_sql(doc: &Value, schema: &Value) -> Option<&'static str> {
+    let schema = resolve_schema(doc, schema);
+    if schema["type"] != "array" {
+        return None;
+    }
+    let items = resolve_schema(doc, &schema["items"]);
+    if items["enum"].is_array() {
+        return None;
+    }
+    match (items["type"].as_str(), items["format"].as_str()) {
+        (Some("string"), Some("uuid")) => Some("uuid[]"),
+        (Some("string"), Some("date" | "date-time" | "binary")) => None,
+        (Some("string"), _) => Some("text[]"),
+        (Some("integer"), Some("int64")) => Some("bigint[]"),
+        (Some("integer"), _) => Some("integer[]"),
+        _ => None,
+    }
+}
+
+/// marlin-data stores `@Json` only for records and plain classes, so a list or map it can't store
+/// as an array column lives in a record nested in its entity: `record TagsJson(List<Tag> value)`.
+/// Returns that record's name, or None when the field is stored as it is.
+fn json_wrapper(doc: &Value, schema: &Value, name: &str) -> Option<String> {
+    let ty = java_type(doc, schema);
+    ((ty.starts_with("List<") || ty.starts_with("Map<")) && scalar_array_sql(doc, schema).is_none())
+        .then(|| format!("{}Json", names::pascal(name)))
+}
+
+/// `value` as the entity stores the field: wrapped in its JSON record when it needs one.
+fn to_entity(doc: &Value, schema: &Value, entity: &str, name: &str, value: &str) -> String {
+    match json_wrapper(doc, schema, name) {
+        Some(wrapper) => format!("{value} == null ? null : new {entity}.{wrapper}({value})"),
+        None => value.to_string(),
+    }
+}
+
+/// `value`, read from the entity, as the API returns the field.
+fn from_entity(doc: &Value, schema: &Value, name: &str, value: &str) -> String {
+    match json_wrapper(doc, schema, name) {
+        Some(_) => format!("{value} == null ? null : {value}.value()"),
+        None => value.to_string(),
+    }
+}
+
+/// The JSON records nested in an entity, one per field `json_wrapper` names.
+fn json_records(
+    doc: &Value,
+    properties: &serde_json::Map<String, Value>,
+    skip: &[String],
+) -> String {
+    properties
+        .iter()
+        .filter(|(wire, schema)| {
+            schema["x-marlin-computed"] != true && !skip.contains(&java_ident(wire))
+        })
+        .filter_map(|(wire, schema)| {
+            let name = java_ident(wire);
+            json_wrapper(doc, schema, &name).map(|wrapper| {
+                format!(
+                    "    /** {name}, stored as JSON. */\n    public record {wrapper}({} value) {{\n    }}\n",
+                    java_type(doc, schema)
+                )
+            })
+        })
+        .collect()
+}
+
 fn sql_type(doc: &Value, schema: &Value) -> String {
+    if let Some(array) = scalar_array_sql(doc, schema) {
+        return array.into();
+    }
     let schema = resolve_schema(doc, schema);
     if schema["enum"].is_array() {
         return format!("varchar({})", schema["maxLength"].as_u64().unwrap_or(80));
@@ -2732,6 +2862,7 @@ fn example_json(doc: &Value, schema: &Value) -> Option<String> {
 fn constructor_values(
     doc: &Value,
     schema: &Value,
+    entity: &str,
     request: &str,
     requests: &BTreeMap<String, (Value, String)>,
     children: &[ChildResource],
@@ -2780,7 +2911,7 @@ fn constructor_values(
                 return "current.tenantId()".into();
             }
             if request_schema["properties"].get(wire).is_some() {
-                return format!("request.{name}()");
+                return to_entity(doc, def, entity, &name, &format!("request.{name}()"));
             }
             if def.get("default").is_some() {
                 return serde_json::to_string(&def["default"]).unwrap_or_else(|_| "null".into());
@@ -2948,6 +3079,10 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn fixture() -> (Project, Value) {
+        fixture_with(SHOP)
+    }
+
+    fn fixture_with(contract: &str) -> (Project, Value) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
             "marlin-contract-scaffold-{}-{}",
@@ -2970,8 +3105,11 @@ mod tests {
         )
         .unwrap();
         let project = Project::load(&root).unwrap();
-        let doc: Value = serde_yaml::from_str(
-            r##"
+        let doc: Value = serde_yaml::from_str(contract).unwrap();
+        (project, doc)
+    }
+
+    const SHOP: &str = r##"
 openapi: 3.1.0
 info: { title: Shop, version: "1" }
 security: [{ bearerAuth: [] }]
@@ -3120,10 +3258,206 @@ components:
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Order" } }
         next: { type: [string, "null"] }
-"##,
+"##;
+
+    /// The contract from the first real scaffold trial: a page-object list, a scalar list, a
+    /// reference to a resource without a table, a pattern, and routes that aren't CRUD.
+    const LIBRARY: &str = r##"
+openapi: 3.1.0
+info: { title: Library, version: "1" }
+paths:
+  /authors:
+    post:
+      operationId: createAuthor
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateAuthor" } } }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/Author" } } }
+  /books:
+    get:
+      operationId: listBooks
+      parameters:
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: size, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: Books
+          content: { application/json: { schema: { $ref: "#/components/schemas/BookPage" } } }
+    post:
+      operationId: createBook
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateBook" } } }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/Book" } } }
+  /books/{id}:
+    get:
+      operationId: getBook
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Book
+          content: { application/json: { schema: { $ref: "#/components/schemas/Book" } } }
+    delete:
+      operationId: deleteBook
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+components:
+  schemas:
+    Author:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string }
+    CreateAuthor:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+    Book:
+      type: object
+      required: [id, isbn, authorId]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        isbn: { type: string, pattern: "^[0-9]{13}$" }
+        authorId: { type: string, format: uuid, x-marlin-references: Author }
+        tags: { type: array, items: { type: string } }
+        ratings: { type: array, items: { type: integer, format: int64 } }
+        genres: { type: array, items: { type: string, enum: [FICTION, HISTORY] } }
+        details: { type: object, additionalProperties: { type: string } }
+    CreateBook:
+      type: object
+      required: [isbn, authorId]
+      properties:
+        isbn: { type: string, pattern: "^[0-9]{13}$" }
+        authorId: { type: string, format: uuid }
+        tags: { type: array, items: { type: string } }
+        ratings: { type: array, items: { type: integer, format: int64 } }
+        genres: { type: array, items: { type: string, enum: [FICTION, HISTORY] } }
+        details: { type: object, additionalProperties: { type: string } }
+    BookPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Book" } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+"##;
+
+    #[test]
+    fn the_library_trial_scaffolds_code_that_compiles() {
+        let (project, mut doc) = fixture_with(LIBRARY);
+        normalize_component_schemas(&mut doc);
+        let operations = operations(&doc);
+        let resources = resources(&doc, &operations);
+        let book = resources.iter().find(|r| r.name == "book").unwrap();
+        assert!(resources.iter().all(|r| r.name != "author"));
+        let mut files = Files::new();
+        let mut registrations = Vec::new();
+        add_resource(
+            &project,
+            &doc,
+            book,
+            &resources,
+            "DatabaseModule",
+            "import com.acme.shop.database.DatabaseModule;\n",
+            &mut files,
+            &mut registrations,
         )
         .unwrap();
-        (project, doc)
+        let entity = files
+            .values()
+            .find(|text| text.contains("record BookEntity"))
+            .unwrap();
+        // marlin-data stores lists of strings and longs as Postgres arrays, and refuses @Json on them.
+        assert!(entity.contains("List<String> tags"), "{entity}");
+        assert!(entity.contains("List<Long> ratings"), "{entity}");
+        // Other lists and maps live in a record nested in the entity, which @Json can store.
+        assert!(entity.contains("@Json GenresJson genres"), "{entity}");
+        assert!(entity.contains("@Json DetailsJson details"), "{entity}");
+        assert!(
+            entity.contains("public record GenresJson(List<BookGenre> value)"),
+            "{entity}"
+        );
+        assert!(!entity.contains("@Json List"), "{entity}");
+        assert!(!entity.contains("@Json Map"), "{entity}");
+        assert!(entity.contains("import java.util.List;"), "{entity}");
+        assert!(entity.contains("import java.util.UUID;"), "{entity}");
+        assert!(!entity.contains("dto.List"), "{entity}");
+        let service = files
+            .values()
+            .find(|text| text.contains("class BooksService"))
+            .unwrap();
+        assert!(service.contains("PageRequest.of("), "{service}");
+        assert!(
+            service.contains("Math.toIntExact(result.total())"),
+            "page/size with a page object answers that object: {service}"
+        );
+        assert!(!service.contains("{}"), "no empty blocks: {service}");
+        assert!(
+            service.contains(
+                "request.genres() == null ? null : new BookEntity.GenresJson(request.genres())"
+            ),
+            "{service}"
+        );
+        assert!(
+            service.contains("row.genres() == null ? null : row.genres().value()"),
+            "{service}"
+        );
+        let dto = files
+            .values()
+            .find(|text| text.contains("record CreateBook"))
+            .unwrap();
+        assert!(dto.contains("@Pattern(regexp = "), "{dto}");
+
+        let mut fk = Vec::new();
+        let sql = migration(&doc, book, &resources, &mut fk);
+        assert!(sql.contains("tags text[]"), "{sql}");
+        assert!(sql.contains("ratings bigint[]"), "{sql}");
+        assert!(sql.contains("genres jsonb"), "{sql}");
+        assert!(
+            !sql.contains("Generated from"),
+            "the header is written once, by run: {sql}"
+        );
+        assert!(
+            fk.is_empty(),
+            "Author has no table, so no foreign key: {fk:?}"
+        );
+
+        let authors = operations
+            .iter()
+            .filter(|op| op.path.starts_with("/authors"))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut files = Files::new();
+        add_controller(
+            &project,
+            &doc,
+            "/authors",
+            &authors,
+            &mut files,
+            &mut registrations,
+        )
+        .unwrap();
+        let all = files.values().cloned().collect::<Vec<_>>().join("\n");
+        assert!(!all.contains("ControllerController"), "{all}");
+        assert!(!all.contains("ServiceService"), "{all}");
+        assert!(
+            !all.contains("record BookPage"),
+            "only the DTOs the routes use: {all}"
+        );
+        assert!(all.contains("record CreateAuthor"), "{all}");
+        let _ = std::fs::remove_dir_all(project.root);
     }
 
     #[test]
