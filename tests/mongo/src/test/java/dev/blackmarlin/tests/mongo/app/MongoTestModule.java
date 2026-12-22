@@ -6,7 +6,7 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.mongo.Mongo;
 import dev.blackmarlin.mongo.MongoTenants;
 
-@Module(providers = {Orders.class, Customers.class, M2Orders.class})
+@Module(providers = {Orders.class, Customers.class, M2Orders.class, Notes.class})
 public final class MongoTestModule {
     @Provides
     static Mongo mongo(Config config) {

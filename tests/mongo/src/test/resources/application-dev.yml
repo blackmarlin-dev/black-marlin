@@ -1,0 +1,4 @@
+# Lets tests add the dev profile, as DevUiDocumentsTest does: the document browser only runs in dev.
+marlin:
+  dev:
+    enabled: true

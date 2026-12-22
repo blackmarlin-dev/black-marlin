@@ -67,10 +67,16 @@ final class MongoRepositoryGenerator {
     private final Set<String> codecs = new HashSet<>();
     private final Map<String, Optional<Result>> repositories = new HashMap<>();
     private final Map<String, String> collections = new HashMap<>();
+    private final MongoCatalog catalog = new MongoCatalog();
 
     MongoRepositoryGenerator(ProcessingEnvironment env, Validation validation) {
         this.env = env;
         this.validation = validation;
+    }
+
+    /** Writes {@code marlin-mongo.json} for the Dev UI, when the app has documents. */
+    void writeCatalog() {
+        catalog.write(env);
     }
 
     static boolean applies(TypeElement type) {
@@ -681,14 +687,24 @@ final class MongoRepositoryGenerator {
         } else if (entity.id().type().toString().equals("java.util.UUID")) {
             s.append("    @Override protected Object generatedId() { return java.util.UUID.randomUUID().toString(); }\n\n");
         }
+        List<MongoCatalog.Method> described = new ArrayList<>();
+        java.util.LinkedHashSet<String> builtIn = new java.util.LinkedHashSet<>();
         for (Element member : env.getElementUtils().getAllMembers(repo)) {
-            if (!(member instanceof ExecutableElement method) || !method.getModifiers().contains(Modifier.ABSTRACT)
-                    || Set.of(CRUD, SOFT_DELETE).contains(((TypeElement) method.getEnclosingElement()).getQualifiedName().toString())) continue;
+            if (!(member instanceof ExecutableElement method) || !method.getModifiers().contains(Modifier.ABSTRACT)) continue;
+            if (Set.of(CRUD, SOFT_DELETE).contains(((TypeElement) method.getEnclosingElement()).getQualifiedName().toString())) {
+                builtIn.add(method.getSimpleName().toString());
+                continue;
+            }
             AnnotationMirror query = annotation(method, QUERY);
             AnnotationMirror aggregate = annotation(method, AGGREGATE);
             String implementation;
+            String kind;
+            String filterText = null;
+            List<String> pipeline = List.of();
             if (query != null) {
                 String template = string(query, "value");
+                kind = "query";
+                filterText = template;
                 boolean page = raw(method.getReturnType()).equals(PACKAGE + "Page");
                 List<String> args = method.getParameters().stream().limit(page ? method.getParameters().size() - 1 : method.getParameters().size())
                     .map(p -> p.getSimpleName().toString()).toList();
@@ -698,6 +714,8 @@ final class MongoRepositoryGenerator {
                 else if (raw(method.getReturnType()).equals("java.util.Optional")) implementation = "queryOne(" + MarlinProcessor.q(template) + values + ")";
                 else implementation = "query(" + MarlinProcessor.q(template) + values + ")";
             } else if (aggregate != null) {
+                kind = "aggregate";
+                pipeline = texts(aggregate, "value");
                 List<String> stages = texts(aggregate, "value").stream().map(MarlinProcessor::q).toList();
                 String args = method.getParameters().stream().map(p -> p.getSimpleName().toString())
                     .collect(java.util.stream.Collectors.joining(", "));
@@ -713,7 +731,9 @@ final class MongoRepositoryGenerator {
                 boolean page = returnName.equals(PACKAGE + "Page");
                 boolean optional = returnName.equals("java.util.Optional");
                 boolean list = returnName.equals("java.util.List");
+                kind = "derived";
                 List<String> filters = new ArrayList<>();
+                List<String> shown = new ArrayList<>();
                 for (int i = 0; i < parts.size(); i++) {
                     String part = parts.get(i);
                     Field field = entity.field(fieldPart(part)).orElseThrow();
@@ -733,7 +753,17 @@ final class MongoRepositoryGenerator {
                         default -> "Filters.eq(" + MarlinProcessor.q(field.name()) + ", " + wrapped + ")";
                     };
                     filters.add(call);
+                    String placeholder = "?" + i;
+                    shown.add(SchemaCheck.quote(field.name()) + ": " + switch (operator(part)) {
+                        case "After", "GreaterThan" -> "{\"$gt\": " + placeholder + "}";
+                        case "Before", "LessThan" -> "{\"$lt\": " + placeholder + "}";
+                        case "GreaterThanEqual" -> "{\"$gte\": " + placeholder + "}";
+                        case "LessThanEqual" -> "{\"$lte\": " + placeholder + "}";
+                        case "In" -> "{\"$in\": " + placeholder + "}";
+                        default -> placeholder;
+                    });
                 }
+                filterText = "{" + String.join(", ", shown) + "}";
                 String filter = filters.size() == 1 ? filters.getFirst() : "Filters.and(" + String.join(", ", filters) + ")";
                 implementation = list ? "list(" + filter + ", null)" : optional ? "first(" + filter + ")"
                     : page ? "page(" + filter + ", " + method.getParameters().getLast().getSimpleName() + ")"
@@ -743,9 +773,16 @@ final class MongoRepositoryGenerator {
                 .append(method.getParameters().stream().map(p -> p.asType() + " " + p.getSimpleName())
                     .collect(java.util.stream.Collectors.joining(", ")))
                 .append(") { return ").append(implementation).append("; }\n\n");
+            described.add(new MongoCatalog.Method(method.getSimpleName().toString(),
+                MongoCatalog.shortType(method.getReturnType() + " " + method.getSimpleName() + "("
+                    + method.getParameters().stream().map(p -> p.asType() + " " + p.getSimpleName())
+                        .collect(java.util.stream.Collectors.joining(", ")) + ")"),
+                kind, filterText, pipeline));
         }
         s.append("}\n");
         create(generated, repo, s.toString(), fail);
+        catalog.repository(new MongoCatalog.Repository(repo.getSimpleName().toString(), repo.getQualifiedName().toString(),
+            entity.simple(), softDelete, tenantScoped, List.copyOf(builtIn), described));
     }
 
     private void writeCodec(Entity entity, String generated, BiConsumer<Element, String> fail) {
@@ -816,11 +853,46 @@ final class MongoRepositoryGenerator {
                     + generatedName(target, "_Codec") + ".INSTANCE, List.of(" + metadata + "))";
             }).filter(text -> !text.isEmpty()).collect(java.util.stream.Collectors.joining(", ")))
             .append("); }\n\n")
-            .append("    public static Document schema() { return Document.parse(")
-            .append(MarlinProcessor.q(schema(entity, new HashSet<>(), fail))).append("); }\n")
+            ;
+        String schema = schema(entity, new HashSet<>(), fail);
+        List<MongoCatalog.Index> described = new ArrayList<>();
+        s.append("    public static Document schema() { return Document.parse(")
+            .append(MarlinProcessor.q(schema)).append("); }\n")
             .append("    public static List<IndexSpec> indexes() { return List.of(")
-            .append(String.join(", ", indexes(entity, fail))).append("); }\n}\n");
+            .append(String.join(", ", indexes(entity, described, fail))).append("); }\n}\n");
         create(generated, entity.type(), s.toString(), fail);
+        if (!entity.collection().isEmpty()) {
+            catalog.document(new MongoCatalog.Document(entity.simple(), entity.qualified(), entity.collection(),
+                entity.fields().stream().map(this::describe).toList(), described, schema));
+        }
+    }
+
+    private MongoCatalog.Field describe(Field field) {
+        List<String> markers = new ArrayList<>();
+        String kind = specialKind(field);
+        if (kind != null) {
+            markers.add(switch (kind) {
+                case "ID" -> "id";
+                case "CREATED_AT" -> "createdAt";
+                case "UPDATED_AT" -> "updatedAt";
+                case "CREATED_BY" -> "createdBy";
+                case "UPDATED_BY" -> "updatedBy";
+                case "DELETED_AT" -> "deletedAt";
+                case "TENANT_ID" -> "tenant";
+                default -> "version";
+            });
+        }
+        if (!repeated(field.component(), PACKAGE + "Unique").isEmpty()) markers.add("unique");
+        if (!repeated(field.component(), PACKAGE + "Index").isEmpty()) markers.add("indexed");
+        AnnotationMirror reference = annotation(field.component(), REF);
+        String ref = null;
+        if (reference != null) {
+            markers.add("ref");
+            TypeElement target = referencedType(reference);
+            ref = target == null ? null : target.getSimpleName().toString();
+        }
+        return new MongoCatalog.Field(field.javaName(), field.name(), MongoCatalog.shortType(field.type().toString()),
+            markers, ref);
     }
 
     private String encode(TypeMirror type, String value) {
@@ -900,8 +972,10 @@ final class MongoRepositoryGenerator {
             }
         }
         path.remove(entity.qualified());
-        return "{\"bsonType\":\"object\",\"properties\":{" + String.join(",", properties)
-            + "},\"required\":[" + String.join(",", required) + "],\"additionalProperties\":false}";
+        // MongoDB refuses an empty "required" array, so a record with no required component leaves it out.
+        return "{\"bsonType\":\"object\",\"properties\":{" + String.join(",", properties) + "}"
+            + (required.isEmpty() ? "" : ",\"required\":[" + String.join(",", required) + "]")
+            + ",\"additionalProperties\":false}";
     }
 
     private String schemaType(TypeMirror type, Field field, Set<String> path, BiConsumer<Element, String> fail) {
@@ -978,33 +1052,34 @@ final class MongoRepositoryGenerator {
             || field.component() != null && Validation.requires(validation.constraints(field.component())));
     }
 
-    private List<String> indexes(Entity entity, BiConsumer<Element, String> fail) {
+    private List<String> indexes(Entity entity, List<MongoCatalog.Index> described, BiConsumer<Element, String> fail) {
         List<String> result = new ArrayList<>();
         for (Field field : entity.fields()) {
             for (AnnotationMirror mirror : repeated(field.component(), PACKAGE + "Index")) {
                 List<String> names = texts(mirror, "value");
                 if (names.isEmpty()) names = List.of(field.javaName());
-                addIndex(result, entity, field.component(), names, bool(mirror, "unique"), string(mirror, "where"),
+                addIndex(result, described, entity, field.component(), names, bool(mirror, "unique"), string(mirror, "where"),
                     string(mirror, "expireAfter"), string(mirror, "name"), fail);
             }
             for (AnnotationMirror mirror : repeated(field.component(), PACKAGE + "Unique")) {
                 List<String> names = texts(mirror, "value");
                 if (names.isEmpty()) names = List.of(field.javaName());
-                addIndex(result, entity, field.component(), names, true, string(mirror, "where"), "", string(mirror, "name"), fail);
+                addIndex(result, described, entity, field.component(), names, true, string(mirror, "where"), "", string(mirror, "name"), fail);
             }
         }
         for (AnnotationMirror mirror : repeated(entity.type(), PACKAGE + "Index")) {
-            addIndex(result, entity, entity.type(), texts(mirror, "value"), bool(mirror, "unique"), string(mirror, "where"),
+            addIndex(result, described, entity, entity.type(), texts(mirror, "value"), bool(mirror, "unique"), string(mirror, "where"),
                 string(mirror, "expireAfter"), string(mirror, "name"), fail);
         }
         for (AnnotationMirror mirror : repeated(entity.type(), PACKAGE + "Unique")) {
-            addIndex(result, entity, entity.type(), texts(mirror, "value"), true, string(mirror, "where"), "",
+            addIndex(result, described, entity, entity.type(), texts(mirror, "value"), true, string(mirror, "where"), "",
                 string(mirror, "name"), fail);
         }
         return result;
     }
 
-    private void addIndex(List<String> out, Entity entity, Element on, List<String> requested, boolean unique,
+    private void addIndex(List<String> out, List<MongoCatalog.Index> described, Entity entity, Element on,
+                          List<String> requested, boolean unique,
                           String partial, String expiry, String name, BiConsumer<Element, String> fail) {
         if (requested.isEmpty()) {
             fail.accept(on, "@Index on " + entity.simple() + " needs component names. Add @Index(\"field\") on a component or name fields.");
@@ -1035,11 +1110,13 @@ final class MongoRepositoryGenerator {
             return;
         }
         String duration = "null";
+        String iso = null;
         if (!expiry.isBlank()) {
             try {
                 Duration parsed = parseDuration(expiry);
                 if (parsed.isNegative() || parsed.isZero() || parsed.toNanos() % 1_000_000_000L != 0) throw new IllegalArgumentException();
-                duration = "java.time.Duration.parse(" + MarlinProcessor.q(parsed.toString()) + ")";
+                iso = parsed.toString();
+                duration = "java.time.Duration.parse(" + MarlinProcessor.q(iso) + ")";
             } catch (RuntimeException e) {
                 fail.accept(on, "@Index(expireAfter = " + MarlinProcessor.q(expiry)
                     + ") needs a positive whole-second duration such as \"PT30M\" or \"P30D\".");
@@ -1067,6 +1144,10 @@ final class MongoRepositoryGenerator {
         }
         out.add("new IndexSpec(" + document + ", " + MarlinProcessor.q(indexName) + ", " + unique + ", "
             + MarlinProcessor.q(partial) + ", " + duration + ")");
+        described.add(new MongoCatalog.Index(indexName, "{" + keys.stream().map(key -> {
+            int at = key.lastIndexOf(':');
+            return SchemaCheck.quote(key.substring(0, at)) + ": " + key.substring(at + 1);
+        }).collect(java.util.stream.Collectors.joining(", ")) + "}", unique, partial, iso));
     }
 
     private List<String> parseFinder(String text, Entity entity) {

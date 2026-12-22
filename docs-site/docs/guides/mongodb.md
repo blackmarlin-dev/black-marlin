@@ -257,4 +257,5 @@ verify no migration is still running before removing its stale `runner` document
 The built MongoDB scope includes generated codecs and validators, CRUD, derived finders, paging,
 indexes, typed filters, checked `@Query` and aggregation templates, batched references, audit and
 soft-delete fields, tenant scoping, optimistic locking, replica-set transactions and numbered
-startup migrations. Change streams and the Dev UI documents section remain planned work.
+startup migrations, and the Dev UI's [Documents section](dev-mode.md#mongodb-documents) with a
+read-only document browser. Change streams remain planned work.
