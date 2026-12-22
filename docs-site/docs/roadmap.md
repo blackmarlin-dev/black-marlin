@@ -104,11 +104,15 @@ profiles the request path and measures each change.
   generated clients, for teams that don't use a registry.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
-- MySQL, behind the same data API.
 - MongoDB in its own module, `marlin-mongo` (ADR 0047, proposed): `@Document` records as the
   schema, with generated codecs and a validator the database enforces, indexes, generated
   repositories, references loaded in batches as Mongoose's `populate()` does, audit fields,
   tenancy, transactions, migrations, `marlin add mongo` and a documents view in the Dev UI.
+- MySQL and Oracle beside Postgres (ADR 0048, proposed): one relational database per app,
+  chosen with `marlin new --db postgres|mysql|oracle` or `marlin add`, behind the same data API,
+  with SQL, schema snapshots and build-time checks for each. An app has one database of each
+  kind (relational, MongoDB, Redis and so on); several relational databases and read replicas
+  are deferred.
 - The Express style: `app.get(...)` routes in one file, on the same core.
 - Agent tools generated from annotations.
 - Server-sent events and WebSockets on the Helidon engine.
