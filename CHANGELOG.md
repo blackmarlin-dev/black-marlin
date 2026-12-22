@@ -5,6 +5,27 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **MongoDB (marlin-mongo):** `@Document` records are the collection's schema: the build writes a
+  codec and a `$jsonSchema` validator for each, without reflection. `@Repository` interfaces get
+  generated implementations with derived finders (`findByEmail`), paging, typed filters, checked
+  `@Query` and `@Aggregate` templates, `@Ref` references loaded in one batched query, audit and
+  soft-delete fields, `@TenantId`, `@Version` and transactions on a replica set. `@Index`,
+  `@Unique` and TTL indexes; a duplicate answers 409 naming the field. Numbered `@Migration`
+  classes run before the app listens, then the validators and indexes are applied.
+- **`marlin add mongo`** writes `MongoModule`, the `mongo.*` config, and a one-node replica set in
+  `compose.yaml` and the dev Kubernetes overlay; tests start MongoDB in Docker.
+  `marlin g mongo-migration <name>` writes the next migration.
+- **`@Transactional(Mongo.class)`** names the store a class's transactions run on, needed when a
+  module can see both a `Db` and a `Mongo`. The build asks for it and names both choices.
+- **Tenants on two stores:** an app with marlin-data's `Tenants` and `MongoTenants` keeps `@Cached`
+  entries and Kafka events per tenant across both (it used to refuse to start with two).
+- **Contract-first scaffolding (ADR 0045, in progress):** `marlin contract prompt` and `lint`,
+  `marlin scaffold --from <openapi>` (controllers, records with validation, access rules, CRUD
+  resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
+  in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
+  shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Docs:** Core and Architecture sections, and guides for MongoDB and API contracts.
+
 ## 0.1.0 (2027-01-01)
 
 The first public release.
