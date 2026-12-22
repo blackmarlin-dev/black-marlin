@@ -11,8 +11,8 @@ import java.util.function.Function;
 /**
  * Where {@link Kafka} keeps events published inside a transaction until they're sent. With one,
  * {@code events.publish} in a transaction writes the event in that transaction, and a relay sends
- * it after the commit; a rollback discards it. {@link DatabaseOutbox} keeps them in Postgres,
- * beside the app's data.
+ * it after the commit; a rollback discards it. {@link DatabaseOutbox} keeps them in Postgres and
+ * {@link MongoOutbox} in MongoDB, beside the app's data.
  *
  * <p>Kafka calls the methods that take a transaction or a batch; apps use {@link #stats},
  * {@link #parked}, {@link #retry} and {@link #remove} to see and fix events Kafka wouldn't take.

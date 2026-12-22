@@ -60,7 +60,7 @@ import org.apache.kafka.common.serialization.StringSerializer;
  *
  * <p>With an {@link Outbox}, an event published inside a transaction is written in it and sent
  * after the commit by a relay; {@code marlin add kafka} gives apps on Postgres a
- * {@link DatabaseOutbox}. Without one, publishing inside a transaction fails, since the event
+ * {@link DatabaseOutbox}, and apps on MongoDB a {@link MongoOutbox}. Without one, publishing inside a transaction fails, since the event
  * would go out even if the transaction rolled back.
  *
  * <p>Settings, under {@code marlin.kafka}: {@code bootstrap-servers} (required),
@@ -151,10 +151,11 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
                 throw new IllegalStateException("events.publish(" + event.getClass().getSimpleName() + ") ran inside a transaction"
                     + (outbox == null
                         ? ", and Kafka has no outbox, so the event would go out even if the transaction rolled back. Give Kafka"
-                            + " an outbox in the same database: .outbox(new DatabaseOutbox(db)) in KafkaModule, with the"
-                            + " marlin_outbox migration (marlin add kafka writes both on Postgres), or publish after the commit."
+                            + " an outbox in the same database in KafkaModule: .outbox(new DatabaseOutbox(db)) with the"
+                            + " marlin_outbox migration on Postgres, or .outbox(new MongoOutbox(mongo)) on MongoDB (marlin add"
+                            + " kafka writes either), or publish after the commit."
                         : " the outbox can't write in, so the event would go out even if the transaction rolled back. Build"
-                            + " the outbox on the Db the transaction uses, or publish after the commit."));
+                            + " the outbox on the Db or Mongo the transaction uses, or publish after the commit."));
             }
         }
         ProducerRecord<String, byte[]> record = new ProducerRecord<>(type.topic(), type.key(event), Json.writeBytes(event));
@@ -411,7 +412,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
                 if (parks(cause)) {
                     parked.put(entry.id(), error);
                     LOG.log(System.Logger.Level.ERROR, "Kafka won't take outbox event " + entry.id() + " for " + entry.topic()
-                        + ", so it's parked: " + error + ". Fix the cause, then retry it (DatabaseOutbox.retry(" + entry.id()
+                        + ", so it's parked: " + error + ". Fix the cause, then retry it (" + outbox.getClass().getSimpleName() + ".retry(" + entry.id()
                         + ")) or remove it.");
                 } else {
                     result.failed = true;
@@ -726,7 +727,8 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
         /**
          * Where events published inside a transaction wait until it commits, such as
-         * {@code new DatabaseOutbox(db)} on the Db the app's transactions use.
+         * {@code new DatabaseOutbox(db)} on the Db the app's transactions use, or
+         * {@code new MongoOutbox(mongo)} on its Mongo.
          */
         public Builder outbox(Outbox outbox) {
             this.outbox = outbox;

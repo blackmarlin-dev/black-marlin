@@ -1056,18 +1056,30 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
 }
 
 /// `kafka/KafkaModule`: on Postgres, with a DatabaseOutbox and the marlin_outbox migration, so
-/// events published inside transactions are sent after the commit; otherwise Kafka alone.
-/// Nothing when the module exists, so reruns keep edits.
+/// events published inside transactions are sent after the commit; on MongoDB alone, with a
+/// MongoOutbox; otherwise Kafka alone. Nothing when the module exists, so reruns keep edits.
 fn kafka_files(project: &Project, build: &str) -> Result<(Writes, Option<String>)> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     if on_disk(&base.join("kafka/KafkaModule.java")) {
         return Ok((vec![], None));
     }
+    if !build.contains("// marlin:postgres") && build.contains("// marlin:mongo") {
+        let mut writes = Vec::new();
+        // KafkaModule imports MongoModule, so a missing one only needs writing, not registering.
+        let mongo_module = base.join("mongo/MongoModule.java");
+        if !on_disk(&mongo_module) {
+            writes.push((mongo_module, crate::templates::fill(crate::templates::MONGO_MODULE, &[("basePkg", project.base_package.as_str())])));
+        }
+        writes.extend(module_file(project, "kafka/KafkaModule.java", crate::templates::KAFKA_MONGO_MODULE, "KafkaModule", "kafka")?);
+        return Ok((writes, Some("Events published inside a @Transactional method go to the outbox (collection marlin_outbox) \
+            and are sent once it commits; MongoDB transactions need the replica set `marlin add docker` sets up. Events Kafka \
+            won't take, such as ones too large, are parked: inject MongoOutbox to see them, retry or remove them.".to_string())));
+    }
     if !build.contains("// marlin:postgres") {
         let writes = module_file(project, "kafka/KafkaModule.java", crate::templates::KAFKA_MODULE, "KafkaModule", "kafka")?;
         return Ok((writes, Some("No outbox: events.publish inside a transaction fails, since the event would go out even if \
-            the transaction rolled back. Run `marlin add postgres`, delete kafka/KafkaModule.java, then `marlin add kafka` again \
-            to publish inside transactions.".to_string())));
+            the transaction rolled back. Run `marlin add postgres` or `marlin add mongo`, delete kafka/KafkaModule.java, then \
+            `marlin add kafka` again to publish inside transactions.".to_string())));
     }
     let mut writes = Vec::new();
     let migrations = project.resources().join("db/migration");
@@ -1755,6 +1767,20 @@ mod tests {
         assert!(module.contains("Kafka.builder().fromConfig(config).build()"), "{module}");
         assert!(!bare.iter().any(|(p, _)| p.to_string_lossy().contains("marlin_outbox")));
         assert!(note.unwrap().contains("No outbox"));
+
+        let (mongo, note) = super::kafka_files(&project, "x // marlin:mongo\n").unwrap();
+        let module = &mongo.iter().find(|(p, _)| p.ends_with("kafka/KafkaModule.java")).unwrap().1;
+        assert!(module.contains("@Module(imports = MongoModule.class, exports = {Events.class, MongoOutbox.class})"), "{module}");
+        assert!(module.contains("import com.acme.shop.mongo.MongoModule;\n"), "{module}");
+        assert!(module.contains("return new MongoOutbox(mongo);"), "{module}");
+        assert!(!module.contains("{{"), "{module}");
+        assert!(mongo.iter().any(|(p, _)| p.ends_with("mongo/MongoModule.java")), "a missing MongoModule is written");
+        assert!(!mongo.iter().any(|(p, _)| p.to_string_lossy().contains("marlin_outbox")), "no SQL migration on MongoDB");
+        assert!(note.unwrap().contains("inject MongoOutbox"));
+
+        let (both, _) = super::kafka_files(&project, "x // marlin:postgres\ny // marlin:mongo\n").unwrap();
+        let module = &both.iter().find(|(p, _)| p.ends_with("kafka/KafkaModule.java")).unwrap().1;
+        assert!(module.contains("DatabaseOutbox"), "with both, the outbox stays in Postgres: {module}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

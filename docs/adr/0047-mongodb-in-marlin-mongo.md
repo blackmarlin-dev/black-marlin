@@ -67,8 +67,7 @@ habits where they mean the same thing, and doesn't pretend to be SQL.
 2. **M2 (built):** typed filters and checked `@Query`/aggregations, `@Ref` loading, audit fields,
    soft delete, tenancy, `@Version`, transactions.
 3. **M3 (built):** numbered startup migrations, the Dev UI documents section with its read-only
-   browser, and `@OnChange` listeners on change streams. marlin-kafka's outbox on MongoDB is its
-   own step after this.
+   browser, `@OnChange` listeners on change streams, and marlin-kafka's `MongoOutbox`.
 
 ## As built
 
@@ -138,7 +137,7 @@ startup. The Dev UI documents section and change stream listeners are built (see
   (null after a delete) with `@Ref` targets loaded, the changed field names and the server time.
   The processor checks the method and writes one `ChangeStreams.listen(...)` line in the module's
   wiring, as it does for queue workers; no scanning at runtime.
-- `MongoChangeFeature` starts one virtual thread per listener after the app listens and stops them
+- `MongoChangeFeature` starts one virtual thread per listener before the app listens and stops them
   on shutdown. Delivery is at least once: the resume token is saved in `marlin_change_streams`
   after the method returns. A method that throws is retried with backoff up to `attempts`, then
   logged and skipped, so one bad change doesn't stop the listener.
@@ -151,3 +150,19 @@ startup. The Dev UI documents section and change stream listeners are built (see
 - Not doing: listeners on a whole database or on several collections, a pipeline per listener,
   and pre-images (`fullDocumentBeforeChange`), which need collection options set per collection.
   They can come later if users ask.
+
+### The outbox on MongoDB (2026-12-22)
+- marlin-kafka's `MongoOutbox` implements the existing `Outbox` interface with `compileOnly`
+  marlin-mongo, as `DatabaseOutbox` does with marlin-data. `events.publish` in a `@Transactional`
+  method writes to `marlin_outbox` through the transaction's session; `Mongo.session()` became
+  public for this, and for raw driver calls that should join the transaction.
+- The relay holds a lease in `marlin_outbox_lease` rather than a lock, renewed with each batch and
+  given up on shutdown. `Outbox.Entry` ids are `long`, so the relay numbers events from a counter
+  in the lease document when it first reads them. A counter written by the publishing
+  transactions would make concurrent ones conflict.
+- `marlin add kafka` writes a `MongoOutbox` when the app has MongoDB and not Postgres; with both,
+  it keeps the Postgres outbox.
+- Change stream listeners start from when the runner started when they have no saved position,
+  and the runner starts before the app listens, so a first run misses nothing the app writes.
+  `DocumentChange.id()` is in the record's `@Id` type (the codec converts it), so a UUID id is a
+  UUID for deletes too. Both came from a trial app built with `marlin new`.

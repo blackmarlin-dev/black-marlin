@@ -16,6 +16,8 @@ import dev.blackmarlin.testing.MarlinTest;
 import dev.blackmarlin.tests.mongo.app.ChangesTestModule;
 import dev.blackmarlin.tests.mongo.app.Customer;
 import dev.blackmarlin.tests.mongo.app.Customer_Codec;
+import dev.blackmarlin.tests.mongo.app.Label;
+import dev.blackmarlin.tests.mongo.app.Label_Codec;
 import dev.blackmarlin.tests.mongo.app.M2Order;
 import dev.blackmarlin.tests.mongo.app.M2Order_Codec;
 import dev.blackmarlin.tests.mongo.app.Note;
@@ -156,6 +158,44 @@ class ChangeStreamsTest {
         static ChangeStreams.Definition<Order> listener(String name, ChangeStreams.Handler<Order> handler, int attempts) {
             return new ChangeStreams.Definition<>("orders", Order_Codec.INSTANCE, handler, name,
                 EnumSet.of(Operation.INSERT), attempts);
+        }
+
+        @Test
+        void aNewListenerSeesAWriteMadeAsSoonAsItStarts(Mongo mongo) throws Exception {
+            String name = "first-run-" + UUID.randomUUID();
+            BlockingQueue<DocumentChange<Order>> seen = new LinkedBlockingQueue<>();
+            Order right = order("right-away-" + UUID.randomUUID() + "@example.com");
+            var state = mongo.database().getCollection(ChangeStreamRunner.STATE);
+            // Another instance holds the lease without having saved a position, so this one's stream opens only later.
+            state.insertOne(new org.bson.Document("_id", name).append("owner", "another-instance")
+                .append("leaseUntil", java.util.Date.from(Instant.now().plusSeconds(60))));
+            try (var runner = new ChangeStreamRunner(mongo, List.of(listener(name, seen::add, 1)), Duration.ofSeconds(3))) {
+                runner.start();
+                insert(mongo, right);
+                state.updateOne(Filters.eq("_id", name), Updates.set("owner", null));
+                assertEquals(right.id(), await(seen, c -> true).id(), "it starts from when start() ran, not when its stream opened");
+            }
+        }
+
+        @Test
+        void theIdHasTheRecordsIdTypeForEveryOperation(Mongo mongo) throws Exception {
+            String name = "uuid-" + UUID.randomUUID();
+            BlockingQueue<DocumentChange<Label>> seen = new LinkedBlockingQueue<>();
+            var labels = new ChangeStreams.Definition<>("labels", Label_Codec.INSTANCE, seen::add, name,
+                EnumSet.of(Operation.INSERT, Operation.DELETE), 1);
+            Label label = new Label(UUID.randomUUID(), "urgent");
+            try (var runner = new ChangeStreamRunner(mongo, List.of(labels), Duration.ofSeconds(3))) {
+                runner.start();
+                var collection = mongo.database().getCollection("labels");
+                collection.insertOne(Label_Codec.INSTANCE.toDocument(label));
+                collection.deleteOne(Filters.eq("_id", label.id().toString()));
+                DocumentChange<Label> inserted = await(seen, c -> true);
+                assertEquals(label.id(), inserted.id(), "a UUID, not the string MongoDB stores");
+                assertEquals(label, inserted.document());
+                DocumentChange<Label> deleted = await(seen, c -> true);
+                assertEquals(Operation.DELETE, deleted.operation());
+                assertEquals(label.id(), deleted.id());
+            }
         }
 
         @Test

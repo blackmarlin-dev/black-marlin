@@ -7,7 +7,7 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * Starts the app's {@link OnChange} listeners once it listens, and stops them on shutdown.
+ * Starts the app's {@link OnChange} listeners before it takes requests, and stops them on shutdown.
  * {@code marlin.mongo.changes.enabled: false} runs none on this instance; another instance with them
  * on takes their leases.
  */
@@ -33,7 +33,8 @@ public final class MongoChangeFeature implements Feature {
         }
         Duration lease = config.getDuration("marlin.mongo.changes.lease", Duration.ofSeconds(30));
         ChangeStreamRunner runner = new ChangeStreamRunner(mongo, listeners, lease);
-        app.afterListen("MongoDB change listeners", running -> runner.start());
+        // Before requests, so a listener's first run sees every write the app makes.
+        app.beforeListen("MongoDB change listeners", runner::start);
         app.onShutdown("MongoDB change listeners", runner::close);
     }
 }

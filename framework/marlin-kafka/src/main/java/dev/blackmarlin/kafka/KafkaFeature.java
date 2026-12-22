@@ -193,7 +193,7 @@ public final class KafkaFeature implements Feature {
     private static Outbox outbox(Kafka kafka) {
         Outbox outbox = kafka.outbox();
         if (outbox == null) {
-            throw HttpStatusException.notFound("Kafka has no outbox. Give it one with .outbox(new DatabaseOutbox(db)) in KafkaModule.");
+            throw HttpStatusException.notFound("Kafka has no outbox. Give it one in KafkaModule: .outbox(new DatabaseOutbox(db)) on Postgres, or .outbox(new MongoOutbox(mongo)) on MongoDB.");
         }
         return outbox;
     }

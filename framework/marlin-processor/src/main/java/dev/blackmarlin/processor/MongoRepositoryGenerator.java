@@ -848,8 +848,11 @@ final class MongoRepositoryGenerator {
                 ? "(" + f.type() + ") references.get(" + MarlinProcessor.q(f.javaName()) + ")"
                 : decode(f.type(), f, "document.get(" + MarlinProcessor.q(f.name()) + ")"))
             .collect(java.util.stream.Collectors.joining(", ")));
-        s.append(");\n    }\n")
-            .append("    @Override public List<dev.blackmarlin.mongo.ReferenceSpec> references() { return List.of(")
+        s.append(");\n    }\n");
+        entity.fields().stream().filter(Field::id).findFirst().ifPresent(id -> s
+            .append("    @Override public Object id(Object stored) { return stored == null ? null : ")
+            .append(decode(id.type(), id, "stored")).append("; }\n"));
+        s.append("    @Override public List<dev.blackmarlin.mongo.ReferenceSpec> references() { return List.of(")
             .append(entity.fields().stream().filter(f -> annotation(f.component(), REF) != null).map(f -> {
                 TypeElement target = referencedType(annotation(f.component(), REF));
                 Entity related = target == null ? null : entities.get(target.getQualifiedName().toString());

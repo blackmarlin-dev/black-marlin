@@ -20,6 +20,11 @@ public interface DocumentMapper<T> extends Codec<T> {
         return fromDocument(document);
     }
 
+    /** An {@code _id} as MongoDB stores it, as the record's @Id type: a UUID from its string, say. */
+    default Object id(Object stored) {
+        return stored;
+    }
+
     /** References declared on this record, in component order. */
     default java.util.List<ReferenceSpec> references() { return java.util.List.of(); }
 

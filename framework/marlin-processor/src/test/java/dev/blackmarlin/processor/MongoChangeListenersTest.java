@@ -62,6 +62,17 @@ class MongoChangeListenersTest {
     }
 
     @Test
+    void aCodecTurnsAStoredIdIntoTheRecordsIdType() {
+        Map<String, String> sources = listener("@OnChange public void audit(DocumentChange<Tag> change) {}");
+        sources.put("shop.Tag", IMPORTS + "@Document(\"tags\") public record Tag(@Id java.util.UUID id, String name) {}");
+        var compilation = Compilation.compile(sources);
+        compilation.assertSucceeded();
+        String codec = compilation.generatedSource("shop.Tag_Codec");
+        assertTrue(codec.contains("@Override public Object id(Object stored) { return stored == null ? null : "), codec);
+        assertTrue(codec.contains("uuid(stored)") || codec.contains("UUID.fromString"), codec);
+    }
+
+    @Test
     void aListenerMustBePublicAndNotStatic() {
         Compilation.compile(listener("@OnChange void audit(DocumentChange<Order> change) {}"))
             .assertError("@OnChange method OrderAudit.audit must be public and not static");
