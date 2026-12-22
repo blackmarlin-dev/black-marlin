@@ -1,6 +1,6 @@
 # 0043. A query cache in the TypeScript client, with keys and invalidation from the backend
 
-**Status:** proposed, for later · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
+**Status:** proposed, before launch · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
 
 ## Context
 The generated client (`marlin ts-client`) calls the API with typed functions, retries, timeouts,

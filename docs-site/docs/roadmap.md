@@ -48,11 +48,23 @@ changes within a major version.
 
 ## Next
 
-Hardening the request path (ADR 0044, proposed): a suite of hostile requests every engine must
-survive (malformed requests, request smuggling, oversized and slow requests), the server's limits
-as settings with documented defaults, and fuzzing of the parsers Marlin has above the socket
-(multipart, ranges, cookies, media types, forwarded headers). Then a performance programme that
-profiles the request path and measures each change.
+Before the launch on 1 January 2027, in this order, one at a time:
+
+1. Hardening the request path (ADR 0044): a suite of hostile requests every engine must survive
+   (malformed requests, request smuggling, oversized and slow requests), the server's limits as
+   settings with documented defaults, and fuzzing of the parsers Marlin has above the socket.
+2. Guards and interceptors on gRPC services and Kafka consumers (ADR 0050), and your own
+   exceptions mapped once for HTTP, gRPC, events and jobs (ADR 0051).
+3. Response compression, off by default (ADR 0052).
+4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053).
+5. Locks and leader election for app code (ADR 0054).
+6. The app-wide access default (ADR 0034).
+7. Workspaces and libraries (ADR 0056).
+8. The TypeScript client's query cache (ADR 0043).
+9. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
+   data path.
+
+After the launch: MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
 
 ## Later
 
@@ -81,8 +93,8 @@ profiles the request path and measures each change.
   whose auditors ask for it: `@Encrypted` routes (or the whole app) take and answer JWE with a
   key per message, server keys published and rotated, messages bound to the session and device,
   and replays refused. The TypeScript client handles it; mobile apps use standard JOSE libraries.
-- Distributed locks for app code: a `Locks` API over Postgres or Redis, with leases and fencing
-  tokens, and leader election on top. Today the scheduler (`JobLock`), the Kafka outbox, MongoDB
+- Distributed locks for app code (now ADR 0054): a `Locks` API over Postgres, MongoDB or Redis,
+  with leases and fencing tokens, and leader election on top. Today the scheduler (`JobLock`), the Kafka outbox, MongoDB
   migrations and change stream listeners have their own locks or leases.
 - Tracing across services: W3C trace context with trace and span IDs, exported over OpenTelemetry,
   through HTTP, gRPC, Kafka events and queue jobs. Request IDs (`X-Request-Id`) already reach the
