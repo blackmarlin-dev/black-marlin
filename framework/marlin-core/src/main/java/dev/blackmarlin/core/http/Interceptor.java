@@ -23,6 +23,11 @@ package dev.blackmarlin.core.http;
  * method, or to every application route with {@code app.useInterceptor(...)}. Global interceptors
  * run first, then the controller's, then the method's.
  *
+ * <p>The same interceptor can run around gRPC calls: {@code @UseInterceptors} on a
+ * {@code @GrpcService} class or rpc method, or {@code app.useInterceptor(timing, HTTP, GRPC)}.
+ * {@link Invocation#type()} says which kind of call it's in; for a unary rpc, {@code proceed()}
+ * returns the reply, and returning another reply of the same message type replaces it.
+ *
  * <p>What {@link #intercept} returns decides the response body:
  * <ul>
  *   <li>the value from {@link Invocation#proceed()}: the response is left as the handler wrote it</li>

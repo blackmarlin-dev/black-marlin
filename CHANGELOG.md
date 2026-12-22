@@ -33,6 +33,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Guards and interceptors on gRPC services (ADR 0050):** `@UseGuards`, `@UseInterceptors`,
+  `@RateLimit` and `@QueryBudget` work on a `@GrpcService` class or rpc method (they used to fail
+  the build). A guard's no answers `PERMISSION_DENIED`; an interceptor can replace a unary reply
+  with another of the same type. `Invocation.type()` says HTTP or GRPC, and
+  `invocation.details(GrpcContext.class)` gives the call. `app.useInterceptor(i, HTTP, GRPC)`
+  names the kinds a global interceptor runs on; without kinds it stays routes only.
 - **Hardened request path (ADR 0044):** both engines pass a hostile-input suite (malformed
   requests, smuggling, oversized lines and headers, slow clients). New `marlin.server.*` limits:
   `max-request-line` and `max-header-size` (8KB), `header-timeout` (20s), `read-timeout` (30s),

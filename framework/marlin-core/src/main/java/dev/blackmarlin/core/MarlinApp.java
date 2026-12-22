@@ -66,6 +66,9 @@ public final class MarlinApp {
     private final List<Route> declared = new ArrayList<>();
     private final List<Middleware> middlewares = new ArrayList<>();
     private final List<dev.blackmarlin.core.http.Interceptor> interceptors = new ArrayList<>();
+    /** Global interceptors for gRPC calls and events; HTTP's are {@link #interceptors}. */
+    private volatile List<dev.blackmarlin.core.http.Interceptor> grpcInterceptors = List.of();
+    private volatile List<dev.blackmarlin.core.http.Interceptor> eventInterceptors = List.of();
     private dev.blackmarlin.core.http.IdempotencyStore idempotencyStore;
     private dev.blackmarlin.core.http.RateLimitStore rateLimitStore;
     private dev.blackmarlin.core.audit.Audit audit = dev.blackmarlin.core.audit.Audit.logOnly();
@@ -169,6 +172,54 @@ public final class MarlinApp {
     public MarlinApp useInterceptor(dev.blackmarlin.core.http.Interceptor interceptor) {
         interceptors.add(interceptor);
         return this;
+    }
+
+    /**
+     * Adds an interceptor for every call of the kinds named, such as
+     * {@code app.useInterceptor(timing, HTTP, GRPC, EVENT)}. Without kinds it's for routes only,
+     * as {@link #useInterceptor(dev.blackmarlin.core.http.Interceptor)} is. An interceptor that
+     * reads {@link dev.blackmarlin.core.http.Invocation#route()} should check
+     * {@link dev.blackmarlin.core.http.Invocation#type()} first, or be applied to HTTP only.
+     *
+     * @param interceptor the interceptor
+     * @param types       the kinds of call it runs around
+     * @return this app
+     */
+    public MarlinApp useInterceptor(dev.blackmarlin.core.http.Interceptor interceptor,
+                                    dev.blackmarlin.core.http.Invocation.Type... types) {
+        java.util.Objects.requireNonNull(interceptor, "interceptor");
+        java.util.Set<dev.blackmarlin.core.http.Invocation.Type> kinds = types.length == 0
+            ? java.util.EnumSet.of(dev.blackmarlin.core.http.Invocation.Type.HTTP) : java.util.EnumSet.copyOf(List.of(types));
+        for (var kind : kinds) {
+            switch (kind) {
+                case HTTP -> interceptors.add(interceptor);
+                case GRPC -> grpcInterceptors = append(grpcInterceptors, interceptor);
+                case EVENT -> eventInterceptors = append(eventInterceptors, interceptor);
+            }
+        }
+        return this;
+    }
+
+    private static List<dev.blackmarlin.core.http.Interceptor> append(List<dev.blackmarlin.core.http.Interceptor> list,
+                                                                     dev.blackmarlin.core.http.Interceptor interceptor) {
+        List<dev.blackmarlin.core.http.Interceptor> copy = new ArrayList<>(list);
+        copy.add(interceptor);
+        return List.copyOf(copy);
+    }
+
+    /**
+     * The global interceptors for one kind of call, in the order added; for gRPC and events, which
+     * marlin-grpc and marlin-kafka run around each call.
+     *
+     * @param type the kind of call
+     * @return the interceptors
+     */
+    public List<dev.blackmarlin.core.http.Interceptor> interceptors(dev.blackmarlin.core.http.Invocation.Type type) {
+        return switch (type) {
+            case HTTP -> List.copyOf(interceptors);
+            case GRPC -> grpcInterceptors;
+            case EVENT -> eventInterceptors;
+        };
     }
 
     /**

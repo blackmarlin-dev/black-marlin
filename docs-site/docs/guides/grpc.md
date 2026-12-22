@@ -171,8 +171,49 @@ public class Orders {
 - `marlin security lock` records rpcs next to routes, keyed `GRPC shop.Orders/Cancel`, and
   `marlin security diff` fails when one becomes more open.
 
-`@Idempotent`, `@RateLimit`, `@UseGuards`, `@UseInterceptors` and `@QueryBudget` are for HTTP
-routes, and fail the build on a gRPC service.
+## Guards and interceptors
+
+`@UseGuards`, `@UseInterceptors`, `@RateLimit` and `@QueryBudget` work on a `@GrpcService` class
+or rpc method as they do on routes. They use the same `Guard` and `Interceptor` classes, which are
+providers of the module.
+
+```java
+@Authenticated
+@UseInterceptors(TimingInterceptor.class)
+@GrpcService(OrdersGrpc.class)
+public class Orders {
+
+    @UseGuards(OpenHoursGuard.class)
+    @RateLimit(requests = 10, per = "PT1M")
+    public OrderReply place(PlaceOrder request) { ... }
+}
+```
+
+- The access check runs first, then the guards, then the interceptors around the method. A guard
+  that returns false ends the call with `PERMISSION_DENIED`. One that throws
+  `HttpStatusException(401)` ends it with `UNAUTHENTICATED`.
+- For a unary or client-streaming rpc, `invocation.proceed()` returns the reply. An interceptor
+  can return another reply of the same message type instead. A reply of another type fails the
+  call with `INTERNAL`, and the log names the interceptor.
+- For an rpc that streams its replies, the interceptor runs around the whole call, and
+  `proceed()` returns null.
+- `invocation.type()` is `GRPC`, and `invocation.details(GrpcContext.class)` gives the method, the
+  metadata and the deadline. `invocation.route()` is for HTTP only. It throws on an rpc, naming
+  the handler.
+- `@RateLimit` counts per rpc and answers `RESOURCE_EXHAUSTED`. `@QueryBudget` over its budget
+  fails with `INTERNAL` in the `test` profile, as a route fails with 500.
+- The order is the rate limit, then the app's gRPC interceptors, then the budget, then the
+  class's and the method's interceptors.
+
+Interceptors added with `app.useInterceptor(...)` run on routes only, so existing ones don't start
+running on rpcs. To run one on rpcs too, name the kinds of call:
+
+```java
+app.useInterceptor(new TimingInterceptor(), Invocation.Type.HTTP, Invocation.Type.GRPC);
+```
+
+`@Idempotent` is for HTTP routes and fails the build on a gRPC service. For a retry-safe rpc,
+take an idempotency key in the request message and check it in the method.
 
 ## Errors
 

@@ -4,10 +4,11 @@ import java.time.Duration;
 import java.util.function.Supplier;
 
 /**
- * What {@code @RateLimit} adds to a route: at most {@code requests} per {@code window} for each
- * caller, counted with a sliding window. Past the limit the route answers 429 with
- * {@code Retry-After}. Every response carries {@code RateLimit-Limit}, {@code RateLimit-Remaining}
- * and {@code RateLimit-Reset} (seconds until the current window ends).
+ * What {@code @RateLimit} adds to a route or an rpc: at most {@code requests} per {@code window}
+ * for each caller, counted with a sliding window. Past the limit a route answers 429 with
+ * {@code Retry-After}, and an rpc {@code RESOURCE_EXHAUSTED}. Every route response carries
+ * {@code RateLimit-Limit}, {@code RateLimit-Remaining} and {@code RateLimit-Reset} (seconds until
+ * the current window ends).
  *
  * <p>Refused requests count too, so a client that retries at once stays refused: it should wait
  * for {@code Retry-After}. The first refusal of a burst is recorded as a
@@ -58,16 +59,19 @@ public final class RateLimitInterceptor implements Interceptor {
     @Override
     public Object intercept(Invocation invocation) throws Exception {
         Context ctx = invocation.context();
-        Route route = invocation.route();
-        String key = route.method() + " " + route.path() + "\n" + scope(ctx);
+        boolean http = invocation.type() == Invocation.Type.HTTP;
+        String target = target(invocation);
+        String key = target + "\n" + scope(ctx);
         RateLimitStore.Counts counts = store.get().hit(key, window);
 
         long length = window.toMillis();
         long elapsed = Math.min(counts.elapsed().toMillis(), length);
         double estimate = counts.previous() * (double) (length - elapsed) / length + counts.current();
-        ctx.header(LIMIT_HEADER, Long.toString(requests));
-        ctx.header(REMAINING_HEADER, Long.toString(Math.max(0, (long) Math.floor(requests - estimate))));
-        ctx.header(RESET_HEADER, Long.toString(seconds(length - elapsed)));
+        if (http) {
+            ctx.header(LIMIT_HEADER, Long.toString(requests));
+            ctx.header(REMAINING_HEADER, Long.toString(Math.max(0, (long) Math.floor(requests - estimate))));
+            ctx.header(RESET_HEADER, Long.toString(seconds(length - elapsed)));
+        }
         if (estimate > requests) {
             long wait = seconds(retryAfterMillis(requests, counts.current(), counts.previous(), elapsed, length));
             if (estimate - 1 <= requests) {
@@ -75,12 +79,23 @@ public final class RateLimitInterceptor implements Interceptor {
                 dev.blackmarlin.core.audit.Audit.denied("rate-limit.exceeded", null, java.util.Map.of(
                     "limit", requests + " per " + describe(window), "by", by.name().toLowerCase(java.util.Locale.ROOT)));
             }
-            ctx.header("Retry-After", Long.toString(wait));
-            throw new HttpStatusException(429, "Too many requests: " + route.method() + " "
-                + route.path() + " allows " + requests + " per " + describe(window) + ". Retry after " + wait
-                + (wait == 1 ? " second." : " seconds."));
+            if (http) {
+                ctx.header("Retry-After", Long.toString(wait));
+            }
+            throw new HttpStatusException(429, "Too many requests: " + target + " allows " + requests + " per "
+                + describe(window) + ". Retry after " + wait + (wait == 1 ? " second." : " seconds."));
         }
         return invocation.proceed();
+    }
+
+    /** What's limited: {@code GET /orders/{id}} for a route, {@code shop.Orders/Place} for an rpc. */
+    private static String target(Invocation invocation) {
+        return switch (invocation.type()) {
+            case HTTP -> invocation.route().method() + " " + invocation.route().path();
+            // A gRPC call runs as a request to /<full method name>.
+            case GRPC -> invocation.context().path().substring(1);
+            case EVENT -> invocation.handler();
+        };
     }
 
     private String scope(Context ctx) {

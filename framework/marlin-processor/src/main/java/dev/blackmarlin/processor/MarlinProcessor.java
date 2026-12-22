@@ -322,6 +322,12 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> wiredConsumerOwners = new HashSet<>();
     private final Map<String, String> consumerGroups = new HashMap<>();
 
+    /** A public instance method of a {@code @GrpcService} class, which is an rpc (the class check reports any that isn't). */
+    private static boolean rpcMethod(Element element) {
+        return element instanceof ExecutableElement method && method.getModifiers().contains(Modifier.PUBLIC)
+            && !method.getModifiers().contains(Modifier.STATIC) && GrpcServices.isService(method.getEnclosingElement());
+    }
+
     /** A {@code @GrpcService} class, checked once; null after reporting what's wrong. */
     private GrpcServices.Service grpcService(TypeElement type) {
         String name = type.getQualifiedName().toString();
@@ -681,13 +687,14 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (rateLimitAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(rateLimitAnnotation)) {
                 if (element instanceof TypeElement) {
-                    if (annotation(element, A + "Controller") == null) {
-                        error(element, "@RateLimit on a class goes on a @Controller, where it limits each route. Add"
-                            + " @Controller to " + element.getSimpleName() + ", or put @RateLimit on its route methods.");
+                    if (annotation(element, A + "Controller") == null && !GrpcServices.isService(element)) {
+                        error(element, "@RateLimit on a class goes on a @Controller or a @GrpcService, where it limits each route"
+                            + " or rpc. Add @Controller to " + element.getSimpleName() + ", or put @RateLimit on its route methods.");
                     }
-                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
-                    error(element, "@RateLimit goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or"
-                        + " @Delete to " + element.getSimpleName() + ", or remove @RateLimit.");
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)
+                    && !rpcMethod(element)) {
+                    error(element, "@RateLimit goes on a route method, an rpc method or a @Controller. Add @Get, @Post, @Put, @Patch"
+                        + " or @Delete to " + element.getSimpleName() + ", or remove @RateLimit.");
                 }
             }
         }
@@ -695,13 +702,14 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (budgetAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(budgetAnnotation)) {
                 if (element instanceof TypeElement) {
-                    if (annotation(element, A + "Controller") == null) {
-                        error(element, "@QueryBudget on a class goes on a @Controller, where it limits each route. Add"
-                            + " @Controller to " + element.getSimpleName() + ", or put @QueryBudget on its route methods.");
+                    if (annotation(element, A + "Controller") == null && !GrpcServices.isService(element)) {
+                        error(element, "@QueryBudget on a class goes on a @Controller or a @GrpcService, where it limits each route"
+                            + " or rpc. Add @Controller to " + element.getSimpleName() + ", or put @QueryBudget on its route methods.");
                     }
-                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
-                    error(element, "@QueryBudget goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or"
-                        + " @Delete to " + element.getSimpleName() + ", or remove @QueryBudget.");
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)
+                    && !rpcMethod(element)) {
+                    error(element, "@QueryBudget goes on a route method, an rpc method or a @Controller. Add @Get, @Post, @Put, @Patch"
+                        + " or @Delete to " + element.getSimpleName() + ", or remove @QueryBudget.");
                 }
             }
         }
@@ -1941,20 +1949,22 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (service == null) {
                 return null;
             }
-            for (String httpOnly : List.of("Idempotent", "RateLimit", "UseGuards", "UseInterceptors", "QueryBudget")) {
-                if (annotation(controller, A + httpOnly) != null) {
-                    fail(controller, "@" + httpOnly + " on " + controller.getSimpleName() + " is for HTTP routes; gRPC services"
-                        + " don't run it. Remove it, or do the same work in the service.");
+            if (annotation(controller, A + "Idempotent") != null) {
+                fail(controller, "@Idempotent on " + controller.getSimpleName() + " is for HTTP routes; gRPC services don't run"
+                    + " it. Remove it, and take an idempotency key in the request message instead.");
+                return null;
+            }
+            for (GrpcServices.Rpc rpc : service.rpcs()) {
+                if (annotation(rpc.method(), A + "Idempotent") != null) {
+                    fail(rpc.method(), "@Idempotent on " + controller.getSimpleName() + "." + rpc.method().getSimpleName()
+                        + " is for HTTP routes; gRPC services don't run it. Remove it, and take an idempotency key in the request"
+                        + " message instead.");
                     return null;
                 }
-                for (GrpcServices.Rpc rpc : service.rpcs()) {
-                    if (annotation(rpc.method(), A + httpOnly) != null) {
-                        fail(rpc.method(), "@" + httpOnly + " on " + controller.getSimpleName() + "." + rpc.method().getSimpleName()
-                            + " is for HTTP routes; gRPC services don't run it. Remove it, or do the same work in the method.");
-                        return null;
-                    }
-                }
             }
+            // Guards and interceptors as for routes (ADR 0050): the class's, then each method's.
+            List<String> classGuards = uses(controller, "UseGuards", GUARD, "Guard", provided, external);
+            List<String> classInterceptors = interceptors(controller, provided, external);
             String grpcClass = service.grpcClass().getQualifiedName().toString();
             String source = controller.getQualifiedName().toString();
             List<String> calls = new ArrayList<>();
@@ -2012,9 +2022,40 @@ public final class MarlinProcessor extends AbstractProcessor {
                         + "                    " + (returns ? "return " : "") + invoke + ";\n                }";
                 }
                 String handler = source + "#" + method.getSimpleName();
+                List<String> guardExprs = new ArrayList<>(classGuards);
+                guardExprs.addAll(uses(method, "UseGuards", GUARD, "Guard", provided, external));
+                List<String> interceptorExprs = new ArrayList<>();
+                // The rate limit outermost, so refused calls do no work; then the budget, so it counts the
+                // statements of every interceptor inside it.
+                AnnotationMirror rateLimit = annotation(method, A + "RateLimit");
+                if (rateLimit == null) {
+                    rateLimit = annotation(controller, A + "RateLimit");
+                }
+                String rateLimitExpr = rateLimit == null ? null : rateLimit(method, rateLimit);
+                if (rateLimitExpr != null) {
+                    interceptorExprs.add(rateLimitExpr);
+                }
+                AnnotationMirror budget = annotation(method, A + "QueryBudget");
+                if (budget == null) {
+                    budget = annotation(controller, A + "QueryBudget");
+                }
+                Integer budgetValue = budget == null ? null : (Integer) value(budget, "value").getValue();
+                if (budgetValue != null && budgetValue < 1) {
+                    fail(method, "@QueryBudget(" + budgetValue + ")" + (annotation(method, A + "QueryBudget") != null ? ""
+                        : " (from " + controller.getSimpleName() + ")") + " allows no SQL at all. Use 1 or more, or remove"
+                        + " @QueryBudget from an rpc that needs no database.");
+                } else if (budgetValue != null) {
+                    interceptorExprs.add("new dev.blackmarlin.core.http.QueryBudgetInterceptor(" + budgetValue + ", "
+                        + q(rpc.fullName()) + ")");
+                }
+                interceptorExprs.addAll(classInterceptors);
+                interceptorExprs.addAll(interceptors(method, provided, external));
+                String chain = (guardExprs.isEmpty() ? "" : "\n                .withGuards(List.of(" + String.join(", ", guardExprs) + "))")
+                    + (interceptorExprs.isEmpty() ? "" : "\n                .withInterceptors(List.of("
+                        + String.join(", ", interceptorExprs) + "))");
                 calls.add("            dev.blackmarlin.grpc.GrpcCalls." + rpc.kind().factory + "(" + grpcClass + "." + rpc.accessor() + "(), "
                     + (access.isPublic() ? "null" : appVar + ".access(" + access.ruleExpression() + ")") + ",\n                "
-                    + body + ", " + q(handler) + ")");
+                    + body + ", " + q(handler) + ")" + chain);
                 rpcJson.add("{\"name\":" + q(rpc.name()) + ",\"method\":" + q(rpc.fullName())
                     + ",\"kind\":" + q(rpc.kind().name())
                     + ",\"request\":" + q(rpc.request().toString()) + ",\"response\":" + q(rpc.response().toString())

@@ -152,9 +152,66 @@ class GrpcServicesTest {
     }
 
     @Test
-    void anHttpOnlyAnnotationFailsTheBuild() {
+    void idempotentFailsTheBuild() {
         greeter("@Public", "@Idempotent " + SAY_HELLO + "\n" + LIST + "\n" + RECORD)
-            .assertError("@Idempotent on Greeter.sayHello is for HTTP routes; gRPC services don't run it.");
+            .assertError("@Idempotent on Greeter.sayHello is for HTTP routes; gRPC services don't run it. Remove it, and take"
+                + " an idempotency key in the request message instead.");
+    }
+
+    private static final String GUARD = "public class OpenHours implements dev.blackmarlin.core.http.Guard {"
+        + " public boolean canActivate(dev.blackmarlin.core.http.Context ctx) { return true; } }";
+    private static final String TIMING = "public class Timing implements dev.blackmarlin.core.http.Interceptor {"
+        + " public Object intercept(dev.blackmarlin.core.http.Invocation i) throws Exception { return i.proceed(); } }";
+
+    @Test
+    void guardsAndInterceptorsAreWiredAsForRoutes() {
+        Compilation c = compile("OpenHours", GUARD, "Timing", TIMING,
+            "Greeter", "@Public @UseInterceptors(Timing.class) @GrpcService(GreeterGrpc.class)\npublic class Greeter {\n"
+                + "@UseGuards(OpenHours.class) @RateLimit(requests = 5, per = \"PT1M\") @QueryBudget(3) " + SAY_HELLO + "\n"
+                + LIST + "\n" + RECORD + "\n}",
+            "AppModule", "@Module(providers = {OpenHours.class, Timing.class}, controllers = Greeter.class)\n"
+                + "public final class AppModule {}");
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains(".withGuards(List.of(openHours))"), wiring);
+        // The rate limit outermost, then the budget, then the class's interceptors.
+        assertTrue(wiring.contains(".withInterceptors(List.of(new dev.blackmarlin.core.http.RateLimitInterceptor("), wiring);
+        assertTrue(wiring.contains("new dev.blackmarlin.core.http.QueryBudgetInterceptor(3, \"shop.Greeter/SayHello\"), timing))"),
+            wiring);
+        // The class's interceptor applies to every rpc; the guard only to the method it's on.
+        assertTrue(wiring.contains("getListGreetingsMethod(), null,"), wiring);
+        assertTrue(wiring.split("withGuards").length == 2, wiring);
+        assertTrue(wiring.split("withInterceptors").length == 4, wiring);
+    }
+
+    @Test
+    void aGuardThatIsNoGuardFailsTheBuild() {
+        compile("OpenHours", "public class OpenHours {}",
+            "Greeter", "@Public @GrpcService(GreeterGrpc.class)\npublic class Greeter {\n@UseGuards(OpenHours.class) "
+                + SAY_HELLO + "\n" + LIST + "\n" + RECORD + "\n}",
+            "AppModule", "@Module(providers = OpenHours.class, controllers = Greeter.class)\npublic final class AppModule {}")
+            .assertError("OpenHours is used in @UseGuards but doesn't implement Guard. Add `implements Guard` to it.");
+    }
+
+    @Test
+    void anInterceptorThatIsNoProviderFailsTheBuild() {
+        compile("Timing", TIMING,
+            "Greeter", "@Public @UseInterceptors(Timing.class) @GrpcService(GreeterGrpc.class)\npublic class Greeter {\n"
+                + SAY_HELLO + "\n" + LIST + "\n" + RECORD + "\n}",
+            "AppModule", "@Module(controllers = Greeter.class)\npublic final class AppModule {}")
+            .assertError("Interceptor Timing isn't available in AppModule. Add it to providers");
+    }
+
+    @Test
+    void aRateLimitThatAllowsNothingFailsTheBuild() {
+        greeter("@Public", "@RateLimit(requests = 0, per = \"PT1M\") " + SAY_HELLO + "\n" + LIST + "\n" + RECORD)
+            .assertError("@RateLimit(requests = 0) allows nothing.");
+    }
+
+    @Test
+    void aRateLimitOnAMethodThatIsNoRpcFailsTheBuild() {
+        greeter("@Public", SAY_HELLO + "\n" + LIST + "\n" + RECORD + "\n@RateLimit(requests = 1, per = \"PT1M\") private void helper() {}")
+            .assertError("@RateLimit goes on a route method, an rpc method or a @Controller.");
     }
 
     /** An AppModule whose body is {@code body}, such as @Provides methods. */

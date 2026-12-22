@@ -52,6 +52,17 @@ returns decides the response:
 `invocation.handler()` names the route, such as `com.acme.orders.OrdersController#create`, and
 `invocation.context()` gives the request.
 
+The same interceptor can run around gRPC calls: put `@UseInterceptors` on a `@GrpcService`, or
+name the kinds of call when adding it globally. `app.useInterceptor(i)` alone is for routes only.
+
+```java
+app.useInterceptor(new TimingInterceptor(), Invocation.Type.HTTP, Invocation.Type.GRPC);
+```
+
+`invocation.type()` says which kind of call it's in. `invocation.route()` is for HTTP only, so an
+interceptor that reads it checks the type first. See
+[gRPC: guards and interceptors](grpc.md#guards-and-interceptors).
+
 ## Idempotent routes
 
 `@Idempotent` makes a route safe to retry. A client sends an `Idempotency-Key` header with a new
@@ -110,7 +121,8 @@ whose requests are counted together:
 
 On a controller, `@RateLimit` applies to each route without its own, and each route keeps its
 own count. The build fails on `requests` below 1, a `per` that isn't a duration or is under a
-second, and `@RateLimit` on a method that isn't a route.
+second, and `@RateLimit` on a method that isn't a route or an rpc. On an rpc, the limit answers
+`RESOURCE_EXHAUSTED` and sends no headers.
 
 Counts use a sliding window: the previous window's count is weighed by how much of it still
 overlaps, so a burst across a window's edge can't double the limit. Refused requests count too,

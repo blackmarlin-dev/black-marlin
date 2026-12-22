@@ -57,7 +57,9 @@ Before the launch on 1 January 2027, in this order, one at a time:
    benchmarks that check answers and show each app's work per request, weekly dependency updates
    and an OpenSSF Scorecard. An independent review of the request path comes before 1.0.
 2. Guards and interceptors on gRPC services and Kafka consumers (ADR 0050), and your own
-   exceptions mapped once for HTTP, gRPC, events and jobs (ADR 0051).
+   exceptions mapped once for HTTP, gRPC, events and jobs (ADR 0051). gRPC services are done:
+   `@UseGuards`, `@UseInterceptors`, `@RateLimit` and `@QueryBudget` work on them, and global
+   interceptors name the kinds of call they run on. Consumers are next.
 3. Response compression, off by default (ADR 0052).
 4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053).
 5. Locks and leader election for app code (ADR 0054).
