@@ -33,13 +33,10 @@ public final class CacheFeature implements Feature {
             return;
         }
         List<Transactions> transactions = provided(app, Transactions.class);
-        List<DataScope> scopes = provided(app, DataScope.class);
-        if (scopes.size() > 1) {
-            throw new IllegalStateException("Caches can key entries by one DataScope, but " + scopes.stream()
-                .map(s -> s.getClass().getSimpleName()).toList() + " are provided. Keep one Tenants provider.");
-        }
+        // Tenants (marlin-data) and MongoTenants (marlin-mongo) can both be present: entries are keyed by both.
+        DataScope scope = DataScope.combine(provided(app, DataScope.class));
         Supplier<CacheStore> shared = () -> redisStore(app);
-        caches.get().start(app.config(), shared, transactions, scopes.isEmpty() ? null : scopes.getFirst());
+        caches.get().start(app.config(), shared, transactions, scope);
         if (app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
             devRoutes(app, caches.get());
         }

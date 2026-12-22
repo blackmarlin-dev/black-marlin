@@ -25,4 +25,18 @@ public interface DataScope {
     default <T> T runIn(String scope, java.util.concurrent.Callable<T> work) throws Exception {
         return work.call();
     }
+
+    /**
+     * The scopes an app provides as one, such as marlin-data's {@code Tenants} beside
+     * marlin-mongo's {@code MongoTenants}: null for none, the scope itself for one.
+     *
+     * @param scopes the provided scopes
+     * @return one scope covering them all, or null
+     */
+    static DataScope combine(java.util.List<? extends DataScope> scopes) {
+        if (scopes.isEmpty()) {
+            return null;
+        }
+        return scopes.size() == 1 ? scopes.getFirst() : new CombinedDataScope(scopes);
+    }
 }

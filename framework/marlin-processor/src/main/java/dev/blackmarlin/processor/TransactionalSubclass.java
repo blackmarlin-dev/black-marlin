@@ -41,8 +41,12 @@ final class TransactionalSubclass {
     static final String EVICT_LIST = "dev.blackmarlin.cache.CacheEvict.List";
     static final String CACHES = "dev.blackmarlin.cache.Caches";
 
-    /** The subclass to create, and what its constructor needs besides the class's own parameters. */
-    record Generated(String name, boolean transactions, boolean caches) {
+    /**
+     * The subclass to create, and what its constructor needs besides the class's own parameters.
+     * {@code store} is the provider the transactions run on: {@code Transactions}, or the class
+     * named by {@code @Transactional(Mongo.class)}.
+     */
+    record Generated(String name, boolean transactions, boolean caches, String store) {
     }
 
     /** One method the subclass overrides, and what it adds. */
@@ -210,11 +214,65 @@ final class TransactionalSubclass {
         }
         boolean caching = methods.stream().anyMatch(w -> w.cached() != null || !w.evicts().isEmpty());
         boolean transactions = methods.stream().anyMatch(Wrapped::transactional);
+        String store = store(type, methods, fail);
+        if (store == null) {
+            return Optional.empty();
+        }
         String subclass = name(type, caching);
         if (written.add(subclass) && env.getElementUtils().getTypeElement(subclass) == null) {
             write(type, subclass, constructor, methods, transactions, caching);
         }
-        return Optional.of(new Generated(subclass, transactions, caching));
+        return Optional.of(new Generated(subclass, transactions, caching, store));
+    }
+
+    /**
+     * The provider the class's transactions run on: the one {@code @Transactional(X.class)} names
+     * on the class or its methods, or {@code Transactions} when none is named. Null after an error.
+     */
+    private String store(TypeElement type, List<Wrapped> methods, BiConsumer<Element, String> fail) {
+        Map<String, Element> named = new LinkedHashMap<>();
+        String onClass = named(mirror(type, ANNOTATION));
+        if (onClass != null) {
+            named.put(onClass, type);
+        }
+        for (Wrapped wrapped : methods) {
+            String onMethod = wrapped.transactional() ? named(mirror(wrapped.method(), ANNOTATION)) : null;
+            if (onMethod != null) {
+                named.putIfAbsent(onMethod, wrapped.method());
+            }
+        }
+        if (named.isEmpty()) {
+            return TRANSACTIONS;
+        }
+        String simple = type.getSimpleName().toString();
+        if (named.size() > 1) {
+            fail.accept(type, simple + " names " + String.join(" and ", named.keySet().stream().map(MarlinProcessor::simple).toList())
+                + " in @Transactional, but a class runs its transactions on one store, and no transaction spans two."
+                + " Move the methods for each store into a class of their own.");
+            return null;
+        }
+        Map.Entry<String, Element> only = named.entrySet().iterator().next();
+        TypeElement chosen = env.getElementUtils().getTypeElement(only.getKey());
+        TypeElement transactionsType = env.getElementUtils().getTypeElement(TRANSACTIONS);
+        if (chosen == null || transactionsType == null || !env.getTypeUtils().isAssignable(
+                env.getTypeUtils().erasure(chosen.asType()), env.getTypeUtils().erasure(transactionsType.asType()))) {
+            fail.accept(only.getValue(), "@Transactional(" + MarlinProcessor.simple(only.getKey()) + ".class) names a class"
+                + " that doesn't run transactions. Name a Transactions provider, such as Db or Mongo.");
+            return null;
+        }
+        return only.getKey();
+    }
+
+    /** The class an {@code @Transactional} annotation names, or null for none ({@code void.class}). */
+    private static String named(AnnotationMirror mirror) {
+        if (mirror == null) {
+            return null;
+        }
+        Object value = CacheChecks.value(mirror, "value");
+        if (value instanceof javax.lang.model.type.DeclaredType declared) {
+            return ((TypeElement) declared.asElement()).getQualifiedName().toString();
+        }
+        return null;
     }
 
     private void write(TypeElement type, String subclass, ExecutableElement constructor, List<Wrapped> methods,
@@ -277,6 +335,7 @@ final class TransactionalSubclass {
         s.append("        super(").append(String.join(", ", args)).append(");\n");
         if (withTransactions) {
             s.append("        this.transactions = ").append(txParam).append(";\n");
+            s.append("        this.transactions.verifyAvailable();\n");
         }
         if (withCaches) {
             s.append("        this.caches = ").append(cachesParam).append(";\n");

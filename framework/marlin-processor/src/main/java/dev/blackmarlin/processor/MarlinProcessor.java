@@ -45,6 +45,7 @@ import javax.tools.StandardLocation;
  * registers each wiring with {@link java.util.ServiceLoader}.
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
+    "dev.blackmarlin.annotations.ContractStub",
     "dev.blackmarlin.annotations.Config",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.QueryBudget",
@@ -55,7 +56,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
-    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.grpc.GrpcService",
+    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
+    "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.grpc.GrpcService",
     "dev.blackmarlin.grpc.GrpcClient"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
@@ -288,8 +290,12 @@ public final class MarlinProcessor extends AbstractProcessor {
     private CacheChecks cacheChecks;
 
     private RepositoryGenerator repositories;
+    private MongoRepositoryGenerator mongoRepositories;
+    private MongoMigrationProcessor mongoMigrations;
     private final Set<String> listedRepositories = new HashSet<>();
     private final Map<String, Element> seenRepositories = new LinkedHashMap<>();
+    private final Set<String> listedMongoRepositories = new HashSet<>();
+    private final Map<String, Element> seenMongoRepositories = new LinkedHashMap<>();
     private boolean sawModule;
 
     private ScheduledJobs scheduled;
@@ -416,6 +422,13 @@ public final class MarlinProcessor extends AbstractProcessor {
         return repositories;
     }
 
+    private MongoRepositoryGenerator mongoRepositories() {
+        if (mongoRepositories == null) {
+            mongoRepositories = new MongoRepositoryGenerator(processingEnv, validation());
+        }
+        return mongoRepositories;
+    }
+
     private TransactionalSubclass transactional() {
         if (transactional == null) {
             transactional = new TransactionalSubclass(processingEnv);
@@ -459,6 +472,10 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        if (mongoMigrations == null) {
+            mongoMigrations = new MongoMigrationProcessor(processingEnv);
+        }
+        mongoMigrations.collect(round, this::error);
         // Catalogs first, so the routes of this round are checked against them.
         catalog(round, "RoleCatalog", roleCatalog, roleCatalogClasses);
         catalog(round, "PermissionCatalog", permissionCatalog, permissionCatalogClasses);
@@ -481,6 +498,23 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenRepositories.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     repositories().ensure(type, this::error);
+                }
+            }
+        }
+        TypeElement mongoDocument = processingEnv.getElementUtils().getTypeElement(MongoRepositoryGenerator.DOCUMENT);
+        if (mongoDocument != null) {
+            for (Element element : round.getElementsAnnotatedWith(mongoDocument)) {
+                if (element instanceof TypeElement type) {
+                    mongoRepositories().ensureDocument(type, this::error);
+                }
+            }
+        }
+        TypeElement mongoRepository = processingEnv.getElementUtils().getTypeElement(MongoRepositoryGenerator.REPOSITORY);
+        if (mongoRepository != null) {
+            for (Element element : round.getElementsAnnotatedWith(mongoRepository)) {
+                seenMongoRepositories.putIfAbsent(qualified(element), element);
+                if (element instanceof TypeElement type) {
+                    mongoRepositories().ensureRepository(type, this::error);
                 }
             }
         }
@@ -655,6 +689,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is a @Repository but no @Module lists it in providers, so nothing can"
                             + " inject it. Add it to the providers of the module that owns its table.", element);
+                }
+            });
+            seenMongoRepositories.forEach((name, element) -> {
+                if (sawModule && !listedMongoRepositories.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getSimpleName() + " is a MongoDB @Repository but no @Module lists it in providers, so nothing can"
+                            + " inject it. Add it to the providers of the module that owns its collection.", element);
                 }
             });
             seenJobOwners.forEach((name, element) -> {
@@ -868,6 +909,8 @@ public final class MarlinProcessor extends AbstractProcessor {
         private boolean ok = true;
         /** Providers that failed their own checks; what depends on them isn't reported again. */
         private final Set<String> broken = new HashSet<>();
+        /** {@code provider -> dependency} pairs already reported as ambiguous, so they aren't reported as missing too. */
+        private final Set<String> ambiguous = new HashSet<>();
         // Generated code names types by their qualified names, and a local variable shadows a
         // package of the same name (a variable `app` hides package `app`). Locals are therefore
         // chosen to avoid the first segment of every package this module refers to.
@@ -1036,7 +1079,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                         }
                         continue;
                     }
-                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)) {
+                    if (provided.containsKey(dep) || external.contains(dep) || CORE_TYPES.contains(dep) || broken.contains(dep)
+                        || ambiguous.contains(node.type() + "->" + dep)) {
                         continue;
                     }
                     if (dep.equals(RepositoryGenerator.TENANTS)) {
@@ -1044,14 +1088,18 @@ public final class MarlinProcessor extends AbstractProcessor {
                             + " current tenant, but " + module.getSimpleName() + " doesn't provide one. Add"
                             + " `@Provides static Tenants tenants() { return Tenants.fromClaim(\"tenant\"); }` to a module,"
                             + " naming the token claim that holds the tenant id.");
+                    } else if (dep.equals(MongoRepositoryGenerator.TENANTS)) {
+                        fail(node.origin(), simple(node.type()) + " reads a MongoDB @TenantId document, so it needs MongoTenants. Add"
+                            + " `@Provides static MongoTenants mongoTenants() { return MongoTenants.fromClaim(\"tenant\"); }`"
+                            + " to a module, naming the verified principal claim that holds the tenant id.");
                     } else if (dep.equals(RepositoryGenerator.DB)) {
                         fail(node.origin(), simple(node.type()) + " is a @Repository, so it needs a Db, but " + module.getSimpleName()
                             + " doesn't provide one and none of its imports export one. Import the module that provides your"
                             + " Db (marlin add postgres creates DatabaseModule).");
                     } else if (dep.equals(TransactionalSubclass.TRANSACTIONS)) {
                         fail(node.origin(), simple(node.type()) + " uses @Transactional, so it needs a Transactions provider"
-                            + " such as Db, but " + module.getSimpleName() + " doesn't provide one and none of its imports"
-                            + " export one. Import the module that provides your Db, or provide a Db here.");
+                            + " such as Db or Mongo, but " + module.getSimpleName() + " doesn't provide one and none of its imports"
+                            + " export one. Import the module that provides it (marlin add postgres or marlin add mongo writes one).");
                     } else {
                         fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", but " + module.getSimpleName()
                             + " doesn't provide it and none of its imports export it. Add " + simple(dep)
@@ -1250,6 +1298,12 @@ public final class MarlinProcessor extends AbstractProcessor {
                         }
                         if (candidates.size() == 1) {
                             resolved = candidates.getFirst();
+                        } else if (candidates.size() > 1 && dep.equals(TransactionalSubclass.TRANSACTIONS)) {
+                            ambiguous.add(node.type() + "->" + dep);
+                            fail(node.origin(), simple(node.type()) + " uses @Transactional and can see "
+                                + String.join(" and ", candidates.stream().map(MarlinProcessor::simple).toList())
+                                + ". Name the one its transactions run on: " + String.join(" or ", candidates.stream()
+                                    .map(c -> "@Transactional(" + simple(c) + ".class)").toList()) + ".");
                         } else if (candidates.size() > 1) {
                             fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", and "
                                 + String.join(" and ", candidates.stream().map(MarlinProcessor::simple).toList())
@@ -1285,6 +1339,23 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + module.getSimpleName() + ".");
                 broken.add(name);
                 return null;
+            }
+            if (MongoRepositoryGenerator.applies(type)) {
+                listedMongoRepositories.add(name);
+                if (!list.equals("providers")) {
+                    fail(module, type.getSimpleName() + " is a MongoDB @Repository, so it goes in providers, not " + list + ".");
+                    return null;
+                }
+                var repository = mongoRepositories().ensureRepository(type, this::fail);
+                if (repository.isEmpty()) {
+                    ok = false;
+                    broken.add(name);
+                    return null;
+                }
+                List<String> deps = new ArrayList<>(List.of(MongoRepositoryGenerator.MONGO));
+                if (repository.get().tenants()) deps.add(MongoRepositoryGenerator.TENANTS);
+                return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
+                    "new " + repository.get().implName() + "(" + String.join(", ", deps.stream().map(d -> "%" + d + "%").toList()) + ")");
             }
             if (RepositoryGenerator.applies(type)) {
                 listedRepositories.add(name);
@@ -1355,8 +1426,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (subclass.isPresent()) {
                     created = subclass.get().name();
                     if (subclass.get().transactions()) {
-                        deps.add(TransactionalSubclass.TRANSACTIONS);
-                        placeholders.add("%" + TransactionalSubclass.TRANSACTIONS + "%");
+                        deps.add(subclass.get().store());
+                        placeholders.add("%" + subclass.get().store() + "%");
                     }
                     if (subclass.get().caches()) {
                         deps.add(TransactionalSubclass.CACHES);
@@ -1793,6 +1864,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"bodyMedia\":" + (bodyType == null ? "null" : q(bodyMedia))
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
+                    + ",\"stub\":" + (annotation(method, A + "ContractStub") != null)
                     + "}");
             }
         }
@@ -2618,6 +2690,9 @@ public final class MarlinProcessor extends AbstractProcessor {
     // ------------------------------------------------------------------ resources
 
     private void writeResources() {
+        if (mongoMigrations != null) {
+            mongoMigrations.writeService(this::error);
+        }
         writeEventTypes();
         if (wirings.isEmpty()) {
             return;

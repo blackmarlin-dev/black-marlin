@@ -1,0 +1,9 @@
+mongo:
+  url: ${MONGO_URL:mongodb://localhost:27017/?directConnection=true}
+  database: marlin_test
+marlin:
+  test:
+    postgres:
+      enabled: false
+    storage:
+      enabled: false
