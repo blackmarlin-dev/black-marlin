@@ -24,11 +24,16 @@ Reports go to `results/`. Each one records the machine, runtime versions and set
 
 Before measuring an app, `run.sh` checks that it does the same work as the others:
 
-- the bodies match;
+- the bodies match, and so do their content types;
 - an invalid order is rejected with 400 (422 in FastAPI);
 - the rows have the same shape.
 
-An app that fails a check stops the run.
+It checks again after the app's load, so an app that fell into a fast error mode is caught, and
+under load only responses with the expected status count. An app that fails a check stops the run.
+
+Each report also lists the headers every app adds to `/json`, beyond those HTTP needs. They show
+work the bodies don't: Marlin answers with security headers and a request ID on every response,
+which apps on other frameworks may not do, so a report shows who did which work.
 
 ## What is measured
 

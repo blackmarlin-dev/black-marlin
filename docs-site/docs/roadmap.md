@@ -53,8 +53,9 @@ Before the launch on 1 January 2027, in this order, one at a time:
 1. Hardening the request path (ADR 0044). Done: a suite of hostile requests both engines pass
    (malformed requests, request smuggling, oversized and slow requests, paths that pass for
    others), the server's limits as [settings](guides/servers.md#limits), fuzzing of the parsers
-   Marlin has above the socket in CI and nightly, and a warning for the JDK engine in `prod`.
-   Next: benchmarks that check answers, dependency updates and a Scorecard.
+   Marlin has above the socket in CI and nightly, a warning for the JDK engine in `prod`,
+   benchmarks that check answers and show each app's work per request, weekly dependency updates
+   and an OpenSSF Scorecard. An independent review of the request path comes before 1.0.
 2. Guards and interceptors on gRPC services and Kafka consumers (ADR 0050), and your own
    exceptions mapped once for HTTP, gRPC, events and jobs (ADR 0051).
 3. Response compression, off by default (ADR 0052).

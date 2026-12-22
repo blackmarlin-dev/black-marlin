@@ -42,6 +42,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
   chunks and query escapes are 400, not 500. Marlin's request parsers are fuzzed with Jazzer
   (`tests/fuzz`, `scripts/fuzz.sh`), on every build and nightly. An app on the JDK engine in `prod`
   logs a warning naming `marlin-server-helidon` (`marlin.server.jdk-in-production: true` silences it).
+  The framework benchmark checks content types and checks again after load, and each report lists
+  the headers every app adds. Dependabot and an OpenSSF Scorecard run on the repository.
 - **CLI colours:** in a terminal, `marlin` prints in the docs' code colours (Dracula on dark,
   GitHub on light, chosen from the terminal's background or `marlin defaults set theme`), with
   ✓, ! and ✗ on each step. `--color auto|always|never` and `NO_COLOR` are respected; piped output
