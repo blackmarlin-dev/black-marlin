@@ -33,6 +33,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Your own exceptions' answers (ADR 0051):** `@ErrorStatus(value = 404, title = "Order not
+  found")` on an exception class gives its status, so domain code needn't extend
+  `HttpStatusException`; an `ErrorMapper<E>` provider shapes the problem when a status isn't enough
+  (`ErrorAnswer.status(402).title(...).with("retryAfter", 30)`). Both answer over gRPC too, with
+  the extra members as `google.rpc.ErrorInfo`. The build checks the statuses and the mappers.
 - **Guards and interceptors on gRPC services (ADR 0050):** `@UseGuards`, `@UseInterceptors`,
   `@RateLimit` and `@QueryBudget` work on a `@GrpcService` class or rpc method (they used to fail
   the build). A guard's no answers `PERMISSION_DENIED`; an interceptor can replace a unary reply

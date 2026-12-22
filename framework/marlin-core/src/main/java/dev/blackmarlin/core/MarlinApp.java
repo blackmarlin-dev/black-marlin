@@ -78,6 +78,7 @@ public final class MarlinApp {
     private Integer port;
     private String globalPrefix = "";
     private ErrorHandler errorHandler;
+    private final dev.blackmarlin.core.errors.Errors errors = loadErrorStatuses();
     private String styleName = "none";
     private String basePackage = "";
     private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
@@ -313,9 +314,36 @@ public final class MarlinApp {
         return metrics;
     }
 
+    /**
+     * Handles what nothing else answers for: an exception that isn't Marlin's own, has no
+     * {@code @ErrorStatus} and no {@link dev.blackmarlin.core.errors.ErrorMapper}. It may write a
+     * response; if it doesn't, the request answers 500.
+     *
+     * @param handler the handler
+     * @return this app
+     */
     public MarlinApp onError(ErrorHandler handler) {
         this.errorHandler = handler;
         return this;
+    }
+
+    /**
+     * What the app's exceptions answer: the {@code @ErrorStatus} classes on the classpath and the
+     * {@link dev.blackmarlin.core.errors.ErrorMapper} providers, which generated wiring registers.
+     * Routes and rpcs consult it before their defaults (ADR 0051).
+     *
+     * @return the error answers
+     */
+    public dev.blackmarlin.core.errors.Errors errors() {
+        return errors;
+    }
+
+    private static dev.blackmarlin.core.errors.Errors loadErrorStatuses() {
+        dev.blackmarlin.core.errors.Errors errors = new dev.blackmarlin.core.errors.Errors();
+        for (dev.blackmarlin.core.errors.ErrorStatuses statuses : ServiceLoader.load(dev.blackmarlin.core.errors.ErrorStatuses.class)) {
+            statuses.register(errors);
+        }
+        return errors;
     }
 
     /**
@@ -656,6 +684,7 @@ public final class MarlinApp {
         audit = new dev.blackmarlin.core.audit.Audit(distinct(dev.blackmarlin.core.audit.AuditSink.class),
             config.getBoolean("marlin.audit.log", true), java.time.Clock.systemUTC()).install();
         pipeline.audit(audit);
+        pipeline.errors(errors);
         pipeline.views(renderers.isEmpty() ? null : renderers.getFirst(), distinct(dev.blackmarlin.core.spi.ViewGlobals.class));
         requestObservers.forEach(pipeline::observe);
         registerMetrics(pipeline);

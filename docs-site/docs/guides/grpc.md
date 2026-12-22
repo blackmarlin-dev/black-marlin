@@ -226,6 +226,10 @@ A call ends with a gRPC status. Throw `GrpcException` for any status:
 throw new GrpcException(Status.Code.ALREADY_EXISTS, "An order with that reference exists.");
 ```
 
+Your own exceptions with `@ErrorStatus` or an `ErrorMapper` map from the status they give, with
+their title, type and extra members as a `google.rpc.ErrorInfo` detail. See
+[Your own exceptions](../core/error-handling.md#your-own-exceptions).
+
 Marlin's other exceptions map from their HTTP status:
 
 | Exception or HTTP status | gRPC status |

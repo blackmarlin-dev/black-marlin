@@ -1,6 +1,6 @@
 # 0051. Your own exceptions, mapped once for HTTP, gRPC, events and jobs
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
 
 ## Context
 Marlin already turns its own exceptions into answers:
@@ -75,6 +75,27 @@ consumer can't say "this will never succeed, skip the retries", which jobs can.
 1. `@ErrorStatus` and `ErrorMapper` for HTTP and gRPC, the processor checks and tests.
 2. `@NotRetryable` for events and jobs.
 3. Declared statuses in the metadata, OpenAPI, the TypeScript client and the Dev UI.
+
+### Phase 1 as built (2026-12-23)
+- `@ErrorStatus(value, title, type)` in marlin-annotations; `ErrorMapper<E>`, `ErrorAnswer`,
+  `Errors` and the `ErrorStatuses` SPI in `dev.blackmarlin.core.errors`; `app.errors()`.
+- **Changed from the decision:** the statuses aren't a table in the module wiring, since an
+  exception can live in a jar with no module. For each `@ErrorStatus` class the build writes an
+  `<Exception>_ErrorStatus` class beside it (so package-private exceptions work too), listed in
+  `META-INF/services/dev.blackmarlin.core.errors.ErrorStatuses`, as Kafka event types are. The app
+  loads them when it's created. Mappers are registered by the module wiring, as decided.
+- Resolution: the nearest class up the exception's hierarchy that has a mapper or a status
+  answers; on one class, the mapper wins. A mapper that throws or returns null is logged and
+  skipped. Answers are cached per thrown class.
+- HTTP consults them before `ValidationException` and `HttpStatusException`; `onError` stays the
+  last resort. A 5xx answer is logged as a warning, as `HttpStatusException`'s are.
+- gRPC: the status's code, the detail as the description, and the type, title and members as a
+  `google.rpc.ErrorInfo` detail (`domain`, `reason`, `metadata`).
+- Build errors: not an exception, a status outside 400–599, a `type` that isn't a URI, an
+  exception inside a private class, a mapper that doesn't name its exception, and two mappers for
+  one exception. `ErrorAnswer` refuses a status outside 400–599 and members named like the
+  problem's own.
+- Also fixed: the exception-handling guide showed `.errorHandler(...)`; the method is `onError`.
 
 ## Not doing
 - Filters scoped to one controller (`@UseFilters` in NestJS). An exception means the same thing

@@ -30,6 +30,7 @@ public final class HttpPipeline implements RequestDispatcher {
     private final boolean exposeErrors;
     private final TrustedProxies proxies;
     private volatile dev.blackmarlin.core.audit.Audit audit = dev.blackmarlin.core.audit.Audit.logOnly();
+    private volatile dev.blackmarlin.core.errors.Errors errors;
     private volatile Views views = Views.NONE;
     private final AtomicInteger inFlight = new AtomicInteger();
     private volatile List<java.util.function.Consumer<CompletedRequest>> observers = List.of();
@@ -63,6 +64,17 @@ public final class HttpPipeline implements RequestDispatcher {
      */
     public HttpPipeline views(dev.blackmarlin.core.spi.ViewRenderer renderer, List<dev.blackmarlin.core.spi.ViewGlobals> globals) {
         this.views = new Views(renderer, List.copyOf(globals));
+        return this;
+    }
+
+    /**
+     * Sets what the app's own exceptions answer (ADR 0051), consulted before the defaults.
+     *
+     * @param errors the app's error answers
+     * @return this pipeline
+     */
+    public HttpPipeline errors(dev.blackmarlin.core.errors.Errors errors) {
+        this.errors = errors;
         return this;
     }
 
@@ -300,6 +312,16 @@ public final class HttpPipeline implements RequestDispatcher {
                 break;
             }
             cause = cause.getCause();
+        }
+        var mapped = errors == null ? java.util.Optional.<dev.blackmarlin.core.errors.ErrorAnswer>empty() : errors.answer(cause);
+        if (mapped.isPresent()) {
+            dev.blackmarlin.core.errors.ErrorAnswer answer = mapped.get();
+            if (answer.status() >= 500) {
+                LOG.log(System.Logger.Level.WARNING, ctx.method() + " " + ctx.path() + " answered " + answer.status() + " for "
+                    + cause.getClass().getName() + ": " + cause.getMessage());
+            }
+            send(ctx, answer.status(), Problem.of(answer));
+            return;
         }
         if (cause instanceof ValidationException invalid) {
             Map<String, Object> problem = Problem.of(invalid.status(), invalid.getMessage());

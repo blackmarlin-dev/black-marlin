@@ -38,7 +38,7 @@ public User findById(UUID id) {
 | `HttpStatusException.conflict(msg)` | `409 Conflict` |
 | `new HttpStatusException(status, msg)` | Any HTTP status code (e.g., `403`, `422`, `429`, `502`) |
 
-You can also subclass `HttpStatusException` for domain-specific errors (for example, `OrderNotFoundException extends HttpStatusException`).
+To keep domain exceptions free of HTTP types, give them a status with `@ErrorStatus` instead. See [Your own exceptions](#your-own-exceptions).
 
 ### Hiding internal details in production
 
@@ -63,13 +63,94 @@ Black Marlin automatically translates framework and data-layer errors into Probl
 - **Access denied**: Missing/invalid credentials return `401 Unauthorized` with `WWW-Authenticate`; insufficient roles/permissions or a `false` guard return `403 Forbidden`.
 - **Database constraint violations**: In `marlin-data`, unique, foreign-key, or check constraint violations and stale `@Version` optimistic locking conflicts are mapped to `409 Conflict`.
 
-## Custom `ErrorHandler`
+## Your own exceptions
 
-To customize how exceptions are formatted or logged—for instance, to map third-party exceptions to specific HTTP statuses or add custom fields to your error JSON—register an `ErrorHandler` on `MarlinApp`:
+A service can throw its own exception and still answer the right status, without extending
+`HttpStatusException`. The same exception answers the matching gRPC code when it's thrown from an
+rpc.
+
+### A status: `@ErrorStatus`
+
+Most exceptions only need a status. Start here:
+
+```java
+@ErrorStatus(value = 404, title = "Order not found")
+public class OrderNotFound extends RuntimeException {
+    public OrderNotFound(UUID id) {
+        super("No order " + id + ".");
+    }
+}
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Order not found",
+  "status": 404,
+  "detail": "No order 8f14e45f-ea39-4a12-9b1c-000000000001."
+}
+```
+
+- The exception's message is the `detail` in every profile. Marking the class says its messages
+  are safe to show, so don't put secrets or internals in them.
+- `title` defaults to the status's reason, such as "Not Found". `type` is a URI naming the kind of
+  error, such as `https://acme.dev/errors/order-not-found`, and defaults to `about:blank`.
+- Subclasses answer the same, unless they have an `@ErrorStatus` of their own.
+- The build fails on a status outside 400–599, on a class that isn't an exception, and on a
+  `type` that isn't a URI. It writes a small `OrderNotFound_ErrorStatus` class beside the
+  exception, which the app loads at startup; nothing reads annotations at runtime.
+
+### A shaped answer: `ErrorMapper`
+
+When the answer needs more than a status, write a mapper and list it in a module's `providers`:
+
+```java
+public final class PaymentErrors implements ErrorMapper<PaymentDeclined> {
+
+    @Override
+    public ErrorAnswer map(PaymentDeclined e) {
+        return ErrorAnswer.status(402)
+            .type("https://acme.dev/errors/declined")
+            .title("Payment declined")
+            .with("retryAfter", e.retryAfter());
+    }
+}
+```
+
+```json
+{
+  "type": "https://acme.dev/errors/declined",
+  "title": "Payment declined",
+  "status": 402,
+  "detail": "The card was declined.",
+  "retryAfter": 30
+}
+```
+
+- Without `.detail(...)`, the exception's message is the detail.
+- A mapper answers for its exception and its subclasses, across the whole app. The build reads
+  the exception from `implements ErrorMapper<PaymentDeclined>`, and fails when two mappers map
+  the same exception.
+- For an exception, the nearest class up its hierarchy that has a mapper or an `@ErrorStatus`
+  answers. On the same class, the mapper wins.
+- A mapper that throws or returns null is logged, and the exception answers as if it had none.
+
+### Over gRPC
+
+From an rpc, the status becomes a gRPC code as in the [gRPC guide](../guides/grpc.md#errors)
+(404 is `NOT_FOUND`, other 4xx without a code of their own are `FAILED_PRECONDITION`). The
+detail is the status description. The title, the type and the extra members travel as a
+`google.rpc.ErrorInfo` detail: `reason` is the title, `domain` is the type, and the members are
+the `metadata`, as text.
+
+## The last resort: `onError`
+
+For anything nothing else answers (not Marlin's own exceptions, and with no `@ErrorStatus` or
+mapper), register a handler on `MarlinApp`. If it writes no response, the request answers 500:
 
 ```java
 Marlin.create(AppModule.class, args)
-    .errorHandler((error, ctx) -> {
+    .onError((error, ctx) -> {
         if (error instanceof PaymentDeclinedException declined) {
             ctx.status(402)
                .header("Content-Type", Problem.CONTENT_TYPE)
@@ -90,4 +171,6 @@ Marlin.create(AppModule.class, args)
     .listen();
 ```
 
-Note that `ValidationException` and `HttpStatusException` are handled by `HttpPipeline` before the custom `ErrorHandler` is invoked, ensuring consistent RFC 9457 responses for framework and domain HTTP errors.
+The order is: your exceptions' `ErrorMapper`s and `@ErrorStatus`, then `ValidationException`
+and `HttpStatusException`, then `onError`, then 500. Prefer `@ErrorStatus` or a mapper to
+`onError` for your own exceptions, since they also answer over gRPC.
