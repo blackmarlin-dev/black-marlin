@@ -1,6 +1,6 @@
 # 0047. MongoDB in its own module, marlin-mongo
 
-**Status:** accepted; M1–M2 built, M3 migrations and Dev UI documents section built, change streams later · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
+**Status:** accepted; M1–M3 built · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
 
 ## Context
 Marlin's audience includes NestJS teams, and many of them use MongoDB through Mongoose: a schema
@@ -66,9 +66,9 @@ habits where they mean the same thing, and doesn't pretend to be SQL.
    derived finders, paging, `@Index`/`@Unique` and the generated validator, `marlin add mongo`.
 2. **M2 (built):** typed filters and checked `@Query`/aggregations, `@Ref` loading, audit fields,
    soft delete, tenancy, `@Version`, transactions.
-3. **M3 (partly built):** numbered startup migrations and the Dev UI documents section with its
-   read-only browser are built. Change streams as events (with marlin-kafka's outbox when both are
-   present) remain later work.
+3. **M3 (built):** numbered startup migrations, the Dev UI documents section with its read-only
+   browser, and `@OnChange` listeners on change streams. marlin-kafka's outbox on MongoDB is its
+   own step after this.
 
 ## As built
 
@@ -89,7 +89,7 @@ Transactions need a replica set, and MongoDB and SQL transactions do not span st
 docker` and the development Kubernetes overlay configure a one-node replica set. M3 migrations use
 numbered `@Migration` classes, generated service registrations and class checksums, ordered before
 the app listens and recorded in `marlin_migrations`; changed or missing applied migrations stop
-startup. The Dev UI documents section is built (see below); change streams remain later M3 work.
+startup. The Dev UI documents section and change stream listeners are built (see below).
 
 ### Corrections after review (2026-12-22)
 - Repositories declare their validator and indexes while the app is wired; they're applied after
@@ -131,3 +131,23 @@ startup. The Dev UI documents section is built (see below); change streams remai
   doesn't start), this machine only, and the `X-Marlin-Dev` header. With it on, the section also
   shows each collection's size and whether each declared index is built.
 - The this-machine check moved to core (`LocalRequests`) so marlin-data and marlin-mongo share one.
+
+### Change streams (2026-12-22)
+- `@OnChange` on a provider method runs it for changes to one `@Document` collection: one
+  `DocumentChange<T>` parameter with the operation, the id, the document read after the change
+  (null after a delete) with `@Ref` targets loaded, the changed field names and the server time.
+  The processor checks the method and writes one `ChangeStreams.listen(...)` line in the module's
+  wiring, as it does for queue workers; no scanning at runtime.
+- `MongoChangeFeature` starts one virtual thread per listener after the app listens and stops them
+  on shutdown. Delivery is at least once: the resume token is saved in `marlin_change_streams`
+  after the method returns. A method that throws is retried with backoff up to `attempts`, then
+  logged and skipped, so one bad change doesn't stop the listener.
+- The same document holds a lease, so with several instances each listener runs on one; a clean
+  shutdown gives it up at once. We chose a lease in MongoDB over a separate lock module because
+  the listener's position and its owner change together.
+- Changes aren't published to Kafka on their own: a listener that wants that calls `Events`. Change
+  streams see every writer, which an outbox doesn't, but they can't be part of the writing
+  transaction, so the outbox stays the way to publish exactly what a transaction committed.
+- Not doing: listeners on a whole database or on several collections, a pipeline per listener,
+  and pre-images (`fullDocumentBeforeChange`), which need collection options set per collection.
+  They can come later if users ask.

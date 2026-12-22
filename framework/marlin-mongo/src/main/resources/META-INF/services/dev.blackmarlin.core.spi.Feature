@@ -1,2 +1,3 @@
 dev.blackmarlin.mongo.MongoMigrationFeature
 dev.blackmarlin.mongo.MongoDevFeature
+dev.blackmarlin.mongo.MongoChangeFeature

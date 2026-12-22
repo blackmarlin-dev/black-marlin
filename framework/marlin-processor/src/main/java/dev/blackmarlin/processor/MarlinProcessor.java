@@ -57,7 +57,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
-    "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.grpc.GrpcService",
+    "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
+    "dev.blackmarlin.grpc.GrpcService",
     "dev.blackmarlin.grpc.GrpcClient"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
@@ -309,6 +310,12 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
     private final Set<String> wiredWorkerOwners = new HashSet<>();
     private final Map<String, String> workerQueues = new HashMap<>();
+    private MongoChangeListeners changeListeners;
+    /** Checked @OnChange methods; null for one with errors, so each is reported once. */
+    private final Map<Element, MongoChangeListeners.Method> changeMethods = new HashMap<>();
+    private final Map<String, Element> seenChangeOwners = new LinkedHashMap<>();
+    private final Set<String> wiredChangeOwners = new HashSet<>();
+    private final Map<String, String> changeNames = new HashMap<>();
     private KafkaEvents kafka;
     private final Map<Element, KafkaEvents.Method> consumerMethods = new HashMap<>();
     private final Map<String, Element> seenConsumerOwners = new LinkedHashMap<>();
@@ -352,6 +359,26 @@ public final class MarlinProcessor extends AbstractProcessor {
                     consumerMethods.put(member, kafka().check((ExecutableElement) member, type, this::error));
                 }
                 KafkaEvents.Method m = consumerMethods.get(member);
+                if (m != null) {
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The checked @OnChange methods of {@code type}, reporting each method's errors once. */
+    private List<MongoChangeListeners.Method> changeListenersOf(TypeElement type) {
+        if (changeListeners == null) {
+            changeListeners = new MongoChangeListeners(processingEnv);
+        }
+        List<MongoChangeListeners.Method> out = new ArrayList<>();
+        for (Element member : processingEnv.getElementUtils().getAllMembers(type)) {
+            if (member.getKind() == ElementKind.METHOD && MongoChangeListeners.annotated(member)) {
+                if (!changeMethods.containsKey(member)) {
+                    changeMethods.put(member, changeListeners.check((ExecutableElement) member, type, mongoRepositories(), this::error));
+                }
+                MongoChangeListeners.Method m = changeMethods.get(member);
                 if (m != null) {
                     out.add(m);
                 }
@@ -582,6 +609,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+        // And @OnChange listeners.
+        TypeElement onChangeAnnotation = processingEnv.getElementUtils().getTypeElement(MongoChangeListeners.ON_CHANGE);
+        if (onChangeAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(onChangeAnnotation)) {
+                if (element.getEnclosingElement() instanceof TypeElement owner) {
+                    seenChangeOwners.putIfAbsent(qualified(owner), element);
+                    changeListenersOf(owner);
+                }
+            }
+        }
         // Scheduled jobs are checked where they're declared; the wiring of their provider registers them.
         for (String jobAnnotation : List.of(ScheduledJobs.CRON, ScheduledJobs.EVERY, ScheduledJobs.CRON_LIST, ScheduledJobs.EVERY_LIST)) {
             TypeElement annotationType = processingEnv.getElementUtils().getTypeElement(jobAnnotation);
@@ -702,6 +739,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (sawModule && !wiredJobOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has scheduled jobs but no @Module lists it in providers,"
+                            + " so they never run. Add it to a module's providers.", element);
+                }
+            });
+            seenChangeOwners.forEach((name, element) -> {
+                if (sawModule && !wiredChangeOwners.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getEnclosingElement().getSimpleName() + " has @OnChange methods but no @Module lists it in providers,"
                             + " so they never run. Add it to a module's providers.", element);
                 }
             });
@@ -1183,6 +1227,22 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     wiredWorkerOwners.add(qualified(worker.method().getEnclosingElement()));
                     jobCode.add(QueueWorkers.line(containerVar, node.var(), type, worker));
+                }
+                for (MongoChangeListeners.Method listener : changeListenersOf(type)) {
+                    if (controller) {
+                        fail(listener.method(), "@OnChange goes on a provider, not a controller. Move "
+                            + listener.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
+                        continue;
+                    }
+                    String source = type.getQualifiedName() + "#" + listener.method().getSimpleName();
+                    String other = changeNames.putIfAbsent(listener.name(), source);
+                    if (other != null && !other.equals(source)) {
+                        fail(listener.method(), "Two @OnChange listeners are named " + listener.name() + ": " + other + " and " + source
+                            + ". Give one another name with @OnChange(name = \"...\"): its position is saved under the name.");
+                        continue;
+                    }
+                    wiredChangeOwners.add(qualified(listener.method().getEnclosingElement()));
+                    jobCode.add(MongoChangeListeners.line(containerVar, node.var(), listener));
                 }
                 for (KafkaEvents.Method consumer : consumersOf(type)) {
                     if (controller) {

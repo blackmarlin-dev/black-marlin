@@ -106,7 +106,7 @@ profiles the request path and measures each change.
 - MongoDB in its own module, `marlin-mongo` (ADR 0047, M1–M2 built; M3 migrations and Dev UI built): generated document codecs and
   validators, repositories, typed filters and checked query templates, batched references, audit
   and soft-delete fields, tenancy, optimistic locking, replica-set transactions, startup
-  migrations, and the Dev UI's Documents section with a read-only browser. Change streams remain planned.
+  migrations, the Dev UI's Documents section with a read-only browser, and `@OnChange` listeners on change streams.
 - MySQL and Oracle beside Postgres (ADR 0048, proposed): one relational database per app,
   chosen with `marlin new --db postgres|mysql|oracle` or `marlin add`, behind the same data API,
   with SQL, schema snapshots and build-time checks for each. An app has one database of each

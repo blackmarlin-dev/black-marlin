@@ -74,6 +74,17 @@ final class MongoRepositoryGenerator {
         this.validation = validation;
     }
 
+    /** The generated codec of a {@code @Document} record, such as {@code shop.Order_Codec}. */
+    String codecName(TypeElement document) {
+        return generatedName(document, "_Codec");
+    }
+
+    /** The collection a {@code @Document} record names, or null when it isn't one. */
+    String collectionOf(TypeElement document) {
+        AnnotationMirror mirror = annotation(document, DOCUMENT);
+        return mirror == null || document.getKind() != ElementKind.RECORD ? null : string(mirror, "value");
+    }
+
     /** Writes {@code marlin-mongo.json} for the Dev UI, when the app has documents. */
     void writeCatalog() {
         catalog.write(env);

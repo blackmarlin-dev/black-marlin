@@ -252,10 +252,86 @@ migrations through `marlin_migration_lock`. If an instance is terminated while h
 verify no migration is still running before removing its stale `runner` document. Set
 `marlin.mongo.migrations.enabled: false` to skip migrations for a controlled maintenance window.
 
+## Reacting to changes
+
+Put `@OnChange` on a method of a provider to run it each time a collection changes. It reads
+MongoDB's change stream, so it sees every write, whether it came from a repository, the raw
+driver, another app or `mongosh`:
+
+```java
+package com.example.shop.orders;
+
+import dev.blackmarlin.mongo.DocumentChange;
+import dev.blackmarlin.mongo.DocumentChange.Operation;
+import dev.blackmarlin.mongo.OnChange;
+
+public class OrderAudit {
+    private final AuditLog log;
+
+    public OrderAudit(AuditLog log) {
+        this.log = log;
+    }
+
+    @OnChange(Operation.UPDATE)
+    public void statusChanged(DocumentChange<Order> change) {
+        if (change.changedFields().contains("status")) {
+            log.record(change.id(), change.document().status(), change.at());
+        }
+    }
+}
+```
+
+List the class in a module's `providers`. The build checks that the method is public, not static,
+returns `void` and takes one `DocumentChange` of a `@Document` record. If no module lists the
+class, the build warns that the method never runs.
+
+A `DocumentChange<T>` carries:
+
+- `operation()`: `INSERT`, `UPDATE`, `REPLACE` or `DELETE`. `@OnChange` with no value runs for all
+  four; name some to run for those only.
+- `id()`: the document's `_id`, for every operation.
+- `document()`: the document as it is when the change is read, with `@Ref` targets loaded. It's
+  null after a delete, and after an update of a document deleted since. A later write can show in
+  it, so read `changedFields()` to see what this change did.
+- `changedFields()`: the stored field names an update set or removed; empty for the others.
+- `at()`: when the server made the change.
+
+Tenant scoping and soft delete don't apply here: the listener sees every tenant's documents, and a
+soft delete arrives as an `UPDATE` whose `changedFields()` includes the `@DeletedAt` field.
+
+### Delivery
+
+- **At least once.** After the method returns, the listener's position is saved in
+  `marlin_change_streams` under its name. After a restart it resumes from there, so a change that
+  was being handled when the app stopped arrives again. Write listeners that can see a change
+  twice.
+- **Retries.** A method that throws is called again after 1 s, then 2 s, up to `attempts` calls
+  (default 3, set with `@OnChange(attempts = 5)`). After the last one the change is logged as an
+  ERROR and skipped, and the listener goes on to the next change.
+- **One instance at a time.** With several instances of the app, each listener runs on one of
+  them, which holds a lease in `marlin_change_streams`. On a normal shutdown it gives the lease up and another
+  instance takes over at once; if it crashes, another takes over when the lease lapses.
+- **Names.** The position is saved under `ClassName#method`. Renaming the class or the method
+  starts the listener again from now; set `@OnChange(name = "order-audit")` to keep the name
+  stable. Two listeners can't share a name: the build refuses it.
+- **The oplog.** MongoDB keeps changes for as long as its oplog has room. A listener stopped for
+  longer than that can't resume: it logs an ERROR and starts again from now.
+
+Change streams need a replica set, which `marlin add docker` and `marlin add mongo` set up. On a
+standalone server, an app with listeners stops at startup and says so.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `marlin.mongo.changes.enabled` | `true` | `false` runs no listeners on this instance; another instance with them on takes their leases. |
+| `marlin.mongo.changes.lease` | `30s` | How long an instance holds a listener without renewing; it renews at a third of this. |
+
+To tell other services about a change, publish an event from the listener with marlin-kafka's
+`Events`.
+
 ## Current scope
 
 The built MongoDB scope includes generated codecs and validators, CRUD, derived finders, paging,
 indexes, typed filters, checked `@Query` and aggregation templates, batched references, audit and
 soft-delete fields, tenant scoping, optimistic locking, replica-set transactions and numbered
 startup migrations, and the Dev UI's [Documents section](dev-mode.md#mongodb-documents) with a
-read-only document browser. Change streams remain planned work.
+read-only document browser, and [`@OnChange` listeners](#reacting-to-changes) on change streams.
