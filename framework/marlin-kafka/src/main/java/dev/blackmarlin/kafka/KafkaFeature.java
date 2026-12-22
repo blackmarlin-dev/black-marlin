@@ -31,7 +31,9 @@ public final class KafkaFeature implements Feature {
 
     @Override
     public void install(MarlinApp app) {
-        List<Consumers.Definition<?>> consumers = app.container().find(Consumers.class).map(Consumers::list).orElse(List.of());
+        List<Consumers.Definition<?>> consumers = withGlobalInterceptors(
+            app.container().find(Consumers.class).map(Consumers::list).orElse(List.of()),
+            app.interceptors(dev.blackmarlin.core.http.Invocation.Type.EVENT));
         List<Events> events = provided(app, Events.class);
         if (events.isEmpty()) {
             if (!consumers.isEmpty()) {
@@ -57,6 +59,28 @@ public final class KafkaFeature implements Feature {
         if (app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
             devUi(app, events.getFirst());
         }
+    }
+
+    /** A class's name for the Dev UI; a lambda by the class it's written in. */
+    static String name(Class<?> type) {
+        String name = type.getName();
+        int lambda = name.indexOf("$$Lambda");
+        return lambda < 0 ? name : name.substring(0, lambda) + " (lambda)";
+    }
+
+    /** Each consumer with the app's event interceptors in front of its own (ADR 0050). */
+    static List<Consumers.Definition<?>> withGlobalInterceptors(List<Consumers.Definition<?>> consumers,
+                                                                List<dev.blackmarlin.core.http.Interceptor> global) {
+        if (global.isEmpty()) {
+            return consumers;
+        }
+        List<Consumers.Definition<?>> out = new ArrayList<>(consumers.size());
+        for (Consumers.Definition<?> d : consumers) {
+            List<dev.blackmarlin.core.http.Interceptor> chain = new ArrayList<>(global);
+            chain.addAll(d.interceptors());
+            out.add(d.withInterceptors(chain));
+        }
+        return out;
     }
 
     /** The Dev UI's Events section: topics, consumer lag, the outbox and dead letters. */
@@ -103,6 +127,7 @@ public final class KafkaFeature implements Feature {
                     reader.put("group", group);
                     reader.put("concurrency", d.concurrency());
                     reader.put("attempts", d.attempts());
+                    reader.put("interceptors", d.interceptors().stream().map(i -> name(i.getClass())).toList());
                     reader.put("lag", group == null ? null : lag.get(group + "|" + type.topic()));
                     readers.add(reader);
                 }

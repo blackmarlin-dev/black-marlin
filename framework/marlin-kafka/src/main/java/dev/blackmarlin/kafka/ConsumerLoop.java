@@ -208,11 +208,11 @@ final class ConsumerLoop<T> {
             DataScope scope = kafka.scope();
             if (scope != null && tenant != null) {
                 scope.runIn("tenant:" + tenant, () -> {
-                    definition.handler().handle(event, context);
+                    definition.handle(event, context);
                     return null;
                 });
             } else {
-                definition.handler().handle(event, context);
+                definition.handle(event, context);
             }
             tries.remove(partition);
             kafka.countHandled(topic, "handled");

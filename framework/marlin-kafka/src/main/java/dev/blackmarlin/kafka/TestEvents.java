@@ -134,11 +134,11 @@ public final class TestEvents implements Events {
         T event = (T) p.event();
         if (scope != null && p.tenant() != null) {
             scope.runIn("tenant:" + p.tenant(), () -> {
-                d.handler().handle(event, context);
+                d.handle(event, context);
                 return null;
             });
         } else {
-            d.handler().handle(event, context);
+            d.handle(event, context);
         }
     }
 

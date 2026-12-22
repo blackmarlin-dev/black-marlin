@@ -322,6 +322,13 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> wiredConsumerOwners = new HashSet<>();
     private final Map<String, String> consumerGroups = new HashMap<>();
 
+    /** Why {@code @UseGuards} can't go on a consumer (ADR 0050), and what to do instead. */
+    static String guardsOnConsumers(String where) {
+        return "@UseGuards on " + where + " can't work: an event has no caller to allow or deny, and the publisher was checked"
+            + " when it published. Remove it; if the rule is about the event's content, use an interceptor that returns without"
+            + " calling proceed() to skip the event.";
+    }
+
     /** A public instance method of a {@code @GrpcService} class, which is an rpc (the class check reports any that isn't). */
     private static boolean rpcMethod(Element element) {
         return element instanceof ExecutableElement method && method.getModifiers().contains(Modifier.PUBLIC)
@@ -1252,7 +1259,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                     wiredChangeOwners.add(qualified(listener.method().getEnclosingElement()));
                     jobCode.add(MongoChangeListeners.line(containerVar, node.var(), listener));
                 }
-                for (KafkaEvents.Method consumer : consumersOf(type)) {
+                List<KafkaEvents.Method> consumers = consumersOf(type);
+                List<String> classConsumerInterceptors = List.of();
+                if (!consumers.isEmpty() && !controller) {
+                    if (annotation(type, A + "UseGuards") != null) {
+                        fail(type, guardsOnConsumers(type.getSimpleName().toString()));
+                    }
+                    classConsumerInterceptors = interceptors(type, provided, external);
+                }
+                for (KafkaEvents.Method consumer : consumers) {
                     if (controller) {
                         fail(consumer.method(), "@Consumer goes on a provider, not a controller. Move "
                             + consumer.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
@@ -1266,8 +1281,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                             + " of the events. Give one its own group = \"...\".");
                         continue;
                     }
+                    if (annotation(consumer.method(), A + "UseGuards") != null) {
+                        fail(consumer.method(), guardsOnConsumers(type.getSimpleName() + "." + consumer.method().getSimpleName()));
+                        continue;
+                    }
+                    List<String> consumerInterceptors = new ArrayList<>(classConsumerInterceptors);
+                    consumerInterceptors.addAll(interceptors(consumer.method(), provided, external));
                     wiredConsumerOwners.add(qualified(consumer.method().getEnclosingElement()));
-                    jobCode.add(kafka().line(containerVar, node.var(), type, consumer));
+                    jobCode.add(kafka().line(containerVar, node.var(), type, consumer, consumerInterceptors));
                 }
             }
             if (!ok) {

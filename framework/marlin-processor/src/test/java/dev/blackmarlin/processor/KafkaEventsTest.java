@@ -156,6 +156,45 @@ class KafkaEventsTest {
             .assertError("Topic orders.placed has two event types");
     }
 
+    private static final String TIMING = "public class Timing implements dev.blackmarlin.core.http.Interceptor {"
+        + " public Object intercept(dev.blackmarlin.core.http.Invocation i) throws Exception { return i.proceed(); } }";
+    private static final String GUARD = "public class OpenHours implements dev.blackmarlin.core.http.Guard {"
+        + " public boolean canActivate(dev.blackmarlin.core.http.Context ctx) { return true; } }";
+
+    @Test
+    void interceptorsOnAConsumerAreWired() {
+        Compilation c = compile("OrderPlaced", PLACED, "Timing", TIMING, "Audit", TIMING.replace("Timing", "Audit"),
+            "Billing", "@UseInterceptors(Timing.class)\npublic class Billing {\n"
+                + "@Consumer @UseInterceptors(Audit.class) public void on(OrderPlaced event) {}\n}",
+            "AppModule", "@Module(providers = {Timing.class, Audit.class, Billing.class})\npublic final class AppModule {}");
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains("\"Billing#on\", 1, 3, List.of(timing, audit));"), wiring);
+    }
+
+    @Test
+    void aGuardOnAConsumerFailsTheBuild() {
+        String error = "@UseGuards on Billing.on can't work: an event has no caller to allow or deny, and the publisher was"
+            + " checked when it published. Remove it; if the rule is about the event's content, use an interceptor that returns"
+            + " without calling proceed() to skip the event.";
+        compile("OrderPlaced", PLACED, "OpenHours", GUARD,
+            "Billing", "public class Billing {\n@Consumer @UseGuards(OpenHours.class) public void on(OrderPlaced event) {}\n}",
+            "AppModule", "@Module(providers = {OpenHours.class, Billing.class})\npublic final class AppModule {}")
+            .assertError(error);
+        compile("OrderPlaced", PLACED, "OpenHours", GUARD,
+            "Billing", "@UseGuards(OpenHours.class)\npublic class Billing {\n@Consumer public void on(OrderPlaced event) {}\n}",
+            "AppModule", "@Module(providers = {OpenHours.class, Billing.class})\npublic final class AppModule {}")
+            .assertError("@UseGuards on Billing can't work: an event has no caller to allow or deny");
+    }
+
+    @Test
+    void anInterceptorOnAConsumerThatIsNoProviderFailsTheBuild() {
+        compile("OrderPlaced", PLACED, "Timing", TIMING,
+            "Billing", "public class Billing {\n@Consumer @UseInterceptors(Timing.class) public void on(OrderPlaced event) {}\n}",
+            "AppModule", "@Module(providers = Billing.class)\npublic final class AppModule {}")
+            .assertError("Interceptor Timing isn't available in AppModule. Add it to providers");
+    }
+
     @Test
     void aConsumerIsPublic() {
         billing("@Consumer void on(OrderPlaced event) {}").assertError("@Consumer method Billing.on must be public and not static");

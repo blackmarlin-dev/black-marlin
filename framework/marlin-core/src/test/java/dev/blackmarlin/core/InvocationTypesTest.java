@@ -39,6 +39,18 @@ class InvocationTypesTest {
     }
 
     @Test
+    void anEventHasNoRequestButCarriesThePayload() throws Exception {
+        Invocation invocation = Invocation.of(Invocation.Type.EVENT, null, "Billing#on", new Details("orders.placed"),
+            "the event", () -> null);
+        assertEquals("the event", invocation.payload().orElseThrow());
+        IllegalStateException e = assertThrows(IllegalStateException.class, invocation::context);
+        assertEquals("invocation.context() is for HTTP and gRPC calls, but Billing#on is handling an EVENT, which has no"
+            + " request. Read invocation.details(EventContext.class) for the event's topic, key and headers, or check"
+            + " invocation.type() first.", e.getMessage());
+        assertTrue(Invocation.of(Invocation.Type.GRPC, null, "x", null, () -> null).payload().isEmpty());
+    }
+
+    @Test
     void anHttpInvocationKeepsItsRoute() {
         Route route = new Route(HttpMethod.GET, "/orders", List.of(), ctx -> { }, "shop.OrdersController#list", false);
         Invocation invocation = new Invocation(null, route, () -> null);
@@ -46,6 +58,7 @@ class InvocationTypesTest {
         assertSame(route, invocation.route());
         assertEquals("shop.OrdersController#list", invocation.handler());
         assertTrue(invocation.details(Object.class).isEmpty());
+        assertTrue(invocation.payload().isEmpty());
     }
 
     @Test

@@ -24,6 +24,7 @@ public final class Invocation {
     private final Route route;
     private final String handler;
     private final Object details;
+    private final Object payload;
     private final Callable<Object> next;
 
     /**
@@ -34,15 +35,17 @@ public final class Invocation {
      * @param next    runs the remaining interceptors and the handler, returning the JSON value
      */
     public Invocation(Context context, Route route, Callable<Object> next) {
-        this(Type.HTTP, context, route, route.source(), null, next);
+        this(Type.HTTP, context, route, route.source(), null, null, next);
     }
 
-    private Invocation(Type type, Context context, Route route, String handler, Object details, Callable<Object> next) {
+    private Invocation(Type type, Context context, Route route, String handler, Object details, Object payload,
+                       Callable<Object> next) {
         this.type = type;
         this.context = context;
         this.route = route;
         this.handler = handler;
         this.details = details;
+        this.payload = payload;
         this.next = next;
     }
 
@@ -51,7 +54,7 @@ public final class Invocation {
      * interceptor can too.
      *
      * @param type    {@link Type#GRPC} or {@link Type#EVENT}
-     * @param context the context the call runs in
+     * @param context the request a gRPC call runs as; null for an event
      * @param handler the method that handles it, such as {@code com.acme.OrderGrpcService#placeOrder}
      * @param details the kind's details: marlin-grpc's {@code GrpcContext}, marlin-kafka's
      *                {@code EventContext}
@@ -59,10 +62,27 @@ public final class Invocation {
      * @return the invocation
      */
     public static Invocation of(Type type, Context context, String handler, Object details, Callable<Object> next) {
+        return of(type, context, handler, details, null, next);
+    }
+
+    /**
+     * Creates a gRPC or event invocation with what the handler is given.
+     *
+     * @param type    {@link Type#GRPC} or {@link Type#EVENT}
+     * @param context the request a gRPC call runs as; null for an event
+     * @param handler the method that handles it, such as {@code com.acme.OrderGrpcService#placeOrder}
+     * @param details the kind's details: marlin-grpc's {@code GrpcContext}, marlin-kafka's
+     *                {@code EventContext}
+     * @param payload the event, or a gRPC call's request message; null when there's no single one
+     * @param next    runs the remaining interceptors and the handler
+     * @return the invocation
+     */
+    public static Invocation of(Type type, Context context, String handler, Object details, Object payload,
+                                Callable<Object> next) {
         if (type == Type.HTTP) {
             throw new IllegalArgumentException("An HTTP invocation needs its route. Use new Invocation(context, route, next).");
         }
-        return new Invocation(type, context, null, handler, details, next);
+        return new Invocation(type, context, null, handler, details, payload, next);
     }
 
     /**
@@ -76,12 +96,18 @@ public final class Invocation {
     }
 
     /**
-     * The context the call runs in: the HTTP request, the request a gRPC call runs as, or the
-     * context a consumer runs in (with the publisher's tenant and request ID).
+     * The request: the HTTP request, or the request a gRPC call runs as.
      *
      * @return the context
+     * @throws IllegalStateException for an event, which has no request; read
+     *         {@code details(EventContext.class)} instead
      */
     public Context context() {
+        if (context == null) {
+            throw new IllegalStateException("invocation.context() is for HTTP and gRPC calls, but " + handler + " is handling an "
+                + type + ", which has no request. Read invocation.details(EventContext.class) for the event's topic, key and"
+                + " headers, or check invocation.type() first.");
+        }
         return context;
     }
 
@@ -110,6 +136,18 @@ public final class Invocation {
      */
     public <T> Optional<T> details(Class<T> kind) {
         return kind.isInstance(details) ? Optional.of(kind.cast(details)) : Optional.empty();
+    }
+
+    /**
+     * What the handler is given: the event a consumer handles, or the request message of a gRPC
+     * call that takes one. An interceptor can skip an event by its content, returning without
+     * calling {@link #proceed()}.
+     *
+     * @return the event or request message; empty for HTTP (read the request through
+     *         {@link #context()}) and for a gRPC call that streams its requests
+     */
+    public Optional<Object> payload() {
+        return Optional.ofNullable(payload);
     }
 
     /**

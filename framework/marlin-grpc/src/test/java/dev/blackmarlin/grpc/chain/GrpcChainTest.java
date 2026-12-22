@@ -50,7 +50,7 @@ class GrpcChainTest {
 
     @BeforeAll
     static void start() {
-        MarlinApp marlin = Marlin.create(ChainModule.class, "--profile=test");
+        MarlinApp marlin = Marlin.create(ChainModule.class, "--profile=test", "--marlin.dev.enabled=true");
         marlin.useInterceptor(new Recorder(), Invocation.Type.GRPC);
         marlin.useInterceptor(invocation -> {
             HTTP_ONLY.incrementAndGet();
@@ -122,6 +122,18 @@ class GrpcChainTest {
         assertTrue(seen.contains("invocation.route() is for HTTP routes, but dev.blackmarlin.grpc.chain.GuardedGreeter#slow is"
             + " handling a GRPC call. Check invocation.type()"), seen);
         assertEquals(0, HTTP_ONLY.get(), "app.useInterceptor(i) without kinds is for routes only");
+    }
+
+    @Test
+    void theDevUiListsEachRpcsGuardsAndInterceptors() {
+        String body = app.client().get("/_marlin/api/grpc").body();
+        assertTrue(body.contains("\"method\":\"marlin.test.Greeter/SayHello\",\"kind\":\"UNARY\",\"source\":"
+            + "\"dev.blackmarlin.grpc.chain.GuardedGreeter#sayHello\",\"public\":true,"
+            + "\"guards\":[\"dev.blackmarlin.grpc.chain.OpenHours\"],"
+            + "\"interceptors\":[\"dev.blackmarlin.grpc.chain.GrpcChainTest$Recorder\",\"dev.blackmarlin.grpc.chain.Shout\"]"), body);
+        assertTrue(body.contains("\"interceptors\":[\"dev.blackmarlin.core.http.RateLimitInterceptor\","
+            + "\"dev.blackmarlin.grpc.chain.GrpcChainTest$Recorder\",\"dev.blackmarlin.grpc.chain.Shout\"]"),
+            "the rate limit is outermost: " + body);
     }
 
     @Test

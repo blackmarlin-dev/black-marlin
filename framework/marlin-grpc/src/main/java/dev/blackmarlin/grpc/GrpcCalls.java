@@ -43,6 +43,22 @@ public final class GrpcCalls {
                 interceptors);
         }
 
+        /**
+         * The interceptors around this rpc, outermost first: its rate limit, so refused calls do
+         * no work; then the app's gRPC interceptors; then its query budget and the class's and
+         * the method's interceptors, as for routes.
+         */
+        public List<Interceptor> chain(List<Interceptor> global) {
+            if (global.isEmpty()) {
+                return interceptors;
+            }
+            List<Interceptor> chain = new java.util.ArrayList<>(global.size() + interceptors.size());
+            interceptors.stream().filter(dev.blackmarlin.core.http.RateLimitInterceptor.class::isInstance).forEach(chain::add);
+            chain.addAll(global);
+            interceptors.stream().filter(i -> !(i instanceof dev.blackmarlin.core.http.RateLimitInterceptor)).forEach(chain::add);
+            return chain;
+        }
+
         /** This rpc with these interceptors, outermost first. */
         public Call<Q, R> withInterceptors(List<Interceptor> interceptors) {
             return new Call<>(descriptor, kind, access, unary, serverStreaming, clientStreaming, bidiStreaming, source, guards,

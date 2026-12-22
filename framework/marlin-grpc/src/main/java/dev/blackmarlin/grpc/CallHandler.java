@@ -6,7 +6,6 @@ import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.Guard;
 import dev.blackmarlin.core.http.Interceptor;
 import dev.blackmarlin.core.http.Invocation;
-import dev.blackmarlin.core.http.RateLimitInterceptor;
 import dev.blackmarlin.core.metrics.Metrics;
 import io.grpc.Grpc;
 import io.grpc.Metadata;
@@ -19,7 +18,6 @@ import java.net.SocketAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -65,22 +63,6 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
         this.call = call;
         this.expose = expose;
         this.maxMessageSize = maxMessageSize;
-    }
-
-    /**
-     * The interceptors around this rpc: its rate limit first, so refused calls do no work; then the
-     * app's gRPC interceptors; then the class's and the method's, as for routes.
-     */
-    private List<Interceptor> chain() {
-        List<Interceptor> global = app.interceptors(Invocation.Type.GRPC);
-        if (global.isEmpty()) {
-            return call.interceptors();
-        }
-        List<Interceptor> chain = new ArrayList<>(global.size() + call.interceptors().size());
-        call.interceptors().stream().filter(RateLimitInterceptor.class::isInstance).forEach(chain::add);
-        chain.addAll(global);
-        call.interceptors().stream().filter(i -> !(i instanceof RateLimitInterceptor)).forEach(chain::add);
-        return chain;
     }
 
     /** The reply's message class, from the descriptor protoc generated; Object if it doesn't say. */
@@ -262,7 +244,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                                     + guard.getClass().getSimpleName() + ".");
                             }
                         }
-                        List<Interceptor> chain = chain();
+                        List<Interceptor> chain = call.chain(app.interceptors(Invocation.Type.GRPC));
                         return chain.isEmpty() ? handle(ctx, grpc) : reply(intercept(ctx, grpc, chain, 0));
                     });
                 });
@@ -314,7 +296,7 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
             }
             Interceptor interceptor = chain.get(index);
             Object[] inner = {NOT_CALLED};
-            Object out = interceptor.intercept(Invocation.of(Invocation.Type.GRPC, ctx, call.source(), grpc, () -> {
+            Object out = interceptor.intercept(Invocation.of(Invocation.Type.GRPC, ctx, call.source(), grpc, single, () -> {
                 inner[0] = intercept(ctx, grpc, chain, index + 1);
                 return inner[0];
             }));

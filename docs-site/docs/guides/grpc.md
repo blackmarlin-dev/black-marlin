@@ -198,7 +198,8 @@ public class Orders {
 - For an rpc that streams its replies, the interceptor runs around the whole call, and
   `proceed()` returns null.
 - `invocation.type()` is `GRPC`, and `invocation.details(GrpcContext.class)` gives the method, the
-  metadata and the deadline. `invocation.route()` is for HTTP only. It throws on an rpc, naming
+  metadata and the deadline. `invocation.payload()` is the request message, for an rpc that takes
+  one. `invocation.route()` is for HTTP only. It throws on an rpc, naming
   the handler.
 - `@RateLimit` counts per rpc and answers `RESOURCE_EXHAUSTED`. `@QueryBudget` over its budget
   fails with `INTERNAL` in the `test` profile, as a route fails with 500.
@@ -214,6 +215,8 @@ app.useInterceptor(new TimingInterceptor(), Invocation.Type.HTTP, Invocation.Typ
 
 `@Idempotent` is for HTTP routes and fails the build on a gRPC service. For a retry-safe rpc,
 take an idempotency key in the request message and check it in the method.
+
+The Dev UI's Routes section lists each rpc's guards and interceptors under its handler.
 
 ## Errors
 

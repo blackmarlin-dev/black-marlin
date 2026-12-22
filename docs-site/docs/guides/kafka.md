@@ -226,6 +226,52 @@ module, and writes a test.
 - **Bad payloads.** An event that can't be read, or that breaks its validation annotations, goes to
   the dead-letter topic at once, without retries.
 
+### Interceptors
+
+The interceptors that run around routes and gRPC calls can run around consumer methods too. Put
+`@UseInterceptors` on a `@Consumer` method, or on the class to cover each of its consumers. The
+interceptor is a provider of the module.
+
+```java
+@UseInterceptors(TimingInterceptor.class)
+public class Billing {
+
+    @Consumer
+    @UseInterceptors(SkipTestOrders.class)
+    public void on(OrderPlaced event) { ... }
+}
+```
+
+```java
+@Injectable
+public class SkipTestOrders implements Interceptor {
+
+    @Override
+    public Object intercept(Invocation invocation) throws Exception {
+        if (invocation.payload().orElse(null) instanceof OrderPlaced order && order.customer().startsWith("test-")) {
+            return null;                  // skipped: the method doesn't run, and the event counts as handled
+        }
+        return invocation.proceed();
+    }
+}
+```
+
+- `invocation.type()` is `EVENT`. `invocation.payload()` is the event, and
+  `invocation.details(EventContext.class)` gives the topic, partition, offset, key, headers and
+  attempt.
+- An event has no request, so `invocation.context()` and `invocation.route()` throw. Each error
+  names the consumer and says what to read instead.
+- The order is the app's event interceptors, then the class's, then the method's. They run inside
+  the event's tenant.
+- `proceed()` returns null, and what an interceptor returns is ignored. An exception out of the
+  chain is retried and dead-lettered like one from the method.
+- To run an interceptor around every consumer, name the kind:
+  `app.useInterceptor(new TimingInterceptor(), Invocation.Type.EVENT)`. `app.useInterceptor(i)`
+  alone is for routes only.
+- `@UseGuards` on a consumer fails the build. An event has no caller to allow or deny, and the
+  publisher was checked when it published. For a rule about the event's content, use an
+  interceptor that skips the event, as above.
+
 ## Topics
 
 Under the `dev` and `test` profiles, the app creates missing topics, and their `.dlt` topics, with
@@ -291,7 +337,7 @@ commits, and drops it if the transaction rolls back.
 
 - **The Dev UI** (`/_marlin`, in `dev`) has an Events section:
   - each topic with its event type, its records, and each consumer's group, concurrency,
-    attempts and lag (how many events wait for that group);
+    attempts, interceptors and lag (how many events wait for that group);
   - the outbox: events waiting, the age of the oldest, and the parked ones, each with **Retry**
     and **Remove**;
   - a topic's dead letters, newest first, with the error, the consumer, the attempts and the
