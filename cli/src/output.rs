@@ -1,4 +1,5 @@
 //! Command results: every inspection command produces JSON for agents and text for people.
+//! The text is painted (see `style`) only when it goes to a terminal that takes colour.
 
 use serde_json::Value;
 
@@ -23,7 +24,7 @@ impl Output {
         if as_json {
             println!("{}", serde_json::to_string_pretty(&self.json).unwrap_or_default());
         } else if !self.text.is_empty() {
-            println!("{}", self.text.trim_end());
+            crate::style::print_out(self.text.trim_end());
         }
     }
 }

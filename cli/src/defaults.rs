@@ -1,4 +1,5 @@
-//! `marlin defaults`: choices saved on this machine for `marlin new` (ADR 0035). Kept in
+//! `marlin defaults`: choices saved on this machine for `marlin new` (ADR 0035) and the CLI's
+//! colour theme. Kept in
 //! `defaults.yml` under the user's config folder; environment variables win over it.
 
 use std::collections::BTreeMap;
@@ -10,8 +11,10 @@ use serde_json::json;
 use crate::output::Output;
 
 /// Each key, the environment variable that wins over it, and what it does.
-const KEYS: [(&str, &str, &str); 1] =
-    [("package-prefix", "MARLIN_PACKAGE_PREFIX", "the package `marlin new <name>` puts the app under, e.g. com.acme")];
+const KEYS: [(&str, &str, &str); 2] = [
+    ("package-prefix", "MARLIN_PACKAGE_PREFIX", "the package `marlin new <name>` puts the app under, e.g. com.acme"),
+    ("theme", "MARLIN_THEME", "dark or light colours for this CLI's output; without it, marlin asks the terminal"),
+];
 
 /// The prefix new apps use when none is set: a placeholder, called out by `marlin new`.
 pub const PLACEHOLDER_PREFIX: &str = "com.example";
@@ -85,9 +88,18 @@ pub fn set(key: &str, value: &str) -> Result<Output> {
     if key == "package-prefix" {
         crate::new_project::validate_package(value)?;
     }
+    if key == "theme" && value != "dark" && value != "light" {
+        bail!("theme '{value}' isn't one marlin has: use dark or light (or `marlin defaults unset theme` to follow the terminal).");
+    }
     let mut values = saved();
     values.insert(key.to_string(), value.to_string());
     let path = save(&values)?;
+    if key == "theme" {
+        return Ok(Output::new(
+            json!({ "key": key, "value": value, "file": path }),
+            format!("Saved {key}: {value} in {path}. marlin now prints {value}-theme colours in a terminal.\n"),
+        ));
+    }
     let example = format!("{value}.orders");
     Ok(Output::new(
         json!({ "key": key, "value": value, "file": path }),

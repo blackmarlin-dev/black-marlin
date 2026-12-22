@@ -30,6 +30,7 @@ mod secrets;
 mod security;
 mod services;
 mod scaffold;
+mod style;
 mod templates;
 mod testgen;
 mod tsclient;
@@ -47,7 +48,8 @@ use crate::output::Output;
     name = "marlin",
     version,
     about = "Black Marlin: create, generate, run and explain Black Marlin apps.",
-    long_about = None
+    long_about = None,
+    styles = style::help_styles()
 )]
 struct Cli {
     /// Print machine-readable JSON instead of text.
@@ -57,6 +59,11 @@ struct Cli {
     /// Project folder. Default: the nearest folder upwards with a marlin.yml.
     #[arg(long, global = true, value_name = "DIR")]
     project: Option<PathBuf>,
+
+    /// Colour: auto (a terminal, unless NO_COLOR is set), always or never. The theme follows the
+    /// terminal; set MARLIN_THEME or `marlin defaults set theme` to dark or light to choose.
+    #[arg(long, global = true, value_name = "WHEN", default_value = "auto")]
+    color: style::When,
 
     #[command(subcommand)]
     command: Command,
@@ -426,6 +433,7 @@ enum ContractsAction {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
+    style::init(cli.color);
     match dispatch(cli) {
         Ok(Some(out)) => {
             out.print(json);
@@ -440,7 +448,7 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", serde_json::json!({ "error": format!("{error:#}") }));
             } else {
-                eprintln!("error: {error:#}");
+                style::print_error(&format!("{error:#}"));
             }
             ExitCode::FAILURE
         }

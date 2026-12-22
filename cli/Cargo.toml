@@ -13,11 +13,16 @@ path = "src/main.rs"
 
 [dependencies]
 age = { version = "0.13", default-features = false, features = ["armor", "legacy"] }
+anstream = "1"
+anstyle = "1"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = { package = "yaml_serde", version = "0.10.7" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 lto = true

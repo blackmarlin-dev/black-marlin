@@ -6,6 +6,14 @@ title: The marlin CLI
 
 Every command takes `--json` for machine-readable output and `--project <dir>`.
 
+In a terminal, output is in colour, using the same colours as the code on this site: Dracula on a
+dark background, GitHub on a light one. Completed steps start with ✓, warnings with ! and errors
+with ✗, so the colour is never the only signal. marlin asks the terminal for its background
+colour; to choose yourself, set `marlin defaults set theme light` (or `dark`), or `MARLIN_THEME`.
+`--color never` (or `NO_COLOR=1`) turns colour off, and `--color always` (or `CLICOLOR_FORCE=1`)
+keeps it on when output goes to a file or a pipe. Without either, piped output and `--json` stay
+plain text.
+
 | Command | What it does |
 | --- | --- |
 | `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile |
@@ -17,7 +25,7 @@ Every command takes `--json` for machine-readable output and `--project <dir>`.
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
 | `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
-| `marlin defaults [set\|unset <key>]` | Choices saved on this machine for `marlin new`, such as `package-prefix` |
+| `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` for `marlin new`, and `theme` (dark or light) for the CLI's colours |
 | `marlin routes` | Every route, who may call it, handler and guards; gRPC rpcs as `GRPC` rows ([gRPC](grpc.md#seeing-it)) |
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json` (tables, columns, keys and indexes), which the build checks entities, `@Index` and `@Unique`, and queries against |
 | `marlin ts-client [--out FILE.ts\|DIR] [--from URL\|FILE] [--token-env VAR] [--package NAME [--version V]] [--check]` | Write a typed TypeScript client for the routes into a frontend, as one file or a folder; `--from` reads the API from a running app or a contract file instead of this project; `--package` writes an npm package (JavaScript and declarations) into `--out` for CI to publish; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
