@@ -52,6 +52,7 @@ include(
 
     // Test suites that run against several modules; not published
     "tests:engines",
+    "tests:fuzz",
     "tests:data",
     "tests:mongo",
 

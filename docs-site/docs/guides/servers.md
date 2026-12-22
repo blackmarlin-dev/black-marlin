@@ -124,6 +124,10 @@ holds a slash or `..` the client encoded twice.
 oversized lines and headers, these paths, and slow clients over raw sockets, and checks each is
 refused and the server keeps answering ([ADR 0044](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0044-hardening-the-request-path.md)).
 
+`tests/fuzz` fuzzes the parsers Marlin runs on request input (paths, `Range`, multipart, query
+strings, cookies, media types, `X-Forwarded-For` and JSON bodies) with Jazzer, briefly on every
+build and for longer every night.
+
 Two limits depend on the engine:
 
 - The JDK server reads `header-timeout`, `idle-timeout` and `max-connections` once per JVM, when its
@@ -133,3 +137,7 @@ Two limits depend on the engine:
   before `idle-timeout` applies, so a connection that sends nothing stays open until
   `max-connections` is reached. Serve gRPC on a port of its own with `marlin.grpc.port` to close
   those too.
+
+The JDK server is for tests and small tools. In the `prod` profile, an app on it logs a warning at
+startup that names `marlin-server-helidon`; set `marlin.server.jdk-in-production: true` to silence
+it for a tool that knowingly runs that way.

@@ -34,8 +34,9 @@ generated code in your project is yours.
   Oracle. Black Marlin doesn't parse HTTP itself.
 - Both engines pass a suite of hostile requests in `tests/engines` (malformed requests, request
   smuggling, oversized and slow requests, paths that pass for others), and the server's limits are
-  [documented settings](guides/servers.md#limits) (ADR 0044). Planned before 1.0: fuzzing of the
-  parsers Black Marlin has above the socket, and an independent review of the request path.
+  [documented settings](guides/servers.md#limits) (ADR 0044). The parsers Black Marlin has above
+  the socket are fuzzed on every build and nightly. Planned before 1.0: an independent review of
+  the request path.
 
 ## What you install, and how to check it
 

@@ -232,7 +232,7 @@ final class DefaultContext implements Context {
         }
     }
 
-    private static Map<String, String> parseQuery(String raw) {
+    static Map<String, String> parseQuery(String raw) {
         Map<String, String> out = new LinkedHashMap<>();
         if (raw == null || raw.isEmpty()) {
             return out;
@@ -463,7 +463,12 @@ final class DefaultContext implements Context {
 
     @Override
     public Optional<String> cookie(String name) {
-        for (String header : exchange.header("Cookie")) {
+        return cookie(exchange.header("Cookie"), name);
+    }
+
+    /** A cookie's value from the {@code Cookie} headers; quotes around it are dropped. */
+    static Optional<String> cookie(List<String> headers, String name) {
+        for (String header : headers) {
             for (String pair : header.split(";")) {
                 int eq = pair.indexOf('=');
                 if (eq > 0 && pair.substring(0, eq).strip().equals(name)) {

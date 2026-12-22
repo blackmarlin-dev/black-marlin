@@ -1,6 +1,6 @@
 # 0044. Hardening the request path: hostile input, server limits and fuzzing
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
+**Status:** accepted; phases 1 and 2 built · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
 
 ## Context
 A web framework sits on the open internet, and the usual doubt about a fast new one is that it's
@@ -115,9 +115,26 @@ already refused by both engines, and no smuggled request reached a handler. It f
 - **The JDK server reads its limits once per JVM**, from system properties. The engine sets them
   from the first app's settings and warns when a later app in the same JVM asks for others.
 
+### Phase 2 as built (2026-12-22)
+`tests/fuzz` holds Jazzer fuzz tests for eight targets: path decoding, `Range`, multipart, query
+strings, cookies, media types, `X-Forwarded-For` behind trusted proxies, and reading request
+bodies as JSON. Each states what may come out (a 4xx the client caused, or a result with a stated
+property such as "no `..` segment" or "the client address came from the request"); any other
+exception, a hang or an OutOfMemoryError (the tests run with a 1 GB heap) is a finding.
+
+- `./gradlew build` replays the saved inputs under `tests/fuzz/src/test/resources`.
+- `scripts/fuzz.sh [duration] [target]` fuzzes one target at a time, as Jazzer requires. CI runs it
+  for 30 seconds per target on every push; `fuzz-nightly.yml` runs each target for 20 minutes in
+  parallel and keeps failing inputs as artifacts.
+- The first runs, 30 seconds and then 3 minutes per target, found nothing. The parsing bugs phase 1
+  found were fixed before the fuzzers existed, so this is a floor, not a claim.
+
+In the `prod` profile, an app on the JDK engine logs a warning that names
+`marlin-server-helidon`, unless `marlin.server.jdk-in-production: true`.
+
 ## Phases
 1. The hostile-input suite and the limits as settings, on both engines. Built 2026-12-22.
-2. Fuzzing in CI and nightly; the JDK-engine warning in `prod`.
+2. Fuzzing in CI and nightly; the JDK-engine warning in `prod`. Built 2026-12-22.
 3. Benchmarks that check answers; dependency updates and the Scorecard; the review before 1.0.
 
 ## Consequences

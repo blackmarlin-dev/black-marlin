@@ -39,7 +39,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `idle-timeout` (75s) and `max-connections` (8192), each refusal logged with the setting to raise.
   Paths are decoded once and strictly: a path parameter no longer turns `%252F` into a slash, and
   paths with encoded slashes, NULs, bad UTF-8 or `..` segments are refused with 400. Malformed
-  chunks and query escapes are 400, not 500.
+  chunks and query escapes are 400, not 500. Marlin's request parsers are fuzzed with Jazzer
+  (`tests/fuzz`, `scripts/fuzz.sh`), on every build and nightly. An app on the JDK engine in `prod`
+  logs a warning naming `marlin-server-helidon` (`marlin.server.jdk-in-production: true` silences it).
 - **CLI colours:** in a terminal, `marlin` prints in the docs' code colours (Dracula on dark,
   GitHub on light, chosen from the terminal's background or `marlin defaults set theme`), with
   ✓, ! and ✗ on each step. `--color auto|always|never` and `NO_COLOR` are respected; piped output

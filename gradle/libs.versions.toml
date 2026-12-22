@@ -1,5 +1,6 @@
 [versions]
 junit = "5.13.4"
+jazzer = "0.30.0"
 jackson = "3.3.1"
 snakeyaml-engine = "3.2"
 slf4j = "2.0.17"
@@ -44,6 +45,7 @@ hikaricp = { module = "com.zaxxer:HikariCP", version.ref = "hikaricp" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+jazzer-junit = { module = "com.code-intelligence:jazzer-junit", version.ref = "jazzer" }
 jackson-bom = { module = "tools.jackson:jackson-bom", version.ref = "jackson" }
 jackson-databind = { module = "tools.jackson.core:jackson-databind" }
 h2 = { module = "com.h2database:h2", version.ref = "h2" }
