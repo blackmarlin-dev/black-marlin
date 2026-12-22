@@ -33,6 +33,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **CLI colours:** in a terminal, `marlin` prints in the docs' code colours (Dracula on dark,
+  GitHub on light, chosen from the terminal's background or `marlin defaults set theme`), with
+  ✓, ! and ✗ on each step. `--color auto|always|never` and `NO_COLOR` are respected; piped output
+  and `--json` are unchanged. `marlin add` and `remove` keep AGENTS.md's module list current.
 - **Docs:** Core and Architecture sections, and guides for MongoDB and API contracts.
 
 ## 0.1.0 (2027-01-01)
