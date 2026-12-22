@@ -1,9 +1,10 @@
-description = "Test resources in containers: Postgres, Redis, Kafka and an S3 server per test run, wired into TestApp's config."
+description = "Test resources in containers: MongoDB, Postgres, Redis, Kafka and an S3 server per test run, wired into TestApp's config."
 
 dependencies {
     api(project(":framework:marlin-testing"))
     api(libs.testcontainers.postgresql)
     api(libs.testcontainers.kafka)
+    api(libs.testcontainers.mongodb)
     // S3TestResource creates buckets with SigV4; it only runs in apps that have marlin-storage.
     compileOnly(project(":framework:marlin-aws"))
 

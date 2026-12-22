@@ -46,12 +46,8 @@ public final class KafkaFeature implements Feature {
             throw new IllegalStateException("Two modules provide Events: " + events.stream().map(e -> e.getClass().getSimpleName())
                 .toList() + ". Keep one, such as the KafkaModule marlin add kafka writes.");
         }
-        List<DataScope> scopes = provided(app, DataScope.class);
-        if (scopes.size() > 1) {
-            throw new IllegalStateException("Kafka carries one DataScope with events, but " + scopes.stream()
-                .map(s -> s.getClass().getSimpleName()).toList() + " are provided. Keep one Tenants provider.");
-        }
-        DataScope scope = scopes.isEmpty() ? null : scopes.getFirst();
+        // Tenants (marlin-data) and MongoTenants (marlin-mongo) can both be present: events carry both.
+        DataScope scope = DataScope.combine(provided(app, DataScope.class));
         switch (events.getFirst()) {
             case Kafka kafka -> kafka.attach(consumers, provided(app, Transactions.class), scope);
             case TestEvents test -> test.attach(consumers, provided(app, Transactions.class), scope);

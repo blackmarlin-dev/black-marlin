@@ -479,9 +479,9 @@ class InterceptorsAndTransactionsTest {
         compile("AppModule", "@Module(providers = {Ledger.class, Payments.class}) public final class AppModule {}",
             "Ledger", LEDGER,
             "Payments", "public class Payments { public Payments(Ledger l) {} @Transactional public void pay() {} }")
-            .assertError("Payments uses @Transactional, so it needs a Transactions provider such as Db, but AppModule"
-                + " doesn't provide one and none of its imports export one. Import the module that provides your Db, or"
-                + " provide a Db here.");
+            .assertError("Payments uses @Transactional, so it needs a Transactions provider such as Db or Mongo, but"
+                + " AppModule doesn't provide one and none of its imports export one. Import the module that provides it"
+                + " (marlin add postgres or marlin add mongo writes one).");
     }
 
     @Test
@@ -504,8 +504,8 @@ class InterceptorsAndTransactionsTest {
             "FakeTx", FAKE_TX,
             "OtherTx", FAKE_TX.replace("FakeTx", "OtherTx"),
             "Payments", "public class Payments { public Payments() {} @Transactional public void pay() {} }")
-            .assertError("Payments needs Transactions, and FakeTx and OtherTx are all Transactions. Inject the one you"
-                + " want by its class, or keep one of them in providers.");
+            .assertError("Payments uses @Transactional and can see FakeTx and OtherTx. Name the one its transactions run"
+                + " on: @Transactional(FakeTx.class) or @Transactional(OtherTx.class).");
     }
 
     @Test

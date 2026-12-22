@@ -24,6 +24,7 @@ include(
     "framework:marlin-server-jdk",
     "framework:marlin-server-helidon",
     "framework:marlin-data",
+    "framework:marlin-mongo",
     "framework:marlin-flyway",
     "framework:marlin-security",
     "framework:marlin-access",
@@ -52,6 +53,7 @@ include(
     // Test suites that run against several modules; not published
     "tests:engines",
     "tests:data",
+    "tests:mongo",
 
     // Example applications
     "examples:hello-modules",

@@ -1,0 +1,256 @@
+package dev.blackmarlin.mongo;
+
+import com.mongodb.MongoCommandException;
+import com.mongodb.MongoClientSettings;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.ClientSession;
+import com.mongodb.client.model.CreateCollectionOptions;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.ValidationOptions;
+import dev.blackmarlin.core.tx.Transactions;
+import dev.blackmarlin.core.Lifecycle;
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.core.health.Health;
+import dev.blackmarlin.core.health.HealthCheck;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import org.bson.Document;
+import org.bson.codecs.Codec;
+import org.bson.codecs.configuration.CodecRegistries;
+
+/** The application's MongoDB client. Calls block on the request's virtual thread. */
+public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCloseable {
+    private final MongoClient client;
+    private final String database;
+    private final Map<Class<?>, Codec<?>> codecs = new ConcurrentHashMap<>();
+    private final Map<String, Declared> declared = new ConcurrentHashMap<>();
+    private final java.util.Set<String> applied = ConcurrentHashMap.newKeySet();
+    private final ScopedValue<Tx> current = ScopedValue.newInstance();
+
+    private static final class Tx {
+        private final ClientSession session;
+        private final List<Runnable> afterCommit = new ArrayList<>();
+        private Tx(ClientSession session) { this.session = session; }
+    }
+
+    private Mongo(MongoClient client, String database) {
+        this.client = java.util.Objects.requireNonNull(client);
+        if (database == null || database.isBlank()) {
+            throw new IllegalArgumentException("Set mongo.database to the database name.");
+        }
+        this.database = database;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** Use a client created by the application. Closing this object closes the client. */
+    public static Mongo of(MongoClient client, String database) {
+        return new Mongo(client, database);
+    }
+
+    public MongoDatabase database() {
+        List<Codec<?>> registered = new ArrayList<>(codecs.values());
+        var defaults = MongoClientSettings.getDefaultCodecRegistry();
+        var registry = registered.isEmpty() ? defaults : CodecRegistries.fromRegistries(
+            CodecRegistries.fromCodecs(registered), defaults);
+        return client.getDatabase(database).withCodecRegistry(registry);
+    }
+
+    /** The active session, or null when the call is not inside @Transactional. */
+    ClientSession session() { return current.isBound() ? current.get().session : null; }
+
+    /** Verify at provider construction that this server supports multi-document transactions. */
+    @Override
+    public void verifyAvailable() {
+        try {
+            Document hello = database().runCommand(new Document("hello", 1));
+            if (!hello.containsKey("setName")) {
+                throw new IllegalStateException("MongoDB @Transactional methods need a replica set. Configure a one-node replica set, "+
+                    "for example with `marlin add mongo`, or remove @Transactional from this provider.");
+            }
+        } catch (com.mongodb.MongoException e) {
+            throw new IllegalStateException("Couldn't verify MongoDB transaction support. Check mongo.url and use a replica set, "+
+                "for example with `marlin add mongo`.", e);
+        }
+    }
+
+    @Override
+    public <T, X extends Throwable> T inTransaction(Transactions.Work<T, X> work) throws X {
+        if (current.isBound()) return work.run();
+        verifyAvailable();
+        try (ClientSession session = client.startSession()) {
+            session.startTransaction();
+            Tx tx = new Tx(session);
+            T result;
+            try {
+                result = ScopedValue.where(current, tx).call(work::run);
+            } catch (Throwable failure) {
+                try { session.abortTransaction(); }
+                catch (RuntimeException abortFailure) { failure.addSuppressed(abortFailure); }
+                throw failure;
+            }
+            session.commitTransaction();
+            for (Runnable action : tx.afterCommit) {
+                try { action.run(); }
+                catch (RuntimeException e) {
+                    System.getLogger(Mongo.class.getName()).log(System.Logger.Level.ERROR,
+                        "An action to run after a MongoDB transaction commit failed; the commit stands.", e);
+                }
+            }
+            return result;
+        } catch (com.mongodb.MongoException e) {
+            throw new IllegalStateException("MongoDB transaction failed: " + e.getMessage(), e);
+        }
+    }
+
+    @Override public boolean active() { return current.isBound(); }
+
+    @Override
+    public void afterCommit(Runnable action) {
+        if (current.isBound()) current.get().afterCommit.add(action);
+        else action.run();
+    }
+
+    /** Register a generated codec for typed driver collections as well as repositories. */
+    public void register(Codec<?> codec) {
+        codecs.putIfAbsent(codec.getEncoderClass(), codec);
+    }
+
+    public <T> MongoCollection<T> collection(String name, Class<T> type) {
+        return database().getCollection(name, type);
+    }
+
+    /**
+     * Declares a collection's generated validator and indexes. Called by generated repositories
+     * while the app is wired; nothing is sent to MongoDB yet, so migrations can run first (see
+     * {@link #applyCollections}). A second declaration of the same collection must agree.
+     */
+    public void prepare(String name, Document schema, List<IndexSpec> indexes) {
+        Declared declared = new Declared(schema, List.copyOf(indexes), schema.toJson() + indexes);
+        Declared previous = this.declared.putIfAbsent(name, declared);
+        if (previous != null && !previous.definition().equals(declared.definition())) {
+            throw new IllegalStateException("Two document schemas declare collection " + name + ". Use one record per collection.");
+        }
+    }
+
+    /**
+     * Applies every declared validator and index that hasn't been applied yet. The app runs it
+     * after MongoDB migrations and before it listens, so a migration can fix data (such as
+     * duplicates) before a new unique index is built.
+     */
+    public void applyCollections() {
+        for (String name : List.copyOf(declared.keySet())) {
+            ensureApplied(name);
+        }
+    }
+
+    /** Applies one declared collection's validator and indexes, once. Repositories call it before their first use. */
+    void ensureApplied(String name) {
+        if (applied.contains(name)) {
+            return;
+        }
+        Declared declaration = declared.get(name);
+        if (declaration == null) {
+            return;
+        }
+        synchronized (applied) {
+            if (applied.contains(name)) {
+                return;
+            }
+            apply(name, declaration);
+            applied.add(name);
+        }
+    }
+
+    private void apply(String name, Declared declaration) {
+        MongoDatabase db = database();
+        Document validator = new Document("$jsonSchema", declaration.schema());
+        try {
+            db.createCollection(name, new CreateCollectionOptions().validationOptions(
+                new ValidationOptions().validator(validator)));
+        } catch (MongoCommandException e) {
+            if (e.getErrorCode() != 48) { // NamespaceExists
+                throw e;
+            }
+            db.runCommand(new Document("collMod", name).append("validator", validator));
+        }
+        for (IndexSpec index : declaration.indexes()) {
+            IndexOptions options = new IndexOptions().unique(index.unique());
+            if (!index.name().isEmpty()) {
+                options.name(index.name());
+            }
+            if (!index.partial().isEmpty()) {
+                options.partialFilterExpression(Document.parse(index.partial()));
+            }
+            if (index.expiry() != null) {
+                options.expireAfter(index.expiry().toSeconds(), TimeUnit.SECONDS);
+            }
+            try {
+                db.getCollection(name).createIndex(index.keys(), options);
+            } catch (com.mongodb.MongoException e) {
+                if (e.getCode() == 11000) {
+                    throw new IllegalStateException("Collection " + name + " has duplicate values, so unique index "
+                        + (index.name().isEmpty() ? index.keys().toJson() : index.name()) + " can't be built. Remove the"
+                        + " duplicates in a numbered @Migration (it runs before indexes are built), then start again.", e);
+                }
+                throw e;
+            }
+        }
+    }
+
+    private record Declared(Document schema, List<IndexSpec> indexes, String definition) {
+    }
+
+    @Override
+    public Health check() {
+        database().runCommand(new Document("ping", 1));
+        return Health.up();
+    }
+
+    @Override
+    public void onStop() {
+        close();
+    }
+
+    @Override
+    public void close() {
+        client.close();
+    }
+
+    public static final class Builder {
+        private String url = "mongodb://localhost:27017";
+        private String database;
+
+        public Builder url(String url) {
+            this.url = java.util.Objects.requireNonNull(url);
+            return this;
+        }
+
+        public Builder database(String database) {
+            this.database = database;
+            return this;
+        }
+
+        /** Read mongo.url and mongo.database. */
+        public Builder fromConfig(Config config) {
+            url = config.getString("mongo.url", url);
+            database = config.getString("mongo.database", database);
+            return this;
+        }
+
+        public Mongo build() {
+            if (database == null || database.isBlank()) {
+                throw new IllegalStateException("Set mongo.database to the database name before building Mongo.");
+            }
+            return new Mongo(MongoClients.create(url), database);
+        }
+    }
+}

@@ -3,8 +3,11 @@ description = "Compile-time annotation processor: generates readable wiring and 
 // The processor reads annotations by name, so it has no compile dependency on them.
 // Tests compile small apps with it, so they need the annotations and runtime on the classpath.
 dependencies {
+    // Only to parse MongoDB @Query and @Aggregate templates at build time: the BSON library, not the driver.
+    implementation(libs.mongodb.bson)
     testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(project(":framework:marlin-data"))
+    testImplementation(project(":framework:marlin-mongo"))
     testImplementation(project(":framework:marlin-client"))
     testImplementation(project(":framework:marlin-scheduler"))
     testImplementation(project(":framework:marlin-queue"))

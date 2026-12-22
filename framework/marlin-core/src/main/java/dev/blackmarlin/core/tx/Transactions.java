@@ -9,6 +9,9 @@ package dev.blackmarlin.core.tx;
  */
 public interface Transactions {
 
+    /** Called when a generated transactional provider is created, so stores can validate support early. */
+    default void verifyAvailable() {}
+
     /**
      * Runs {@code work} in a transaction, or in the current one if there is one. Commits when the
      * outermost work returns; rolls back when it throws anything, then rethrows.
