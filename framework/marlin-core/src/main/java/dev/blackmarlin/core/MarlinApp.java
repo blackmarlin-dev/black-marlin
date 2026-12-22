@@ -40,6 +40,25 @@ public final class MarlinApp {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin");
 
+    static final String JDK_IN_PRODUCTION = "marlin.server.jdk-in-production";
+
+    /**
+     * The JDK's built-in server is for tests and small tools: in the prod profile, say so and name
+     * Helidon, unless the app says it knowingly runs this way (ADR 0044).
+     */
+    private void warnAboutTheJdkEngineInProduction(Engine engine) {
+        if (jdkInProductionWarning(engine.name(), config.hasProfile("prod"), config.getBoolean(JDK_IN_PRODUCTION, false))) {
+            LOG.log(System.Logger.Level.WARNING, "This app serves HTTP with the JDK's built-in server in the prod profile."
+                + " It's meant for tests and small tools: it reads its limits once per JVM and isn't hardened as Helidon is."
+                + " Add dev.blackmarlin:marlin-server-helidon (`marlin new` apps have it), or set " + JDK_IN_PRODUCTION
+                + ": true if this app knowingly runs on it.");
+        }
+    }
+
+    static boolean jdkInProductionWarning(String engine, boolean prod, boolean acknowledged) {
+        return "jdk".equals(engine) && prod && !acknowledged;
+    }
+
     private final long createdAt = System.nanoTime();
     private final Config config;
     private final Container container = new Container();
@@ -573,6 +592,7 @@ public final class MarlinApp {
         this.router = built;
 
         Engine engine = engine(config.getString("marlin.server.engine", ""));
+        warnAboutTheJdkEngineInProduction(engine);
 
         String bindHost = host != null ? host : config.getString("marlin.server.host", "0.0.0.0");
         int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", 8080);
