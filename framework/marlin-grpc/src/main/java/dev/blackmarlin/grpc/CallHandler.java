@@ -3,9 +3,14 @@ package dev.blackmarlin.grpc;
 import dev.blackmarlin.core.MarlinApp;
 import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.http.Context;
+import dev.blackmarlin.core.http.Guard;
+import dev.blackmarlin.core.http.Interceptor;
+import dev.blackmarlin.core.http.Invocation;
+import dev.blackmarlin.core.http.RateLimitInterceptor;
 import dev.blackmarlin.core.metrics.Metrics;
 import io.grpc.Grpc;
 import io.grpc.Metadata;
+import io.grpc.MethodDescriptor;
 import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.Status;
@@ -14,6 +19,7 @@ import java.net.SocketAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,15 +36,16 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Runs one rpc of a {@link GrpcService}: each call gets its own virtual thread, which runs the
- * access check and the handler as a request (so authenticators, tenancy and audit work as for
- * routes) and answers with a gRPC status. Streamed requests are taken as they arrive (Helidon
- * holds them in memory either way, and tells us the client is done only after handing over the
- * ones asked for), and replies wait while the client isn't ready. A deadline that passes, or a
- * client that cancels, interrupts the handler's thread.
+ * access check, the guards, the interceptors and the handler as a request (so authenticators,
+ * tenancy and audit work as for routes) and answers with a gRPC status. Streamed requests are
+ * taken as they arrive (Helidon holds them in memory either way, and tells us the client is done
+ * only after handing over the ones asked for), and replies wait while the client isn't ready. A
+ * deadline that passes, or a client that cancels, interrupts the handler's thread.
  */
 final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.grpc");
+    private static final Object NOT_CALLED = new Object();
     private static final Metadata.Key<String> TIMEOUT = Metadata.Key.of("grpc-timeout", Metadata.ASCII_STRING_MARSHALLER);
     /** Ends calls at their deadline; one daemon thread for the whole app. */
     private static final ScheduledExecutorService DEADLINES = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -51,12 +58,40 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
     private final GrpcCalls.Call<Q, R> call;
     private final boolean expose;
     private final int maxMessageSize;
+    private volatile Class<?> replyType;
 
     CallHandler(MarlinApp app, GrpcCalls.Call<Q, R> call, boolean expose, int maxMessageSize) {
         this.app = app;
         this.call = call;
         this.expose = expose;
         this.maxMessageSize = maxMessageSize;
+    }
+
+    /**
+     * The interceptors around this rpc: its rate limit first, so refused calls do no work; then the
+     * app's gRPC interceptors; then the class's and the method's, as for routes.
+     */
+    private List<Interceptor> chain() {
+        List<Interceptor> global = app.interceptors(Invocation.Type.GRPC);
+        if (global.isEmpty()) {
+            return call.interceptors();
+        }
+        List<Interceptor> chain = new ArrayList<>(global.size() + call.interceptors().size());
+        call.interceptors().stream().filter(RateLimitInterceptor.class::isInstance).forEach(chain::add);
+        chain.addAll(global);
+        call.interceptors().stream().filter(i -> !(i instanceof RateLimitInterceptor)).forEach(chain::add);
+        return chain;
+    }
+
+    /** The reply's message class, from the descriptor protoc generated; Object if it doesn't say. */
+    private Class<?> replyType() {
+        Class<?> type = replyType;
+        if (type == null) {
+            type = call.descriptor().getResponseMarshaller() instanceof MethodDescriptor.PrototypeMarshaller<?> prototype
+                && prototype.getMessagePrototype() != null ? prototype.getMessagePrototype().getClass() : Object.class;
+            replyType = type;
+        }
+        return type;
     }
 
     @Override
@@ -220,17 +255,15 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                     }
                     GrpcContext grpc = new GrpcContext(method, metadata(headers), Optional.ofNullable(deadline),
                         Principal.current(ctx));
-                    return ScopedValue.where(GrpcContext.CURRENT, grpc).call(() -> switch (call.kind()) {
-                        case UNARY -> call.unary().handle(ctx, single, grpc);
-                        case SERVER_STREAMING -> {
-                            call.serverStreaming().handle(ctx, single, this::send, grpc);
-                            yield null;
+                    return ScopedValue.where(GrpcContext.CURRENT, grpc).call(() -> {
+                        for (Guard guard : call.guards()) {
+                            if (!guard.canActivate(ctx)) {
+                                throw new GrpcException(Status.Code.PERMISSION_DENIED, "Access denied by "
+                                    + guard.getClass().getSimpleName() + ".");
+                            }
                         }
-                        case CLIENT_STREAMING -> call.clientStreaming().handle(ctx, requests(), grpc);
-                        case BIDI_STREAMING -> {
-                            call.bidiStreaming().handle(ctx, requests(), this::send, grpc);
-                            yield null;
-                        }
+                        List<Interceptor> chain = chain();
+                        return chain.isEmpty() ? handle(ctx, grpc) : reply(intercept(ctx, grpc, chain, 0));
                     });
                 });
                 if (call.kind() == GrpcCalls.Kind.UNARY || call.kind() == GrpcCalls.Kind.CLIENT_STREAMING) {
@@ -253,6 +286,65 @@ final class CallHandler<Q, R> implements ServerCallHandler<Q, R> {
                 Thread.interrupted();
             }
             record(status);
+        }
+
+        /** Runs the method; returns its reply, or null for a streamed reply. */
+        private R handle(Context ctx, GrpcContext grpc) throws Exception {
+            return switch (call.kind()) {
+                case UNARY -> call.unary().handle(ctx, single, grpc);
+                case SERVER_STREAMING -> {
+                    call.serverStreaming().handle(ctx, single, this::send, grpc);
+                    yield null;
+                }
+                case CLIENT_STREAMING -> call.clientStreaming().handle(ctx, requests(), grpc);
+                case BIDI_STREAMING -> {
+                    call.bidiStreaming().handle(ctx, requests(), this::send, grpc);
+                    yield null;
+                }
+            };
+        }
+
+        /**
+         * Runs interceptor {@code index} around the rest. For a single reply, what it returns is
+         * the reply: the one {@code proceed()} gave, or another of the same message type.
+         */
+        private Object intercept(Context ctx, GrpcContext grpc, List<Interceptor> chain, int index) throws Exception {
+            if (index == chain.size()) {
+                return handle(ctx, grpc);
+            }
+            Interceptor interceptor = chain.get(index);
+            Object[] inner = {NOT_CALLED};
+            Object out = interceptor.intercept(Invocation.of(Invocation.Type.GRPC, ctx, call.source(), grpc, () -> {
+                inner[0] = intercept(ctx, grpc, chain, index + 1);
+                return inner[0];
+            }));
+            if (streamsOut()) {
+                // Replies went out as the method sent them; there's nothing to replace.
+                return null;
+            }
+            if (out == inner[0]) {
+                // Passed on unchanged, null included: a null from the method is reported as the method's.
+                return out;
+            }
+            if (out == null) {
+                throw new IllegalStateException(interceptor.getClass().getName() + " returned null for " + method + ". Return the"
+                    + " reply invocation.proceed() gave, or another " + replyType().getSimpleName() + ".");
+            }
+            if (!replyType().isInstance(out)) {
+                throw new IllegalStateException(interceptor.getClass().getName() + " returned a " + out.getClass().getName()
+                    + " for " + method + ", which replies with " + replyType().getName() + ". Return the reply"
+                    + " invocation.proceed() gave, or another " + replyType().getSimpleName() + ".");
+            }
+            return out;
+        }
+
+        @SuppressWarnings("unchecked")
+        private R reply(Object value) {
+            return (R) value;
+        }
+
+        private boolean streamsOut() {
+            return call.kind() == GrpcCalls.Kind.SERVER_STREAMING || call.kind() == GrpcCalls.Kind.BIDI_STREAMING;
         }
 
         /** Sends one reply, waiting while the client isn't ready for more. */

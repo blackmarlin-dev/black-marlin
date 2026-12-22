@@ -51,6 +51,11 @@ public final class IdempotencyInterceptor implements Interceptor {
 
     @Override
     public Object intercept(Invocation invocation) throws Exception {
+        if (invocation.type() != Invocation.Type.HTTP) {
+            throw new IllegalStateException("IdempotencyInterceptor is for HTTP routes, but it's applied to "
+                + invocation.handler() + ", a " + invocation.type() + " call. Apply it to HTTP only; for an rpc, take an"
+                + " idempotency key in the request message and check it in the method.");
+        }
         if (!(invocation.context() instanceof DefaultContext ctx)) {
             throw new IllegalStateException("@Idempotent needs Black Marlin's own request context.");
         }

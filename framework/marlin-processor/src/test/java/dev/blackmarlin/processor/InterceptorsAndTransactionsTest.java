@@ -253,11 +253,11 @@ class InterceptorsAndTransactionsTest {
     @Test
     void aQueryBudgetGoesOnRoutesOrControllers() {
         api("public Api() {}", "Helper", "public class Helper {\n    @QueryBudget(2) public void run() {}\n}")
-            .assertError("@QueryBudget goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to"
+            .assertError("@QueryBudget goes on a route method, an rpc method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to"
                 + " run, or remove @QueryBudget.");
         compile("AppModule", "@Module public final class AppModule {}",
             "Helper", "@QueryBudget(2) public class Helper {}")
-            .assertError("@QueryBudget on a class goes on a @Controller, where it limits each route.");
+            .assertError("@QueryBudget on a class goes on a @Controller or a @GrpcService, where it limits each route or rpc.");
     }
 
     @Test
@@ -285,11 +285,11 @@ class InterceptorsAndTransactionsTest {
     @Test
     void rateLimitGoesOnRoutesOrControllers() {
         api("public Api() {}", "Helper", "public class Helper {\n    @RateLimit(requests = 1, per = \"PT1M\") public void run() {}\n}")
-            .assertError("@RateLimit goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to"
+            .assertError("@RateLimit goes on a route method, an rpc method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to"
                 + " run, or remove @RateLimit.");
         api("public Api() {}", "Helper", "@RateLimit(requests = 1, per = \"PT1M\") public class Helper {}")
-            .assertError("@RateLimit on a class goes on a @Controller, where it limits each route. Add @Controller to"
-                + " Helper, or put @RateLimit on its route methods.");
+            .assertError("@RateLimit on a class goes on a @Controller or a @GrpcService, where it limits each route or rpc."
+                + " Add @Controller to Helper, or put @RateLimit on its route methods.");
     }
 
     // ------------------------------------------------------------------ @Transactional

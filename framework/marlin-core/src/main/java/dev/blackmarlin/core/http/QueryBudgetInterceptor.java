@@ -5,9 +5,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * What {@code @QueryBudget} adds to a route: after the handler, compares the statements it ran
- * with the budget. Over it, {@code marlin.query-budget.on-exceeded} decides: {@code fail} answers
- * 500 with the reason (the default in the {@code test} profile), {@code warn} logs every time (the
+ * What {@code @QueryBudget} adds to a route or an rpc: after the handler, compares the statements
+ * it ran with the budget. Over it, {@code marlin.query-budget.on-exceeded} decides: {@code fail}
+ * answers 500 ({@code INTERNAL} for an rpc) with the reason (the default in the {@code test}
+ * profile), {@code warn} logs every time (the
  * default in {@code dev}), and {@code log} logs at most once a minute per route (the default
  * elsewhere).
  */
@@ -27,7 +28,8 @@ public final class QueryBudgetInterceptor implements Interceptor {
      * Creates the interceptor; generated wiring does this for each {@code @QueryBudget} route.
      *
      * @param budget the most statements allowed, at least 1
-     * @param route  the route, such as {@code GET /orders/{id}}, for messages
+     * @param route  the route, such as {@code GET /orders/{id}}, or the rpc, such as
+     *               {@code shop.Orders/Place}, for messages
      */
     public QueryBudgetInterceptor(int budget, String route) {
         if (budget < 1) {

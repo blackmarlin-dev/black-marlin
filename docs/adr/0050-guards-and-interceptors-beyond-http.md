@@ -1,6 +1,6 @@
 # 0050. Guards and interceptors on gRPC services and Kafka consumers
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0015](0015-security-deny-by-default.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0015](0015-security-deny-by-default.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
 
 ## Context
 Routes have NestJS's request pipeline: middleware, then `Guard`s (`@UseGuards`), then
@@ -70,6 +70,29 @@ that Marlin doesn't have yet.
    interceptors, the built-in interceptors on gRPC, the processor checks and their failing-build
    tests.
 2. The consumer chain: `@UseInterceptors` on consumers, the guard build error, the Dev UI.
+
+### Phase 1 as built (2026-12-22)
+- `Invocation.type()`, `Invocation.of(type, context, handler, details, next)` for the kinds beyond
+  HTTP, and `route()` throwing with the handler's name and the fix.
+- **Changed from the decision:** core can't name marlin-grpc's `GrpcContext` or marlin-kafka's
+  `EventContext`, so there are no `grpc()` and `event()` accessors. `invocation.details(GrpcContext.class)`
+  returns the call's details as an `Optional`, and `details(EventContext.class)` will in phase 2.
+- marlin-grpc runs the access check, then the guards (`Access denied by OpenHours.` as
+  `PERMISSION_DENIED`), then the interceptors around the method, inside the call's `GrpcContext`
+  scope. A unary reply that an interceptor replaces with the wrong type, or with null, is an
+  `IllegalStateException` naming the interceptor, logged and answered `INTERNAL`.
+- Order: the rpc's rate limit, then the app's gRPC interceptors, then its query budget, then the
+  class's and the method's interceptors.
+- `app.useInterceptor(i, Type...)` and `app.interceptors(type)`; `useInterceptor(i)` stays
+  routes only.
+- `RateLimitInterceptor` keys an rpc by its full method name, answers `RESOURCE_EXHAUSTED`, and
+  sends no headers. `QueryBudgetInterceptor` is named by the rpc. `IdempotencyInterceptor` throws
+  if it's run beyond HTTP, and `@Idempotent` on a gRPC service still fails the build.
+- The generated wiring adds `.withGuards(List.of(...))` and `.withInterceptors(List.of(...))` to
+  each rpc's `GrpcCalls` entry. Processor tests cover the wiring, a guard that isn't a `Guard`, an
+  interceptor that isn't a provider, a zero rate limit and `@RateLimit` on a method that isn't an
+  rpc. `GrpcChainTest` covers each case over a real call.
+- The Dev UI list of guards and interceptors comes with phase 2, for rpcs and consumers together.
 
 ## Not doing
 - WebSocket gateways: Marlin has no WebSockets yet; when it does, they join the same chain.
