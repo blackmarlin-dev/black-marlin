@@ -141,6 +141,12 @@ import { createClient, type Order } from "@acme/orders-api";
 After an upgrade, every call the API changed under is a type error, so it shows up in the
 frontend's build, not in front of users.
 
+For teams that keep requested contracts and published clients in a shared Git repository, generate
+from its published client metadata with
+`marlin ts-client --from <repository>#<api> --out src/api.ts`. See
+[API contracts and scaffolding](api-contracts.md#share-contracts-with-a-git-repository) for
+repository setup and versioned references.
+
 ## Calls
 
 `OrdersController` becomes `api.orders`, and each handler a method with its own name. When two
@@ -211,7 +217,7 @@ res.response?.headers.get("Location");      // the response, when the server ans
 ```
 
 `status`, `title`, `detail` and `type` come from the server's
-[problem document](requests.md#validating-requests), and the whole document is in `problem`.
+[problem document](../core/validation-and-binding.md#validating-request-bodies), and the whole document is in `problem`.
 `fields` maps each invalid field to its message, with nested fields named the way the server names them, such as `lines[0].quantity`.
 When the server can't be reached or doesn't answer in time, `status` is 0 and `cause` says why.
 

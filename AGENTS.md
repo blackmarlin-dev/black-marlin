@@ -9,6 +9,7 @@ Guidance for AI coding agents working on the Black Marlin repository itself. (Ap
 | --- | --- | --- |
 | Framework (Java 25) | `framework/marlin-*` | `./gradlew build` |
 | Engine contract tests | `tests/engines` | `./gradlew :tests:engines:test` (every engine runs one suite; add a test here for engine behaviour) |
+| MongoDB integration tests | `tests/mongo` | `./gradlew :tests:mongo:test` (Testcontainers; needs Docker) |
 | Benchmarks | `benchmarks/*` | `benchmarks/engines/run.sh --smoke`, or without `--smoke` when oha is installed; `benchmarks/data/run.sh [--smoke]` and `benchmarks/frameworks/run.sh [--smoke]` (Docker; frameworks also needs Node and Python) |
 | Examples | `examples/*` | `./gradlew :examples:hello-modules:run --args="--profile=dev"` |
 | CLI (Rust) | `cli/` | `cd cli && cargo test && cargo build` |

@@ -1,0 +1,247 @@
+---
+title: MongoDB
+---
+
+# MongoDB
+
+`marlin-mongo` gives MongoDB its own data module, separate from the SQL repositories in
+`marlin-data`. A Java record is the document shape. The build writes its codec, validator and
+repository as readable Java source; the app uses the official synchronous MongoDB driver on
+virtual threads.
+
+Add the capability with:
+
+```sh
+marlin add mongo
+```
+
+This adds `marlin-mongo`, a `mongo:` config block, `.env.example` values and `mongo/MongoModule`.
+The module provides `Mongo` from `mongo.url` and `mongo.database`.
+
+## Documents
+
+Annotate a record with its collection name. `@Id` always maps to MongoDB's `_id` field; ObjectId
+and UUID ids are generated when left null, while string ids must be supplied.
+
+```java
+@Document("orders")
+@Index(value = {"status", "createdAt desc"}, name = "status_created")
+public record Order(
+    @Id ObjectId id,
+    @Unique @NotBlank String email,
+    Status status,
+    @Index(expireAfter = "30d") Instant createdAt,
+    @DeletedAt Instant deletedAt,
+    Address shipping,
+    List<String> tags) {}
+
+public record Address(String city, int postalCode) {}
+```
+
+Record fields map to fields with the same name. `@Field("postal_code")` overrides that name.
+Nested records become embedded documents, lists become BSON arrays, enums are stored by name,
+UUIDs and local dates by their string form, instants as BSON dates, and `BigDecimal` as Decimal128.
+Unsupported field types fail the build with a suggested fix.
+
+The generated codec validates values with Marlin's generated validator before writes. It also
+generates a MongoDB `$jsonSchema` validator from the record, which `Mongo` applies when the
+repository is wired. This protects writes from other clients too.
+
+## Repositories
+
+Extend `CrudRepository<Document, Id>` and list the repository as a module provider:
+
+```java
+@Repository
+public interface Orders extends CrudRepository<Order, ObjectId> {
+    Optional<Order> findByEmail(String email);
+    List<Order> findByStatusAndCreatedAtAfter(Status status, Instant createdAt);
+    Page<Order> findByStatus(Status status, PageRequest page);
+}
+```
+
+The build writes `Orders_Impl` and injects `Mongo`. CRUD operations include `findById`,
+`findAll`, `findAll(PageRequest)`, `count`, `existsById`, `insert`, `insertAll`, `update` and
+`deleteById`. `getById` returns 404 when the document does not exist; `update` replaces an
+existing document and returns 404 if it is missing. Duplicate ids and unique values return 409.
+
+Derived finders support exact matches, multiple `And` conditions, `After`, `Before`, `GreaterThan`,
+`LessThan`, `GreaterThanEqual`, `LessThanEqual` and `In`. They return `Optional<T>`, `List<T>` or
+`Page<T>`. Unknown component names, wrong parameter types and unsupported return types fail the
+build. `PageRequest` can sort by a record component name; pages use `_id` as a stable tie-breaker.
+
+## Typed filters and queries
+
+The processor generates an `Order_` metamodel from the record. Its properties accept the declared
+Java type, so a field name or value type mistake fails compilation:
+
+```java
+List<Order> open = orders.select()
+    .where(Order_.status.eq(Status.OPEN))
+    .orderBy(Order_.createdAt.desc())
+    .limit(50)
+    .list();
+```
+
+`select()` also supports `first()`, `count()`, `exists()`, `skip()`, and `page(PageRequest)`. Filter
+properties provide equality, comparisons, `in`, `notIn`, null and presence checks; filters compose
+with `and`, `or` and `not`.
+
+For MongoDB filters that need operators beyond the builder, use `@Query`. Bind method arguments as
+`?0`, `?1`, and so on; they are passed as BSON values rather than inserted into the query text.
+The processor parses the filter, checks its field paths and verifies every placeholder and method
+argument. Queries return `List<Order>`, `Optional<Order>` or `Page<Order>`.
+
+```java
+@Repository
+public interface Orders extends SoftDeleteRepository<Order, ObjectId> {
+    @Query("{ status: ?0, createdAt: { $gte: ?1 } }")
+    List<Order> findSince(Status status, Instant createdAt);
+
+    @Aggregate({"{$match: {status: ?0}}", "{$sort: {createdAt: -1}}"})
+    List<Order> recent(Status status);
+}
+```
+
+`@Aggregate` accepts MongoDB pipeline stages and returns a list of the document record or
+`org.bson.Document`. The build parses stages, checks placeholders and checks source document paths
+where they can be inferred. The database still validates stage behavior at runtime, and grouped or
+projected results do not get a generated Java result schema.
+
+## References, audit, deletion and tenancy
+
+Use `@Ref(Customer.class) Customer customer` to store the customer's `_id` and load the related
+record when a repository returns an order. Repository reads batch each reference field with one
+`$in` query for the result set. The referenced record must already have an id; reference writes do
+not cascade. References to tenant-scoped or soft-deleted records are checked on writes and loaded
+only when visible in the current scope. Direct driver decoding does not perform reference loading.
+
+`@CreatedAt` and `@UpdatedAt` accept `Instant` or `Date` and are set on insert and update;
+`@CreatedBy` and `@UpdatedBy` accept `String`, `UUID` or `Long` and use the current request subject
+when one is available. `@Version` accepts `int` or `long`, starts at zero and increments on update.
+An update from an old version returns 409.
+
+For soft deletion, add a nullable `@DeletedAt Instant` and extend `SoftDeleteRepository`. Normal
+repository reads hide deleted records. `restoreById` restores one and `purgeById` physically removes
+one. Use `select().withDeleted()` for an intentional read that includes deleted records.
+
+For tenant-scoped documents, add a `@TenantId` component and provide `MongoTenants` from the module:
+
+```java
+@Provides
+static MongoTenants mongoTenants() {
+    return MongoTenants.fromClaim("tenant");
+}
+```
+
+The claim must come from the verified principal. `MongoTenants.from(...)` can use an app's own
+request-to-tenant mapping. Repository operations add the tenant predicate automatically. Jobs can
+use `mongoTenants.runAs(tenantId, ...)`; `acrossTenants(reason, ...)` makes an audited all-tenant
+read scope, while writes still require one tenant.
+
+## Transactions
+
+`@Transactional` methods use MongoDB sessions through the existing transaction processor. MongoDB
+transactions require a replica set; Marlin checks this when a transactional provider is created and
+reports the replica-set setup fix if the server is standalone. `marlin add docker` and the
+development Kubernetes overlay configure a one-node replica set, and tests started by
+marlin-testcontainers run on one too.
+
+An app can use Postgres and MongoDB together. When a module can see both a `Db` and a `Mongo`,
+name the store a class's transactions run on; the build asks for it and names both choices:
+
+```java
+@Transactional(Mongo.class)
+public class OrderHistory {
+    // every transactional method here runs in a MongoDB transaction
+}
+```
+
+A class runs its transactions on one store, and one transaction can't span both: put the methods
+for each store in a class of their own. Where both must change together, record the change in one
+store and apply it to the other afterwards, as the Kafka outbox does.
+
+## Indexes
+
+Declare indexes on a record or component. A component `@Unique` creates a single-field unique
+index; a type-level annotation can name a compound index.
+
+```java
+@Document("sessions")
+@Index(value = {"tenantId", "createdAt desc"})
+public record Session(
+    @Id ObjectId id,
+    @Unique String token,
+    String tenantId,
+    @Index(expireAfter = "30d") Instant createdAt) {}
+```
+
+`@Index` supports `unique`, `where` (a MongoDB partial-filter JSON object), `name` and
+`expireAfter`. TTL durations accept values such as `30d`, `12h` and `PT30M`; MongoDB applies TTL
+indexes to date fields. Index component names and TTL settings are checked at build time.
+
+Indexes and the generated validator are applied once at startup, after migrations and before the
+app accepts requests. So a migration can fix data that a new index or validator would refuse, such
+as removing duplicates before a new `@Unique`; if duplicates remain, startup stops and says so.
+
+## Configuration and local development
+
+The generated defaults use `MONGO_URL` and `MONGO_DATABASE`:
+
+```yaml
+mongo:
+  url: ${MONGO_URL:mongodb://localhost:27017/?directConnection=true}
+  database: ${MONGO_DATABASE:shop}
+```
+
+`marlin add docker` writes a MongoDB service for local development. Its one-node replica set is
+initialized for transaction support. The development Kubernetes overlay also includes a one-node
+replica set; production should use a managed MongoDB deployment.
+
+With `marlin-testcontainers` on the test classpath and `mongo.url` configured, `MongoTestResource`
+starts one MongoDB replica set for the test JVM and overrides `mongo.url` and `mongo.database`. Set
+`marlin.test.mongo.enabled: false` in `application-test.yml` to disable it.
+
+## Migrations
+
+Use one public migration class for each database change. `marlin g mongo-migration add-order-status`
+creates the next numbered class in `src/main/java/<base-package>/migrations`; it adds
+`marlin-mongo` when the project does not already have it.
+
+```java
+package com.example.shop.migrations;
+
+import com.mongodb.client.MongoDatabase;
+import dev.blackmarlin.mongo.Migration;
+import dev.blackmarlin.mongo.MongoMigration;
+import org.bson.Document;
+
+@Migration(version = 1, description = "create order status index")
+public final class V1CreateOrderStatusIndex implements MongoMigration {
+    @Override
+    public void migrate(MongoDatabase database) {
+        database.getCollection("orders").createIndex(new Document("status", 1));
+    }
+}
+```
+
+The annotation processor checks the version, description, implementation and constructor, then
+generates the migration registry and a SHA-256 checksum of each compiled migration class. At startup, migrations
+run in ascending version order before the server accepts requests. Applied versions, descriptions,
+checksums and timestamps are stored in `marlin_migrations`. Each repository's indexes and validator
+are applied after the migrations, so a migration sees the data before them. A changed or missing applied migration
+stops startup and tells you to restore it; add a new version for later changes.
+
+If a migration fails, Black Marlin leaves it unrecorded and startup fails. MongoDB does not make
+arbitrary migration operations transactional, so make operations safe to repeat if a process might
+stop after changing data but before writing history. Multiple app instances serialize startup
+migrations through `marlin_migration_lock`. If an instance is terminated while holding that lock,
+verify no migration is still running before removing its stale `runner` document. Set
+`marlin.mongo.migrations.enabled: false` to skip migrations for a controlled maintenance window.
+
+## Current scope
+
+The built MongoDB scope includes generated codecs and validators, CRUD, derived finders, paging,
+indexes, typed filters, checked `@Query` and aggregation templates, batched references, audit and
+soft-delete fields, tenant scoping, optimistic locking, replica-set transactions and numbered
+startup migrations. Change streams and the Dev UI documents section remain planned work.

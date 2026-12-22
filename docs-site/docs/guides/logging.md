@@ -92,13 +92,20 @@ public class OrdersService {
 
 Pass an exception as the last argument to print its stack trace: `log.warn("Retrying {}", id, e)`.
 
+A value that's costly to build can be passed as a supplier, which runs only when the level is on:
+`log.atDebug().addArgument(() -> cart.summary()).log("Cart {}")`. A disabled call costs a
+comparison, so leaving `debug` lines in hot code is fine.
+
 `marlin g` writes the logger for you with `--log`: `marlin g res orders --log` gives the
 controller, service and repository each a `log`, and `marlin g s payments --log` gives one to the
 service. Records, enums, interfaces, modules and exceptions don't get one.
 
 Why not an annotation such as Lombok's `@Slf4j`? An annotation processor can only add new files.
 It can't add a field to a class you wrote; Lombok does that by changing javac's internals, which
-Black Marlin doesn't do. The logger stays one line you can read, in the class that uses it.
+Black Marlin doesn't do. The logger stays one line you can read, in the class that uses it. A
+shared `logger` from a static import was also considered and declined (ADR 0049):
+it would have to find the calling class before checking the level, which makes every disabled
+call slower.
 
 Logs from Black Marlin, the JDK, java.util.logging and libraries that use SLF4J (HikariCP,
 Flyway, Testcontainers) all print in the same format. Don't add Logback or another SLF4J backend:
