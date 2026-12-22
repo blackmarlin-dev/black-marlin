@@ -153,6 +153,55 @@ entity adds `where <tenant column> = ?` with it. **Open in console** on a reposi
 fills in its last `?`, the tenant the generated code passes, unless it's one of the
 `_ACROSS_TENANTS` statements.
 
+## MongoDB documents
+
+Apps with [marlin-mongo](mongodb.md) get a **Documents** section. Like the Data section, it shows
+what the processor read when the app was built. Rebuild to see changes.
+
+- **Documents** lists each `@Document` record. Each one shows:
+  - its collection, repository and module;
+  - each component with the field it's stored as, its Java type and its markers (`@Id`, `@Version`, `@TenantId`, `@Ref(Customer)`, ...);
+  - its indexes, with keys, uniqueness, partial filters and TTL;
+  - the generated `$jsonSchema` validator.
+- **Repositories** lists each repository's methods. Each shows its signature, how it was written
+  (from the method's name, `@Query` or `@Aggregate`), and the filter or pipeline it sends, with `?0`
+  for the first argument. It also says when the repository adds the current tenant or skips deleted
+  documents.
+
+With the document browser on, the section also reads from MongoDB:
+
+- How many documents each collection holds, about.
+- Whether each declared index is **Built**. An index that exists in MongoDB but not on the record is
+  marked **Not declared**.
+- The **Browse** tab: pick a collection, write a filter and a sort in Extended JSON, and choose
+  **Find** (or Ctrl+Enter). Each document opens to show its full JSON. **Browse documents** on a
+  record opens its collection. **Open in browser** on a repository method fills in its filter,
+  where you replace `?0` with a value.
+
+The browser follows the SQL console's rules, plus a few of its own:
+
+- **Dev only.** It runs only in the `dev` profile. If `marlin.dev.documents.enabled: true` is set in
+  another profile, the app doesn't start.
+- **Your machine only,** and finding needs the `X-Marlin-Dev` header, as for the console.
+- **Read-only.** It only reads, and only collections a `@Document` record declares. It refuses
+  `$where`, `$function` and `$accumulator`, which run JavaScript on the server.
+- **Limited.** Each read stops after `timeout`, and a page holds at most `max-documents`. Matches
+  past the page are counted, up to 10,000.
+- **No filters added.** It shows every tenant's documents, deleted ones included. The repositories
+  are what filter those.
+
+```yaml
+marlin:
+  dev:
+    documents:
+      enabled: true       # on with the Dev UI in dev; false removes the Browse tab and its routes
+      timeout: 5s
+      max-documents: 50   # at most 500
+```
+
+Each record and repository has its own address, such as `/_marlin#documents/records/Order`.
+`GET /_marlin/api/mongo` returns the catalog as JSON.
+
 ## Turning parts off
 
 `marlin new` writes the switches into `application-dev.yml`, so you can turn each part off:
@@ -171,9 +220,9 @@ marlin:
 ```
 
 `marlin.dev.enabled: false` turns the whole Dev UI off, with the sections other modules add.
-`marlin.dev.data.enabled: false` removes only the Data section, and
-`marlin.dev.console.enabled: false` only its console. Outside the `dev` profile, all of
-these are off unless set to `true`.
+`marlin.dev.data.enabled: false` removes the Data and Documents sections,
+`marlin.dev.console.enabled: false` only the SQL console, and `marlin.dev.documents.enabled: false`
+only the document browser. Outside the `dev` profile, all of these are off unless set to `true`.
 
 ## Overview, logs, caches, health and modules
 

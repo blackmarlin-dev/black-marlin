@@ -103,10 +103,10 @@ profiles the request path and measures each change.
   guide](guides/api-contracts.md) for current behavior and limits.
 - In the TypeScript client, `api.status`: the backend's health, checked ahead of calls, so a
   frontend can tell users the backend is down before a request fails.
-- MongoDB in its own module, `marlin-mongo` (ADR 0047, M1–M2 and M3 migrations built): generated document codecs and
+- MongoDB in its own module, `marlin-mongo` (ADR 0047, M1–M2 built; M3 migrations and Dev UI built): generated document codecs and
   validators, repositories, typed filters and checked query templates, batched references, audit
-  and soft-delete fields, tenancy, optimistic locking, replica-set transactions and startup
-  migrations. Change streams and the documents view in the Dev UI remain planned.
+  and soft-delete fields, tenancy, optimistic locking, replica-set transactions, startup
+  migrations, and the Dev UI's Documents section with a read-only browser. Change streams remain planned.
 - MySQL and Oracle beside Postgres (ADR 0048, proposed): one relational database per app,
   chosen with `marlin new --db postgres|mysql|oracle` or `marlin add`, behind the same data API,
   with SQL, schema snapshots and build-time checks for each. An app has one database of each

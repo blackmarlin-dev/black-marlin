@@ -230,6 +230,14 @@ class MongoRepositoriesTest {
     }
 
     @Test
+    void aDocumentWithNothingRequiredGetsAValidatorMongoDbAccepts(dev.blackmarlin.tests.mongo.app.Notes notes, Mongo mongo) {
+        mongo.database().getCollection("notes").drop();
+        // The collection is created with its validator on first use; an empty "required" list would fail here.
+        var saved = notes.insert(new dev.blackmarlin.tests.mongo.app.Note(null, null));
+        assertEquals(saved, notes.getById(saved.id()));
+    }
+
+    @Test
     void aNullListIsStoredAsNull(Orders orders) {
         Order saved = orders.insert(new Order(null, "no-tags@example.com", State.OPEN, Instant.now(), null, null));
         assertNull(orders.getById(saved.id()).tags());

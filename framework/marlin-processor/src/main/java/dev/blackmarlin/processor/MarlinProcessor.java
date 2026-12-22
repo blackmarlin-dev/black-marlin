@@ -749,6 +749,9 @@ public final class MarlinProcessor extends AbstractProcessor {
             finished = true;
             writeResources();
             SchemaCheck.writeQueries(processingEnv, repositories == null ? List.of() : repositories.queries());
+            if (mongoRepositories != null) {
+                mongoRepositories.writeCatalog();
+            }
             if (repositories != null) {
                 repositories.writeCatalog();
                 repositories.writeDraft();

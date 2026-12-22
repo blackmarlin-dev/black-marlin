@@ -1,6 +1,6 @@
 # 0047. MongoDB in its own module, marlin-mongo
 
-**Status:** accepted; M1–M2 and M3 migrations built, Dev UI and change streams later · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
+**Status:** accepted; M1–M2 built, M3 migrations and Dev UI documents section built, change streams later · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
 
 ## Context
 Marlin's audience includes NestJS teams, and many of them use MongoDB through Mongoose: a schema
@@ -66,8 +66,9 @@ habits where they mean the same thing, and doesn't pretend to be SQL.
    derived finders, paging, `@Index`/`@Unique` and the generated validator, `marlin add mongo`.
 2. **M2 (built):** typed filters and checked `@Query`/aggregations, `@Ref` loading, audit fields,
    soft delete, tenancy, `@Version`, transactions.
-3. **M3 (partly built):** numbered startup migrations are built. The Dev UI documents section and
-   console, and change streams as events (with marlin-kafka's outbox when both are present), remain later work.
+3. **M3 (partly built):** numbered startup migrations and the Dev UI documents section with its
+   read-only browser are built. Change streams as events (with marlin-kafka's outbox when both are
+   present) remain later work.
 
 ## As built
 
@@ -88,7 +89,7 @@ Transactions need a replica set, and MongoDB and SQL transactions do not span st
 docker` and the development Kubernetes overlay configure a one-node replica set. M3 migrations use
 numbered `@Migration` classes, generated service registrations and class checksums, ordered before
 the app listens and recorded in `marlin_migrations`; changed or missing applied migrations stop
-startup. The Dev UI document browser/console and change streams remain later M3 work.
+startup. The Dev UI documents section is built (see below); change streams remain later M3 work.
 
 ### Corrections after review (2026-12-22)
 - Repositories declare their validator and indexes while the app is wired; they're applied after
@@ -117,3 +118,16 @@ startup. The Dev UI document browser/console and change streams remain later M3 
   in the collection.
 - A second data module to maintain, with its own tests in CI against a MongoDB replica set.
 - Whether this comes before or after MySQL depends on what users ask for after the launch.
+
+### Dev UI documents section (2026-12-22)
+- The processor writes `META-INF/marlin/marlin-mongo.json`: each `@Document` record's collection,
+  stored fields and markers, indexes and validator, and each repository method's kind and the
+  filter or pipeline it sends. `MongoDevFeature` serves it at `/_marlin/api/mongo` when the Dev UI
+  and `marlin.dev.data.enabled` are on, and the Dev UI shows it as a **Documents** section beside
+  Data, rather than inside it, since its views (fields, filters, pipelines) differ from tables and SQL.
+- The browser is read-only rather than a console: a filter and sort on one declared collection, a
+  capped page, a server-side time limit, and no `$where`, `$function` or `$accumulator`. It has
+  the SQL console's rules: `marlin.dev.documents.enabled`, dev profile only (on elsewhere, the app
+  doesn't start), this machine only, and the `X-Marlin-Dev` header. With it on, the section also
+  shows each collection's size and whether each declared index is built.
+- The this-machine check moved to core (`LocalRequests`) so marlin-data and marlin-mongo share one.

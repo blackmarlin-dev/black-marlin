@@ -1,9 +1,11 @@
 package dev.blackmarlin.processor;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -88,6 +90,50 @@ class MongoRepositoriesTest {
         assertFalse(wiring.contains("new OrdersRepository("), wiring);
         String validator = compilation.generatedSource("shop.Order_Validator");
         assertTrue(validator.contains("Check.notBlank"), validator);
+    }
+
+    @Test
+    void theDevUiCatalogDescribesDocumentsIndexesAndWhatEachMethodSends() {
+        var compilation = Compilation.compile(sources("""
+            @Repository
+            public interface OrdersRepository extends CrudRepository<Order, ObjectId> {
+                Optional<Order> findByEmail(String email);
+                Page<Order> findByStatusAndCreatedAtAfter(State status, Instant createdAt, PageRequest page);
+                @Query("{ status: ?0 }") List<Order> byStatus(String status);
+                @Aggregate({"{$match: {status: ?0}}", "{$sort: {createdAt: -1}}"}) List<Order> sorted(String status);
+            }
+            """));
+        compilation.assertSucceeded();
+        Map<?, ?> catalog = (Map<?, ?>) new SchemaCheck.JsonReader(compilation.resource(MongoCatalog.FILE)).read();
+
+        Map<?, ?> order = (Map<?, ?>) ((List<?>) catalog.get("documents")).getFirst();
+        assertEquals("orders", order.get("collection"));
+        assertEquals("shop.Order", order.get("type"));
+        Map<?, ?> id = (Map<?, ?>) ((List<?>) order.get("fields")).getFirst();
+        assertEquals("_id", id.get("field"));
+        assertEquals(List.of("id"), id.get("markers"));
+        assertEquals("ObjectId", id.get("javaType"));
+        List<?> indexes = (List<?>) order.get("indexes");
+        Map<?, ?> compound = indexes.stream().map(x -> (Map<?, ?>) x)
+            .filter(x -> "status_created".equals(x.get("name"))).findFirst().orElseThrow();
+        assertEquals("{\"status\": 1, \"createdAt\": -1}", compound.get("keys"));
+        assertEquals(false, compound.get("unique"));
+        assertTrue(indexes.toString().contains("email_uniq"), indexes.toString());
+        assertTrue(((String) order.get("schema")).contains("\"bsonType\""), order.toString());
+
+        Map<?, ?> repository = (Map<?, ?>) ((List<?>) catalog.get("repositories")).getFirst();
+        assertEquals("Order", repository.get("document"));
+        assertTrue(((List<?>) repository.get("builtIn")).contains("findById"), repository.toString());
+        Map<String, Map<?, ?>> methods = new LinkedHashMap<>();
+        for (Object m : (List<?>) repository.get("methods")) methods.put((String) ((Map<?, ?>) m).get("name"), (Map<?, ?>) m);
+        assertEquals("derived", methods.get("findByEmail").get("kind"));
+        assertEquals("{\"email\": ?0}", methods.get("findByEmail").get("filter"));
+        assertEquals("Optional<Order> findByEmail(String email)", methods.get("findByEmail").get("signature"));
+        assertEquals("{\"status\": ?0, \"createdAt\": {\"$gt\": ?1}}", methods.get("findByStatusAndCreatedAtAfter").get("filter"));
+        assertEquals("query", methods.get("byStatus").get("kind"));
+        assertEquals("{ status: ?0 }", methods.get("byStatus").get("filter"));
+        assertEquals("aggregate", methods.get("sorted").get("kind"));
+        assertEquals(List.of("{$match: {status: ?0}}", "{$sort: {createdAt: -1}}"), methods.get("sorted").get("pipeline"));
     }
 
     @Test

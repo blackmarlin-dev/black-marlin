@@ -7,8 +7,6 @@ import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpMethod;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.json.Json;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -94,32 +92,11 @@ final class DataConsole {
 
     /** Whether the request came from this machine, directly: a proxy's forwarded address counts too. */
     static boolean local(Context ctx) {
-        if (!loopback(ctx.remoteAddress())) {
-            return false;
-        }
-        String forwarded = ctx.header("X-Forwarded-For").orElse("");
-        for (String hop : forwarded.split(",")) {
-            if (!hop.isBlank() && !loopback(hop.trim())) {
-                return false;
-            }
-        }
-        return true;
+        return dev.blackmarlin.core.http.LocalRequests.fromThisMachine(ctx);
     }
 
     static boolean loopback(String address) {
-        if (address == null || address.isBlank()) {
-            return false;
-        }
-        String host = address.startsWith("[") && address.endsWith("]") ? address.substring(1, address.length() - 1) : address;
-        // Only literal addresses: a name here would mean a DNS lookup per request.
-        if (!host.matches("[0-9a-fA-F:.%]+")) {
-            return false;
-        }
-        try {
-            return InetAddress.getByName(host).isLoopbackAddress();
-        } catch (UnknownHostException e) {
-            return false;
-        }
+        return dev.blackmarlin.core.http.LocalRequests.loopback(address);
     }
 
     void install(MarlinApp app) {
