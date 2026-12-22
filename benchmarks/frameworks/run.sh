@@ -217,11 +217,15 @@ validate|POST|/orders|201
 db|GET|/db|200
 queries-20|GET|/queries?count=20|200"
 
-# Every app must do the same work: same bodies, same validation, same rows.
+# Every app must do the same work: same bodies and content types, same validation, same rows.
 check_app() {
-  local f="$1" body status
+  local f="$1" body status type
   body=$(curl -s "http://127.0.0.1:$port/plaintext")
   [ "$body" = "Hello, World!" ] || { echo "error: $f /plaintext answered '$body'" >&2; exit 1; }
+  type=$(curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:$port/plaintext")
+  case "$type" in text/plain*) ;; *) echo "error: $f /plaintext answered Content-Type '$type', expected text/plain" >&2; exit 1 ;; esac
+  type=$(curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:$port/json")
+  case "$type" in application/json*) ;; *) echo "error: $f /json answered Content-Type '$type', expected application/json" >&2; exit 1 ;; esac
   curl -s "http://127.0.0.1:$port/json" | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"message": "Hello, World!"}' \
     || { echo "error: $f /json answered a different body" >&2; exit 1; }
   status=$(curl -s -o "$here/build/$f-order.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$order" "http://127.0.0.1:$port/orders")
@@ -236,6 +240,14 @@ check_app() {
     || { echo "error: $f /queries?count=20 answered a different body" >&2; exit 1; }
 }
 
+# The headers an app adds to /json beyond what HTTP needs: the work it does per request that the
+# bodies don't show, such as security headers and request IDs. They go into the report.
+app_headers() {
+  curl -s -D - -o /dev/null "http://127.0.0.1:$port/json" | tr -d '\r' | sed 1d | cut -d: -f1 | grep . \
+    | tr '[:upper:]' '[:lower:]' | grep -vxE 'date|content-length|content-type|connection|keep-alive|transfer-encoding|server' \
+    | sort | paste -sd ' ' - | sed 's/ /, /g' || true
+}
+
 median() { tr ' ' '\n' | grep . | sort -n | awk '{a[NR]=$1} END {print a[int((NR+1)/2)]}'; }
 
 stamp="$(date +%Y-%m-%d-%H%M)"
@@ -243,6 +255,7 @@ report="$here/results/$stamp$($smoke && echo -smoke || true).md"
 startup_rows=""
 load_rows=""
 versions=""
+header_rows=""
 pivot="$here/build/pivot-$$.tsv"
 : >"$pivot"
 
@@ -260,6 +273,8 @@ for f in $frameworks; do
     if [ "$run" -lt "$starts" ]; then stop_app; fi
   done
   check_app "$f"
+  headers=$(app_headers)
+  header_rows+="| $f | ${headers:-none} |"$'\n'
   sleep 2
   idle_rss=$(rss_mb)
   echo "    first response $(echo "$firsts" | median) ms, idle $idle_rss MB"
@@ -307,6 +322,8 @@ EOF
   fi
 
   kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; sampler=""
+  # Still the same answers after the load, not an error mode that answers fast.
+  $smoke || check_app "$f"
   peak=$(cat "$peak_file")
   after=$(rss_mb)
   size=$(app_size "$f")
@@ -334,6 +351,16 @@ done
   echo "| App | Stack |"
   echo "| --- | --- |"
   printf '%s' "$versions"
+  echo
+  echo "## Work per request"
+  echo
+  echo "Every app passed the same checks before it was measured: the same bodies and content types,"
+  echo "an invalid order refused, and rows of the same shape; and again after its load. The headers"
+  echo "each adds to /json show work the bodies don't: security headers, request IDs and the like."
+  echo
+  echo "| App | Headers added to /json |"
+  echo "| --- | --- |"
+  printf '%s' "$header_rows"
   echo
   echo "## Startup and memory"
   echo

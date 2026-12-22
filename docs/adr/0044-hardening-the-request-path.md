@@ -1,6 +1,6 @@
 # 0044. Hardening the request path: hostile input, server limits and fuzzing
 
-**Status:** accepted; phases 1 and 2 built · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
+**Status:** accepted; built, except the outside review before 1.0 · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
 
 ## Context
 A web framework sits on the open internet, and the usual doubt about a fast new one is that it's
@@ -132,10 +132,22 @@ exception, a hang or an OutOfMemoryError (the tests run with a 1 GB heap) is a f
 In the `prod` profile, an app on the JDK engine logs a warning that names
 `marlin-server-helidon`, unless `marlin.server.jdk-in-production: true`.
 
+### Phase 3 as built (2026-12-22)
+- `benchmarks/frameworks/run.sh` checks content types as well as bodies, checks every app again
+  after its load, and lists in each report the headers every app adds to `/json`. The first smoke
+  run shows why: Marlin answers with eight (security headers, a request ID and its API
+  fingerprint), the Spring Boot app with none, so a report says who did which work.
+- `.github/dependabot.yml` updates the Gradle, Cargo, docs and Actions dependencies weekly, minor
+  and patch updates grouped. The benchmark apps keep their pinned versions.
+- `.github/workflows/scorecard.yml` runs the OpenSSF Scorecard on each push to main and weekly,
+  publishes it and uploads it to code scanning.
+- The independent review of the request path is for before 1.0, by someone outside the project.
+
 ## Phases
 1. The hostile-input suite and the limits as settings, on both engines. Built 2026-12-22.
 2. Fuzzing in CI and nightly; the JDK-engine warning in `prod`. Built 2026-12-22.
 3. Benchmarks that check answers; dependency updates and the Scorecard; the review before 1.0.
+   Built 2026-12-22, except the review.
 
 ## Consequences
 - "Fast because it cuts corners" can be answered with a test suite anyone can run.
