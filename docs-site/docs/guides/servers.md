@@ -88,3 +88,48 @@ These apply to both engines:
 | `marlin.server.drain-delay` | `0s` | Time readiness reports DOWN before the server stops accepting requests |
 
 Shutdown works the same way on both engines: see [health and shutdown](health-and-shutdown.md).
+
+## Limits
+
+What a client may send, and how long it may take. Both engines apply them:
+
+| Key | Default | Past it |
+| --- | --- | --- |
+| `marlin.server.max-request-line` | `8KB` | The method, path and query: 414 |
+| `marlin.server.max-header-size` | `8KB` | All request headers together: 431 |
+| `marlin.server.header-timeout` | `20s` | Time from the request line to the end of the headers: the connection is closed |
+| `marlin.server.read-timeout` | `30s` | Longest pause while a request body arrives: 408, and the connection is closed; `0` waits forever |
+| `marlin.server.idle-timeout` | `75s` | How long a connection waits for its next request, including the first: closed |
+| `marlin.server.max-connections` | `8192` | Open connections; more wait until one closes |
+| `marlin.server.max-body-size` | `10MB` | The request body: 413 |
+
+The sizes are Tomcat's and Jetty's. The idle timeout is longer than the 60 seconds load balancers
+such as AWS's keep an idle connection, so the server never closes one the balancer is about to
+reuse; if yours keeps them longer, raise it above that. Apps that send large cookies or long tokens
+may need a larger `max-header-size`.
+
+Each refusal is logged with the setting that refused it, once and then at most once a minute with
+a count, so a flood of bad requests can't flood the log:
+
+```text
+Refused a request: headers larger than 8KB. If real clients send this, raise marlin.server.max-header-size.
+```
+
+Marlin also refuses, with 400, paths that could pass for another path: characters that should be
+percent-encoded, malformed escapes, escapes that aren't UTF-8, an encoded NUL, slash (`%2F`) or
+backslash (`%5C`), and `.` or `..` segments. A path is decoded once, so a path parameter never
+holds a slash or `..` the client encoded twice.
+
+`tests/engines` in the repository sends both engines malformed requests, smuggling attempts,
+oversized lines and headers, these paths, and slow clients over raw sockets, and checks each is
+refused and the server keeps answering ([ADR 0044](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0044-hardening-the-request-path.md)).
+
+Two limits depend on the engine:
+
+- The JDK server reads `header-timeout`, `idle-timeout` and `max-connections` once per JVM, when its
+  first server starts. A second app in the same JVM with other values runs with the first one's,
+  and logs that it does.
+- On Helidon, a port that serves HTTP and gRPC together waits for a new connection's first bytes
+  before `idle-timeout` applies, so a connection that sends nothing stays open until
+  `max-connections` is reached. Serve gRPC on a port of its own with `marlin.grpc.port` to close
+  those too.

@@ -578,6 +578,7 @@ public final class MarlinApp {
         int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", 8080);
         Duration grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
         Duration drainDelay = config.getDuration("marlin.server.drain-delay", Duration.ZERO);
+        dev.blackmarlin.core.spi.ServerLimits limits = dev.blackmarlin.core.spi.ServerLimits.from(config);
         boolean exposeErrors = devOrTest;
 
         HttpPipeline pipeline = new HttpPipeline(built, withDefaults(middlewares), interceptors, errorHandler, config, exposeErrors);
@@ -590,7 +591,7 @@ public final class MarlinApp {
         this.pipeline = pipeline;
         RunningServer server;
         try {
-            server = engine.start(new ServerOptions(bindHost, bindPort, grace, protocols), pipeline);
+            server = engine.start(new ServerOptions(bindHost, bindPort, grace, protocols, limits), pipeline);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot listen on " + bindHost + ":" + bindPort
                 + ". Is another process using the port? Change marlin.server.port or set MARLIN_SERVER_PORT.", e);

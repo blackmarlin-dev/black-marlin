@@ -1,7 +1,5 @@
 package dev.blackmarlin.core.http;
 
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -95,8 +93,8 @@ public final class Router {
         for (int i = 0; i < pattern.length; i++) {
             String p = pattern[i];
             if (p.startsWith("{") && p.endsWith("}")) {
-                params.put(p.substring(1, p.length() - 1),
-                    URLDecoder.decode(actual[i].replace("+", "%2B"), StandardCharsets.UTF_8));
+                // The path was decoded once already (PathDecoder); decoding again would turn %252F into a slash.
+                params.put(p.substring(1, p.length() - 1), actual[i]);
             } else if (!p.equals(actual[i])) {
                 return null;
             }

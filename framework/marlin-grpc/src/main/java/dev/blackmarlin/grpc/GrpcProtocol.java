@@ -3,7 +3,9 @@ package dev.blackmarlin.grpc;
 import dev.blackmarlin.server.helidon.HelidonProtocol;
 import io.helidon.webserver.WebServerConfig;
 import io.helidon.webserver.grpc.GrpcReflectionFeature;
+import io.helidon.webserver.grpc.GrpcConfig;
 import io.helidon.webserver.grpc.GrpcRouting;
+import io.helidon.webserver.http2.Http2Config;
 
 /**
  * The app's gRPC services, handed to the Helidon engine: on the app's port, or on
@@ -36,10 +38,19 @@ final class GrpcProtocol implements HelidonProtocol {
 
     @Override
     public void configure(WebServerConfig.Builder server) {
+        // The engine turns off Helidon's protocol discovery (ADR 0044), so HTTP/2 is added here.
         if (port < 0) {
+            server.addProtocol(Http2Config.create());
+            server.addProtocol(GrpcConfig.create());
             server.addRouting(routing);
         } else {
-            server.putSocket("grpc", socket -> socket.host(host).port(port).addRouting(routing));
+            // HTTP/2 alone, so Helidon takes each connection at once instead of waiting, without a
+            // time limit, for its first bytes to tell HTTP/1 from HTTP/2.
+            server.putSocket("grpc", socket -> socket.host(host).port(port)
+                .protocolsDiscoverServices(false)
+                .addProtocol(Http2Config.create())
+                .addProtocol(GrpcConfig.create())
+                .addRouting(routing));
         }
         if (reflection) {
             server.addFeature(GrpcReflectionFeature.create(r -> r.enabled(true)));

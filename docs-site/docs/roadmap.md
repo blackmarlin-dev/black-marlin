@@ -50,9 +50,10 @@ changes within a major version.
 
 Before the launch on 1 January 2027, in this order, one at a time:
 
-1. Hardening the request path (ADR 0044): a suite of hostile requests every engine must survive
-   (malformed requests, request smuggling, oversized and slow requests), the server's limits as
-   settings with documented defaults, and fuzzing of the parsers Marlin has above the socket.
+1. Hardening the request path (ADR 0044). Done: a suite of hostile requests both engines pass
+   (malformed requests, request smuggling, oversized and slow requests, paths that pass for
+   others) and the server's limits as [settings](guides/servers.md#limits). Next: fuzzing of the
+   parsers Marlin has above the socket, and a warning for the JDK engine in `prod`.
 2. Guards and interceptors on gRPC services and Kafka consumers (ADR 0050), and your own
    exceptions mapped once for HTTP, gRPC, events and jobs (ADR 0051).
 3. Response compression, off by default (ADR 0052).

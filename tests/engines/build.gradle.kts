@@ -8,3 +8,8 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+tasks.test {
+    // The JDK server reads its limits once per JVM, so each suite gets its own (ADR 0044).
+    forkEvery = 1
+}

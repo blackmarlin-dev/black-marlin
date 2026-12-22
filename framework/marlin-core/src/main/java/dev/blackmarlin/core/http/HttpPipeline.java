@@ -48,7 +48,10 @@ public final class HttpPipeline implements RequestDispatcher {
         this.config = config;
         this.exposeErrors = exposeErrors;
         this.proxies = TrustedProxies.fromConfig(config);
+        this.readWatch = config == null ? ReadWatch.NONE : ReadWatch.from(config);
     }
+
+    private final ReadWatch readWatch;
 
     /**
      * Sets the template engine and view globals that {@link Context#render(View)} uses; MarlinApp
@@ -119,6 +122,7 @@ public final class HttpPipeline implements RequestDispatcher {
             long started = System.nanoTime();
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
             ctx.views = views;
+            ctx.readWatch = readWatch;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
                 ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);
@@ -163,6 +167,7 @@ public final class HttpPipeline implements RequestDispatcher {
         DefaultContext ctx = new DefaultContext(exchange, config, proxies);
         try {
             ctx.views = views;
+            ctx.readWatch = readWatch;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
                 ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);
@@ -215,6 +220,9 @@ public final class HttpPipeline implements RequestDispatcher {
     private void route(Context context) throws Exception {
         DefaultContext ctx = (DefaultContext) context;
         ctx.markBaseline();
+        if (ctx.badPath != null) {
+            throw HttpStatusException.badRequest(ctx.badPath);
+        }
         if (ctx.method() == null) {
             throw new HttpStatusException(405, "Method not supported");
         }
