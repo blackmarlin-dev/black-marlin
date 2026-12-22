@@ -12,6 +12,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
   soft-delete fields, `@TenantId`, `@Version` and transactions on a replica set. `@Index`,
   `@Unique` and TTL indexes; a duplicate answers 409 naming the field. Numbered `@Migration`
   classes run before the app listens, then the validators and indexes are applied.
+- **`@OnChange` listeners:** a provider method runs for each insert, update, replace or delete in
+  a collection, read from MongoDB's change stream. Delivery is at least once, with retries; the
+  position is saved so a restart resumes, and a lease runs each listener on one instance.
+- **Dev UI Documents section:** each `@Document`'s fields, indexes (built or not) and validator,
+  each repository method's filter or pipeline, and a read-only document browser that's off until
+  `marlin.dev.documents.enabled` is set, in dev only.
 - **`marlin add mongo`** writes `MongoModule`, the `mongo.*` config, and a one-node replica set in
   `compose.yaml` and the dev Kubernetes overlay; tests start MongoDB in Docker.
   `marlin g mongo-migration <name>` writes the next migration.
