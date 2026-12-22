@@ -502,6 +502,8 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             }
         }
         record.save(project)?;
+        // The AI agent guide lists the app's modules; a capability may have added one.
+        crate::generate::update_agents_md(project)?;
         if let Some(OpsDevToken::Generate) = ops_token {
             crate::secrets::set(project, "marlin.ops.token", "dev", None, true)?;
         }
@@ -1288,6 +1290,7 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             remove_empty_parents(project, path);
         }
         record.save(project)?;
+        crate::generate::update_agents_md(project)?;
     }
     let deploy = if dry_run { None } else { Some(crate::deploy::refresh(project)?) };
 
@@ -1629,6 +1632,20 @@ mod tests {
         assert!(config.contains("MONGO_DATABASE:shop"), "{config}");
         assert!(read(&project, "src/main/java/com/acme/shop/mongo/MongoModule.java").contains("@Module(exports = Mongo.class)"));
         assert!(read(&project, "src/main/java/com/acme/shop/AppModule.java").contains("MongoModule.class"));
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn add_and_remove_keep_the_agents_guide_module_list_current() {
+        let project = app_in("agents-md", Some("layer"), "");
+        std::fs::write(project.root.join("AGENTS.md"),
+            "# Agents\n<!-- marlin:modules:start -->\n<!-- marlin:modules:end -->\n").unwrap();
+        super::add(&project, "mongo", false).unwrap();
+        let agents = read(&project, "AGENTS.md");
+        assert!(agents.contains("- `MongoModule` (`com.acme.shop.mongo`)"), "{agents}");
+        super::remove(&project, "mongo", false).unwrap();
+        let agents = read(&project, "AGENTS.md");
+        assert!(!agents.contains("MongoModule"), "{agents}");
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 
