@@ -46,7 +46,7 @@ pub struct NewArgs {
     #[arg(long, default_value = "none")]
     pub db: String,
 
-    /// Extra capabilities, comma-separated: security, ai, native, format.
+    /// Capabilities to add, comma-separated, as `marlin add` adds them and in the order given: security, accounts, redis, queue, kafka, grpc, mail, storage, cache, ai, native, format... (`marlin add --help` lists them all)
     #[arg(long, value_delimiter = ',')]
     pub features: Vec<String>,
 
@@ -273,7 +273,7 @@ fn wizard(args: &mut NewArgs) -> Result<()> {
         }
     };
     let db = ask("Database [none, postgres]", Some("none"))?;
-    let features = ask("Extra capabilities, comma-separated [security, ai, native, format]", Some(""))?;
+    let features = ask("Capabilities to add, comma-separated, in order (such as security,redis,queue,kafka; `marlin add --help` lists them)", Some(""))?;
     let ci = loop {
         let answer = ask("CI pipeline [none, github, gitlab]", Some("none"))?.to_lowercase();
         if ["none", "github", "gitlab"].contains(&answer.as_str()) {
