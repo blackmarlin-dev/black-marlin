@@ -60,6 +60,12 @@ final class DefaultContext implements Context {
     /** The app's template engine and view globals; set by the pipeline. */
     Views views = Views.NONE;
 
+    /** Ends bodies that stop arriving; set by the pipeline. */
+    ReadWatch readWatch = ReadWatch.NONE;
+
+    /** The body stream handed out, released from the read watch when the request ends. */
+    private LimitedInputStream body;
+
     DefaultContext(Exchange exchange, Config config) {
         this(exchange, config, TrustedProxies.NONE);
     }
@@ -69,8 +75,21 @@ final class DefaultContext implements Context {
         this.config = config;
         this.proxies = proxies;
         this.method = HttpMethod.parse(exchange.method());
-        this.path = URLDecoder.decode(Route.normalize(exchange.rawPath()).replace("+", "%2B"), StandardCharsets.UTF_8);
+        String decoded;
+        String refused = null;
+        try {
+            decoded = PathDecoder.decode(exchange.rawPath());
+        } catch (PathDecoder.BadPath e) {
+            // Kept printable for logs and error pages; the pipeline answers 400 before routing.
+            decoded = Route.normalize(exchange.rawPath()).replaceAll("[^\\x21-\\x7E/]", "?");
+            refused = e.getMessage();
+        }
+        this.path = decoded;
+        this.badPath = refused;
     }
+
+    /** Why the path was refused, or null: the pipeline answers 400 with it instead of routing. */
+    final String badPath;
 
     void pathParams(Map<String, String> params) {
         this.pathParams = Map.copyOf(params);
@@ -204,6 +223,15 @@ final class DefaultContext implements Context {
         return (T) Values.convert(query(name).orElse(null), type, "Query parameter '" + name + "'");
     }
 
+    /** {@code application/x-www-form-urlencoded} decoding; a malformed escape is the client's 400, not a 500. */
+    static String formDecode(String text, String where) {
+        try {
+            return URLDecoder.decode(text, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            throw HttpStatusException.badRequest("The " + where + " has a malformed escape: '%' must be followed by two hex digits.");
+        }
+    }
+
     private static Map<String, String> parseQuery(String raw) {
         Map<String, String> out = new LinkedHashMap<>();
         if (raw == null || raw.isEmpty()) {
@@ -214,8 +242,8 @@ final class DefaultContext implements Context {
                 continue;
             }
             int eq = pair.indexOf('=');
-            String key = URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), StandardCharsets.UTF_8);
-            String value = eq < 0 ? "" : URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+            String key = formDecode(eq < 0 ? pair : pair.substring(0, eq), "query string");
+            String value = eq < 0 ? "" : formDecode(pair.substring(eq + 1), "query string");
             out.putIfAbsent(key, value);
         }
         return out;
@@ -268,6 +296,15 @@ final class DefaultContext implements Context {
         return requestBody;
     }
 
+    /** A Content-Length: digits only, so {@code +3}, {@code 3, 5} or {@code -1} can't frame a body two ways. */
+    static long contentLength(String declared) {
+        String digits = declared.strip();
+        if (digits.isEmpty() || digits.length() > 18 || !digits.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            throw HttpStatusException.badRequest("Content-Length must be a number of bytes, not '" + declared + "'");
+        }
+        return Long.parseLong(digits);
+    }
+
     @Override
     public InputStream bodyStream() {
         return bodyStream(config.getSize(MAX_BODY_SIZE, DEFAULT_MAX_BODY_SIZE), MAX_BODY_SIZE);
@@ -285,18 +322,14 @@ final class DefaultContext implements Context {
         bodyTaken = true;
         Optional<String> declared = header("Content-Length");
         if (declared.isPresent()) {
-            long size;
-            try {
-                size = Long.parseLong(declared.get().strip());
-            } catch (NumberFormatException e) {
-                throw HttpStatusException.badRequest("Content-Length must be a number of bytes, not '" + declared.get() + "'");
-            }
+            long size = contentLength(declared.get());
             if (size > limit) {
                 throw LimitedInputStream.tooLarge(limit, key);
             }
         }
         try {
-            return new LimitedInputStream(exchange.bodyStream(), limit, key);
+            body = new LimitedInputStream(exchange.bodyStream(), limit, key, readWatch);
+            return body;
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read the request body", e);
         }
@@ -385,8 +418,8 @@ final class DefaultContext implements Context {
             String name = eq < 0 ? pair : pair.substring(0, eq);
             String value = eq < 0 ? "" : pair.substring(eq + 1);
             try {
-                fields.computeIfAbsent(URLDecoder.decode(name, StandardCharsets.UTF_8), k -> new java.util.ArrayList<>())
-                    .add(URLDecoder.decode(value, StandardCharsets.UTF_8));
+                fields.computeIfAbsent(formDecode(name, "form"), k -> new java.util.ArrayList<>())
+                    .add(formDecode(value, "form"));
             } catch (IllegalArgumentException e) {
                 throw HttpStatusException.badRequest("The form has a badly encoded field: '" + pair + "'");
             }
@@ -396,6 +429,9 @@ final class DefaultContext implements Context {
 
     /** Deletes the request's temporary upload files. Called once the response is sent. */
     void cleanup() {
+        if (body != null) {
+            body.release();
+        }
         for (java.nio.file.Path file : temporary) {
             try {
                 java.nio.file.Files.deleteIfExists(file);

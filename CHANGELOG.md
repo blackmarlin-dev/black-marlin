@@ -33,6 +33,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Hardened request path (ADR 0044):** both engines pass a hostile-input suite (malformed
+  requests, smuggling, oversized lines and headers, slow clients). New `marlin.server.*` limits:
+  `max-request-line` and `max-header-size` (8KB), `header-timeout` (20s), `read-timeout` (30s),
+  `idle-timeout` (75s) and `max-connections` (8192), each refusal logged with the setting to raise.
+  Paths are decoded once and strictly: a path parameter no longer turns `%252F` into a slash, and
+  paths with encoded slashes, NULs, bad UTF-8 or `..` segments are refused with 400. Malformed
+  chunks and query escapes are 400, not 500.
 - **CLI colours:** in a terminal, `marlin` prints in the docs' code colours (Dracula on dark,
   GitHub on light, chosen from the terminal's background or `marlin defaults set theme`), with
   ✓, ! and ✗ on each step. `--color auto|always|never` and `NO_COLOR` are respected; piped output

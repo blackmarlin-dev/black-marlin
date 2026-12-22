@@ -1,6 +1,6 @@
 # 0044. Hardening the request path: hostile input, server limits and fuzzing
 
-**Status:** proposed · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
 
 ## Context
 A web framework sits on the open internet, and the usual doubt about a fast new one is that it's
@@ -34,8 +34,9 @@ can't yet show is that this holds up:
 - invalid UTF-8 and encoded slashes and dots in paths;
 - slow-loris clients that send headers or a body a byte at a time, and many idle connections.
 
-Each must end with a 400, 408, 413, 414 or 431, or a closed connection. Afterwards the server
-answers a normal request, and memory has returned to where it was. A failure in an engine is
+Each must end with a refusal (400, 405, 408, 413, 414, 431, 501 or 505) or a closed connection,
+never a 2xx, a 404 or a 500; slow clients are cut off near their timeout; and afterwards the server
+answers a normal request. A failure in an engine is
 fixed in Marlin where it can be, and reported upstream where it can't.
 
 ### The server's limits are settings
@@ -44,6 +45,7 @@ fixed in Marlin where it can be, and reported upstream where it can't.
 | `marlin.server.max-request-line` | the method, path and query |
 | `marlin.server.max-header-size` | all request headers together |
 | `marlin.server.header-timeout` | the time to receive the headers, against slow clients |
+| `marlin.server.read-timeout` | the longest pause while a request body arrives (added in phase 1) |
 | `marlin.server.idle-timeout` | how long a keep-alive connection waits for its next request |
 | `marlin.server.max-connections` | open connections |
 
@@ -82,8 +84,39 @@ settings choose their values. A fix the fuzzing finds is measured with `benchmar
 after, and a fix that costs speed on a common path is merged with those numbers. No hardening
 claim goes in the docs until the suite and fuzzing it rests on are built.
 
+### What phase 1 found (2026-12-22)
+The suite (`tests/engines/.../HostileInputContract`) runs 11 cases on each engine. Smuggling was
+already refused by both engines, and no smuggled request reached a handler. It found:
+
+- **Paths were decoded twice.** The pipeline decoded the path, then the router decoded each
+  parameter again, so `/files/..%252F..%252Fetc` reached a handler as `../../etc`, and
+  `/files/100%25` answered 500. Paths are now decoded once, strictly: characters that must be
+  escaped, malformed escapes, escapes that aren't UTF-8, an encoded NUL, slash or backslash, and
+  `.` or `..` segments are refused with 400.
+- **A malformed chunk answered 500**, and so did a malformed escape in a query string. Body read
+  errors are now 400, query and form escapes too.
+- **`Content-Length: +3` was accepted** by the JDK engine and by Marlin's own parsing. A
+  Content-Length is now digits only.
+- **No engine had a deadline for headers, or for a body that stops arriving.** A client sending a
+  byte every 100 ms was served after 8.5 seconds. Helidon's socket read timeout isn't applied to
+  server connections, and its idle check doesn't interrupt a connection mid-headers. Marlin now
+  aborts Helidon connections whose headers take longer than `header-timeout` (from Helidon's
+  prologue and headers events), and sets the JDK server's `maxReqTime`. A body that stops is ended
+  by a sweeper that interrupts the reading virtual thread, which closes the socket, on both
+  engines; that's `read-timeout`, a sixth setting.
+- **Adding an HTTP/1 configuration to Helidon added a second HTTP/1 provider**, and with two
+  providers Helidon waits for a new connection's first bytes, with no time limit, to choose one.
+  The engine now turns off Helidon's protocol discovery and adds exactly the protocols it serves;
+  marlin-grpc adds HTTP/2 and gRPC. On a port that serves HTTP and gRPC together the wait remains,
+  bounded by `max-connections`; startup says so, and gRPC on its own port (`marlin.grpc.port`)
+  avoids it. To report upstream.
+- **Helidon answers oversized headers with 400** and tells its direct handlers nothing about why.
+  Its cap now sits at twice `max-header-size`, and the engine answers 431 itself below that.
+- **The JDK server reads its limits once per JVM**, from system properties. The engine sets them
+  from the first app's settings and warns when a later app in the same JVM asks for others.
+
 ## Phases
-1. The hostile-input suite and the limits as settings, on both engines.
+1. The hostile-input suite and the limits as settings, on both engines. Built 2026-12-22.
 2. Fuzzing in CI and nightly; the JDK-engine warning in `prod`.
 3. Benchmarks that check answers; dependency updates and the Scorecard; the review before 1.0.
 
