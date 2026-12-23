@@ -90,8 +90,10 @@ class SchedulerTest {
 
         Thread.sleep(400);
 
-        assertTrue(runs.size() >= 3, runs.toString());
-        assertEquals(runs.size(), Set.copyOf(runs).size(), "no tick ran twice: " + runs);
+        // One snapshot: both schedulers keep running while the assertions read it.
+        List<Instant> seen = List.copyOf(runs);
+        assertTrue(seen.size() >= 3, seen.toString());
+        assertEquals(seen.size(), Set.copyOf(seen).size(), "no tick ran twice: " + seen);
         long elsewhere = ((Number) a.status().getFirst().get("elsewhere")).longValue()
             + ((Number) b.status().getFirst().get("elsewhere")).longValue();
         assertTrue(elsewhere >= 2, "the other instance saw the runs claimed");
