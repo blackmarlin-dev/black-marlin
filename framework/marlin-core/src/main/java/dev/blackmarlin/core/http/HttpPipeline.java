@@ -95,6 +95,18 @@ public final class HttpPipeline implements RequestDispatcher {
 
     private volatile dev.blackmarlin.core.metrics.Metrics metrics;
     private volatile EventChannels eventChannels = new EventChannels();
+    private volatile LiveChanges liveChanges;
+
+    /**
+     * Sets where succeeded changes are sent to clients' caches (ADR 0043); MarlinApp sets the app's.
+     *
+     * @param changes the app's live changes
+     * @return this pipeline
+     */
+    public HttpPipeline liveChanges(LiveChanges changes) {
+        this.liveChanges = changes;
+        return this;
+    }
 
     /**
      * Sets where routes' event streams subscribe (ADR 0064); MarlinApp sets the app's.
@@ -163,6 +175,7 @@ public final class HttpPipeline implements RequestDispatcher {
                 process(ctx);
                 // Before the log and the observers, so they see a 304 as one.
                 ctx.conditional();
+                tellClients(ctx);
                 logRequest(ctx);
             }));
             if (!observers.isEmpty()) {
@@ -236,6 +249,20 @@ public final class HttpPipeline implements RequestDispatcher {
             runChain(ctx, global, 0, this::route);
         } catch (Throwable error) {
             handleError(error, ctx);
+        }
+    }
+
+    /** Sends a change that succeeded to listening clients; the answer is already decided, so a failure is only logged. */
+    private void tellClients(DefaultContext ctx) {
+        LiveChanges changes = liveChanges;
+        if (changes == null) {
+            return;
+        }
+        try {
+            changes.routed(ctx);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Live changes couldn't be sent for " + ctx.rawMethod() + " " + ctx.path()
+                + "; clients refresh on their own schedule", e);
         }
     }
 

@@ -37,6 +37,7 @@ public final class CacheFeature implements Feature {
         DataScope scope = DataScope.combine(provided(app, DataScope.class));
         Supplier<CacheStore> shared = () -> redisStore(app);
         caches.get().start(app.config(), shared, transactions, scope);
+        app.container().find(dev.blackmarlin.core.http.LiveChanges.class).ifPresent(caches.get()::live);
         if (app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
             devRoutes(app, caches.get());
         }

@@ -2,6 +2,7 @@ package dev.blackmarlin.cache;
 
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.config.ConfigChange;
+import dev.blackmarlin.core.http.LiveChanges;
 import dev.blackmarlin.core.inject.Container;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.core.spi.Broadcast;
@@ -124,6 +125,7 @@ public final class Caches implements Broadcast.Subscriber, dev.blackmarlin.core.
             }
             dropLocally(cache, k);
             publish(name + "\n" + k);
+            tellClients(name);
         });
     }
 
@@ -140,6 +142,7 @@ public final class Caches implements Broadcast.Subscriber, dev.blackmarlin.core.
             }
             dropLocally(cache, null);
             publish(name + "\n");
+            tellClients(name);
         });
     }
 
@@ -326,6 +329,25 @@ public final class Caches implements Broadcast.Subscriber, dev.blackmarlin.core.
         }
     }
 
+    /** Clients' caches refetch the queries that read the cache's name as a tag (ADR 0043), when live changes are on. */
+    private void tellClients(String name) {
+        LiveChanges changes = live;
+        if (changes == null) {
+            return;
+        }
+        try {
+            changes.publish(name);
+        } catch (RuntimeException e) {
+            System.getLogger("dev.blackmarlin.cache").log(System.Logger.Level.WARNING, "Clients weren't told cache " + name
+                + " changed; they refresh on their own schedule: " + e.getMessage());
+        }
+    }
+
+    /** Where evictions are sent to clients; CacheFeature sets the app's. */
+    void live(LiveChanges changes) {
+        this.live = changes;
+    }
+
     private void afterCommit(Runnable action) {
         List<Transactions> open = transactions.stream().filter(Transactions::active).toList();
         if (open.isEmpty()) {
@@ -334,6 +356,8 @@ public final class Caches implements Broadcast.Subscriber, dev.blackmarlin.core.
             open.forEach(tx -> tx.afterCommit(action));
         }
     }
+
+    private volatile LiveChanges live;
 
     /** Tells this instance's evictions apart from others' on the channel. */
     private final String origin = java.util.UUID.randomUUID().toString();

@@ -136,6 +136,13 @@ public Product product(@Param long id) {
 - Only the cached object itself counts. A handler that builds another value from it gets an
   ETag hashed from its body, like any answer.
 
+## Telling frontends
+
+With live changes on (`marlin.client.changes.enabled: true`), each eviction is also sent to the
+TypeScript client's caches as a tag named after the cache. Screens that show routes with
+`@Reads("products")` refresh when `@CacheEvict("products")` runs, on any instance and from any
+code, routes or jobs. See [Changes made elsewhere](frontend-client.md#changes-made-elsewhere).
+
 ## Using caches directly
 
 Inject `Caches` to evict from code that has no annotation, such as a message handler:

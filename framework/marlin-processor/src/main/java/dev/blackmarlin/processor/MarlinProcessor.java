@@ -251,6 +251,8 @@ public final class MarlinProcessor extends AbstractProcessor {
         "dev.blackmarlin.core.inject.Container",
         // Where routes' event streams subscribe and the app publishes to them (ADR 0064).
         "dev.blackmarlin.core.http.EventChannels",
+        // Tells clients' caches what changed, such as from a job (ADR 0043).
+        "dev.blackmarlin.core.http.LiveChanges",
         // Created on first use from the container, like the app's jobs; generated subclasses of @Cached classes take it.
         TransactionalSubclass.CACHES);
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();

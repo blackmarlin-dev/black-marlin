@@ -150,6 +150,12 @@ export interface CacheOptions {
     persist?: PersistOptions;
     /** What changes do while offline, unless they say: "queue" or "fail" (default). See MutationOptions. */
     offline?: "queue" | "fail";
+    /**
+     * Refresh what's on screen when anyone changes it, not only this tab: the cache listens on the
+     * server's stream of changes (`marlin.client.changes.enabled: true`) and refetches the queries a
+     * change affects. Needs the cache passed to createClient. Off by default; `close()` stops it.
+     */
+    live?: boolean;
 }
 /** The query cache: pass it to createClient({ cache }) so changes refresh what they affect. */
 export interface QueryCache extends CacheLink {
@@ -181,6 +187,8 @@ export interface QueryCache extends CacheLink {
     invalidate(target?: string | Queryable<never, unknown>): void;
     /** Forgets every query, and the saved data; queries in use fetch again. */
     clear(): void;
+    /** Stops listening for live changes, such as when a test or a server render is done. */
+    close(): void;
     /** Refetches the stale queries in use that refetch on focus. */
     focus(): void;
     /**
@@ -237,15 +245,4 @@ export declare function tanstack(queryClient: TanstackClient): CacheLink;
  * `createCache({ persist: { storage: indexedDbStorage() } })`.
  */
 export declare function indexedDbStorage(database?: string): PersistStorage;
-/**
- * A query cache. Give it to the client, then query through it, or through the framework bindings
- * that `marlin ts-client --react` (or --vue, --svelte, --angular) writes:
- *
- * ```ts
- * const cache = createCache();
- * const api = createClient({ baseUrl, cache });
- * const order = cache.query(api.orders.findOne, { id });
- * order.subscribe(() => render(order.get()));
- * ```
- */
 export declare function createCache(options?: CacheOptions): QueryCache;

@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Live changes (ADR 0043, phase 4):** `createCache({ live: true })` refreshes what's on screen
+  when anyone changes it, not only this tab. With `marlin.client.changes.enabled: true`, the
+  backend sends each successful change's path and `@Changes` tags, and each `@CacheEvict`'s
+  cache name, on a server-sent event stream at `/_marlin/changes`, never the data. Each stream
+  hears only its tenant's changes and the tags of routes its caller may call; changes reach every
+  instance on the broadcast. `LiveChanges.publish(tags)` sends changes from jobs and handlers.
 - **ETags (ADR 0043, phase 3):** JSON answers to GET carry an `ETag`, and a request whose
   `If-None-Match` matches gets a 304 without a body (`marlin.http.etags: false` turns it off).
   When the answer is a `@Cached` result, the ETag is the entry's version, so the 304 is sent

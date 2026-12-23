@@ -90,10 +90,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
 10. Server-sent events (ADR 0064) are done: a route method that takes an `EventStream` sends
     events as they happen, `EventChannels` publishes to subscribed streams on every instance, and
     the TypeScript client subscribes and reconnects with `Last-Event-ID`.
-11. The TypeScript client's query cache (ADR 0043): phases 1 to 3 are done, with
-    `createCache()`, refreshing by path and by `@Reads`/`@Changes` tags, TanStack options, React,
-    Vue, Svelte and Angular bindings, persistence, server-side rendering, offline changes, and
-    ETags with 304s (tied to `@Cached`). Live refreshing over server-sent events follows.
+11. The TypeScript client's query cache (ADR 0043) is done: `createCache()`, refreshing by path
+    and by `@Reads`/`@Changes` tags, TanStack options, React, Vue, Svelte and Angular bindings,
+    persistence, server-side rendering, offline changes, ETags with 304s (tied to `@Cached`), and
+    live refreshing when anyone changes the data (`live: true`, over server-sent events).
 12. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
     sign-out, new-device emails and trusted devices, with the TypeScript client sending the
     device's details; `marlin add network` for IP, ISP and Tor sightings. Locations and risk
@@ -141,9 +141,6 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
   logs, the audit events and outgoing HTTP calls; they'd also travel with gRPC calls, events and
   jobs.
 - Circuit breakers for HTTP and gRPC clients, beside the instance ejection they do now.
-- The TypeScript client's query cache, after phase 1 (ADR 0043): Vue, Svelte and Angular
-  bindings, persistence, server-side rendering and offline changes; ETags and 304s tied to
-  `@Cached`; and live refreshing over server-sent events (ADR 0064).
 - Contract-first scaffolding and shared API contracts (ADR 0045, in progress): `marlin contract
   prompt` and `lint`, `marlin scaffold --from`, `marlin contract check --requested`, and
   `marlin contracts init` / `publish` are available. Scaffolding creates controllers, records,
