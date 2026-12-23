@@ -11,6 +11,7 @@ dependencies {
     testImplementation(project(":framework:marlin-client"))
     testImplementation(project(":framework:marlin-scheduler"))
     testImplementation(project(":framework:marlin-queue"))
+    testImplementation(project(":framework:marlin-locks"))
     testImplementation(project(":framework:marlin-cache"))
     testImplementation(project(":framework:marlin-kafka"))
     testImplementation(project(":framework:marlin-grpc"))

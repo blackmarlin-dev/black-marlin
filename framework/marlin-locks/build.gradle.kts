@@ -7,6 +7,11 @@ dependencies {
     compileOnly(project(":framework:marlin-mongo"))
     compileOnly(project(":framework:marlin-redis"))
 
+    // An app with @Leader methods, wired by the processor and started by the testing kit.
+    testAnnotationProcessor(project(":framework:marlin-processor"))
+    testImplementation(project(":framework:marlin-style-modules"))
+    testImplementation(project(":framework:marlin-testing"))
+    testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(project(":framework:marlin-data"))
     testImplementation(project(":framework:marlin-mongo"))
     testImplementation(project(":framework:marlin-redis"))

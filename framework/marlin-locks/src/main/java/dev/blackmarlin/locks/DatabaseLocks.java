@@ -2,6 +2,7 @@ package dev.blackmarlin.locks;
 
 import dev.blackmarlin.data.Db;
 import java.time.Duration;
+import java.util.Optional;
 
 /**
  * Locks in the Postgres table {@code marlin_locks}, from the migration {@code marlin add locks}
@@ -31,6 +32,13 @@ public final class DatabaseLocks implements LockStore {
     public boolean renew(String name, String owner, long token, Duration lease) {
         return db.update("update marlin_locks set lease_until = now() + ? * interval '1 millisecond'"
             + " where name = ? and owner = ? and token = ?", lease.toMillis(), name, owner, token) == 1;
+    }
+
+    @Override
+    public Optional<LockHolder> holder(String name) {
+        return db.queryOne("select owner, token, greatest(0, extract(epoch from lease_until - now()) * 1000)::bigint"
+            + " from marlin_locks where name = ? and owner is not null and lease_until > now()",
+            row -> new LockHolder(row.getString(1), row.getLong(2), row.getLong(3)), name);
     }
 
     @Override

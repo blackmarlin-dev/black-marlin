@@ -3,6 +3,7 @@ package dev.blackmarlin.locks;
 import dev.blackmarlin.core.Lifecycle;
 import java.net.InetAddress;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -136,6 +137,31 @@ public final class Locks implements Lifecycle {
             System.getLogger(Locks.class.getName()).log(System.Logger.Level.WARNING, "Couldn't release lock " + lock.name()
                 + "; it frees itself when its lease of " + lock.lease().toMillis() + " ms runs out: " + e.getMessage(), e);
         }
+    }
+
+    /** This instance's id, the start of every owner it writes, such as {@code web-1-3f2a9c01}. */
+    public String instance() {
+        return INSTANCE;
+    }
+
+    /**
+     * Who holds {@code name} now, any instance, if the store can tell.
+     *
+     * @param name the lock
+     * @return the holder, or empty when it's free
+     */
+    public Optional<LockHolder> holder(String name) {
+        return store.holder(name);
+    }
+
+    /** The locks this instance holds now. */
+    public List<Lock> held() {
+        return List.copyOf(held);
+    }
+
+    /** The store, for the Dev UI. */
+    public LockStore store() {
+        return store;
     }
 
     /** Releases the locks still held, so other instances needn't wait for their leases. */

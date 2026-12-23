@@ -4,6 +4,7 @@ import dev.blackmarlin.core.MarlinApp;
 import dev.blackmarlin.core.http.HttpMethod;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.spi.Feature;
+import dev.blackmarlin.locks.Locks;
 import java.time.Clock;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -40,7 +41,11 @@ public final class SchedulerFeature implements Feature {
             throw new IllegalStateException("Jobs can use one JobLock, but " + locks.stream().map(l -> l.getClass().getSimpleName()).toList()
                 + " are provided. Keep one provider.");
         }
-        Scheduler scheduler = new Scheduler(app.config(), jobs.get().list(), locks.isEmpty() ? null : locks.getFirst(), Clock.systemUTC());
+        Set<Object> seenLocks = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Locks> appLocks = app.container().all().values().stream()
+            .filter(Locks.class::isInstance).filter(seenLocks::add).map(Locks.class::cast).toList();
+        Scheduler scheduler = new Scheduler(app.config(), jobs.get().list(), locks.isEmpty() ? null : locks.getFirst(),
+            appLocks.size() == 1 ? appLocks.getFirst() : null, Clock.systemUTC());
         app.container().register(Scheduler.class, scheduler);
 
         if (!app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
@@ -50,6 +55,7 @@ public final class SchedulerFeature implements Feature {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("enabled", scheduler.enabled());
             out.put("lock", scheduler.lock() == null ? null : scheduler.lock().getClass().getSimpleName());
+            out.put("overlapLock", scheduler.locks() == null ? null : scheduler.locks().store().getClass().getSimpleName());
             out.put("jobs", scheduler.status());
             ctx.json(out);
         }, "marlin-scheduler#jobs");

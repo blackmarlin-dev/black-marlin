@@ -1,6 +1,6 @@
 # 0054. Locks and leader election for app code
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0036](0036-kafka-events-and-outbox.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0036](0036-kafka-events-and-outbox.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 Several parts of Marlin already make sure only one instance does something:
@@ -91,6 +91,31 @@ try (Lock lock = locks.acquire("order:" + id, Duration.ofSeconds(30), Duration.o
 - `marlin add locks` picks Postgres (with the migration), then MongoDB (writing `MongoModule`
   if missing), then Redis, then memory with a note. `marlin remove locks` keeps the migration.
 - One contract test suite runs on each store, including eight threads racing for one lock.
+
+### Phase 2 as built (2026-12-23)
+- `@Leader(value, lease = "30s")`. The build checks the name (1 to 200 characters, unique), the
+  lease (a number and `ms`, `s`, `m` or `h`, at least 100 ms), and that the method is public, not
+  static, takes nothing and returns `void`. The wiring registers it with `Leaders`, as `@Worker`
+  is registered with `Workers`.
+- `LocksFeature` starts a `LeaderRunner` when the app has leaders, and refuses to start with
+  leaders but no `Locks` (naming `marlin add locks`) or with two `Locks`. Each leader has a
+  virtual thread trying its lock every third of the lease (100 ms to 5 s). The holder runs the
+  method on another virtual thread and checks `lock.isHeld()` while it runs. A lost lock or the
+  app stopping interrupts the method; one that ignores the interrupt is waited for, with a
+  warning, before this instance tries to lead again. A method that throws releases the lock and
+  waits 1 s, doubling to 30 s, before trying again. Leaders are off in the `test` profile unless
+  `marlin.leaders.enabled` is true, as scheduled jobs are.
+- The scheduler keeps its `JobLock` for claiming each run. A lock is a lease on who runs now, not
+  a record that a run at a given time happened, so a second instance could repeat a run that
+  finished quickly; the stores stay separate. Instead, when the app has `Locks`, each scheduled run
+  also holds `marlin.job:<job name>` (30 s, renewed) until it ends, and a run due while another
+  instance holds it is skipped. There's no `overlap` switch: a job never overlapped itself on one
+  instance either. marlin-scheduler now depends on marlin-locks.
+- `LockStore.holder(name)`, a default method, says who holds a lock: the owner, token and lease
+  left, on the store's clock. The four stores implement it. `GET /_marlin/api/locks` and the Dev
+  UI's **Locks** section show each leader's state here, its holder and its last error, and the
+  locks this instance holds.
+- The Kafka outbox relay and the change stream leases are unchanged, as planned.
 
 ## Not doing
 - Redlock across several Redis servers: its safety depends on timing assumptions; one Redis or
