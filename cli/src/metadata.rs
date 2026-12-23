@@ -525,14 +525,16 @@ fn route_body(route: &Value) -> String {
     format!("{kind} {}", simple(body))
 }
 
-/// Who may call a route, as the processor summarised it: PUBLIC, "signed in", "roles ADMIN or SUPPORT".
+/// Who may call a route, as the processor summarised it: PUBLIC, "signed in", "roles ADMIN or SUPPORT",
+/// or "signed in (app default)" when the route relies on the root module's `@Authenticated` (ADR 0034).
 fn access_summary(route: &Value) -> String {
-    match route["access"]["summary"].as_str() {
+    let summary = match route["access"]["summary"].as_str() {
         Some("public") => "PUBLIC".to_string(),
         Some(summary) => summary.to_string(),
         // Metadata from before deny by default.
         None => "-".to_string(),
-    }
+    };
+    if route["access"]["from"] == "app default" { format!("{summary} (app default)") } else { summary }
 }
 
 /// What wraps a route's handler, outermost first: the rate limit, `Idempotent`, then the
@@ -846,6 +848,7 @@ mod tests {
         assert_eq!(access_summary(&json!({ "access": { "summary": "public" } })), "PUBLIC");
         assert_eq!(access_summary(&json!({ "access": { "summary": "roles ADMIN or SUPPORT" } })), "roles ADMIN or SUPPORT");
         assert_eq!(access_summary(&json!({})), "-");
+        assert_eq!(access_summary(&json!({ "access": { "summary": "signed in", "from": "app default" } })), "signed in (app default)");
         assert!(route_interceptors(&json!({ "idempotent": null, "interceptors": [] })).is_empty());
         assert!(route_interceptors(&json!({ "rateLimit": null, "idempotent": null })).is_empty());
     }

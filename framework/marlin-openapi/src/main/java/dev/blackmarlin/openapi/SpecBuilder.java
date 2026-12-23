@@ -149,10 +149,15 @@ final class SpecBuilder {
                 if (!security.isEmpty()) {
                     operation.put("security", security);
                 }
-                operation.put("description", "Requires: " + summary + ".");
+                boolean byDefault = "app default".equals(access.get("from"));
+                operation.put("description", "Requires: " + summary + (byDefault ? " (the app's default)" : "") + ".");
             }
             if (access != null) {
                 operation.put("x-marlin-access", access.get("summary"));
+                // Routes relying on the root module's @Authenticated (ADR 0034) say so, for review.
+                if ("app default".equals(access.get("from"))) {
+                    operation.put("x-marlin-access-from", "app default");
+                }
             }
             if (route.get("errors") instanceof List<?> errors && !errors.isEmpty()) {
                 // Your own exceptions (ADR 0051): a status each; a mapper's answer is code, so only listed.

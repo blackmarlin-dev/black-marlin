@@ -75,6 +75,12 @@ pub struct NewArgs {
     /// github-actions` or `marlin add gitlab-ci` adds one later.
     #[arg(long, default_value = "none")]
     pub ci: String,
+
+    /// Make signed-in callers the default for routes that don't say who may call them, with
+    /// @Authenticated on AppModule (ADR 0034). Needs security in --features. Without it, a route
+    /// with no access rule fails the build.
+    #[arg(long)]
+    pub auth_default: bool,
 }
 
 pub fn run(mut args: NewArgs) -> Result<Output> {
@@ -97,6 +103,10 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         bail!("unknown log format '{}'. Use text (readable console lines) or json (one JSON object per line).", args.log_format);
     }
     let server = parse_server(&args.server)?;
+    if args.auth_default && !args.features.iter().any(|f| f.trim() == "security") {
+        bail!("--auth-default makes routes need a signed-in caller, which needs sign-in. Add security to --features, \
+               such as `--features security --auth-default`.");
+    }
     let (prefix, placeholder) = crate::defaults::package_prefix();
     let placeholder = placeholder && args.package.is_none();
     let package = args.package.clone().unwrap_or_else(|| format!("{prefix}.{}", names::package_segment(&name)));
@@ -139,7 +149,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ("gradlew.bat".into(), t::P_GRADLEW_BAT.into()),
         ("gradle/wrapper/gradle-wrapper.properties".into(), t::GRADLE_WRAPPER_PROPERTIES.into()),
         (format!("src/main/java/{pkg_path}/Main.java"), fill(t::P_MAIN, &values)),
-        (format!("src/main/java/{pkg_path}/AppModule.java"), fill(t::P_APP_MODULE, &values)),
+        (format!("src/main/java/{pkg_path}/AppModule.java"), app_module(&values, args.auth_default)),
         (format!("src/main/java/{pkg_path}/hello/HelloModule.java"), hello_module),
         (format!("src/main/java/{pkg_path}/{hello_dir}/HelloController.java"), hello(t::P_HELLO_CONTROLLER, &hello_pkg)),
         (format!("src/test/java/{pkg_path}/{hello_dir}/HelloControllerTest.java"), hello(t::P_HELLO_TEST, &hello_pkg)),
@@ -193,13 +203,14 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ""
     };
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n{}",
+        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n{}\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n{}",
         dir.display(),
         arch.summary(),
         if server == "helidon" { "helidon (Helidon WebServer)" } else { "jdk (the JDK's built-in server; switch to helidon for production traffic)" },
         if log_format == "json" { "json (one object per line; set marlin.log.format: text for readable lines)" } else { "text (set marlin.log.format: json for log collectors)" },
         if features.is_empty() { "none".to_string() } else { features.join(", ") },
         if deployment.is_empty() { "none (marlin add docker, marlin add github-actions)".to_string() } else { deployment.join(", ") },
+        if args.auth_default { "  Access:    signed in by default (@Authenticated on AppModule)\n" } else { "" },
         dir.display(),
         if maven_local.is_empty() {
             "Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository,\n\
@@ -210,9 +221,26 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     );
     Ok(Output::new(
         json!({ "name": name, "dir": dir.display().to_string(), "package": package, "style": "modules",
-                "architecture": arch.key(), "server": server, "logFormat": log_format, "features": features, "deployment": deployment, "git": git, "committed": committed }),
+                "architecture": arch.key(), "server": server, "logFormat": log_format, "features": features, "deployment": deployment, "git": git, "committed": committed,
+                "authDefault": args.auth_default }),
         text,
     ))
+}
+
+/// The root module; with `--auth-default`, `@Authenticated` on it makes signed-in callers the
+/// default for routes without a rule of their own (ADR 0034).
+fn app_module(values: &[(&str, &str)], auth_default: bool) -> String {
+    let source = fill(t::P_APP_MODULE, values);
+    if !auth_default {
+        return source;
+    }
+    let source = source.replace(
+        "@Module(",
+        "// Routes that don't say who may call them need a signed-in caller. @Public, @Roles(...) and\n\
+         // @Permission(...) on a controller or route change that; `marlin routes` shows which routes rely on it.\n\
+         @Authenticated\n@Module(",
+    );
+    generate::add_import(&source, "dev.blackmarlin.annotations.Authenticated")
 }
 
 /// `MARLIN_MAVEN_LOCAL=1` makes new apps read the framework from Maven Local first: for working on
@@ -335,3 +363,16 @@ fn make_executable(path: &Path) {
 
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn auth_default_puts_authenticated_on_the_root_module() {
+        let values = [("basePkg", "com.acme.shop")];
+        let plain = super::app_module(&values, false);
+        assert!(!plain.contains("@Authenticated"), "{plain}");
+        let with = super::app_module(&values, true);
+        assert!(with.contains("@Authenticated\n@Module(imports = HelloModule.class)"), "{with}");
+        assert!(with.contains("import dev.blackmarlin.annotations.Authenticated;"), "{with}");
+    }
+}

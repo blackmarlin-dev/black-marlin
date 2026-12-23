@@ -1,6 +1,6 @@
 # 0034. An app-wide access default
 
-**Status:** proposed, before launch · **Date:** 2026-12-19 · **Amends:** [0015](0015-security-deny-by-default.md)
+**Status:** accepted; built · **Date:** 2026-12-19 · **Amends:** [0015](0015-security-deny-by-default.md)
 
 ## Context
 ADR 0015 denies by default. Every route, directly or through its controller, declares `@Public`,
@@ -51,3 +51,30 @@ silently.
   root, and an access annotation other than `@Authenticated` used as the default.
 - The metadata change (`access.from`) goes into `cli/src/metadata.rs` and the OpenAPI builder in the
   same change.
+
+## As built (2026-12-23)
+- The processor finds the root module, the one no other module imports. `@Authenticated` there
+  covers it and every module reachable through its imports. `@Authenticated` on an imported module
+  fails the build, naming the importer and saying to move it to the root. `@Public`, `@Roles`,
+  `@Permission`, `@RoleGroup` or `@PermissionGroup` on any module fails the build. The no-rule error
+  now mentions the default as one of its fixes.
+- A route on the default is wired exactly like an `@Authenticated` route. The wiring comment adds
+  ", the app default", and the access JSON in `marlin-metadata.json` adds `"from": "app default"`.
+- `marlin routes` prints `signed in (app default)`, matching the other summaries, instead of the
+  `AUTHENTICATED (app default)` sketched above. `/openapi.json` adds
+  `x-marlin-access-from: app default` and says "(the app's default)" in the description, from
+  `marlin contract` and from the running app alike. The Dev UI's routes table shows each route's
+  access under its handler.
+- `access.lock.json` records `"from": "app default"` only on routes that use it, so locks written
+  before this change still compare cleanly. `marlin security diff` has two new kinds:
+  - `ON DEFAULT` fails: a route that had its own rule now relies on the default, even when both
+    say "signed in";
+  - `OWN RULE` doesn't fail: a route left the default for a rule of its own that's no more open.
+  Adding the default doesn't by itself change a route that already had a rule.
+- `marlin new --auth-default` needs `security` in `--features` and says so. `marlin g` (controller,
+  resource, gRPC service) reads `AppModule` and, when the default is there, writes a comment in
+  place of the access line. `@WithUser` in generated tests stays, so the 401 checks still run.
+- Tests: five processor tests in `AccessTest`, CLI tests for `new`, `g`, `routes` and the security
+  diff, an OpenAPI test app with a root `@Authenticated` module, and an e2e step that creates an
+  app with `--auth-default`, generates a controller, checks 401, and shows the diff failing once a
+  controller's own `@Authenticated` is removed.

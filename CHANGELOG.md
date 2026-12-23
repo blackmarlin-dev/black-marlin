@@ -33,6 +33,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Signed in by default, if you choose (ADR 0034):** `@Authenticated` on the root module is the
+  access rule for every route that has none of its own, instead of a build error. Only
+  `@Authenticated` can be the default, only on the module nothing imports. `marlin new
+  --auth-default` starts an app this way and `marlin g` then leaves the access line out. Routes on
+  the default show "(app default)" in `marlin routes`, the metadata, `/openapi.json` and the Dev UI,
+  and `marlin security diff` fails when a route that had its own rule falls back to it.
 - **Locks and leaders for app code (ADR 0054):** a new module, marlin-locks. `locks.tryRun(name,
   lease, work)` runs work on one instance at a time, and `locks.acquire(name, lease, wait)` holds a
   lock, renewed in the background, with a fencing token that grows with every new holder.

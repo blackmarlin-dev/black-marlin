@@ -91,6 +91,21 @@ final class DevOverview {
         return out;
     }
 
+    /**
+     * Who may call each route, by handler: the summary the processor wrote, with "(app default)"
+     * when the route relies on the root module's {@code @Authenticated} (ADR 0034).
+     */
+    static Map<String, String> routeAccess(ClassLoader loader) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Object r : listed(loader, "routes")) {
+            if (r instanceof Map<?, ?> route && route.get("handler") instanceof String handler
+                && route.get("access") instanceof Map<?, ?> access && access.get("summary") instanceof String summary) {
+                out.put(handler, summary + ("app default".equals(access.get("from")) ? " (app default)" : ""));
+            }
+        }
+        return out;
+    }
+
     /** The {@code key} list of every {@code marlin-metadata.json} on the classpath, joined. */
     private static List<Object> listed(ClassLoader loader, String key) {
         List<Object> out = new ArrayList<>();

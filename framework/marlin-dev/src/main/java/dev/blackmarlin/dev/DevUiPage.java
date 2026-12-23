@@ -965,6 +965,8 @@ final class DevUiPage {
                   const body = document.getElementById("routes");
                   routes.filter(r => !r.internal).forEach(r => {
                     const source = cell(r.source);
+                    // Who may call it, as the build resolved it; "(app default)" marks routes on the root module's @Authenticated.
+                    if (r.access) source.append(el("div", { className: "hint" }, "Access: " + r.access));
                     // What the exceptions it declares answer: a status, or the mapper that shapes it.
                     if (r.errors && r.errors.length) source.append(el("div", { className: "hint" }, "Throws: " + r.errors.map(e =>
                       simple(e.exception) + " → " + (e.status ? e.status + (e.title ? " " + e.title : "") : simple(e.mapper))).join(", ")));

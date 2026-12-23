@@ -54,6 +54,8 @@ struct Access {
     members: BTreeMap<String, BTreeSet<String>>,
     /// `@SecondFactor`: None without one, Some(None) at any time, Some(Some(seconds)) within that long.
     second_factor: Option<Option<u64>>,
+    /// The rule is the root module's `@Authenticated` (ADR 0034), not the route's or controller's own.
+    from_default: bool,
 }
 
 /// Seconds in an ISO-8601 duration as `@SecondFactor(within)` takes it: `PT10M`, `PT1H30M`, `P1D`.
@@ -116,7 +118,14 @@ impl Access {
                 // A duration this build can't read counts as "any time", the most open reading.
                 Some(within) => Some(iso_seconds(within)),
             },
+            from_default: v["from"] == "app default",
         }
+    }
+
+    /// A route that said who may call it now relies on the app default: a forgotten `@Roles` looks
+    /// like this, so it fails the diff until reviewed, even when it's no more open.
+    fn fell_back_to_default(&self, old: &Access) -> bool {
+        self.from_default && !old.from_default
     }
 
     /// True when some caller could call the route under `self` but not under `old`.
@@ -197,6 +206,10 @@ fn current(project: &Project) -> Result<BTreeMap<String, Value>> {
         if let Some(second) = access.get("secondFactor") {
             entry["secondFactor"] = second.clone();
         }
+        // Likewise only routes on the app default (ADR 0034).
+        if access["from"] == "app default" {
+            entry["from"] = json!("app default");
+        }
         routes.insert(key, entry);
     }
     Ok(routes)
@@ -251,6 +264,10 @@ fn locked(project: &Project, against: Option<&str>) -> Result<(BTreeMap<String, 
 #[derive(Debug, PartialEq)]
 enum Change {
     MoreOpen,
+    /// Now on the app default instead of its own rule (ADR 0034).
+    OnDefault,
+    /// Off the app default, with a rule of its own that's no more open.
+    OwnRule,
     NewPublic,
     New,
     Tighter,
@@ -261,6 +278,8 @@ impl Change {
     fn label(&self) -> &'static str {
         match self {
             Change::MoreOpen => "MORE OPEN",
+            Change::OnDefault => "ON DEFAULT",
+            Change::OwnRule => "OWN RULE",
             Change::NewPublic => "NEW PUBLIC",
             Change::New => "NEW",
             Change::Tighter => "TIGHTER",
@@ -269,7 +288,7 @@ impl Change {
     }
 
     fn fails(&self) -> bool {
-        matches!(self, Change::MoreOpen | Change::NewPublic)
+        matches!(self, Change::MoreOpen | Change::OnDefault | Change::NewPublic)
     }
 }
 
@@ -277,6 +296,8 @@ fn compare(old: &BTreeMap<String, Value>, new: &BTreeMap<String, Value>) -> Vec<
     let shown = |v: &Value| {
         if v["public"] == true {
             "PUBLIC".to_string()
+        } else if v["from"] == "app default" {
+            format!("{} (app default)", v["summary"].as_str().unwrap_or("?"))
         } else {
             v["summary"].as_str().unwrap_or("?").to_string()
         }
@@ -292,7 +313,16 @@ fn compare(old: &BTreeMap<String, Value>, new: &BTreeMap<String, Value>) -> Vec<
                 if was_access == now_access {
                     continue;
                 }
-                let kind = if now_access.more_open_than(&was_access) { Change::MoreOpen } else { Change::Tighter };
+                let same_rule = Access { from_default: false, ..now_access.clone() } == Access { from_default: false, ..was_access.clone() };
+                let kind = if now_access.more_open_than(&was_access) {
+                    Change::MoreOpen
+                } else if now_access.fell_back_to_default(&was_access) {
+                    Change::OnDefault
+                } else if same_rule {
+                    Change::OwnRule
+                } else {
+                    Change::Tighter
+                };
                 changes.push((kind, route.clone(), format!("was {}, now {}", shown(was), shown(now))));
             }
         }
@@ -325,10 +355,20 @@ pub fn diff(project: &Project, against: Option<&str>) -> Result<Output> {
         text.push_str(&format!("  {:<10}  {route:<width$}  {detail}\n", kind.label()));
     }
     if failing > 0 {
-        text.push_str(&format!(
-            "{failing} route{} more open. If that's intended, run `marlin security lock` and commit {LOCK_FILE}.\n",
-            if failing == 1 { " is" } else { "s are" }
-        ));
+        let on_default = changes.iter().filter(|(kind, _, _)| *kind == Change::OnDefault).count();
+        let opened = failing - on_default;
+        if opened > 0 {
+            text.push_str(&format!("{opened} route{} more open. ", if opened == 1 { " is" } else { "s are" }));
+        }
+        if on_default > 0 {
+            text.push_str(&format!(
+                "{on_default} route{} on the app default (@Authenticated on the root module) instead of {} own rule: check none \
+                 needed @Roles or @Permission. ",
+                if on_default == 1 { " is now" } else { "s are now" },
+                if on_default == 1 { "its" } else { "their" }
+            ));
+        }
+        text.push_str(&format!("If that's intended, run `marlin security lock` and commit {LOCK_FILE}.\n"));
         Ok(Output::new(json, text).failing())
     } else {
         text.push_str("Nothing is more open. Run `marlin security lock` to record these changes.\n");
@@ -431,6 +471,31 @@ mod tests {
                 (Change::New, "POST /orders".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn falling_back_to_the_app_default_fails_until_reviewed() {
+        let signed_in = access(false, &[], false, &[], false, &[]);
+        let mut on_default = signed_in.clone();
+        on_default["from"] = json!("app default");
+        let admin = access(false, &["ADMIN"], false, &[], false, &[]);
+        let route = |v: &Value| BTreeMap::from([("GET /orders".to_string(), v.clone())]);
+
+        // Removing a controller's @Authenticated once the root has it: no more open, but now on the default.
+        let changes = compare(&route(&signed_in), &route(&on_default));
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].0, Change::OnDefault);
+        assert!(changes[0].0.fails());
+        assert_eq!(changes[0].2, "was s, now s (app default)");
+        // Removing @Roles so the route falls back: more open, which wins.
+        assert_eq!(compare(&route(&admin), &route(&on_default))[0].0, Change::MoreOpen);
+        // Back to a rule of its own: listed, not failing.
+        let back = compare(&route(&on_default), &route(&signed_in));
+        assert_eq!(back[0].0, Change::OwnRule);
+        assert!(!back[0].0.fails());
+        assert_eq!(compare(&route(&on_default), &route(&admin))[0].0, Change::Tighter);
+        // A new route on the default is new, like any other protected route.
+        assert_eq!(compare(&BTreeMap::new(), &route(&on_default))[0].0, Change::New);
     }
 
     #[test]

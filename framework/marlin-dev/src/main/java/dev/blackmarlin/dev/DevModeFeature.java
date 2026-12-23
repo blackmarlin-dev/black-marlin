@@ -54,10 +54,12 @@ public final class DevModeFeature implements Feature {
         ClassLoader loader = Thread.currentThread().getContextClassLoader() != null
             ? Thread.currentThread().getContextClassLoader() : DevModeFeature.class.getClassLoader();
         Map<String, Object> routeErrors = DevOverview.routeErrors(loader);
+        Map<String, String> routeAccess = DevOverview.routeAccess(loader);
         app.internalRoute(HttpMethod.GET, "/_marlin/api/routes", ctx -> {
             List<Map<String, Object>> routes = app.routes().stream().map(route -> {
                 Map<String, Object> described = describe(route);
                 described.put("errors", routeErrors.getOrDefault(route.source(), List.of()));
+                described.put("access", routeAccess.get(route.source()));
                 return described;
             }).toList();
             ctx.json(routes);

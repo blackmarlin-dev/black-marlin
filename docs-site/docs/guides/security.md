@@ -64,6 +64,53 @@ The build also catches mistakes such as `@Public` together with `@Roles`, an emp
 `@Roles({})`, a name with stray spaces, and `@CurrentUser` on a `@Public` route, where it would
 always be 401.
 
+### Signed in by default
+
+A route with no rule fails the build. In an app where nearly every route is for signed-in
+callers, put `@Authenticated` on the root module, the one nothing imports, and it becomes the rule
+for every route that doesn't say otherwise:
+
+```java
+@Authenticated                       // routes without a rule of their own: any signed-in caller
+@Module(imports = {OrdersModule.class, HealthModule.class})
+public class AppModule {}
+```
+
+```java
+@Controller("/orders")
+public class OrdersController {
+
+    @Get
+    public List<Order> list() { ... }               // signed in, from the app default
+
+    @Get("/terms")
+    @Public                                         // its own rule wins
+    public String terms() { ... }
+}
+```
+
+`marlin new my-api --features security --auth-default` starts an app this way, and `marlin g`
+then writes controllers without an access line.
+
+- **Only `@Authenticated` can be the default.** `@Public` on a module would open every route, and
+  roles differ per feature, so both fail the build and say to put them on the controller.
+- **It goes on the root module.** `@Authenticated` on a module another module imports fails the
+  build and names the module to move it to.
+- **It covers the root and every module it imports**, and the modules those import.
+- **A rule on the controller or route still replaces it**, as it replaces a controller's.
+
+Routes on the default say so: `marlin routes` shows `signed in (app default)`, `/openapi.json`
+marks the operation with `x-marlin-access-from: app default`, and the Dev UI's routes table shows
+each route's access under its handler. `marlin security diff` fails on a route that had its own
+rule and now relies on the default, even when the rule was also "signed in", because that's how a
+forgotten `@Roles` looks:
+
+```
+  ON DEFAULT  GET /orders  was signed in, now signed in (app default)
+```
+
+If it's intended, run `marlin security lock` and commit `access.lock.json`.
+
 ## Rules that read the request
 
 Names say what kind of caller may call a route. Some checks also need the request: "the caller
