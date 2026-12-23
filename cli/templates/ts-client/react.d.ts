@@ -1,5 +1,5 @@
-import type { CallOptions, Slice } from "./runtime";
-import type { InfiniteState, QueryCache, QueryOptions, QueryState, Queryable } from "./cache";
+import type { Slice } from "./runtime";
+import type { InfiniteState, Mutable, MutationOptions, MutationState, QueryCache, QueryOptions, QueryState, Queryable } from "./cache";
 /** A query's state as a hook returns it, with `refetch`. */
 export type QueryResult<T> = QueryState<T> & {
     refetch(): Promise<unknown>;
@@ -11,18 +11,7 @@ export type InfiniteResult<T> = InfiniteState<T> & {
     fetchNext(): Promise<void>;
     refetch(): Promise<unknown>;
 };
-export interface MutationOptions<A, R, C> {
-    /** Runs before the call, such as an optimistic `cache.set`; what it returns is the context. */
-    onMutate?(args: A): C | Promise<C>;
-    onSuccess?(data: R, args: A, context: C | undefined): void | Promise<void>;
-    /** Runs when the call fails, such as to put back what `onMutate` replaced. */
-    onError?(error: unknown, args: A, context: C | undefined): void | Promise<void>;
-    onSettled?(data: R | undefined, error: unknown, args: A, context: C | undefined): void | Promise<void>;
-}
-export interface MutationResult<A, R> {
-    status: "idle" | "pending" | "success" | "error";
-    data: R | undefined;
-    error: unknown;
+export interface MutationResult<A, R> extends MutationState<R> {
     /** Runs the change. Errors go to `error` and `onError`, not to the caller. */
     mutate(args: A): void;
     /** Runs the change and resolves to its answer, or rejects with its error. */
@@ -47,7 +36,7 @@ interface Hooks {
      * A change: `const save = useMutation(api.orders.update); save.mutate({ id, body })`. When it
      * succeeds, the client refreshes the queries it affects.
      */
-    useMutation<A, R, C = unknown>(call: (args: A, options?: CallOptions) => Promise<R>, options?: MutationOptions<A, R, C>): MutationResult<A, R>;
+    useMutation<A, R, C = unknown>(call: Mutable<A, R>, options?: MutationOptions<A, R, C>): MutationResult<A, R>;
 }
 /**
  * The hooks, bound to a cache. Make them once, beside the client:

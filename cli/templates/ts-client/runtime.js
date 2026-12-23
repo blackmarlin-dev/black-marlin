@@ -76,7 +76,7 @@ export class Client {
     options;
     base;
     /** The fingerprint of the API this client was generated for, if it knows it. */
-    api;
+    fingerprint;
     staleSeen = false;
     constructor(options, api) {
         if (!options || !options.baseUrl) {
@@ -84,16 +84,17 @@ export class Client {
         }
         this.options = options;
         this.base = options.baseUrl.replace(/\/+$/, "");
-        this.api = api;
+        this.fingerprint = api;
         options.auth?.attach?.(this);
+        options.cache?.attach?.(this);
     }
     /** Tells, once, when the server's API isn't the one this client was generated for. */
     checkApi(response) {
         const server = response.headers.get("Marlin-Api");
-        if (this.staleSeen || !this.api || !server || server === this.api)
+        if (this.staleSeen || !this.fingerprint || !server || server === this.fingerprint)
             return;
         this.staleSeen = true;
-        const api = { client: this.api, server };
+        const api = { client: this.fingerprint, server };
         if (this.options.onStaleApi) {
             this.options.onStaleApi(api);
         }

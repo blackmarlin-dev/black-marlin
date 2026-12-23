@@ -34,6 +34,35 @@ export function tanstack(queryClient) {
     };
 }
 const PENDING = { data: undefined, error: undefined, status: "pending", fetching: false, stale: true, updatedAt: 0 };
+const IDLE = { status: "idle", data: undefined, error: undefined };
+/** A route as data: without its body check, a function. */
+function plainRoute(route) {
+    const { validate: _, ...plain } = route;
+    return plain;
+}
+/**
+ * Storage in IndexedDB, for more data than localStorage holds:
+ * `createCache({ persist: { storage: indexedDbStorage() } })`.
+ */
+export function indexedDbStorage(database = "marlin-cache") {
+    let opened = null;
+    const open = () => opened ??= new Promise((resolve, reject) => {
+        const request = indexedDB.open(database, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("cache");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    const run = (mode, work) => open().then((db) => new Promise((resolve, reject) => {
+        const request = work(db.transaction("cache", mode).objectStore("cache"));
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    }));
+    return {
+        getItem: (key) => run("readonly", (store) => store.get(key)).then((value) => (typeof value === "string" ? value : null)),
+        setItem: (key, value) => run("readwrite", (store) => store.put(value, key)),
+        removeItem: (key) => run("readwrite", (store) => store.delete(key)),
+    };
+}
 /** Lets Node exit while the cache's timers wait, as in scripts and server-side rendering. */
 function cacheUnref(timer) {
     timer.unref?.();
@@ -54,8 +83,8 @@ function cacheStable(value) {
     return out;
 }
 /**
- * A query cache. Give it to the client, then query through it, or through the React hooks that
- * `marlin ts-client --react` writes:
+ * A query cache. Give it to the client, then query through it, or through the framework bindings
+ * that `marlin ts-client --react` (or --vue, --svelte, --angular) writes:
  *
  * ```ts
  * const cache = createCache();
@@ -68,7 +97,27 @@ export function createCache(options = {}) {
     const entries = new Map();
     const staleTime = options.staleTime ?? 0;
     const gcTime = options.gcTime ?? 300_000;
+    const persist = options.persist;
+    const saveKey = persist?.key ?? "marlin-cache";
     let listening = false;
+    let client = null;
+    let offline = globalThis.navigator?.onLine === false;
+    const queue = [];
+    let flushing = false;
+    // Counts sign-ins: a change started before one never waits in the queue after it.
+    let identity = 0;
+    const signedOut = () => new Error("The signed-in user changed before this change was sent.");
+    // Saving waits until the saved data is loaded, so it isn't overwritten first.
+    let loaded = !persist;
+    // Cleared before it was loaded, as by signing in: the saved data is dropped when it arrives.
+    let discard = false;
+    let saveTimer = null;
+    let markRestored = () => { };
+    const restored = new Promise((resolve) => {
+        markRestored = resolve;
+    });
+    if (!persist)
+        markRestored();
     const hash = (key) => JSON.stringify([options.scope?.() ?? null, ...key.map(cacheStable)]);
     const notify = (entry) => {
         for (const listener of [...entry.watchers.keys()])
@@ -76,7 +125,55 @@ export function createCache(options = {}) {
     };
     const setState = (entry, change) => {
         entry.state = { ...entry.state, ...change };
+        if (change.data !== undefined || change.status === "pending")
+            saveSoon();
         notify(entry);
+    };
+    const save = () => {
+        if (!persist || !client || !loaded)
+            return;
+        const changes = queue.filter((c) => c.route && c.route.body !== "multipart")
+            .map((c) => ({ route: plainRoute(c.route), args: c.args }));
+        const queries = cache.dehydrate().queries;
+        try {
+            const saved = { v: 1, api: client.fingerprint ?? null, at: Date.now(), queries, changes };
+            const done = queries.length === 0 && changes.length === 0
+                ? persist.storage.removeItem(saveKey)
+                : persist.storage.setItem(saveKey, JSON.stringify(saved));
+            Promise.resolve(done).catch(() => { });
+        }
+        catch {
+            // Full storage, or data that isn't JSON: the cache works on without saving.
+        }
+    };
+    // At most one write a second.
+    const saveSoon = () => {
+        if (!persist || saveTimer)
+            return;
+        saveTimer = cacheUnref(setTimeout(() => {
+            saveTimer = null;
+            save();
+        }, 1000));
+    };
+    const loadSaved = (text) => {
+        try {
+            const saved = text ? JSON.parse(text) : null;
+            if (saved && !discard && saved.v === 1 && saved.api === (client?.fingerprint ?? null) && Date.now() - saved.at <= (persist?.maxAge ?? 86_400_000)) {
+                cache.hydrate(saved);
+                queue.unshift(...saved.changes.map((c) => ({
+                    route: c.route, args: c.args, send: () => client.call(c.route, c.args),
+                })));
+            }
+            else if (saved) {
+                Promise.resolve(persist?.storage.removeItem(saveKey)).catch(() => { });
+            }
+        }
+        catch {
+            // Saved data that can't be read is dropped at the next save.
+        }
+        loaded = true;
+        markRestored();
+        flush();
     };
     const isStale = (entry, fresh = staleTime) => entry.invalid || entry.state.status !== "success" || Date.now() - entry.state.updatedAt >= fresh;
     const entryOf = (key, route, args, run, initial) => {
@@ -90,19 +187,28 @@ export function createCache(options = {}) {
             entries.set(id, entry);
             scheduleGc(id, entry);
         }
+        else if (!entry.run) {
+            // Hydrated data, now used by a query.
+            entry.run = run;
+            entry.args = args;
+        }
         return entry;
     };
     const scheduleGc = (id, entry) => {
         if (entry.gc)
             clearTimeout(entry.gc);
         entry.gc = cacheUnref(setTimeout(() => {
-            if (entry.watchers.size === 0 && entries.get(id) === entry)
+            if (entry.watchers.size === 0 && entries.get(id) === entry) {
                 entries.delete(id);
+                saveSoon();
+            }
         }, gcTime));
     };
     const load = (entry) => {
         if (entry.inflight)
             return entry.inflight;
+        if (!entry.run)
+            return Promise.resolve(entry.state.data);
         const controller = new AbortController();
         entry.controller = controller;
         setState(entry, { fetching: true });
@@ -154,6 +260,49 @@ export function createCache(options = {}) {
         });
         target.addEventListener("focus", () => cache.focus());
         target.addEventListener("online", () => cache.online());
+        target.addEventListener("offline", () => cache.online(false));
+    };
+    /** Sends the queued changes in order, until one can't reach the server. */
+    const flush = async () => {
+        if (flushing || offline || !loaded)
+            return;
+        flushing = true;
+        try {
+            while (queue.length > 0 && !offline) {
+                const change = queue[0];
+                try {
+                    const data = await change.send();
+                    queue.shift();
+                    change.resolve?.(data);
+                }
+                catch (error) {
+                    // Unreachable because the network went: it waits for the next time it's back. Any other
+                    // failure fails it, as it would have without the queue.
+                    if (error?.status === 0 && offline)
+                        break;
+                    queue.shift();
+                    change.reject?.(error);
+                }
+                saveSoon();
+            }
+        }
+        finally {
+            flushing = false;
+        }
+    };
+    /** Runs a change, or queues it while offline when it may wait. */
+    const send = (call, args, queueing, startedAs, paused) => {
+        if (!queueing || (!offline && queue.length === 0))
+            return call(args);
+        if (startedAs !== identity)
+            return Promise.reject(signedOut());
+        return new Promise((resolve, reject) => {
+            queue.push({ route: call.route, args, send: () => call(args), resolve: resolve, reject });
+            if (offline)
+                paused();
+            saveSoon();
+            flush();
+        });
     };
     const watch = (entry, options, placeholder) => {
         let opts = options;
@@ -318,9 +467,104 @@ export function createCache(options = {}) {
                 if (entry.watchers.size === 0)
                     entries.delete(id);
             }
+            // At once, so another user never finds the last one's data after a reload.
+            if (!loaded)
+                discard = true;
+            if (saveTimer)
+                clearTimeout(saveTimer);
+            saveTimer = null;
+            save();
         },
         focus: () => refetchWhere((o) => o.refetchOnFocus !== false),
-        online: () => refetchWhere((o) => o.refetchOnReconnect !== false),
+        online: (online = true) => {
+            offline = !online;
+            if (!online)
+                return;
+            refetchWhere((o) => o.refetchOnReconnect !== false);
+            flush();
+        },
+        mutation: (call, initial = {}) => {
+            let opts = initial;
+            let state = IDLE;
+            let run = 0;
+            const listeners = new Set();
+            listen();
+            // Only the latest run shows in the state.
+            const show = (id, next) => {
+                if (id !== run)
+                    return;
+                state = next;
+                for (const listener of [...listeners])
+                    listener();
+            };
+            const mutateAsync = async (args) => {
+                const id = ++run;
+                const o = opts;
+                const startedAs = identity;
+                show(id, { status: "pending", data: undefined, error: undefined });
+                let context;
+                try {
+                    context = await o.onMutate?.(args);
+                    const data = await send(call, args, (o.offline ?? options.offline) === "queue", startedAs, () => show(id, { status: "paused", data: undefined, error: undefined }));
+                    show(id, { status: "success", data, error: undefined });
+                    await o.onSuccess?.(data, args, context);
+                    await o.onSettled?.(data, undefined, args, context);
+                    return data;
+                }
+                catch (error) {
+                    show(id, { status: "error", data: undefined, error });
+                    await o.onError?.(error, args, context);
+                    await o.onSettled?.(undefined, error, args, context);
+                    throw error;
+                }
+            };
+            return {
+                get: () => state,
+                subscribe: (listener) => {
+                    listeners.add(listener);
+                    return () => {
+                        listeners.delete(listener);
+                    };
+                },
+                mutate: (args) => {
+                    mutateAsync(args).catch(() => { });
+                },
+                mutateAsync,
+                reset: () => {
+                    run++;
+                    state = IDLE;
+                    for (const listener of [...listeners])
+                        listener();
+                },
+                setOptions: (next) => {
+                    opts = next;
+                },
+            };
+        },
+        queued: () => queue.map((c) => ({ route: c.route, args: c.args })),
+        dehydrate: () => ({
+            queries: [...entries].filter(([, e]) => e.state.status === "success" && e.state.data !== undefined
+                && (e.route.returns === "json" || e.route.returns === "optional" || e.route.returns === "text"))
+                .map(([id, e]) => ({ id, key: e.key, route: plainRoute(e.route), args: e.args, data: e.state.data, updatedAt: e.state.updatedAt })),
+        }),
+        hydrate: (state) => {
+            for (const q of state?.queries ?? []) {
+                const entry = entries.get(q.id);
+                const data = { data: q.data, error: undefined, status: "success", stale: Date.now() - q.updatedAt >= staleTime, updatedAt: q.updatedAt };
+                if (!entry) {
+                    const created = {
+                        key: q.key, route: q.route, args: q.args, run: null, invalid: false, inflight: null, controller: null,
+                        watchers: new Map(), gc: null, intervals: new Map(), state: { ...PENDING, ...data },
+                    };
+                    entries.set(q.id, created);
+                    scheduleGc(q.id, created);
+                }
+                else if (entry.state.updatedAt < q.updatedAt) {
+                    setState(entry, data);
+                }
+            }
+        },
+        restored,
         entries: () => [...entries.values()].map((e) => ({ key: e.key, state: e.state })),
         changed: (route, args, data) => {
             for (const entry of entries.values()) {
@@ -338,7 +582,37 @@ export function createCache(options = {}) {
                 }
             }
         },
-        reset: () => cache.clear(),
+        reset: () => {
+            // Changes waiting to be sent were the last user's.
+            identity++;
+            for (const change of queue.splice(0))
+                change.reject?.(signedOut());
+            cache.clear();
+        },
+        attach: (attached) => {
+            if (client)
+                return;
+            client = attached;
+            listen();
+            if (!persist) {
+                flush();
+                return;
+            }
+            let text;
+            try {
+                text = persist.storage.getItem(saveKey);
+            }
+            catch {
+                text = null;
+            }
+            // localStorage answers at once, so the first render has the data; AsyncStorage and IndexedDB later.
+            if (text && typeof text.then === "function") {
+                text.then(loadSaved, () => loadSaved(null));
+            }
+            else {
+                loadSaved(text);
+            }
+        },
     };
     return cache;
 }

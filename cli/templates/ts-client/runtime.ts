@@ -29,6 +29,8 @@ export interface RouteDef {
 export interface CacheLink {
   changed(route: RouteDef, args: Record<string, unknown>, data: unknown): void;
   reset(): void;
+  /** Called once by the client it's given to, so a cache can check its saved data's API and send saved changes. */
+  attach?(client: Client): void;
 }
 
 /** A query's options in TanStack Query's shape, from `call.options(args)`. */
@@ -271,7 +273,7 @@ export class Client {
   readonly options: ClientOptions;
   private readonly base: string;
   /** The fingerprint of the API this client was generated for, if it knows it. */
-  private readonly api: string | undefined;
+  readonly fingerprint: string | undefined;
   private staleSeen = false;
 
   constructor(options: ClientOptions, api?: string) {
@@ -280,16 +282,17 @@ export class Client {
     }
     this.options = options;
     this.base = options.baseUrl.replace(/\/+$/, "");
-    this.api = api;
+    this.fingerprint = api;
     options.auth?.attach?.(this);
+    options.cache?.attach?.(this);
   }
 
   /** Tells, once, when the server's API isn't the one this client was generated for. */
   private checkApi(response: Response): void {
     const server = response.headers.get("Marlin-Api");
-    if (this.staleSeen || !this.api || !server || server === this.api) return;
+    if (this.staleSeen || !this.fingerprint || !server || server === this.fingerprint) return;
     this.staleSeen = true;
-    const api = { client: this.api, server };
+    const api = { client: this.fingerprint, server };
     if (this.options.onStaleApi) {
       this.options.onStaleApi(api);
     } else {

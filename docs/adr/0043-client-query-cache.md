@@ -1,6 +1,6 @@
 # 0043. A query cache in the TypeScript client, with keys and invalidation from the backend
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
+**Status:** accepted; phases 1 and 2 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
 
 ## Context
 The generated client (`marlin ts-client`) calls the API with typed functions, retries, timeouts,
@@ -120,6 +120,52 @@ them.
   queries and clears on sign-in changes.
 - The e2e runs the cache and a jsdom React component against a live app, beside the existing
   client checks.
+
+## Phase 2 as built
+- **Changes** run through `cache.mutation(call, options)`, which the bindings share: status
+  (`idle`, `pending`, `paused`, `success`, `error`), `mutate` and `mutateAsync`, and the
+  `onMutate`, `onSuccess`, `onError` and `onSettled` callbacks. The React hooks moved onto it.
+- **Bindings**, each a file and a flag saved in marlin.yml like `--react`:
+  - `--vue`: `createComposables(cache)` gives `useQuery`, `useInfiniteQuery` and `useMutation`
+    returning refs. Arguments and options may be refs or getters, and the query follows the
+    arguments' key. They stop in `onScopeDispose`.
+  - `--svelte`: `createStores(cache)` gives `query`, `infinite` and `mutation` stores. They follow
+    the store contract, so the file imports nothing from Svelte and the package has no peer.
+    A store shares one subscription among its readers. In Svelte 5, `$derived(query(...))`
+    makes it again when its arguments change.
+  - `--angular`: `createSignals(cache)` gives `injectQuery`, `injectInfiniteQuery` and
+    `injectMutation` returning signals. Arguments given as a function are followed with an
+    `effect`, and `DestroyRef` stops them. Outside an injection context, pass `{ injector }`.
+  - Vue and Angular are imported as namespaces (`vue.computed`, `ng.signal`), so every binding
+    fits in the one-file client without names clashing.
+  - In a package, each is its own entry (`<name>/vue`), with Vue 3.3+ or Angular 17+ as a peer.
+- **Persistence:** `persist: { storage, key, maxAge }`, where storage is anything with
+  `getItem`, `setItem` and `removeItem`, sync or async. `indexedDbStorage()` is in the cache file.
+  - The client hands itself to the cache (`CacheLink.attach`), so the cache knows the API's
+    fingerprint. Saved data carries it and isn't loaded once the API changes.
+  - It also isn't loaded once older than `maxAge` (a day).
+  - Synchronous storage is read during `createClient`, so the first render has the data.
+    `cache.restored` resolves when async storage has been read; saving waits for it, so it
+    never overwrites what's still being read.
+  - It saves at most once a second. Signing in or out removes the saved data at once. Data
+    cleared before async storage answered is dropped when it does.
+  - Saved and hydrated queries keep their route and arguments. Changes refresh them before any
+    query uses them, and the first query to use one adds its fetch.
+- **Server-side rendering:** `dehydrate()` gives the JSON, text and optional queries that have
+  data. `hydrate(state)` adds them without replacing newer data.
+- **Offline changes:** `offline: "queue"` on the cache or a mutation.
+  - A change made while offline (the browser's `offline` event, or `cache.online(false)` from
+    React Native) waits as `paused`. Changes go in order once the network is back.
+  - With `persist`, queued changes with a JSON body are saved, and the next load sends them
+    through the client.
+  - Signing in or out rejects what's queued. A change started before that, but not queued yet
+    because `onMutate` was still running, is rejected too, so it's never sent for the next user.
+  - A queued change the server refuses fails as it would have. One that can't reach the server
+    because the network went again waits.
+- The e2e runs persistence (sync, async and IndexedDB storage, through fake-indexeddb), a
+  changed API, hydrate and the queue against the live app. It also renders a Vue component, a
+  compiled Svelte 5 component and Angular signals (zoneless, in jsdom). A client-only bundle
+  still has none of the cache's code.
 
 ## Not doing
 - A general state manager: the cache holds server data, not UI state.

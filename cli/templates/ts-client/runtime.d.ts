@@ -25,6 +25,8 @@ export interface RouteDef {
 export interface CacheLink {
     changed(route: RouteDef, args: Record<string, unknown>, data: unknown): void;
     reset(): void;
+    /** Called once by the client it's given to, so a cache can check its saved data's API and send saved changes. */
+    attach?(client: Client): void;
 }
 /** A query's options in TanStack Query's shape, from `call.options(args)`. */
 export interface TanstackOptions<R> {
@@ -234,7 +236,7 @@ export declare class Client {
     readonly options: ClientOptions;
     private readonly base;
     /** The fingerprint of the API this client was generated for, if it knows it. */
-    private readonly api;
+    readonly fingerprint: string | undefined;
     private staleSeen;
     constructor(options: ClientOptions, api?: string);
     /** Tells, once, when the server's API isn't the one this client was generated for. */
