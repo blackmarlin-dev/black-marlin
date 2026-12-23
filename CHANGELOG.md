@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **ETags (ADR 0043, phase 3):** JSON answers to GET carry an `ETag`, and a request whose
+  `If-None-Match` matches gets a 304 without a body (`marlin.http.etags: false` turns it off).
+  When the answer is a `@Cached` result, the ETag is the entry's version, so the 304 is sent
+  without writing JSON; Redis entries have the same version on every instance. The TypeScript
+  client's cache sends the ETag when it refreshes, and keeps its data on a 304.
 - **Query cache, phase 2 (ADR 0043):** `marlin ts-client --vue`, `--svelte` and `--angular`
   write composables, stores and signals over the cache, beside `--react`; packages get each as
   its own entry. `createCache({ persist: { storage: localStorage } })` keeps the data across

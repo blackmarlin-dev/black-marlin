@@ -204,3 +204,22 @@ Then the body is unpacked as it's read, and `max-body-size` counts the unpacked 
 gzipped body can't expand past the limit (413). A body that says gzip but isn't answers 400. Other
 codings, such as `br`, answer 415. This setting is separate from `enabled`: an app can accept
 gzipped uploads without compressing its answers.
+
+## ETags
+
+Every JSON answer to a GET or HEAD gets an `ETag`, a hash of its body. A request that sends it
+back in `If-None-Match` and would get the same body is answered `304 Not Modified`, with no
+body. The [TypeScript client's cache](frontend-client.md#unchanged-data) does this when it
+refreshes data, so unchanged data costs a request but no download.
+
+- Only `200` answers with a JSON type (`application/json` or `…+json`). Errors, files, streams
+  and other types are sent as they are.
+- A handler that sets its own `ETag` keeps it, and a matching `If-None-Match` still gets a 304.
+- A compressed body's ETag is weak (`W/"…"`), and still matches the uncompressed one.
+- When the answer is a [`@Cached`](caching.md#etags-from-cached-results) result, the ETag is the
+  cache entry's version, so a 304 is sent without writing the result as JSON.
+- `marlin.http.etags: false` turns them off.
+
+The server still runs the handler to answer a request with `If-None-Match`. The 304 saves the
+download, and with `@Cached` the JSON too, not the handler's work.
+

@@ -570,6 +570,23 @@ const rename = useMutation(api.orders.update, {
 });
 ```
 
+### Unchanged data
+
+When the cache refreshes a query that has data, it sends back the data's `ETag`. When nothing
+changed, the server answers 304 without a body, and the query keeps its data, fresh again. Marlin
+sends ETags on JSON answers to GET [by default](servers.md#etags), and when the answer is a
+`@Cached` result, the 304 skips writing the JSON too.
+
+Data changed in the cache, by `cache.set` or a PUT's answer, isn't the server's any more, so it's
+fetched in full next time. Plain calls can do the same by hand:
+
+```ts
+const answer = await api.orders.findOne({ id }, { headers: { "If-None-Match": etag } }).result();
+if (answer.status === 304) {
+  // unchanged: keep what you have
+}
+```
+
 ### Keeping data across reloads
 
 With `persist`, the cache saves its data, so a reload or an app restart shows the last data at

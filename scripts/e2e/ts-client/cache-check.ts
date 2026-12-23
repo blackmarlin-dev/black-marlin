@@ -274,6 +274,29 @@ async function main() {
   }
   assert(after === "After reload" && next.queued().length === 0, `a reload sends saved changes: ${after}`);
 
+  // ETags (phase 3): revalidating unchanged data is a 304 without a body, and the data stays.
+  const answered: number[] = [];
+  const tagged = createCache({ listen: false });
+  const taggedApi = createClient({ baseUrl, cache: tagged, onResponse: (r) => { answered.push(r.status); } });
+  const order = tagged.query(taggedApi.orders.findOne, { id });
+  const stopOrder = order.subscribe(() => {});
+  await until("the tagged order", () => order.get().status === "success" && !order.get().fetching);
+  const kept = order.get().data!.name;
+  tagged.invalidate(taggedApi.orders.findOne);
+  await until("revalidated", () => answered.length === 2 && !order.get().fetching);
+  assert(answered.join() === "200,304" && order.get().data?.name === kept && !order.get().stale, `a 304: ${answered}`);
+  // Changed elsewhere: the next revalidation is a 200 with the new data.
+  await api.orders.update({ id, body: { name: "Changed elsewhere" } });
+  tagged.invalidate(taggedApi.orders.findOne);
+  await until("refetched", () => order.get().data?.name === "Changed elsewhere");
+  assert(answered.join() === "200,304,200", `changed: ${answered}`);
+  // An optimistic change isn't the server's data, so a 304 never keeps it.
+  tagged.set(taggedApi.orders.findOne, { id }, (o) => ({ ...o!, name: "Optimistic" }));
+  tagged.invalidate(taggedApi.orders.findOne);
+  await until("the server's data again", () => order.get().data?.name === "Changed elsewhere" && !order.get().fetching);
+  assert(answered.join() === "200,304,200,200", `after set: ${answered}`);
+  stopOrder();
+
   console.log("cache OK: " + sent + " requests");
 }
 

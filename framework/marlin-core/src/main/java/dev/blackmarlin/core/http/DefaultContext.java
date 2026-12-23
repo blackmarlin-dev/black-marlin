@@ -65,6 +65,12 @@ final class DefaultContext implements Context {
 
     /** Gzips the buffered body when it should; set by the pipeline. */
     Compression compression = Compression.OFF;
+    /** Whether JSON answers to GET get ETags ({@link ETags}); the pipeline sets it from the config. */
+    boolean etags = true;
+    // A value a module offered with its version, and the ETag json() took from it.
+    private Object offeredValue;
+    private String offeredVersion;
+    private String versionedEtag;
 
     /** Where event streams subscribe; set by the pipeline. */
     EventChannels eventChannels = new EventChannels();
@@ -172,6 +178,7 @@ final class DefaultContext implements Context {
      */
     void reset() {
         jsonValue = null;
+        versionedEtag = null;
         problemDetail = null;
         if (baseline != null) {
             responseHeaders.clear();
@@ -505,8 +512,54 @@ final class DefaultContext implements Context {
 
     @Override
     public void json(Object value) {
+        // Exactly the value a module offered with its version, such as a @Cached entry: the version
+        // is the ETag, so a client that has it gets a 304 without the value being written.
+        String versioned = value != null && value == offeredValue && etagsApply() ? ETags.ofVersion(offeredVersion) : null;
+        if (versioned != null && clientHas(versioned)) {
+            bytes(new byte[0], "application/json");
+            header("ETag", versioned);
+            status = 304;
+            jsonValue = value;
+            return;
+        }
         bytes(Json.writeOutgoing(value).getBytes(StandardCharsets.UTF_8), "application/json");
         jsonValue = value;
+        versionedEtag = versioned;
+    }
+
+    void offerVersion(Object value, String version) {
+        offeredValue = value;
+        offeredVersion = version;
+    }
+
+    private boolean etagsApply() {
+        return etags && (method == HttpMethod.GET || method == HttpMethod.HEAD) && status == 200;
+    }
+
+    private boolean clientHas(String etag) {
+        return header("If-None-Match").filter(listed -> ETags.listed(listed, etag)).isPresent();
+    }
+
+    /**
+     * Gives a JSON answer to GET its ETag, unless the handler set one, and turns it into a 304
+     * when the request's If-None-Match lists it. The pipeline calls it once the route has answered.
+     */
+    void conditional() {
+        if (!etagsApply() || !responded || streamWriter != null) {
+            return;
+        }
+        String type = MediaTypes.essence(responseHeaders.getOrDefault("Content-Type", "").toLowerCase(java.util.Locale.ROOT));
+        if (!type.equals("application/json") && !type.endsWith("+json")) {
+            return;
+        }
+        String name = responseHeaders.keySet().stream().filter(n -> n.equalsIgnoreCase("ETag")).findFirst().orElse(null);
+        String etag = name != null ? responseHeaders.get(name) : versionedEtag != null ? versionedEtag : ETags.of(responseBody);
+        if (name == null) {
+            responseHeaders.put("ETag", etag);
+        }
+        if (clientHas(etag)) {
+            status = 304;
+        }
     }
 
     @Override
@@ -526,6 +579,7 @@ final class DefaultContext implements Context {
         streamWriter = null;
         responded = true;
         jsonValue = null;
+        versionedEtag = null;
     }
 
     @Override
@@ -629,7 +683,7 @@ final class DefaultContext implements Context {
     private boolean notModified(Download download) {
         Optional<String> ifNoneMatch = header("If-None-Match");
         if (ifNoneMatch.isPresent()) {
-            return download.etag() != null && etagListed(ifNoneMatch.get(), download.etag());
+            return download.etag() != null && ETags.listed(ifNoneMatch.get(), download.etag());
         }
         Optional<String> ifModifiedSince = header("If-Modified-Since");
         if (ifModifiedSince.isPresent() && download.lastModified() != null) {
@@ -653,17 +707,6 @@ final class DefaultContext implements Context {
         java.time.Instant date = httpDate(value);
         return date != null && download.lastModified() != null
             && download.lastModified().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).equals(date);
-    }
-
-    private static boolean etagListed(String header, String etag) {
-        String bare = etag.startsWith("W/") ? etag.substring(2) : etag;
-        for (String candidate : header.split(",")) {
-            String c = candidate.strip();
-            if (c.equals("*") || (c.startsWith("W/") ? c.substring(2) : c).equals(bare)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static java.time.Instant httpDate(String value) {

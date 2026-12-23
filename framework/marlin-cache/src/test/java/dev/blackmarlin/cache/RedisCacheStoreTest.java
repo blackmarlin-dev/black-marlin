@@ -34,6 +34,11 @@ class RedisCacheStoreTest {
             a.put("products", "[2]", List.of(new Product(2, "two")), Duration.ofMinutes(1), type);
             assertEquals(Optional.of(List.of(new Product(1, "one"))), b.get("products", "[1]", type), "another instance reads it");
             assertTrue(one.get("cache:products:[1]").orElseThrow().contains("\"name\":\"one\""));
+            // Every instance gives an entry the same version, and storing another value changes it.
+            String version = a.getVersioned("products", "[2]", type).orElseThrow().version();
+            assertEquals(version, b.getVersioned("products", "[2]", type).orElseThrow().version());
+            b.put("products", "[2]", List.of(new Product(2, "deux")), Duration.ofMinutes(1), type);
+            assertTrue(!version.equals(a.getVersioned("products", "[2]", type).orElseThrow().version()), "a new value, a new version");
 
             b.evict("products", "[1]");
             assertEquals(Optional.empty(), a.get("products", "[1]", type));

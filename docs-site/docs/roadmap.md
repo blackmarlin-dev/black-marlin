@@ -90,10 +90,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
 10. Server-sent events (ADR 0064) are done: a route method that takes an `EventStream` sends
     events as they happen, `EventChannels` publishes to subscribed streams on every instance, and
     the TypeScript client subscribes and reconnects with `Last-Event-ID`.
-11. The TypeScript client's query cache (ADR 0043): phases 1 and 2 are done, with
+11. The TypeScript client's query cache (ADR 0043): phases 1 to 3 are done, with
     `createCache()`, refreshing by path and by `@Reads`/`@Changes` tags, TanStack options, React,
-    Vue, Svelte and Angular bindings, persistence, server-side rendering and offline changes.
-    ETags tied to `@Cached`, and live refreshing over server-sent events, follow.
+    Vue, Svelte and Angular bindings, persistence, server-side rendering, offline changes, and
+    ETags with 304s (tied to `@Cached`). Live refreshing over server-sent events follows.
 12. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
     sign-out, new-device emails and trusted devices, with the TypeScript client sending the
     device's details; `marlin add network` for IP, ISP and Tor sightings. Locations and risk

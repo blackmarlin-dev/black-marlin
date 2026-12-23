@@ -1,5 +1,6 @@
 package dev.blackmarlin.cache;
 
+import dev.blackmarlin.core.http.ETags;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -33,6 +34,8 @@ public final class Cache<T> {
     private final Duration ttl;
     private final boolean local;
     private final TypeReference<T> type;
+    /** The cache's name in ETag versions: letters, digits, '.', '-' and '_'. */
+    private final String versionName;
     // Bumped by every eviction, so a value loaded while one happened isn't stored.
     private final AtomicLong epoch = new AtomicLong();
     private final ConcurrentHashMap<String, CompletableFuture<Object>> loading = new ConcurrentHashMap<>();
@@ -48,6 +51,7 @@ public final class Cache<T> {
         this.ttl = ttl;
         this.local = local;
         this.type = type;
+        this.versionName = name.replaceAll("[^A-Za-z0-9._-]", "_");
     }
 
     public String name() {
@@ -97,10 +101,15 @@ public final class Cache<T> {
         String k = owner.key(key);
         CacheStore store = settings.store();
         try {
-            Optional<T> hit = store.get(name, k, type);
+            Optional<CacheStore.Versioned<T>> hit = store.getVersioned(name, k, type);
             if (hit.isPresent()) {
                 hits.increment();
-                return fromValue.apply(hit.get());
+                T value = hit.get().value();
+                if (hit.get().version() != null) {
+                    // A route answering with exactly this value sends the version as its ETag.
+                    ETags.offer(value, versionName + "." + hit.get().version());
+                }
+                return fromValue.apply(value);
             }
         } catch (RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "Cache " + name + " couldn't be read, so the value is loaded: " + e.getMessage());

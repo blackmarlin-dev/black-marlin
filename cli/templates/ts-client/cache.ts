@@ -2,7 +2,7 @@
 // refreshed when they go stale, and refreshed after the changes that affect them, by path and by
 // the routes' @Reads and @Changes tags. It's the same in every generated client; don't edit it.
 // Nothing here is bundled unless the app imports createCache or tanstack.
-import type { CacheLink, CallOptions, Client, RouteDef, Slice } from "./runtime";
+import type { CacheLink, CallOptions, Client, Result, RouteDef, Slice } from "./runtime";
 
 /** A generated call the cache can run: `api.orders.findOne`. */
 export interface Queryable<A, R> {
@@ -135,6 +135,8 @@ export interface DehydratedQuery {
   args: Record<string, unknown>;
   data: unknown;
   updatedAt: number;
+  /** The server's ETag for the data, sent back when it's revalidated. */
+  etag?: string | null;
 }
 
 /** The cache's data, for server-side rendering: `cache.dehydrate()` on the server, `cache.hydrate(state)` in the browser. */
@@ -259,9 +261,11 @@ interface CacheEntry {
   key: readonly unknown[];
   route: RouteDef;
   args: Record<string, unknown>;
-  /** How to fetch it; null for data from hydrate() that no query has used yet. */
-  run: ((signal: AbortSignal) => Promise<unknown>) | null;
+  /** How to fetch it, with the ETag of the data it has; null for data from hydrate() that no query has used yet. */
+  run: ((signal: AbortSignal, etag: string | null) => Promise<Fetched>) | null;
   state: QueryState<unknown>;
+  /** The server's ETag for the data, or null when the data didn't come from the server as it is. */
+  etag: string | null;
   invalid: boolean;
   inflight: Promise<unknown> | null;
   controller: AbortController | null;
@@ -269,6 +273,25 @@ interface CacheEntry {
   watchers: Map<() => void, QueryOptions<unknown>>;
   gc: ReturnType<typeof setTimeout> | null;
   intervals: Map<() => void, ReturnType<typeof setInterval>>;
+}
+
+/** A fetch's answer: the data, or `unchanged` when the server answered 304 to its ETag. */
+interface Fetched {
+  data: unknown;
+  etag: string | null;
+  unchanged: boolean;
+}
+
+/**
+ * Fetches a call, sending the ETag of the data the cache has, so unchanged data comes back as a
+ * 304 without a body (ADR 0043).
+ */
+async function fetchCall<A, R>(call: Queryable<A, R>, args: A, signal: AbortSignal, etag: string | null): Promise<Fetched> {
+  const pending = call(args, { signal, headers: etag ? { "If-None-Match": etag } : undefined }) as Promise<R> & { result?: () => Promise<Result<R>> };
+  if (typeof pending.result !== "function") return { data: await pending, etag: null, unchanged: false };
+  const answer = await pending.result();
+  if (!answer.ok) throw answer.error;
+  return { data: answer.data, etag: answer.response?.headers.get("ETag") ?? null, unchanged: answer.status === 304 };
 }
 
 const PENDING: QueryState<unknown> = { data: undefined, error: undefined, status: "pending", fetching: false, stale: true, updatedAt: 0 };
@@ -386,7 +409,7 @@ export function createCache(options: CacheOptions = {}): QueryCache {
 
   const setState = (entry: CacheEntry, change: Partial<QueryState<unknown>>) => {
     entry.state = { ...entry.state, ...change };
-    if (change.data !== undefined || change.status === "pending") saveSoon();
+    if (change.updatedAt !== undefined || change.status === "pending") saveSoon();
     notify(entry);
   };
 
@@ -438,12 +461,12 @@ export function createCache(options: CacheOptions = {}): QueryCache {
     entry.invalid || entry.state.status !== "success" || Date.now() - entry.state.updatedAt >= fresh;
 
   const entryOf = (key: readonly unknown[], route: RouteDef, args: Record<string, unknown>,
-                   run: (signal: AbortSignal) => Promise<unknown>, initial?: unknown): CacheEntry => {
+                   run: (signal: AbortSignal, etag: string | null) => Promise<Fetched>, initial?: unknown): CacheEntry => {
     const id = hash(key);
     let entry = entries.get(id);
     if (!entry) {
       entry = {
-        key, route, args, run, invalid: false, inflight: null, controller: null, watchers: new Map(), gc: null, intervals: new Map(),
+        key, route, args, run, invalid: false, inflight: null, controller: null, watchers: new Map(), gc: null, intervals: new Map(), etag: null,
         state: initial === undefined ? PENDING : { ...PENDING, data: initial, status: "success" },
       };
       entries.set(id, entry);
@@ -472,12 +495,17 @@ export function createCache(options: CacheOptions = {}): QueryCache {
     const controller = new AbortController();
     entry.controller = controller;
     setState(entry, { fetching: true });
-    const run = entry.run(controller.signal).then(
-      (data) => {
+    const run = entry.run(controller.signal, entry.state.status === "success" ? entry.etag : null).then(
+      (fetched) => {
         if (entry.controller !== controller) return entry.state.data;
         entry.invalid = false;
-        setState(entry, { data, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
-        return data;
+        if (fetched.unchanged) {
+          setState(entry, { error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
+          return entry.state.data;
+        }
+        entry.etag = fetched.etag;
+        setState(entry, { data: fetched.data, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
+        return fetched.data;
       },
       (error) => {
         if (entry.controller !== controller) return entry.state.data;
@@ -609,7 +637,7 @@ export function createCache(options: CacheOptions = {}): QueryCache {
   };
 
   const callEntry = <A, R>(call: Queryable<A, R>, args: A, initial?: R) =>
-    entryOf(call.key(args), call.route, (args ?? {}) as Record<string, unknown>, (signal) => call(args, { signal }), initial);
+    entryOf(call.key(args), call.route, (args ?? {}) as Record<string, unknown>, (signal, etag) => fetchCall(call, args, signal, etag), initial);
 
   /** A PUT or PATCH of one record (a path with a parameter) and the GET of that same record. */
   const sameTarget = (entry: CacheEntry, route: RouteDef, args: Record<string, unknown>) =>
@@ -627,7 +655,7 @@ export function createCache(options: CacheOptions = {}): QueryCache {
         call({ ...args, cursor: cursor ?? undefined } as A, { signal });
       let entry: CacheEntry;
       // A refresh fetches as many pages as were shown, following the new cursors.
-      const run = async (signal: AbortSignal) => {
+      const run = async (signal: AbortSignal): Promise<Fetched> => {
         const shown = Math.max(1, (entry.state.data as Slice<T>[] | undefined)?.length ?? 1);
         const pages: Slice<T>[] = [];
         let cursor: string | null | undefined = undefined;
@@ -636,7 +664,7 @@ export function createCache(options: CacheOptions = {}): QueryCache {
           pages.push(next);
           cursor = next.next;
         } while (cursor && pages.length < shown);
-        return pages;
+        return { data: pages, etag: null, unchanged: false };
       };
       entry = entryOf(["infinite", ...call.key(args as A)], call.route, args as Record<string, unknown>, run, options.initialData);
       const base = watch(entry, options, () => options.placeholderData);
@@ -689,6 +717,8 @@ export function createCache(options: CacheOptions = {}): QueryCache {
       entry.controller?.abort();
       entry.controller = null;
       entry.inflight = null;
+      // Not the server's data any more, so a 304 mustn't keep it.
+      entry.etag = null;
       setState(entry, { data: next, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
       entry.invalid = false;
       return before;
@@ -711,6 +741,7 @@ export function createCache(options: CacheOptions = {}): QueryCache {
         entry.controller = null;
         entry.inflight = null;
         entry.invalid = false;
+        entry.etag = null;
         setState(entry, PENDING);
         if ([...entry.watchers.values()].some((o) => o.enabled !== false)) load(entry);
       }
@@ -793,7 +824,8 @@ export function createCache(options: CacheOptions = {}): QueryCache {
     dehydrate: () => ({
       queries: [...entries].filter(([, e]) => e.state.status === "success" && e.state.data !== undefined
         && (e.route.returns === "json" || e.route.returns === "optional" || e.route.returns === "text"))
-        .map(([id, e]) => ({ id, key: e.key, route: plainRoute(e.route), args: e.args, data: e.state.data, updatedAt: e.state.updatedAt })),
+        .map(([id, e]) => ({ id, key: e.key, route: plainRoute(e.route), args: e.args, data: e.state.data, updatedAt: e.state.updatedAt,
+          etag: e.etag })),
     }),
 
     hydrate: (state) => {
@@ -803,11 +835,12 @@ export function createCache(options: CacheOptions = {}): QueryCache {
         if (!entry) {
           const created: CacheEntry = {
             key: q.key, route: q.route, args: q.args, run: null, invalid: false, inflight: null, controller: null,
-            watchers: new Map(), gc: null, intervals: new Map(), state: { ...PENDING, ...data },
+            watchers: new Map(), gc: null, intervals: new Map(), state: { ...PENDING, ...data }, etag: q.etag ?? null,
           };
           entries.set(q.id, created);
           scheduleGc(q.id, created);
         } else if (entry.state.updatedAt < q.updatedAt) {
+          entry.etag = q.etag ?? null;
           setState(entry, data);
         }
       }
@@ -826,6 +859,7 @@ export function createCache(options: CacheOptions = {}): QueryCache {
           entry.controller = null;
           entry.inflight = null;
           entry.invalid = false;
+          entry.etag = null;
           setState(entry, { data, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
         } else if (affects(route, entry.route.path, entry.route.reads ?? [])) {
           markStale(entry);

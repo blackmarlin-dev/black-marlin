@@ -264,6 +264,104 @@ abstract class EngineContract {
         assertEquals(0, head.body().length);
     }
 
+    // ---- ETags (ADR 0043) ----
+
+    /** Counts how often it's written as JSON, through its accessor. */
+    public record Counted(String name) {
+        static final java.util.concurrent.atomic.AtomicInteger WRITES = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public String name() {
+            WRITES.incrementAndGet();
+            return name;
+        }
+    }
+
+    private MarlinApp tagging(String... args) {
+        MarlinApp marlin = app(args);
+        marlin.route(HttpMethod.GET, "/order", List.of(), ctx -> ctx.json(Map.of("id", 7, "status", "PAID")), "test#order");
+        marlin.route(HttpMethod.POST, "/order", List.of(), ctx -> ctx.json(Map.of("id", 7)), "test#change");
+        marlin.route(HttpMethod.GET, "/own", List.of(), ctx -> ctx.header("ETag", "\"mine\"").json(Map.of("id", 7)), "test#own");
+        marlin.route(HttpMethod.GET, "/text", List.of(), ctx -> ctx.text("hello"), "test#text");
+        marlin.route(HttpMethod.GET, "/missing", List.of(), ctx -> ctx.status(404).json(Map.of("id", 7)), "test#missing");
+        Counted kept = new Counted("kept");
+        marlin.route(HttpMethod.GET, "/versioned", List.of(), ctx -> {
+            dev.blackmarlin.core.http.ETags.offer(kept, "products.7");
+            ctx.json(kept);
+        }, "test#versioned");
+        marlin.route(HttpMethod.GET, "/copy", List.of(), ctx -> {
+            dev.blackmarlin.core.http.ETags.offer(kept, "products.7");
+            ctx.json(new Counted("kept"));
+        }, "test#copy");
+        String big = "{\"orders\":[" + "{\"id\":1,\"status\":\"PAID\"},".repeat(200) + "{}]}";
+        marlin.route(HttpMethod.GET, "/big", List.of(), ctx -> ctx.bytes(big.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            "application/json"), "test#big");
+        return marlin;
+    }
+
+    @Test
+    void jsonAnswersToGetCarryAnEtagAndUnchangedOnesAre304() throws Exception {
+        RunningApp app = listen(tagging());
+        HttpResponse<String> first = get(app, "/order");
+        String etag = first.headers().firstValue("ETag").orElse("");
+        assertTrue(etag.matches("\"[A-Za-z0-9_-]{22}\""), "a hash of the body: " + etag);
+        assertEquals(etag, get(app, "/order").headers().firstValue("ETag").orElse(""), "the same body, the same ETag");
+
+        HttpResponse<String> unchanged = get(app, "/order", "If-None-Match", etag);
+        assertEquals(304, unchanged.statusCode());
+        assertEquals("", unchanged.body());
+        assertEquals(etag, unchanged.headers().firstValue("ETag").orElse(""));
+        assertEquals(304, get(app, "/order", "If-None-Match", "\"other\", W/" + etag).statusCode(), "weak and listed match");
+        assertEquals(304, send(app, "HEAD", "/order", null, "If-None-Match", etag).statusCode());
+        HttpResponse<String> changed = get(app, "/order", "If-None-Match", "\"other\"");
+        assertEquals(200, changed.statusCode());
+        assertTrue(changed.body().contains("PAID"), changed.body());
+
+        assertTrue(send(app, "POST", "/order", "", "If-None-Match", etag).headers().firstValue("ETag").isEmpty(), "only GET");
+        assertTrue(get(app, "/text").headers().firstValue("ETag").isEmpty(), "only JSON");
+        HttpResponse<String> missing = get(app, "/missing", "If-None-Match", "*");
+        assertEquals(404, missing.statusCode(), "only a 200");
+        assertTrue(missing.headers().firstValue("ETag").isEmpty());
+        HttpResponse<String> own = get(app, "/own", "If-None-Match", "\"mine\"");
+        assertEquals(304, own.statusCode(), "a handler's own ETag is kept, and compared");
+        assertEquals("\"mine\"", own.headers().firstValue("ETag").orElse(""));
+    }
+
+    @Test
+    void anOfferedVersionIsTheEtagAndA304SkipsWritingTheJson() throws Exception {
+        RunningApp app = listen(tagging());
+        Counted.WRITES.set(0);
+        HttpResponse<String> first = get(app, "/versioned");
+        assertEquals("\"vproducts.7\"", first.headers().firstValue("ETag").orElse(""));
+        assertEquals("{\"name\":\"kept\"}", first.body());
+        assertEquals(1, Counted.WRITES.get());
+        HttpResponse<String> unchanged = get(app, "/versioned", "If-None-Match", "\"vproducts.7\"");
+        assertEquals(304, unchanged.statusCode());
+        assertEquals(1, Counted.WRITES.get(), "the 304 didn't write the value");
+        // An equal value that isn't the offered one gets a hash.
+        String copied = get(app, "/copy").headers().firstValue("ETag").orElse("");
+        assertTrue(copied.matches("\"[A-Za-z0-9_-]{22}\""), copied);
+        assertThrows(IllegalArgumentException.class, () -> dev.blackmarlin.core.http.ETags.offer("x", "has space"));
+    }
+
+    @Test
+    void aCompressedBodyHasAWeakEtagThatStillMatches() throws Exception {
+        RunningApp app = listen(tagging("--marlin.server.compression.enabled=true"));
+        HttpResponse<byte[]> gzipped = bytes(app, "GET", "/big", "Accept-Encoding", "gzip");
+        String etag = gzipped.headers().firstValue("ETag").orElse("");
+        assertTrue(etag.startsWith("W/\""), etag);
+        assertEquals(304, bytes(app, "GET", "/big", "Accept-Encoding", "gzip", "If-None-Match", etag).statusCode());
+        assertEquals(304, bytes(app, "GET", "/big", "If-None-Match", etag).statusCode(), "the same data uncompressed");
+    }
+
+    @Test
+    void etagsCanBeTurnedOff() throws Exception {
+        RunningApp app = listen(tagging("--marlin.http.etags=false"));
+        HttpResponse<String> response = get(app, "/order", "If-None-Match", "*");
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("ETag").isEmpty());
+    }
+
     private static byte[] gzip(byte[] body) throws java.io.IOException {
         var out = new java.io.ByteArrayOutputStream();
         try (var gz = new java.util.zip.GZIPOutputStream(out)) {

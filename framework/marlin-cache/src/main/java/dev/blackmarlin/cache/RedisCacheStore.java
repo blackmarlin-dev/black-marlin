@@ -30,6 +30,12 @@ public final class RedisCacheStore implements CacheStore {
         return redis.get(key(cache, key)).map(json -> Json.read(json, type));
     }
 
+    /** The version is a hash of the stored JSON, so every instance gives the same one. */
+    @Override
+    public <T> Optional<Versioned<T>> getVersioned(String cache, String key, TypeReference<T> type) {
+        return redis.get(key(cache, key)).map(json -> new Versioned<>(Json.read(json, type), dev.blackmarlin.core.http.ETags.versionOf(json)));
+    }
+
     @Override
     public <T> void put(String cache, String key, T value, Duration ttl, TypeReference<T> type) {
         redis.set(key(cache, key), Json.write(value), ttl);

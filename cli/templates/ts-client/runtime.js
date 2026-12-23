@@ -312,6 +312,9 @@ export class Client {
             }
             if (route.returns === "optional" && response.status === 404)
                 return { data: null, response };
+            // Asked with If-None-Match, as the query cache does: unchanged, so no data; `.result()` has the 304.
+            if (response.status === 304 && request.headers.has("If-None-Match"))
+                return { data: undefined, response };
             if (RETRIED.has(response.status) && attemptNo < retries) {
                 await sleep(response.status === 429 ? retryAfter(response) ?? backoff(attemptNo) : backoff(attemptNo));
                 continue;

@@ -1,6 +1,6 @@
 # 0043. A query cache in the TypeScript client, with keys and invalidation from the backend
 
-**Status:** accepted; phases 1 and 2 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
+**Status:** accepted; phases 1 to 3 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
 
 ## Context
 The generated client (`marlin ts-client`) calls the API with typed functions, retries, timeouts,
@@ -166,6 +166,40 @@ them.
   changed API, hydrate and the queue against the live app. It also renders a Vue component, a
   compiled Svelte 5 component and Angular signals (zoneless, in jsdom). A client-only bundle
   still has none of the cache's code.
+
+## Phase 3 as built
+- **ETags in core:** every `200` JSON answer to GET or HEAD gets an `ETag`, the first 128 bits
+  of the body's SHA-256, unless the handler set one.
+  - A matching `If-None-Match` (weak comparison, or `*`) turns it into a 304 with no body.
+  - This happens after the route answers and before the request is logged, so logs, metrics
+    and observers see the 304.
+  - `marlin.http.etags: false` turns it off. Compression still makes the ETag weak.
+  - `Cache-Control: no-store` stays the default: browsers keep nothing, and the client cache
+    sends `If-None-Match` itself.
+- **Tied to `@Cached`:** `ETags.offer(value, version)` (core) lets a module name the version of
+  a value it hands out during a request.
+  - When the route answers with that same object, the ETag is `"v<version>"`. A match is a 304
+    before anything is written as JSON.
+  - `CacheStore.getVersioned` gives an entry's version. A hit offers `<cache>.<version>`.
+  - In memory, the version is a random part per store and a count of the values stored. In
+    Redis, it's a hash of the stored JSON, the same on every instance. Other stores give none
+    and get hashed ETags.
+  - The miss that fills an entry has a hashed ETag, so a client downloads once more before its
+    first 304.
+  - The handler still runs, so the database is skipped only on a cache hit, as before. The
+    ETag saves the download, and with `@Cached`, the JSON.
+- **Client:** the cache sends the ETag of the data it has when it refreshes a query.
+  - On a 304 it keeps the data and marks it fresh.
+  - Data the cache changed itself (`set`, or a PUT's answer) has no ETag, so a 304 never keeps
+    it.
+  - ETags are saved with `persist` and carried by `dehydrate`.
+  - The runtime passes a 304 to a request that sent `If-None-Match` through as a success
+    without data. `.result()` shows the status.
+- Tests:
+  - the engine contract checks hashes, 304s, weak ETags, HEAD and offered versions on both
+    engines, including that a 304 doesn't write the value;
+  - marlin-cache checks a cached route end to end and both stores' versions (Redis in Docker);
+  - the e2e checks a 200, a 304, a change and an optimistic `set` through the client.
 
 ## Not doing
 - A general state manager: the cache holds server data, not UI state.

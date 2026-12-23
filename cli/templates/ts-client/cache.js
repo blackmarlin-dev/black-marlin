@@ -33,6 +33,19 @@ export function tanstack(queryClient) {
         },
     };
 }
+/**
+ * Fetches a call, sending the ETag of the data the cache has, so unchanged data comes back as a
+ * 304 without a body (ADR 0043).
+ */
+async function fetchCall(call, args, signal, etag) {
+    const pending = call(args, { signal, headers: etag ? { "If-None-Match": etag } : undefined });
+    if (typeof pending.result !== "function")
+        return { data: await pending, etag: null, unchanged: false };
+    const answer = await pending.result();
+    if (!answer.ok)
+        throw answer.error;
+    return { data: answer.data, etag: answer.response?.headers.get("ETag") ?? null, unchanged: answer.status === 304 };
+}
 const PENDING = { data: undefined, error: undefined, status: "pending", fetching: false, stale: true, updatedAt: 0 };
 const IDLE = { status: "idle", data: undefined, error: undefined };
 /** A route as data: without its body check, a function. */
@@ -125,7 +138,7 @@ export function createCache(options = {}) {
     };
     const setState = (entry, change) => {
         entry.state = { ...entry.state, ...change };
-        if (change.data !== undefined || change.status === "pending")
+        if (change.updatedAt !== undefined || change.status === "pending")
             saveSoon();
         notify(entry);
     };
@@ -181,7 +194,7 @@ export function createCache(options = {}) {
         let entry = entries.get(id);
         if (!entry) {
             entry = {
-                key, route, args, run, invalid: false, inflight: null, controller: null, watchers: new Map(), gc: null, intervals: new Map(),
+                key, route, args, run, invalid: false, inflight: null, controller: null, watchers: new Map(), gc: null, intervals: new Map(), etag: null,
                 state: initial === undefined ? PENDING : { ...PENDING, data: initial, status: "success" },
             };
             entries.set(id, entry);
@@ -212,12 +225,17 @@ export function createCache(options = {}) {
         const controller = new AbortController();
         entry.controller = controller;
         setState(entry, { fetching: true });
-        const run = entry.run(controller.signal).then((data) => {
+        const run = entry.run(controller.signal, entry.state.status === "success" ? entry.etag : null).then((fetched) => {
             if (entry.controller !== controller)
                 return entry.state.data;
             entry.invalid = false;
-            setState(entry, { data, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
-            return data;
+            if (fetched.unchanged) {
+                setState(entry, { error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
+                return entry.state.data;
+            }
+            entry.etag = fetched.etag;
+            setState(entry, { data: fetched.data, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
+            return fetched.data;
         }, (error) => {
             if (entry.controller !== controller)
                 return entry.state.data;
@@ -364,7 +382,7 @@ export function createCache(options = {}) {
         };
         return query;
     };
-    const callEntry = (call, args, initial) => entryOf(call.key(args), call.route, (args ?? {}), (signal) => call(args, { signal }), initial);
+    const callEntry = (call, args, initial) => entryOf(call.key(args), call.route, (args ?? {}), (signal, etag) => fetchCall(call, args, signal, etag), initial);
     /** A PUT or PATCH of one record (a path with a parameter) and the GET of that same record. */
     const sameTarget = (entry, route, args) => (route.method === "PUT" || route.method === "PATCH") && route.path.includes("{")
         && entry.route.method === "GET" && entry.route.path === route.path
@@ -384,7 +402,7 @@ export function createCache(options = {}) {
                     pages.push(next);
                     cursor = next.next;
                 } while (cursor && pages.length < shown);
-                return pages;
+                return { data: pages, etag: null, unchanged: false };
             };
             entry = entryOf(["infinite", ...call.key(args)], call.route, args, run, options.initialData);
             const base = watch(entry, options, () => options.placeholderData);
@@ -438,6 +456,8 @@ export function createCache(options = {}) {
             entry.controller?.abort();
             entry.controller = null;
             entry.inflight = null;
+            // Not the server's data any more, so a 304 mustn't keep it.
+            entry.etag = null;
             setState(entry, { data: next, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
             entry.invalid = false;
             return before;
@@ -459,6 +479,7 @@ export function createCache(options = {}) {
                 entry.controller = null;
                 entry.inflight = null;
                 entry.invalid = false;
+                entry.etag = null;
                 setState(entry, PENDING);
                 if ([...entry.watchers.values()].some((o) => o.enabled !== false))
                     load(entry);
@@ -545,7 +566,8 @@ export function createCache(options = {}) {
         dehydrate: () => ({
             queries: [...entries].filter(([, e]) => e.state.status === "success" && e.state.data !== undefined
                 && (e.route.returns === "json" || e.route.returns === "optional" || e.route.returns === "text"))
-                .map(([id, e]) => ({ id, key: e.key, route: plainRoute(e.route), args: e.args, data: e.state.data, updatedAt: e.state.updatedAt })),
+                .map(([id, e]) => ({ id, key: e.key, route: plainRoute(e.route), args: e.args, data: e.state.data, updatedAt: e.state.updatedAt,
+                etag: e.etag })),
         }),
         hydrate: (state) => {
             for (const q of state?.queries ?? []) {
@@ -554,12 +576,13 @@ export function createCache(options = {}) {
                 if (!entry) {
                     const created = {
                         key: q.key, route: q.route, args: q.args, run: null, invalid: false, inflight: null, controller: null,
-                        watchers: new Map(), gc: null, intervals: new Map(), state: { ...PENDING, ...data },
+                        watchers: new Map(), gc: null, intervals: new Map(), state: { ...PENDING, ...data }, etag: q.etag ?? null,
                     };
                     entries.set(q.id, created);
                     scheduleGc(q.id, created);
                 }
                 else if (entry.state.updatedAt < q.updatedAt) {
+                    entry.etag = q.etag ?? null;
                     setState(entry, data);
                 }
             }
@@ -575,6 +598,7 @@ export function createCache(options = {}) {
                     entry.controller = null;
                     entry.inflight = null;
                     entry.invalid = false;
+                    entry.etag = null;
                     setState(entry, { data, error: undefined, status: "success", fetching: false, stale: false, updatedAt: Date.now() });
                 }
                 else if (affects(route, entry.route.path, entry.route.reads ?? [])) {
