@@ -25,14 +25,14 @@ marlin:
     payments:
       service: payments                # looked up, see below
     ledger:
-      urls: [http://10.0.0.5:8080, http://10.0.0.6:8080]
+      urls: [http://10.0.0.5:6275, http://10.0.0.6:6275]
 ```
 
 gRPC clients take the same keys under `marlin.grpc.clients.<name>`. A client has one of `url`,
 `urls` and `service`. A `service` name is looked up in this order:
 
 1. `marlin.discovery.services.<name>`, a list of addresses in config:
-   `services: { payments: [http://localhost:8081] }`. Handy in development and tests.
+   `services: { payments: [http://localhost:6276] }`. Handy in development and tests.
 2. A discovery module on the classpath, such as [marlin-consul](#consul), which asks a registry.
 3. Kubernetes, when the app runs in a cluster: the name is the Service's address,
    `http://payments`, the Service `marlin add kubernetes` writes for each app. Set
@@ -69,8 +69,8 @@ its clients call; `--graph` prints the calls as a Mermaid flowchart for a README
 ```text
 2 services in /home/me/shop:
 
-  orders    http://localhost:8080   orders/    calls payments
-  payments  http://localhost:8080   payments/
+  orders    http://localhost:6275   orders/    calls payments
+  payments  http://localhost:6276   payments/
 ```
 
 `marlin dev` in `shop/` builds and starts them all. Each gets its own port (the one it asks for,

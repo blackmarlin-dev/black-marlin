@@ -6,7 +6,7 @@ app:
 
 marlin:
   server:
-    port: 8080
+    port: 6275
   log:
     # text: readable console lines. json: one JSON object per line, for log collectors.
     # Override per profile, or with MARLIN_LOG_FORMAT=json.

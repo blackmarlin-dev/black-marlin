@@ -187,7 +187,7 @@ scrape_configs:
     authorization:
       credentials_file: /etc/prometheus/shop-ops-token
     static_configs:
-      - targets: ["shop:8080"]
+      - targets: ["shop:6275"]
 ```
 
 On Kubernetes, `marlin add kubernetes` gives the pods of an app with marlin-ops the usual scrape

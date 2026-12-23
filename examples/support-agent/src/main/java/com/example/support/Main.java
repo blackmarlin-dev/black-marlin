@@ -8,7 +8,7 @@ import dev.blackmarlin.core.http.Middlewares;
  * offline. Try:
  *
  * <pre>
- * curl -X POST localhost:8080/support/ask -H 'Content-Type: application/json' \
+ * curl -X POST localhost:6275/support/ask -H 'Content-Type: application/json' \
  *   -d '{"question":"Where is order 5b1f6c2e-0d4a-4f8e-9c1b-7a2d3e4f5a60?"}'
  * </pre>
  */

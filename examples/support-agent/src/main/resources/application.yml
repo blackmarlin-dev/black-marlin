@@ -10,4 +10,4 @@ ai:
 
 marlin:
   server:
-    port: 8080
+    port: 6275

@@ -9,7 +9,7 @@ import java.util.List;
  * @param version     the Black Marlin version
  * @param app         the app's name from {@code app.name}, or {@code null}
  * @param readyMillis time from {@code Marlin.create} until the server was listening
- * @param rows        labelled lines such as {@code listening http://127.0.0.1:8080}
+ * @param rows        labelled lines such as {@code listening http://127.0.0.1:6275}
  */
 public record StartupBanner(String version, String app, long readyMillis, List<Row> rows) {
 

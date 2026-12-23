@@ -303,7 +303,7 @@ enum OpsAction {
     /// hottest methods. The token comes from MARLIN_OPS_TOKEN, .env or the profile's secrets.
     Profile {
         /// The app's address, such as https://orders.example.com.
-        #[arg(long, default_value = "http://localhost:8080")]
+        #[arg(long, default_value = "http://localhost:6275")]
         url: String,
         /// How long to record, 1 to 120.
         #[arg(long, default_value_t = 30)]

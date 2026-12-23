@@ -9,9 +9,9 @@ marlin routes         # list routes
 marlin build          # build a distribution in build/install
 ```
 
-- Dev UI: http://localhost:8080/_marlin
-- API docs: http://localhost:8080/docs
-- Health: http://localhost:8080/health
+- Dev UI: http://localhost:6275/_marlin
+- API docs: http://localhost:6275/docs
+- Health: http://localhost:6275/health
 
 Configuration lives in `src/main/resources/application*.yml`; secrets go in `.env`
 (copy `.env.example`).

@@ -277,10 +277,15 @@ fn db_name(project: &Project) -> String {
     crate::names::snake(&project.name)
 }
 
+/// The port the prod profile listens on, which the image exposes and Kubernetes targets.
+fn prod_port(project: &Project) -> String {
+    crate::run::app_port(project, Some("prod"))
+}
+
 fn docker(project: &Project, with_compose: bool) -> Vec<(PathBuf, String)> {
     let n = name(project);
     let mut files = vec![
-        (project.root.join("Dockerfile"), DOCKERFILE.replace("{{name}}", &n)),
+        (project.root.join("Dockerfile"), DOCKERFILE.replace("{{name}}", &n).replace("{{port}}", &prod_port(project))),
         (project.root.join(".dockerignore"), DOCKERIGNORE.replace("{{name}}", &n)),
     ];
     let found = services(project);
@@ -305,10 +310,10 @@ USER 10001
 # Containers run the prod profile; its settings come from environment variables (see .env.example).
 ENV MARLIN_PROFILE=prod \
     JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
-EXPOSE 8080
+EXPOSE {{port}}
 # The image has no curl, so the check speaks HTTP through bash.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
-    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "'
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/{{port}} && printf "GET /health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "'
 # The launcher execs java, so `docker stop` (SIGTERM) reaches the app and it shuts down gracefully.
 ENTRYPOINT ["/app/bin/{{name}}"]
 "#;
@@ -329,7 +334,8 @@ fn compose(project: &Project, found: &[&Service]) -> String {
     s.push_str("# Values come from .env when it has them; the ports on your machine can be moved with\n");
     s.push_str(&format!("# {} there.\n", ports(found)));
     s.push_str(&format!("name: {n}\n\nservices:\n"));
-    s.push_str(&format!("  app:\n    build: .\n    image: {n}:latest\n    ports:\n      - \"${{APP_PORT:-8080}}:8080\"\n"));
+    let port = prod_port(project);
+    s.push_str(&format!("  app:\n    build: .\n    image: {n}:latest\n    ports:\n      - \"${{APP_PORT:-{port}}}:{port}\"\n"));
     s.push_str("    env_file:\n      - path: .env\n        required: false\n");
     s.push_str("    environment:\n      MARLIN_PROFILE: prod\n");
     if uses(found, "postgres") {
@@ -438,6 +444,7 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
     } else {
         deployment
     };
+    let deployment = deployment.replace("{{port}}", &prod_port(project));
     files.push((k8s.join("base/deployment.yaml"), deployment));
     let service = SERVICE.replace("{{name}}", &n);
     let service = if has_grpc(project) {
@@ -564,7 +571,7 @@ const SCRAPE: &str = r#"      # Prometheus reads /_marlin/ops/metrics (marlin-op
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: /_marlin/ops/metrics
-        prometheus.io/port: "8080"
+        prometheus.io/port: "{{port}}"
 "#;
 
 const DEPLOYMENT: &str = r#"apiVersion: apps/v1
@@ -597,7 +604,7 @@ spec:
           image: {{name}}
           ports:
             - name: http
-              containerPort: 8080
+              containerPort: {{port}}
           env:
             - name: MARLIN_PROFILE
               value: prod
@@ -1138,7 +1145,7 @@ mod tests {
         std::fs::write(root.join("build.gradle.kts"), "dependencies {\n    implementation(\"dev.blackmarlin:marlin-ops\") // marlin:ops\n}\n").unwrap();
         let with_ops = deployment(&project);
         assert!(with_ops.contains("  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: shop\n      # Prometheus"), "{with_ops}");
-        assert!(with_ops.contains("        prometheus.io/path: /_marlin/ops/metrics\n        prometheus.io/port: \"8080\"\n    spec:\n"), "{with_ops}");
+        assert!(with_ops.contains("        prometheus.io/path: /_marlin/ops/metrics\n        prometheus.io/port: \"6275\"\n    spec:\n"), "{with_ops}");
         std::fs::create_dir_all(root.join("k8s/base")).unwrap();
         std::fs::write(root.join("k8s/base/deployment.yaml"), "").unwrap();
         assert!(hint_after_capability(&project, "ops").unwrap().contains("marlin add kubernetes"));

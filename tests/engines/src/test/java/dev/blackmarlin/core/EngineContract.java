@@ -131,8 +131,29 @@ abstract class EngineContract {
         RunningApp first = listen(app());
         java.io.UncheckedIOException e = assertThrows(java.io.UncheckedIOException.class,
             () -> listen(app("--marlin.server.port=" + first.port())));
-        assertTrue(e.getMessage().startsWith("Cannot listen on 127.0.0.1:" + first.port() + ". Is another process using the"
-            + " port? Change marlin.server.port or set MARLIN_SERVER_PORT."), e.getMessage());
+        assertTrue(e.getMessage().startsWith("Cannot listen on 127.0.0.1:" + first.port() + ": another process is using it."
+            + " Stop that process, or change marlin.server.port (MARLIN_SERVER_PORT)."), e.getMessage());
+    }
+
+    @Test
+    void inDevATakenPortOfMarlinsRangeMovesToTheNextFreeOne() throws Exception {
+        // A port of 6275-6298 that's free, with its next one free too, held here as another program would.
+        int wanted = java.util.stream.IntStream.range(Marlin.DEFAULT_PORT, Marlin.LAST_PORT)
+            .filter(p -> free(p) && free(p + 1)).findFirst().orElseThrow();
+        try (java.net.ServerSocket taken = new java.net.ServerSocket(wanted, 50, java.net.InetAddress.getByName("127.0.0.1"))) {
+            RunningApp dev = listen(app("--profile=dev", "--marlin.server.port=" + wanted));
+            assertEquals(wanted + 1, dev.port(), "the next free port of the range");
+            assertThrows(java.io.UncheckedIOException.class, () -> listen(app("--marlin.server.port=" + wanted)),
+                "outside dev the port never moves");
+        }
+    }
+
+    private static boolean free(int port) {
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(port, 50, java.net.InetAddress.getByName("127.0.0.1"))) {
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
     }
 
     @Test

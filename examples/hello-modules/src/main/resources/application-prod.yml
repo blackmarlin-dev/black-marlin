@@ -5,4 +5,4 @@ app:
 
 marlin:
   server:
-    port: ${PORT:8080}
+    port: ${PORT:6275}

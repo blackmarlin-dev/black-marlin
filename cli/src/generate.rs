@@ -1337,14 +1337,14 @@ fn client_settings(project: &Project, key: &str) -> Result<Vec<(PathBuf, String)
     let text = std::fs::read_to_string(&yml).unwrap_or_default();
     if !crate::yaml::flatten(&text).contains_key(&format!("marlin.clients.{key}.url")) {
         let block = format!(
-            "marlin:\n  clients:\n    {key}:\n      url: ${{{env}:http://localhost:8081}}\n      # Per attempt; calls that are safe to repeat are retried on 429, 502, 503, 504 and failed connections.\n      timeout: 10s\n      retries: 2\n"
+            "marlin:\n  clients:\n    {key}:\n      url: ${{{env}:http://localhost:6276}}\n      # Per attempt; calls that are safe to repeat are retried on 429, 502, 503, 504 and failed connections.\n      timeout: 10s\n      retries: 2\n"
         );
         edits.push((yml, crate::capabilities::merge_yaml(&text, &block, &marker)));
     }
     let example = project.root.join(".env.example");
     let text = std::fs::read_to_string(&example).unwrap_or_default();
     if !text.lines().any(|l| l.starts_with(&format!("{env}="))) {
-        edits.push((example, format!("{}\n\n# marlin:{marker}:start\n# The {key} service.\n{env}=http://localhost:8081\n# marlin:{marker}:end\n", text.trim_end())));
+        edits.push((example, format!("{}\n\n# marlin:{marker}:start\n# The {key} service.\n{env}=http://localhost:6276\n# marlin:{marker}:end\n", text.trim_end())));
     }
     Ok(edits)
 }
@@ -2023,11 +2023,11 @@ mod tests {
         assert!(test.1.contains("new PaymentsApiClient_Client(http)"), "{}", test.1);
         let yml = planned.edits.iter().find(|(f, _)| f.ends_with("application.yml")).unwrap();
         let flat = crate::yaml::flatten(&yml.1);
-        assert_eq!(flat.get("marlin.clients.payments-api.url").map(String::as_str), Some("${PAYMENTS_API_URL:http://localhost:8081}"), "{}", yml.1);
+        assert_eq!(flat.get("marlin.clients.payments-api.url").map(String::as_str), Some("${PAYMENTS_API_URL:http://localhost:6276}"), "{}", yml.1);
         assert_eq!(flat.get("marlin.server.port").map(String::as_str), Some("8080"), "{}", yml.1);
         assert_eq!(yml.1.matches("marlin:").count(), 1 + yml.1.matches("# marlin:").count(), "one marlin: section: {}", yml.1);
         let env = planned.edits.iter().find(|(f, _)| f.ends_with(".env.example")).unwrap();
-        assert!(env.1.contains("PAYMENTS_API_URL=http://localhost:8081"), "{}", env.1);
+        assert!(env.1.contains("PAYMENTS_API_URL=http://localhost:6276"), "{}", env.1);
         assert_eq!(planned.registrations[0].key, "providers");
     }
 

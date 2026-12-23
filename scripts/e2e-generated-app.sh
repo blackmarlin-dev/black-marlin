@@ -53,7 +53,7 @@ for arch in layer feature hexagonal modular; do
   "$marlin" g client github -p payments --force
   grep -q "dev.blackmarlin:marlin-client" build.gradle.kts \
     || { echo "error: marlin g client didn't add marlin-client to shop-$arch's build" >&2; exit 1; }
-  grep -q 'url: ${GITHUB_URL:http://localhost:8081}' src/main/resources/application.yml \
+  grep -q 'url: ${GITHUB_URL:http://localhost:6276}' src/main/resources/application.yml \
     || { echo "error: marlin g client didn't add marlin.clients.github to shop-$arch's application.yml" >&2; exit 1; }
   "$marlin" doctor
   # Tests for the resource from the compiled metadata, added to the test classes marlin g wrote;
@@ -252,7 +252,7 @@ grep -q "0 errors" contract.txt || { echo "error: marlin contract check failed o
 step "marlin services: the four shops in one folder, and who calls whom"
 cd "$work"
 # shop-feature's payments client names shop-layer's service, which marlin dev here would wire up.
-sed -i.bak 's|      url: ${PAYMENTS_URL:http://localhost:8081}|      service: shop-layer|' shop-feature/src/main/resources/application.yml \
+sed -i.bak 's|      url: ${PAYMENTS_URL:http://localhost:6276}|      service: shop-layer|' shop-feature/src/main/resources/application.yml \
   && rm -f shop-feature/src/main/resources/application.yml.bak
 "$marlin" services | tee services.txt
 grep -q "^4 services in " services.txt && grep -q "^  shop-feature .*shop-layer (client payments)" services.txt \
@@ -483,7 +483,7 @@ step "marlin new --workspace: two apps and a library one of them uses, built as 
   cd acme
   [ -f apps/orders/build.gradle.kts ] && [ ! -e apps/orders/settings.gradle.kts ] && [ ! -e apps/orders/gradlew ] \
     || { echo "error: a workspace app should build with the workspace's settings and wrapper" >&2; exit 1; }
-  grep -q "port: 8081" apps/billing/src/main/resources/application.yml \
+  grep -q "port: 6276" apps/billing/src/main/resources/application.yml \
     || { echo "error: the second app should get the next port" >&2; exit 1; }
   if "$marlin" routes > "$work/acme-root.txt" 2>&1; then
     echo "error: marlin routes at the workspace root should say to pick an app" >&2; exit 1

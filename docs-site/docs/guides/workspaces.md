@@ -23,8 +23,8 @@ acme/
 ├── build-logic/               # marlin.app and marlin.library: Java 25, the processor, JUnit
 ├── gradlew
 ├── apps/
-│   ├── orders/                # com.acme.orders, port 8080
-│   └── billing/               # com.acme.billing, port 8081
+│   ├── orders/                # com.acme.orders, port 6275
+│   └── billing/               # com.acme.billing, port 6276
 └── libs/
 ```
 

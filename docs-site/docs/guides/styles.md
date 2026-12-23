@@ -47,7 +47,7 @@ void main() {
         .use(Middlewares.requestLogger())
         .get("/users/{id}", ctx -> ctx.json(users.findById(ctx.pathParam("id", UUID.class))))
         .post("/users", ctx -> ctx.status(201).json(users.create(ctx.body(CreateUserRequest.class))))
-        .listen(8080);
+        .listen(6275);
 }
 ```
 
