@@ -121,6 +121,20 @@ const CAPABILITIES: &[Capability] = &[
                client sends the device's key once you regenerate it (`marlin client`); other clients send a random X-Device-Id per device.",
     },
     Capability {
+        name: "network",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-network\")"],
+        build_block: "",
+        config: "marlin:\n  network:\n    # IP database files in MaxMind's format (.mmdb), such as the free GeoLite2 ASN and City files,\n    # for the ISP and country; empty for none. Keep them out of git.\n    asn-database: ${NETWORK_ASN_DATABASE:}\n    city-database: ${NETWORK_CITY_DATABASE:}\n    tor:\n      # Downloads the Tor Project's public exit list once a day.\n      enabled: true\n    # How long after the first request from an address isNewForAccount() stays true.\n    new-for: P1D\n    # Sightings unseen this long are deleted.\n    retention: P90D\n",
+        test_config: "marlin:\n  network:\n    tor:\n      enabled: false\n",
+        env: "# Paths to IP database files (.mmdb), such as GeoLite2-ASN.mmdb and GeoLite2-City.mmdb; empty for none.\nNETWORK_ASN_DATABASE=\nNETWORK_CITY_DATABASE=\n",
+        note: "network/NetworkModule provides Networks: inject NetworkContext to use the caller's address, ISP, country, Tor exit and \
+               isNewForAccount() in business logic. For the ISP and country, download MaxMind's free GeoLite2 ASN and City files \
+               (.mmdb) and set NETWORK_ASN_DATABASE and NETWORK_CITY_DATABASE in .env. Signed-in requests are recorded once per \
+               account, device and address in marlin_network_sightings. Behind a proxy, set marlin.server.trusted-proxies, or every \
+               caller has the proxy's address.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -456,6 +470,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "oauth2" && !build.contains("// marlin:accounts") {
         bail!("oauth2 signs users in to marlin-accounts accounts. Run `marlin add accounts` first, then `marlin add oauth2`.");
     }
+    if name == "network" && !build.contains("// marlin:postgres") {
+        bail!("network keeps its sightings in the database. Run `marlin add postgres` first, then `marlin add network`.");
+    }
     if name == "devices" && !build.contains("// marlin:accounts") {
         bail!("devices are the ones marlin-accounts accounts sign in on. Run `marlin add accounts` first, then `marlin add devices`.");
     }
@@ -592,6 +609,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "devices" {
         writes.extend(devices_files(project)?);
+    }
+    if name == "network" {
+        writes.extend(network_files(project)?);
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -905,6 +925,40 @@ fn devices_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>>
     let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "DevicesModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+
+/// The migration with the marlin_network_sightings table and `network/NetworkModule`, registered
+/// in AppModule's imports. Files that exist are kept, so reruns keep edits.
+fn network_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_network.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_network.sql")), crate::templates::NETWORK_MIGRATION.to_string()));
+    }
+    let module_fqn = match existing_class(project, "NetworkModule") {
+        Some(existing) => class_fqn(&existing, "NetworkModule"),
+        None => {
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let source = crate::templates::fill(crate::templates::NETWORK_MODULE, &[("basePkg", project.base_package.as_str())])
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            let base = project.java_main().join(project.base_package.replace('.', "/"));
+            writes.push((base.join("network/NetworkModule.java"), source));
+            format!("{}.network.NetworkModule", project.base_package)
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "NetworkModule", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -1598,6 +1652,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "accounts" => &["marlin_accounts", "marlin_sessions"],
         "oauth2" => &["marlin_oauth2"],
         "devices" => &["marlin_devices"],
+        "network" => &["marlin_network"],
         "queue" => &["marlin_queue"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
@@ -1762,6 +1817,25 @@ mod tests {
             assert!(read(&project, "build.gradle.kts").contains("dev.blackmarlin:marlin-devices"));
             std::fs::remove_dir_all(&project.root).unwrap();
         }
+    }
+
+    #[test]
+    fn network_needs_a_database_then_writes_its_module_and_migration() {
+        let project = app_in("network-early", Some("layer"), "");
+        let Err(error) = super::add(&project, "network", false) else { panic!("network needs postgres") };
+        assert!(error.to_string().contains("Run `marlin add postgres` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        let project = app_in("network", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        super::add(&project, "network", false).unwrap();
+        let module = read(&project, "src/main/java/com/acme/shop/network/NetworkModule.java");
+        assert!(module.contains("import com.acme.shop.database.DatabaseModule;") && module.contains("new DatabaseSightingStore(db)"), "{module}");
+        let app = read(&project, "src/main/java/com/acme/shop/AppModule.java");
+        assert!(app.contains("import com.acme.shop.network.NetworkModule;"), "{app}");
+        assert!(project.resources().join("db/migration/V1__marlin_network.sql").exists());
+        let test_config = read(&project, "src/main/resources/application-test.yml");
+        assert!(test_config.contains("enabled: false"), "the Tor list isn't downloaded in tests: {test_config}");
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]

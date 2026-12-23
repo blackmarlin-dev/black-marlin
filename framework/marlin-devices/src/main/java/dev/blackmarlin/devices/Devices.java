@@ -18,6 +18,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -62,6 +63,12 @@ public final class Devices implements SignInDevices {
     private final Duration trustFor;
     private final Duration newFor;
     private final Duration touchEvery;
+    private final Map<String, Instant> touched = new LinkedHashMap<>(256, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Instant> eldest) {
+            return size() > 10_000;
+        }
+    };
     private final Duration retention;
     private volatile Accounts accounts;
     private volatile Sessions sessions;
@@ -265,6 +272,35 @@ public final class Devices implements SignInDevices {
         }
         return device(updated.id(), updated.name(), updated.details(), updated.firstSeen().plus(newFor).isAfter(now),
             updated.isTrusted(now), updated.signedOutAt() != null, updated.firstSeen(), updated.lastSeen());
+    }
+
+    /**
+     * Keeps the device's last-seen time current: after each handler, marlin-devices reads the
+     * device of signed-in requests at most once per {@code marlin.devices.touch-every} for each
+     * account and device in this instance, so other requests cost a look in memory.
+     */
+    public void afterRequest(Context ctx) {
+        DeviceContext devices = context;
+        Optional<Principal> caller = Principal.current(ctx);
+        Optional<String> key = ctx.header(KEY_HEADER);
+        if (devices == null || caller.isEmpty() || key.isEmpty()) {
+            return;
+        }
+        String seen = caller.get().subject() + "\n" + key.get().hashCode();
+        Instant now = clock.instant();
+        synchronized (touched) {
+            Instant last = touched.get(seen);
+            if (last != null && last.plus(touchEvery).isAfter(now)) {
+                return;
+            }
+            touched.put(seen, now);
+        }
+        try {
+            devices.current();
+        } catch (RuntimeException e) {
+            System.getLogger("dev.blackmarlin.devices").log(System.Logger.Level.WARNING, "A device's last-seen time wasn't updated: "
+                + e.getMessage());
+        }
     }
 
     private static Device device(String id, String name, DeviceDetails x, boolean isNew, boolean trusted, boolean signedOut,

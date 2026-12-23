@@ -1,0 +1,9 @@
+marlin:
+  server:
+    # Tests send X-Forwarded-For to come from other addresses.
+    trusted-proxies:
+      - 127.0.0.1
+      - "::1"
+  network:
+    tor:
+      enabled: false

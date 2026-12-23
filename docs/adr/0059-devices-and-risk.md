@@ -1,6 +1,6 @@
 # 0059. Devices, network, locations and risk
 
-**Status:** accepted; phase 1 devices built, network next · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
+**Status:** accepted; phase 1 devices and network built, Dev UI next · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
 
 ## Context
 Apps that handle money or personal data all end up building the same things:
@@ -246,6 +246,27 @@ When an app has `devices`, the generated client does this without the frontend w
   (90 days) unseen; there's no separate job.
 - `signOutEverywhere` became `signOutOthers`, which keeps the current device. The connection
   type isn't collected yet.
+
+## Phase 1 as built: network
+- **Marlin reads the IP files itself.** `IpDatabase` reads MaxMind's format (record sizes 24, 28
+  and 32, IPv4 and IPv6 trees, pointers) from a memory-mapped file, in one class, rather than
+  adding MaxMind's library and its JSON dependency. Tests build their own small files, so
+  nothing is downloaded. DB-IP's Lite files use the same format and fields.
+- **No foreign key to accounts.** `account_id` is the signed-in caller's subject, so network works
+  with marlin-accounts or with any token provider's `sub`, as the ADR intends. `forget(accountId)`
+  deletes an account's rows.
+- **When rows are written.** After each handler, for signed-in callers, at most once per
+  `touch-every` (five minutes) for each account, device and address in each instance, on a
+  virtual thread. The request in between costs a look in a bounded map in memory. The sign-in
+  request itself has no caller yet, so an address is first recorded on the next request.
+- **`isNewForAccount()`** stays true for `new-for` (a day) after the first sighting of the address,
+  and an account's first address is never new, as with devices.
+- **Tor.** Downloaded once the app listens and every `refresh-every` (a day, at least ten
+  minutes), with an 8 MB cap. A failure keeps the last list, logs once, and retries within the
+  hour. Before the first success `isTor()` is unknown, never false.
+- **Not stored yet:** the connection type, which the client would declare.
+- **Devices' last seen.** Step 1 only moved `lastSeen` when something read `DeviceContext`.
+  marlin-devices now does the same after-handler touch, once per `marlin.devices.touch-every`.
 
 ## Not doing
 - Machine-learned scoring. Weights and thresholds are configuration a team can read and audit.

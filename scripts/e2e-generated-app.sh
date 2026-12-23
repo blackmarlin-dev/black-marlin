@@ -688,6 +688,21 @@ step "marlin add devices: the devices accounts sign in on, listed and renamed th
     || { echo "error: marlin routes doesn't list the devices routes" >&2; exit 1; }
 )
 
+step "marlin add network: sightings per account and address, with the Tor list off in tests"
+(
+  cd agent-api
+  "$marlin" add network
+  ls src/main/resources/db/migration/*__marlin_network.sql >/dev/null \
+    || { echo "error: marlin add network didn't write the migration" >&2; exit 1; }
+  grep -q "NetworkModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: NetworkModule isn't in AppModule's imports" >&2; exit 1; }
+  grep -q "NETWORK_ASN_DATABASE=" .env.example \
+    || { echo "error: marlin add network didn't add the IP database paths to .env.example" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "Applied 7 migrations" build/test-results/test/*.xml \
+    || { echo "error: the marlin-network migration didn't run on the test database" >&2; exit 1; }
+)
+
 step "marlin ts-client with accounts: tokens, a session, second factors and step-up, against the app on Postgres"
 (
   cd agent-api
@@ -717,7 +732,8 @@ step "marlin ts-client with accounts: tokens, a session, second factors and step
   jwt="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
   data_key="$(python3 -c 'import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
   DB_URL="jdbc:postgresql://127.0.0.1:$db_port/agentapi" DB_USER=postgres DB_PASSWORD=postgres JWT_SECRET="$jwt" \
-    build/install/agent-api/bin/agent-api --marlin.server.port="$port" --marlin.encryption.keys.k1="$data_key" > app.log 2>&1 &
+    build/install/agent-api/bin/agent-api --marlin.server.port="$port" --marlin.encryption.keys.k1="$data_key" \
+    --marlin.network.tor.enabled=false > app.log 2>&1 &
   app_pid=$!
   for _ in $(seq 1 90); do
     curl -fsS "http://127.0.0.1:$port/health/ready" >/dev/null 2>&1 && break
