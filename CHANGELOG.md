@@ -33,6 +33,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Locks for app code (ADR 0054, phase 1):** a new module, marlin-locks. `locks.tryRun(name,
+  lease, work)` runs work on one instance at a time, and `locks.acquire(name, lease, wait)` holds a
+  lock, renewed in the background, with a fencing token that grows with every new holder.
+  `LockUnavailable` answers 409. Locks are kept in Postgres, MongoDB, Redis or memory, and
+  `marlin add locks` picks the store the app has.
 - **Hashing and encryption for every app (ADR 0053):** `PasswordHasher` (Argon2id) moves from
   marlin-accounts to marlin-security, and a new `Encryptor` there encrypts any value with
   AES-256-GCM, bound to a name the caller gives, with key ids for rotation and a keyed hash for

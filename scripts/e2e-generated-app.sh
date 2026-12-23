@@ -694,6 +694,57 @@ JAVA
     || { echo "error: the worker isn't in the generated wiring" >&2; exit 1; }
 )
 
+step "marlin add locks: once-only work and fencing tokens in Postgres"
+(
+  cd agent-api
+  "$marlin" add locks
+  ls src/main/resources/db/migration/*__marlin_locks.sql >/dev/null \
+    || { echo "error: marlin add locks didn't write the migration" >&2; exit 1; }
+  grep -q "new DatabaseLocks(db)" src/main/java/com/example/agentapi/locks/LocksModule.java \
+    || { echo "error: marlin add locks didn't keep locks in Postgres on a Postgres app" >&2; exit 1; }
+  grep -q "LocksModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: LocksModule isn't in AppModule's imports" >&2; exit 1; }
+  mkdir -p src/test/java/com/example/agentapi/locks
+  cat > src/test/java/com/example/agentapi/locks/LocksAppTest.java <<'JAVA'
+package com.example.agentapi.locks;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.locks.Lock;
+import dev.blackmarlin.locks.LockUnavailable;
+import dev.blackmarlin.locks.Locks;
+import dev.blackmarlin.testing.MarlinTest;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class LocksAppTest {
+
+    @Test
+    void oneHolderAtATimeWithGrowingTokens(Locks locks) {
+        long first;
+        try (Lock lock = locks.acquire("rebuild-index", Duration.ofSeconds(5), Duration.ofSeconds(1))) {
+            first = lock.token();
+            AtomicBoolean ran = new AtomicBoolean();
+            assertFalse(locks.tryRun("rebuild-index", Duration.ofSeconds(5), () -> ran.set(true)));
+            assertFalse(ran.get());
+            assertThrows(LockUnavailable.class, () -> locks.acquire("rebuild-index", Duration.ofSeconds(5), Duration.ofMillis(100)));
+        }
+        try (Lock lock = locks.acquire("rebuild-index", Duration.ofSeconds(5), Duration.ofSeconds(1))) {
+            assertTrue(lock.token() > first, "the token grows with each holder");
+        }
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="oneHolderAtATimeWithGrowingTokens' build/test-results/test/*LocksAppTest*.xml \
+    || { echo "error: LocksAppTest didn't run" >&2; exit 1; }
+)
+
 step "marlin add storage: an @Form upload stored, served back and shared with a signed link"
 (
   cd agent-api

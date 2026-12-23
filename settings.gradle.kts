@@ -36,6 +36,7 @@ include(
     "framework:marlin-client",
     "framework:marlin-consul",
     "framework:marlin-scheduler",
+    "framework:marlin-locks",
     "framework:marlin-queue",
     "framework:marlin-kafka",
     "framework:marlin-grpc",

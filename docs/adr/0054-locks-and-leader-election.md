@@ -1,6 +1,6 @@
 # 0054. Locks and leader election for app code
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0036](0036-kafka-events-and-outbox.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0036](0036-kafka-events-and-outbox.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 Several parts of Marlin already make sure only one instance does something:
@@ -68,6 +68,29 @@ try (Lock lock = locks.acquire("order:" + id, Duration.ofSeconds(30), Duration.o
 1. marlin-locks with `Locks`, `Lock`, fencing tokens, the Postgres, MongoDB, Redis and memory
    stores, `marlin add locks`, tests on each store.
 2. `@Leader`, the Dev UI view, the scheduler on top.
+
+### Phase 1 as built (2026-12-23)
+- `Locks.of(store)` with `tryRun`, `tryAcquire` and `acquire(name, lease, wait)`. `acquire`
+  retries with a wait that doubles from 25 ms to 500 ms, then throws `LockUnavailable` (409).
+  Names are 1 to 200 characters; leases are at least 100 ms.
+- Each acquisition is a new owner (the host name and two random parts), so a second `acquire`
+  of a held name waits even on the same instance. One daemon thread renews every held lock at a
+  third of its lease. A store that answers "not yours" marks the lock lost at once; a store that
+  fails marks it lost only once a whole lease has passed without a renewal. `Locks` is a
+  `Lifecycle`: on stop it releases what it holds.
+- `LockStore` is three calls: `tryAcquire(name, owner, lease)` returns the new token or -1,
+  `renew(name, owner, token, lease)` and `release(name, owner, token)`.
+- Postgres: one `insert ... on conflict (name) do update ... where owner is null or lease_until
+  < now() returning token`, so leases use the database's clock. The `marlin_locks` table keeps
+  the row after release, so the token keeps growing.
+- MongoDB: `findOneAndUpdate` with an upsert and an update pipeline that takes the lock only when
+  it's free or lapsed (`$$NOW`); an upsert can't filter on `$expr`, so the check is in the
+  pipeline. A duplicate key from a racing upsert means someone else won.
+- Redis: Lua scripts. The token is a counter in its own key (`locks:<name>:token`), so it
+  survives the lock key expiring.
+- `marlin add locks` picks Postgres (with the migration), then MongoDB (writing `MongoModule`
+  if missing), then Redis, then memory with a note. `marlin remove locks` keeps the migration.
+- One contract test suite runs on each store, including eight threads racing for one lock.
 
 ## Not doing
 - Redlock across several Redis servers: its safety depends on timing assumptions; one Redis or

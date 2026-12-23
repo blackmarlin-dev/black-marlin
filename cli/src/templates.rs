@@ -77,6 +77,10 @@ templates! {
     KAFKA_MONGO_MODULE => "kafka/MongoKafkaModule.java",
     SCHEDULER_REDIS_MODULE => "scheduler/RedisSchedulerModule.java",
     SCHEDULER_DATABASE_MODULE => "scheduler/DatabaseSchedulerModule.java",
+    LOCKS_DATABASE_MODULE => "locks/DatabaseLocksModule.java",
+    LOCKS_MONGO_MODULE => "locks/MongoLocksModule.java",
+    LOCKS_REDIS_MODULE => "locks/RedisLocksModule.java",
+    LOCKS_MEMORY_MODULE => "locks/MemoryLocksModule.java",
     QUEUE_REDIS_MODULE => "queue/RedisQueueModule.java",
     QUEUE_DATABASE_MODULE => "queue/DatabaseQueueModule.java",
     QUEUE_MEMORY_MODULE => "queue/MemoryQueueModule.java",
@@ -125,6 +129,7 @@ pub const OAUTH2_MIGRATION: &str = include_str!("../../framework/marlin-oauth2/s
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
 pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");
+pub const LOCKS_MIGRATION: &str = include_str!("../../framework/marlin-locks/src/main/resources/dev/blackmarlin/locks/marlin_locks.sql");
 
 /// The marlin_queue_jobs table for DatabaseQueueStore; the framework's copy, so the two agree.
 pub const QUEUE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue.sql");
