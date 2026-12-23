@@ -1,6 +1,6 @@
 # 0052. Response compression
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
 
 ## Context
 Marlin sends every response uncompressed. Large JSON lists and HTML pages cost bandwidth, and
@@ -47,6 +47,24 @@ engine has none, but the JDK has `GZIPOutputStream`.
 ## Phases
 1. Responses on both engines, the settings, `@NoCompression`, the engine contract tests.
 2. Request bodies and marlin-client.
+
+### Phase 1 as built (2026-12-23)
+- `marlin.server.compression.enabled`, `min-size` (1KB) and `types` (the list above plus
+  `application/javascript`), read once when the pipeline is built.
+- **Changed from the decision:** compression happens in core, in `DefaultContext.commit()`, with
+  `GZIPOutputStream`, before the body reaches the engine, rather than through Helidon's encoding
+  support. Helidon ships only its encoding API, with no gzip provider on the classpath, and one
+  place means both engines behave the same by construction. `tests/engines` checks both.
+- **Gzip only.** Deflate is left out: clients disagree on whether it means zlib or raw deflate.
+- A body is compressed only when the result is smaller. `Vary: Accept-Encoding` is added (or
+  appended) whenever the answer depends on it, including when this client didn't accept gzip.
+  `206` answers, empty bodies and bodies that already have a `Content-Encoding` go out as they are.
+- `@NoCompression` (a route method or a `@Controller`) makes the generated route call
+  `ctx.noCompression()`, which a handler can also call for one response. Build errors: on a class
+  that isn't a `@Controller`, or a method that isn't a route.
+- Streamed bodies never pass through it, so files, `Range` answers and (when they arrive)
+  server-sent events are unchanged.
+- `marlin doctor`'s note about a compressing proxy moves to phase 2.
 
 ## Not doing
 - Brotli or zstd. The JDK has neither; they'd need a native library. Reconsider when one ships

@@ -50,9 +50,11 @@ public final class HttpPipeline implements RequestDispatcher {
         this.exposeErrors = exposeErrors;
         this.proxies = TrustedProxies.fromConfig(config);
         this.readWatch = config == null ? ReadWatch.NONE : ReadWatch.from(config);
+        this.compression = Compression.from(config);
     }
 
     private final ReadWatch readWatch;
+    private final Compression compression;
 
     /**
      * Sets the template engine and view globals that {@link Context#render(View)} uses; MarlinApp
@@ -135,6 +137,7 @@ public final class HttpPipeline implements RequestDispatcher {
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
             ctx.views = views;
             ctx.readWatch = readWatch;
+            ctx.compression = compression;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
                 ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);
@@ -180,6 +183,7 @@ public final class HttpPipeline implements RequestDispatcher {
         try {
             ctx.views = views;
             ctx.readWatch = readWatch;
+            ctx.compression = compression;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
                 ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);

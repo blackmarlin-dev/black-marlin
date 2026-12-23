@@ -154,6 +154,13 @@ public interface Context {
     Context header(String name, String value);
 
     /**
+     * Sends this response uncompressed, even when {@code marlin.server.compression.enabled} is on:
+     * for a body that holds a secret beside text the caller sent. {@code @NoCompression} on a
+     * route does the same.
+     */
+    Context noCompression();
+
+    /**
      * A response header set so far.
      *
      * @param name the header name, matched case-insensitively

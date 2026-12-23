@@ -170,6 +170,79 @@ abstract class EngineContract {
         assertTrue(json.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
     }
 
+    // ---- compression (ADR 0052) ----
+
+    private HttpResponse<byte[]> bytes(RunningApp app, String method, String path, String... headers) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(app.url() + path)).method(method, HttpRequest.BodyPublishers.noBody());
+        if (headers.length > 0) {
+            request.headers(headers);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static String gunzip(byte[] body) throws java.io.IOException {
+        try (var in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(body))) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    private MarlinApp compressing(String... args) {
+        MarlinApp marlin = app(args);
+        String big = "{\"orders\":[" + "{\"id\":1,\"status\":\"PAID\"},".repeat(200) + "{}]}";
+        marlin.route(HttpMethod.GET, "/big", List.of(), ctx -> ctx.header("ETag", "\"v1\"").header("Vary", "Origin")
+            .bytes(big.getBytes(java.nio.charset.StandardCharsets.UTF_8), "application/json"), "test#big");
+        marlin.route(HttpMethod.GET, "/small", List.of(), ctx -> ctx.json(Map.of("ok", true)), "test#small");
+        marlin.route(HttpMethod.GET, "/cookie", List.of(), ctx -> {
+            ctx.cookie(dev.blackmarlin.core.http.Cookie.of("session", "secret"));
+            ctx.bytes(big.getBytes(java.nio.charset.StandardCharsets.UTF_8), "application/json");
+        }, "test#cookie");
+        marlin.route(HttpMethod.GET, "/opted", List.of(), ctx -> ctx.noCompression()
+            .bytes(big.getBytes(java.nio.charset.StandardCharsets.UTF_8), "application/json"), "test#opted");
+        marlin.route(HttpMethod.GET, "/image", List.of(), ctx -> ctx.bytes(new byte[4096], "image/png"), "test#image");
+        marlin.route(HttpMethod.GET, "/stream", List.of(), ctx -> ctx.download(dev.blackmarlin.core.http.Download.stream(
+            "text/plain", -1, out -> out.write(big.getBytes(java.nio.charset.StandardCharsets.UTF_8)))), "test#stream");
+        return marlin;
+    }
+
+    @Test
+    void compressionIsOffUnlessTurnedOn() throws Exception {
+        RunningApp app = listen(compressing());
+        HttpResponse<byte[]> response = bytes(app, "GET", "/big", "Accept-Encoding", "gzip");
+        assertTrue(response.headers().firstValue("Content-Encoding").isEmpty(), response.headers().toString());
+        assertEquals("\"v1\"", response.headers().firstValue("ETag").orElse(""));
+        assertEquals("Origin", response.headers().firstValue("Vary").orElse(""));
+    }
+
+    @Test
+    void compressionGzipsWhatTheClientAccepts() throws Exception {
+        RunningApp app = listen(compressing("--marlin.server.compression.enabled=true"));
+        String big = "{\"orders\":[" + "{\"id\":1,\"status\":\"PAID\"},".repeat(200) + "{}]}";
+
+        HttpResponse<byte[]> gzipped = bytes(app, "GET", "/big", "Accept-Encoding", "br;q=1.0, gzip;q=0.8");
+        assertEquals(200, gzipped.statusCode());
+        assertEquals("gzip", gzipped.headers().firstValue("Content-Encoding").orElse(""));
+        assertEquals("Origin, Accept-Encoding", gzipped.headers().firstValue("Vary").orElse(""));
+        assertEquals("W/\"v1\"", gzipped.headers().firstValue("ETag").orElse(""), "a compressed body's ETag is weak");
+        assertEquals(String.valueOf(gzipped.body().length), gzipped.headers().firstValue("Content-Length").orElse(""));
+        assertTrue(gzipped.body().length < big.length() / 5, "smaller: " + gzipped.body().length);
+        assertEquals(big, gunzip(gzipped.body()));
+
+        HttpResponse<byte[]> plain = bytes(app, "GET", "/big");
+        assertTrue(plain.headers().firstValue("Content-Encoding").isEmpty());
+        assertEquals("Origin, Accept-Encoding", plain.headers().firstValue("Vary").orElse(""), "caches still key on it");
+        assertEquals(big, new String(plain.body(), java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(bytes(app, "GET", "/big", "Accept-Encoding", "gzip;q=0, identity").headers().firstValue("Content-Encoding").isEmpty());
+
+        for (String path : List.of("/small", "/cookie", "/opted", "/image", "/stream")) {
+            HttpResponse<byte[]> response = bytes(app, "GET", path, "Accept-Encoding", "gzip");
+            assertEquals(200, response.statusCode(), path);
+            assertTrue(response.headers().firstValue("Content-Encoding").isEmpty(), path + " " + response.headers());
+        }
+        HttpResponse<byte[]> head = bytes(app, "HEAD", "/big", "Accept-Encoding", "gzip");
+        assertEquals(200, head.statusCode());
+        assertEquals(0, head.body().length);
+    }
+
     @Test
     void largeDownloadsStreamAndRangesSeek() throws Exception {
         java.nio.file.Path file = java.nio.file.Files.createTempFile("marlin-download", ".bin");
