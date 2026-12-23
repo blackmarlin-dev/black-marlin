@@ -769,8 +769,63 @@ public Payout create(@Body NewPayout request) {
 Fields the client declares, such as `platform()` or `isEmulator()`, are for display and soft
 decisions; `isEmulator()` and `isRooted()` return a `Flag` that says whether the value was
 declared or attested, and nothing is attested yet. Without marlin-devices, or outside a request,
-the context knows nothing and every check is false. `NetworkContext` gives the caller's address,
-and `ClientContext` carries both into background work with `snapshot()` and `restore(...)`.
+the context knows nothing and every check is false. `NetworkContext` gives the caller's address
+(more with [`marlin add network`](#networks)), and `ClientContext` carries both into background
+work with `snapshot()` and `restore(...)`.
+
+### Networks
+
+`marlin add network` adds `marlin-network`, which says what network each caller comes from, for
+business logic and, later, risk checks. Inject `NetworkContext`:
+
+```java
+if (network.isTor().confirmed() || (network.isNewForAccount() && !network.country().equals(Optional.of("NG")))) {
+    return review(transfer, "a transfer from Tor or from a new address abroad");
+}
+```
+
+| Value | Comes from |
+| --- | --- |
+| `ip()`, `version()` | The connection, after `marlin.server.trusted-proxies` |
+| `asn`, `isp()` | An ASN file, such as MaxMind's GeoLite2 ASN |
+| `country()`, region and city | A city or country file, such as GeoLite2 City |
+| `isTor()` | The Tor Project's public exit list, downloaded once a day |
+| `isVpn()`, `isProxy()`, `isHosting()` | A `NetworkIntelligence` you provide; none ships, since good lists are paid |
+| `isNewForAccount()` | The account's sightings: true for `marlin.network.new-for` (a day) after its first request from the address |
+
+The IP files are ones you download, so Marlin calls no lookup service. MaxMind's GeoLite2 files are
+free with an account; DB-IP's Lite files work too. Set the paths, and keep the files out of git:
+
+```yaml
+marlin:
+  network:
+    asn-database: ${NETWORK_ASN_DATABASE:}    # such as /data/GeoLite2-ASN.mmdb
+    city-database: ${NETWORK_CITY_DATABASE:}  # GeoLite2-City.mmdb or GeoLite2-Country.mmdb
+```
+
+Without them the context still has the address and Tor. A path with no file stops the app from
+starting, with the fix in the message. Until the first download of the Tor list succeeds,
+`isTor()` is unknown rather than false; a failed download keeps the last list. Generated apps turn
+the download off in tests, and `marlin.network.tor.enabled: false` turns it off anywhere the
+server can't reach the internet.
+
+Every value is a `Flag` or plain value that says where it came from, so `isTor().confirmed()` is
+true only when the list said so. Signed-in requests are recorded in `marlin_network_sightings`, one
+row per account, device and address. Each row is written at most once per
+`marlin.network.touch-every` (five minutes) in each instance, after the handler and off the
+request's thread. An account's first address is never new. `Networks.sightings(accountId)` lists
+them for a "where you've signed in" screen, `forget(accountId)` deletes them, and rows unseen for
+`marlin.network.retention` (90 days) are deleted.
+
+To say which addresses are VPNs or proxies, provide a `NetworkIntelligence`. It's asked at most
+once per request, when something reads the network, so cache its answers:
+
+```java
+@Provides
+static NetworkIntelligence intelligence(IpinfoClient ipinfo) {
+    return ip -> ipinfo.privacy(ip).map(p -> new Verdict(p.vpn(), p.proxy(), p.hosting())).orElse(Verdict.UNKNOWN);
+}
+```
 
 ## Calling from browsers (CORS)
 

@@ -150,4 +150,18 @@ class DevicesTest {
             assertFalse(signIn(phone(app)).containsKey("accessToken"), "the phone is asked for it");
         }
     }
+
+    @Test
+    void lastSeenMovesWithOrdinaryRequests() throws InterruptedException {
+        try (TestApp app = TestApp.builder(DevicesTestModule.class).property("marlin.devices.touch-every", "PT0.01S").start()) {
+            app.client().post("/auth/register", ADA);
+            TestClient me = bearer(laptop(app), signIn(laptop(app)));
+            String before = (String) ((Map<?, ?>) ((List<?>) me.get("/me/devices").json()).getFirst()).get("lastSeen");
+            Thread.sleep(50);
+            // Listing devices doesn't read DeviceContext; the request is still seen.
+            me.get("/me/devices");
+            String after = (String) ((Map<?, ?>) ((List<?>) me.get("/me/devices").json()).getFirst()).get("lastSeen");
+            assertTrue(java.time.Instant.parse(after).isAfter(java.time.Instant.parse(before)), before + " then " + after);
+        }
+    }
 }

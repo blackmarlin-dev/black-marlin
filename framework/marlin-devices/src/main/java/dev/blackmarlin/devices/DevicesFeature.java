@@ -14,7 +14,7 @@ import java.util.Set;
  * Connects the app's {@link Devices} as it starts (ADR 0059): to {@link Accounts}, so sign-in
  * applies the new-device rules and trusted devices; to {@link Sessions} and Accounts, so signing a
  * device out ends its sign-ins; to {@link DeviceContext}; and, with marlin-mail, to an email for
- * new devices.
+ * new devices; and around every route, to keep each device's last-seen time current.
  */
 public final class DevicesFeature implements Feature {
 
@@ -43,6 +43,13 @@ public final class DevicesFeature implements Feature {
         List<Sessions> sessions = provided(app, Sessions.class);
         devices.connect(accounts.getFirst(), sessions.isEmpty() ? null : sessions.getFirst(), app.container().get(DeviceContext.class));
         app.container().get(DeviceContext.class).connect(devices::resolve);
+        app.useInterceptor(invocation -> {
+            try {
+                return invocation.proceed();
+            } finally {
+                devices.afterRequest(invocation.context());
+            }
+        });
         provided(app, NewDeviceNotice.class).stream().findFirst().ifPresent(devices::noticeIfUnset);
         if (mailPresent()) {
             MailNotice.from(app).ifPresent(devices::noticeIfUnset);

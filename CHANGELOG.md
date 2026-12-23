@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Networks (ADR 0059, phase 1):** `marlin add network` gives `NetworkContext` the caller's ASN,
+  ISP and country from IP database files the app downloads (MaxMind GeoLite2 or DB-IP Lite,
+  read by Marlin without a library), Tor exits from the public list (downloaded daily, keeping
+  the last list on failure), VPN, proxy and hosting verdicts from a `NetworkIntelligence` you
+  provide, and `isNewForAccount()`. Signed-in requests are recorded once per account, device
+  and address in `marlin_network_sightings`, written at most every five minutes off the
+  request's thread. Devices' last-seen times now move with every request, not only when
+  `DeviceContext` is read.
 - **Devices (ADR 0059, phase 1):** `marlin add devices` (after `accounts`) records the device
   behind every sign-in and writes a `DevicesController`: `GET /me/devices`, renaming, signing one
   device or all the others out (their refresh tokens and sessions stop working), and "remember
