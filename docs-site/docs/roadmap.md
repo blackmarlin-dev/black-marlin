@@ -87,14 +87,17 @@ Before the launch on 1 January 2027, in this order, one at a time:
    `marlin add publish`; and each app ships as its own image from one workspace pipeline.
 9. `@Global` modules (ADR 0057) are done: a module whose exports every module can inject,
    imported once by the root module, and marked as global in `marlin explain` and the Dev UI.
-10. The TypeScript client's query cache (ADR 0043).
-11. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
+10. Server-sent events (ADR 0064) are done: a route method that takes an `EventStream` sends
+    events as they happen, `EventChannels` publishes to subscribed streams on every instance, and
+    the TypeScript client subscribes and reconnects with `Last-Event-ID`.
+11. The TypeScript client's query cache (ADR 0043).
+12. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
     sign-out, new-device emails and trusted devices, with the TypeScript client sending the
     device's details; `marlin add network` for IP, ISP and Tor sightings. Locations and risk
     checks follow after launch.
-12. The first batteries (ADR 0060): signed webhooks out and verified webhooks in, feature flags,
+13. The first batteries (ADR 0060): signed webhooks out and verified webhooks in, feature flags,
     and `marlin seed`.
-13. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
+14. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.
 
 After the launch: audit logs on data (ADR 0061) first, locations and risk checks (ADR 0059), then the next batteries (ADR 0060) with Firebase sign-in, App Check and push (`marlin add firebase`, ADR 0063), MySQL
@@ -139,7 +142,7 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
   for, with query keys generated from the routes and invalidation by path or by `@Reads` and
   `@Changes` tags on the backend, React hooks (then Vue, Svelte and Angular), and options for
   teams that keep TanStack. It meets the backend cache through ETags and 304s tied to `@Cached`,
-  and later through change notices over server-sent events.
+  and later through change notices over server-sent events (built, ADR 0064).
 - Contract-first scaffolding and shared API contracts (ADR 0045, in progress): `marlin contract
   prompt` and `lint`, `marlin scaffold --from`, `marlin contract check --requested`, and
   `marlin contracts init` / `publish` are available. Scaffolding creates controllers, records,
@@ -161,7 +164,7 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
   are deferred.
 - The Express style: `app.get(...)` routes in one file, on the same core.
 - Agent tools generated from annotations.
-- Server-sent events and WebSockets on the Helidon engine.
+- WebSockets on the Helidon engine (server-sent events are built on both engines, ADR 0064).
 - Live reload inside the JVM, and Dev Services (databases started for `marlin dev`).
 - Native images with GraalVM.
 - Email: transports for providers' HTTP APIs, CSS inlining, and template previews with sample

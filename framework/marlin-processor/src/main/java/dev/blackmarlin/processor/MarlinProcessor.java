@@ -242,11 +242,14 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String PROMISE = "dev.blackmarlin.core.async.Promise";
     private static final String CHECK = "dev.blackmarlin.core.validation.Check";
     private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
+    private static final String EVENT_STREAM = "dev.blackmarlin.core.http.EventStream";
     private static final Set<String> CORE_TYPES = Set.of(
         "dev.blackmarlin.core.config.Config",
         "dev.blackmarlin.core.config.ConfigReloader",
         "dev.blackmarlin.core.MarlinApp",
         "dev.blackmarlin.core.inject.Container",
+        // Where routes' event streams subscribe and the app publishes to them (ADR 0064).
+        "dev.blackmarlin.core.http.EventChannels",
         // Created on first use from the container, like the app's jobs; generated subclasses of @Cached classes take it.
         TransactionalSubclass.CACHES);
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();
@@ -2002,6 +2005,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 boolean paramChecks = false;
                 String bodyType = null;
                 String bodyMedia = "application/json";
+                String streamLocal = null;
                 for (VariableElement parameter : method.getParameters()) {
                     TypeMirror type = parameter.asType();
                     String literal = classLiteral(type);
@@ -2106,6 +2110,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                         expr = resolverCall(parameter, source, provided, external);
                     } else if (type.getKind() == TypeKind.DECLARED && erasure(type).equals(CONTEXT)) {
                         expr = ctxVar;
+                    } else if (type.getKind() == TypeKind.DECLARED && erasure(type).equals(EVENT_STREAM)) {
+                        // An event stream (ADR 0064): the method runs once the stream is open, with the
+                        // other arguments bound and checked first, so a bad request still gets a 400.
+                        if (streamLocal != null) {
+                            fail(parameter, method.getSimpleName() + " takes two EventStream parameters. A route opens one"
+                                + " stream; remove the second.");
+                        }
+                        streamLocal = local;
+                        expr = local;
                     } else {
                         fail(parameter, "Parameter " + parameter.getSimpleName() + " of " + method.getSimpleName()
                             + " needs @Param, @Query, @Header, @Body or @Form, a parameter annotation such as @CurrentUser, or must"
@@ -2118,6 +2131,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     args.add(expr);
                     locals.add(local);
+                    if (local.equals(streamLocal)) {
+                        continue;
+                    }
                     // With parameter checks, every argument is bound first so one response lists every problem.
                     String plain = body != null && expr.endsWith(".checked(" + ctxVar + ".body(" + literal + "))")
                         ? ctxVar + ".body(" + literal + ")" : formRead != null ? formRead : expr;
@@ -2175,7 +2191,40 @@ public final class MarlinProcessor extends AbstractProcessor {
                     lambda.append("            ").append(ctxVar).append(".noCompression();\n");
                 }
                 String call;
-                if (paramChecks || ruleCheck != null) {
+                if (streamLocal != null) {
+                    if (!httpMethod.equals("GET")) {
+                        fail(method, httpMethod + " " + path + " opens an event stream, but browsers' EventSource only sends GET."
+                            + " Make it a @Get route; send what the stream needs as @Param or @Query.");
+                    }
+                    if (method.getReturnType().getKind() != TypeKind.VOID) {
+                        fail(method, method.getSimpleName() + " opens an event stream, so its answer is the events it sends."
+                            + " Make it return void and send values with stream.send(...).");
+                    }
+                    if (status != null) {
+                        fail(method, "@Status on " + method.getSimpleName() + " has no effect: an event stream always answers 200."
+                            + " Remove @Status.");
+                    }
+                    if (bodyType != null) {
+                        fail(method, method.getSimpleName() + " opens an event stream, so it can't read a request body. Send"
+                            + " what the stream needs as @Param or @Query.");
+                    }
+                }
+                if (streamLocal != null) {
+                    if (paramChecks) {
+                        lambda.append("            var ").append(violations).append(" = new ").append(VIOLATIONS).append("();\n");
+                    }
+                    prelude.forEach(lambda::append);
+                    if (paramChecks) {
+                        lambda.append("            ").append(violations).append(".throwIfAny();\n");
+                    }
+                    if (ruleCheck != null) {
+                        lambda.append(ruleCheck);
+                    }
+                    lambda.append("            ").append(ctxVar).append(".events(").append(streamLocal).append(" -> ")
+                        .append(node.var()).append(".").append(method.getSimpleName()).append("(")
+                        .append(String.join(", ", locals)).append("));\n");
+                    call = null;
+                } else if (paramChecks || ruleCheck != null) {
                     if (paramChecks) {
                         lambda.append("            var ").append(violations).append(" = new ").append(VIOLATIONS).append("();\n");
                     }
@@ -2193,14 +2242,17 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String source = controller.getQualifiedName() + "#" + method.getSimpleName();
                 TypeMirror valueType = method.getReturnType();
                 TypeMirror awaited = asyncValue(valueType);
-                if (awaited != null) {
+                if (awaited != null && call != null) {
                     call = "dev.blackmarlin.core.async.Async.await(" + call + ")";
                     valueType = awaited;
                 }
-                boolean returnsValue = valueType.getKind() != TypeKind.VOID && !erasure(valueType).equals("java.lang.Void");
+                boolean returnsValue = call != null && valueType.getKind() != TypeKind.VOID
+                    && !erasure(valueType).equals("java.lang.Void");
                 boolean download = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.Download");
                 boolean view = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.View");
-                if (view) {
+                if (call == null) {
+                    // An event stream: ctx.events(...) above sends the response.
+                } else if (view) {
                     // A page: rendered by the app's template engine and sent as HTML.
                     lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
                     lambda.append("            ").append(ctxVar).append(statusCode > 0 ? ".status(" + statusCode + ")" : "")
@@ -2243,7 +2295,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
                     + ",\"bodyMedia\":" + (bodyType == null ? "null" : q(bodyMedia))
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
-                    + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
+                    + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue || streamLocal != null ? 200 : 204)
+                    + (streamLocal != null ? ",\"events\":true" : "")
                     + ",\"stub\":" + (annotation(method, A + "ContractStub") != null)
                     + ",\"errors\":" + ERRORS_MARK + declaredErrors(method) + "\u0000"
                     + "}");

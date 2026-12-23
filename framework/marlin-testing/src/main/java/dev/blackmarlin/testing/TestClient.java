@@ -71,6 +71,27 @@ public final class TestClient {
         return exchange(method, path, HttpRequest.BodyPublishers.ofString(json), "application/json");
     }
 
+    /**
+     * Opens a route's server-sent events (ADR 0064). Send {@code Last-Event-ID} with
+     * {@link #withHeader(String, String)} to test resuming.
+     *
+     * @param path the path, with any query
+     * @return the stream; close it to leave
+     */
+    public TestEvents events(String path) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + path)).header("Accept", "text/event-stream");
+        headers.forEach(request::header);
+        try {
+            HttpResponse<java.io.InputStream> response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+            return new TestEvents("GET " + path, response.statusCode(), response.headers().map(), response.body());
+        } catch (IOException e) {
+            throw new IllegalStateException("GET " + path + " failed: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted", e);
+        }
+    }
+
     /** A file for {@link #postForm(String, Map)}. */
     public record FilePart(String filename, String contentType, byte[] content) {
     }

@@ -9,8 +9,8 @@ export interface RouteDef {
   params: Record<string, "path" | "query" | "header">;
   /** How the body is sent, if the route takes one. */
   body?: "json" | "form" | "multipart";
-  /** What comes back: JSON, nothing, a file, text, or JSON that's null on 404. */
-  returns: "json" | "void" | "blob" | "text" | "optional";
+  /** What comes back: JSON, nothing, a file, text, JSON that's null on 404, or server-sent events. */
+  returns: "json" | "void" | "blob" | "text" | "optional" | "events";
   /** An @Idempotent route: each call gets an Idempotency-Key, which retries reuse. */
   idempotent?: boolean;
   /** Checks the body before it's sent. */
@@ -190,6 +190,51 @@ function pending<T>(exchange: Promise<{ data: T; response: Response | undefined 
 /** A file for a form: a File or Blob in browsers, or `{ uri, name, type }` in React Native. */
 export type Upload = Blob | { uri: string; name: string; type: string };
 
+/** One server-sent event: its name (`message` when the server gave none), id and data. */
+export interface ServerEvent<T = unknown> {
+  name: string;
+  /** The event's id, which a reconnect sends back as Last-Event-ID so the server can resume. */
+  id: string | undefined;
+  /** The data, parsed as JSON when it is JSON, otherwise the text. */
+  data: T;
+  /** The data as the server sent it. */
+  text: string;
+}
+
+/** What an event stream calls as it runs. */
+export interface EventHandlers<T = unknown> {
+  /** Each event, as it arrives. */
+  onEvent(event: ServerEvent<T>): void;
+  /** The stream is open, the first time and after each reconnect. */
+  onOpen?(): void;
+  /**
+   * A connection failed or ended. `retrying` says whether the client will connect again; it
+   * stops for good on a refusal, such as 401, 403 or 404, which reconnecting won't fix.
+   */
+  onError?(error: ApiError, retrying: boolean): void;
+}
+
+export interface EventOptions {
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+  /** Resume after this event id, as if reconnecting. */
+  lastEventId?: string;
+  /** Milliseconds to wait before reconnecting, until the server sets its own. Default 3000. */
+  retry?: number;
+  /** Milliseconds to wait for the stream to open, per attempt. Default: the client's timeout. */
+  timeout?: number;
+}
+
+/** A running event stream. */
+export interface EventSubscription {
+  /** Stops the stream; it doesn't reconnect. */
+  close(): void;
+  /** The id of the last event received. */
+  readonly lastEventId: string | undefined;
+  /** Settles when the stream has stopped, after close() or a refusal. */
+  readonly closed: Promise<void>;
+}
+
 /** One page of a keyset-paged route. */
 export interface Slice<T> {
   items: T[];
@@ -231,6 +276,10 @@ export class Client {
   }
 
   call(route: RouteDef, args: Record<string, unknown> | undefined, options: CallOptions = {}): Pending<unknown> {
+    if (route.returns === "events") {
+      throw new TypeError(`${route.method} ${route.path} is an event stream: call it with handlers, such as ` +
+        "api.group.name(args, { onEvent(event) { ... } }).");
+    }
     return pending(this.exchange(route, args, options).catch(async (e) => {
       if (e instanceof ApiError) await this.options.onError?.(e, { method: route.method, path: route.path });
       throw e;
@@ -261,6 +310,56 @@ export class Client {
     if (route.idempotent) headers.set("Idempotency-Key", uuid());
     const retries = isSafe(route) ? options.retries ?? this.options.retries ?? 2 : 0;
     return this.send(route, url, headers, body, options, retries);
+  }
+
+  /**
+   * Opens a route's server-sent events with fetch, so the client's headers and credentials go
+   * with it, and reconnects when the connection drops, sending Last-Event-ID.
+   */
+  events(route: RouteDef, args: Record<string, unknown> | undefined, handlers: EventHandlers,
+         options: EventOptions = {}): EventSubscription {
+    const stop = new AbortController();
+    if (options.signal?.aborted) stop.abort();
+    options.signal?.addEventListener("abort", () => stop.abort(), { once: true });
+    let lastEventId = options.lastEventId;
+    let retry = options.retry ?? 3_000;
+    const run = async () => {
+      for (let failures = 0; !stop.signal.aborted;) {
+        let wait = retry;
+        try {
+          const headers: Record<string, string> = { ...options.headers, Accept: "text/event-stream" };
+          if (lastEventId !== undefined) headers["Last-Event-ID"] = lastEventId;
+          const { response } = await this.exchange(route, args,
+            { headers, signal: stop.signal, timeout: options.timeout, retries: 0, validate: false });
+          if (!response?.body) {
+            throw new ApiError(0, { title: "This fetch can't stream responses",
+              detail: "Server-sent events need a fetch whose Response has a body stream, such as a browser's, Node's or Bun's." });
+          }
+          failures = 0;
+          handlers.onOpen?.();
+          await readEvents(response.body, stop.signal, (event) => {
+            if (event.id !== undefined) lastEventId = event.id;
+            handlers.onEvent(event);
+          }, (ms) => { retry = ms; });
+          if (stop.signal.aborted) return;
+          handlers.onError?.(new ApiError(0, { title: "The event stream ended", detail: `${route.method} ${route.path}` }), true);
+        } catch (e) {
+          if (stop.signal.aborted) return;
+          const error = e instanceof ApiError ? e : new ApiError(0, { title: "The event stream failed", detail: String(e) }, undefined, e);
+          const retrying = error.status === 0 || RETRIED.has(error.status);
+          handlers.onError?.(error, retrying);
+          if (!retrying) return;
+          wait = (error.response && retryAfter(error.response)) ?? Math.max(retry, backoff(failures++));
+        }
+        await abortableSleep(wait, stop.signal);
+      }
+    };
+    const closed = run();
+    return {
+      close: () => stop.abort(),
+      get lastEventId() { return lastEventId; },
+      closed,
+    };
   }
 
   /** Every page of a keyset-paged route, following `next` until there's none. */
@@ -350,6 +449,8 @@ export class Client {
       await this.options.onResponse?.(response, request);
 
       if (response.ok) {
+        // An event stream's body is read as it arrives, by events().
+        if (route.returns === "events") return { data: undefined, response };
         const data = await read(route, response);
         await this.options.auth?.received?.(data, route);
         return { data, response };
@@ -710,6 +811,72 @@ function backoff(attemptNo: number): number {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** Reads server-sent events from a body until it ends or `signal` aborts. */
+async function readEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal,
+                          onEvent: (event: ServerEvent) => void, onRetry: (ms: number) => void): Promise<void> {
+  const reader = body.getReader();
+  const cancel = () => { reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let data: string[] = [];
+  let name = "";
+  let id: string | undefined;
+  const line = (text: string) => {
+    if (text === "") {
+      if (data.length > 0) {
+        const raw = data.join("\n");
+        let parsed: unknown = raw;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          // Text, not JSON.
+        }
+        onEvent({ name: name || "message", id, data: parsed, text: raw });
+      }
+      data = [];
+      name = "";
+      return;
+    }
+    if (text.startsWith(":")) return;
+    const colon = text.indexOf(":");
+    const field = colon < 0 ? text : text.slice(0, colon);
+    let value = colon < 0 ? "" : text.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "data") data.push(value);
+    else if (field === "event") name = value;
+    else if (field === "id" && !value.includes("\0")) id = value;
+    else if (field === "retry" && /^\d+$/.test(value)) onRetry(Number(value));
+  };
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+        line(buffer.slice(0, end).replace(/\r$/, ""));
+        buffer = buffer.slice(end + 1);
+      }
+    }
+  } catch (e) {
+    if (!signal.aborted) throw e;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 function uuid(): string {

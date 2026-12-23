@@ -393,6 +393,16 @@ Each method has `key(args)`, a stable cache key for TanStack Query or SWR:
 useQuery({ queryKey: api.orders.findOne.key({ id }), queryFn: () => api.orders.findOne({ id }) });
 ```
 
+## Event streams
+
+A route that sends [server-sent events](server-sent-events.md) gets a call that takes handlers
+and returns a subscription. It reconnects with `Last-Event-ID` until you close it:
+
+```ts
+const live = api.orderEvents.progress({ id }, { onEvent: (event) => setStatus(event.data) });
+live.close();
+```
+
 ## Hooks into every call
 
 ```ts

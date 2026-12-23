@@ -12,5 +12,6 @@ dependencies {
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(project(":framework:marlin-server-jdk"))
     testRuntimeOnly(libs.junit.platform.launcher)
 }

@@ -17,6 +17,8 @@ already implements all of those protocols.
   fails the build with the fix, for example "run `marlin add helidon`".
 - Order: Helidon engine plus a benchmark harness, TLS/mTLS on both engines, SSE on both,
   WebSocket gateways, HTTP/2 as a Helidon setting, then gRPC.
+- SSE is built on both engines ([ADR 0064](0064-server-sent-events.md)), as an `EventStream`
+  route parameter rather than an `@Sse` annotation.
 
 | Feature | `marlin-server-jdk` | `marlin-server-helidon` |
 | --- | --- | --- |

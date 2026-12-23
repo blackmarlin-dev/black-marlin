@@ -6,8 +6,8 @@ export interface RouteDef {
     params: Record<string, "path" | "query" | "header">;
     /** How the body is sent, if the route takes one. */
     body?: "json" | "form" | "multipart";
-    /** What comes back: JSON, nothing, a file, text, or JSON that's null on 404. */
-    returns: "json" | "void" | "blob" | "text" | "optional";
+    /** What comes back: JSON, nothing, a file, text, JSON that's null on 404, or server-sent events. */
+    returns: "json" | "void" | "blob" | "text" | "optional" | "events";
     /** An @Idempotent route: each call gets an Idempotency-Key, which retries reuse. */
     idempotent?: boolean;
     /** Checks the body before it's sent. */
@@ -157,6 +157,47 @@ export type Upload = Blob | {
     name: string;
     type: string;
 };
+/** One server-sent event: its name (`message` when the server gave none), id and data. */
+export interface ServerEvent<T = unknown> {
+    name: string;
+    /** The event's id, which a reconnect sends back as Last-Event-ID so the server can resume. */
+    id: string | undefined;
+    /** The data, parsed as JSON when it is JSON, otherwise the text. */
+    data: T;
+    /** The data as the server sent it. */
+    text: string;
+}
+/** What an event stream calls as it runs. */
+export interface EventHandlers<T = unknown> {
+    /** Each event, as it arrives. */
+    onEvent(event: ServerEvent<T>): void;
+    /** The stream is open, the first time and after each reconnect. */
+    onOpen?(): void;
+    /**
+     * A connection failed or ended. `retrying` says whether the client will connect again; it
+     * stops for good on a refusal, such as 401, 403 or 404, which reconnecting won't fix.
+     */
+    onError?(error: ApiError, retrying: boolean): void;
+}
+export interface EventOptions {
+    signal?: AbortSignal;
+    headers?: Record<string, string>;
+    /** Resume after this event id, as if reconnecting. */
+    lastEventId?: string;
+    /** Milliseconds to wait before reconnecting, until the server sets its own. Default 3000. */
+    retry?: number;
+    /** Milliseconds to wait for the stream to open, per attempt. Default: the client's timeout. */
+    timeout?: number;
+}
+/** A running event stream. */
+export interface EventSubscription {
+    /** Stops the stream; it doesn't reconnect. */
+    close(): void;
+    /** The id of the last event received. */
+    readonly lastEventId: string | undefined;
+    /** Settles when the stream has stopped, after close() or a refusal. */
+    readonly closed: Promise<void>;
+}
 /** One page of a keyset-paged route. */
 export interface Slice<T> {
     items: T[];
@@ -174,6 +215,11 @@ export declare class Client {
     private checkApi;
     call(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): Pending<unknown>;
     private exchange;
+    /**
+     * Opens a route's server-sent events with fetch, so the client's headers and credentials go
+     * with it, and reconnects when the connection drops, sending Last-Event-ID.
+     */
+    events(route: RouteDef, args: Record<string, unknown> | undefined, handlers: EventHandlers, options?: EventOptions): EventSubscription;
     /** Every page of a keyset-paged route, following `next` until there's none. */
     pages<T>(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): AsyncGenerator<Slice<T>>;
     /** The address of a route with these arguments, plus `query`, such as for a link to open. */

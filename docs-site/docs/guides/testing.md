@@ -131,6 +131,11 @@ Your own test resources (a fake payment server, a message broker) implement `Tes
 are registered in `META-INF/services/dev.blackmarlin.testing.TestResource` on the test
 classpath. `start(config)` returns the config the app needs to reach the resource.
 
+## Event streams
+
+`client.events(path)` opens a route's [server-sent events](server-sent-events.md#in-tests), and
+`next()` waits for each one.
+
 ## Without JUnit's extension
 
 `TestApp.start(AppModule.class)` starts an app directly; close it with try-with-resources:

@@ -359,6 +359,107 @@ abstract class EngineContract {
         }
     }
 
+    /** Reads lines from an event stream until one matches, failing after five seconds. */
+    private static List<String> readUntil(java.util.Iterator<String> lines, java.util.function.Predicate<String> last)
+        throws Exception {
+        return CompletableFuture.supplyAsync(() -> {
+            List<String> read = new ArrayList<>();
+            while (lines.hasNext()) {
+                String line = lines.next();
+                read.add(line);
+                if (last.test(line)) {
+                    return read;
+                }
+            }
+            read.add("<end of stream>");
+            return read;
+        }).get(5, TimeUnit.SECONDS);
+    }
+
+    private HttpResponse<java.util.stream.Stream<String>> openStream(RunningApp app, String path, String... headers)
+        throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(app.url() + path));
+        if (headers.length > 0) {
+            request.headers(headers);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofLines());
+    }
+
+    @Test
+    void eventStreamsSendEachEventAsItHappensAndNoticeTheClientLeaving() throws Exception {
+        CountDownLatch closed = new CountDownLatch(1);
+        MarlinApp marlin = app("--marlin.server.compression.enabled=true", "--marlin.server.compression.min-size=1",
+            "--marlin.server.events.heartbeat=100ms");
+        marlin.route(HttpMethod.GET, "/ticks", List.of(), ctx -> ctx.events(events -> {
+            events.onClose(closed::countDown);
+            events.send("first");
+            events.send(dev.blackmarlin.core.http.ServerEvent.of(Map.of("n", 1)).name("tick").id("1"));
+            while (events.isOpen()) {
+                Thread.sleep(20);
+            }
+        }), "test#ticks");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<java.util.stream.Stream<String>> response = openStream(app, "/ticks", "Accept-Encoding", "gzip");
+        assertEquals(200, response.statusCode());
+        assertEquals("text/event-stream; charset=utf-8", response.headers().firstValue("Content-Type").orElse(""));
+        assertTrue(response.headers().firstValue("Content-Encoding").isEmpty(), "event streams are never compressed");
+        java.util.Iterator<String> lines = response.body().iterator();
+        List<String> read = readUntil(lines, "data: {\"n\":1}"::equals).stream()
+            .filter(l -> !l.isEmpty() && !l.equals(": keep-alive")).toList();
+        assertEquals(List.of(": open", "data: first", "id: 1", "event: tick", "data: {\"n\":1}"), read,
+            "each event arrives while the handler is still running");
+        assertTrue(readUntil(lines, ": keep-alive"::equals).contains(": keep-alive"), "a heartbeat follows when there's nothing to send");
+
+        response.body().close();
+        assertTrue(closed.await(5, TimeUnit.SECONDS), "the stream closes once the client goes away");
+    }
+
+    @Test
+    void publishedEventsReachSubscribedStreamsAndStoppingClosesThem() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.GET, "/live/{channel}", List.of(), ctx -> ctx.events(events -> {
+            events.send("resumed", events.lastEventId().orElse("none"));
+            events.subscribe(ctx.pathParam("channel"));
+        }), "test#live");
+        RunningApp app = listen(marlin);
+        dev.blackmarlin.core.http.EventChannels channels = marlin.container().get(dev.blackmarlin.core.http.EventChannels.class);
+
+        java.util.Iterator<String> orders = openStream(app, "/live/orders", "Last-Event-ID", "7").body().iterator();
+        java.util.Iterator<String> stock = openStream(app, "/live/stock").body().iterator();
+        assertTrue(readUntil(orders, "data: 7"::equals).contains("event: resumed"), "the route sees Last-Event-ID");
+        readUntil(stock, "data: none"::equals);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while ((channels.subscribers("orders") < 1 || channels.subscribers("stock") < 1) && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(2, channels.open());
+
+        channels.publish("orders", "order.paid", Map.of("id", 3));
+        channels.publish("stock", "low");
+        assertEquals(List.of("event: order.paid", "data: {\"id\":3}"), readUntil(orders, l -> l.startsWith("data:")).stream()
+            .filter(l -> !l.isEmpty()).toList(), "a channel's events reach only its subscribers");
+        assertEquals(List.of("data: low"), readUntil(stock, l -> l.startsWith("data:")).stream().filter(l -> !l.isEmpty()).toList());
+
+        long start = System.nanoTime();
+        CompletableFuture<Void> stopping = CompletableFuture.runAsync(app::stop);
+        assertEquals("<end of stream>", readUntil(orders, l -> false).getLast(), "stopping ends open streams");
+        stopping.get(5, TimeUnit.SECONDS);
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "open streams don't hold up the shutdown grace period");
+        assertEquals(0, channels.open());
+    }
+
+    @Test
+    void aStoppingAppRefusesNewStreamsSoClientsReconnectElsewhere() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.GET, "/live", List.of(), ctx -> ctx.events(events -> events.subscribe("all")), "test#live");
+        RunningApp app = listen(marlin);
+        marlin.container().get(dev.blackmarlin.core.http.EventChannels.class).closeAll();
+        HttpResponse<String> refused = get(app, "/live");
+        assertEquals(503, refused.statusCode(), refused.body());
+        assertEquals("1", refused.headers().firstValue("Retry-After").orElse(""));
+    }
+
     @Test
     void multipartUploadsStreamToTemporaryFiles() throws Exception {
         MarlinApp marlin = app("--marlin.uploads.memory-threshold=16KB");

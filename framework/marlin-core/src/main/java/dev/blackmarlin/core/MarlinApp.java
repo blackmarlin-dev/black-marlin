@@ -85,6 +85,7 @@ public final class MarlinApp {
     private final Map<String, StartupTask> beforeListen = new java.util.LinkedHashMap<>();
     private final Map<String, java.util.function.Consumer<RunningApp>> afterListen = new java.util.LinkedHashMap<>();
     private final Map<String, Runnable> onShutdown = new java.util.LinkedHashMap<>();
+    private final dev.blackmarlin.core.http.EventChannels eventChannels = new dev.blackmarlin.core.http.EventChannels();
     private volatile State state = State.STARTING;
     private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
     private volatile dev.blackmarlin.core.access.AccessSource accessSource = dev.blackmarlin.core.access.AccessSource.TOKEN;
@@ -121,6 +122,8 @@ public final class MarlinApp {
         container.register(Container.class, container);
         this.metrics = new dev.blackmarlin.core.metrics.Metrics(config.getInt("marlin.metrics.max-series", 1000));
         container.register(dev.blackmarlin.core.metrics.Metrics.class, metrics);
+        // Server-sent events to subscribed streams on every instance (ADR 0064); a Broadcast subscriber.
+        container.register(dev.blackmarlin.core.http.EventChannels.class, eventChannels);
         // Reloads config while the app runs; a Lifecycle (watches ./config), a HealthCheck and a Broadcast subscriber.
         container.register(dev.blackmarlin.core.config.ConfigReloader.class,
             new dev.blackmarlin.core.config.ConfigReloader(config, container));
@@ -687,6 +690,7 @@ public final class MarlinApp {
         pipeline.audit(audit);
         pipeline.errors(errors);
         pipeline.views(renderers.isEmpty() ? null : renderers.getFirst(), distinct(dev.blackmarlin.core.spi.ViewGlobals.class));
+        pipeline.eventChannels(eventChannels);
         requestObservers.forEach(pipeline::observe);
         registerMetrics(pipeline);
         this.pipeline = pipeline;
@@ -827,6 +831,7 @@ public final class MarlinApp {
     private void registerMetrics(HttpPipeline pipeline) {
         dev.blackmarlin.core.metrics.JvmMetrics.register(metrics);
         pipeline.metrics(metrics);
+        metrics.gauge("http.server.event_streams", "Server-sent event streams open now", "", eventChannels::open);
         metrics.gauge("http.server.active_requests", "Requests being handled now", "", pipeline::inFlight);
         pipeline.observe(this::recordRequest);
         for (dev.blackmarlin.core.metrics.MetricsSource source : distinct(dev.blackmarlin.core.metrics.MetricsSource.class)) {
@@ -892,6 +897,8 @@ public final class MarlinApp {
 
     private void shuttingDown() {
         state = State.STOPPING;
+        // Clients reconnect to an instance that isn't stopping; open streams would hold up the drain.
+        eventChannels.closeAll();
         for (Map.Entry<String, Runnable> task : onShutdown.entrySet()) {
             try {
                 task.getValue().run();

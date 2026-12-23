@@ -62,13 +62,13 @@ on request.
 - **Live invalidation:** when `@CacheEvict` or a `@Changes` route runs, the backend sends the tag,
   never the data, on a server-sent events stream. Open tabs refetch what reads it, so one user
   sees another's change without reloading. The stream is per tenant and only sends tags of
-  routes the user may call. It needs server-sent events in core first (on the roadmap).
+  routes the user may call. It rides on server-sent events in core ([ADR 0064](0064-server-sent-events.md)).
 
 ## Phases
 1. The cache, generated keys, invalidation by path and tag, `--react`, the TanStack options.
 2. Vue, Svelte and Angular bindings; persistence, server-side rendering and offline mutations.
 3. ETags and 304s, tied to `@Cached`.
-4. Live invalidation, after server-sent events.
+4. Live invalidation, on server-sent events (built in ADR 0064).
 
 Tags change `marlin-metadata.json`, so `cli/src/metadata.rs` and the OpenAPI builder change with
 them.

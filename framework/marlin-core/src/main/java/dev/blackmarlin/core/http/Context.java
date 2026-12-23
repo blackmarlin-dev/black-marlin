@@ -195,6 +195,16 @@ public interface Context {
     void download(Download download);
 
     /**
+     * Answers with a server-sent events stream (ADR 0064): {@code text/event-stream}, never
+     * compressed, open until the client goes away or the stream closes. {@code handler} runs once
+     * the headers are sent, with this request still current. Routes usually take an
+     * {@link EventStream} parameter instead, which calls this.
+     *
+     * @param handler the work done with the stream
+     */
+    void events(EventStream.Handler handler);
+
+    /**
      * Answers with a page rendered from a template by the app's
      * {@link dev.blackmarlin.core.spi.ViewRenderer}. A route that returns a {@link View} does this.
      *

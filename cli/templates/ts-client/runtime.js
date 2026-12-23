@@ -103,6 +103,10 @@ export class Client {
         }
     }
     call(route, args, options = {}) {
+        if (route.returns === "events") {
+            throw new TypeError(`${route.method} ${route.path} is an event stream: call it with handlers, such as ` +
+                "api.group.name(args, { onEvent(event) { ... } }).");
+        }
         return pending(this.exchange(route, args, options).catch(async (e) => {
             if (e instanceof ApiError)
                 await this.options.onError?.(e, { method: route.method, path: route.path });
@@ -134,6 +138,60 @@ export class Client {
             headers.set("Idempotency-Key", uuid());
         const retries = isSafe(route) ? options.retries ?? this.options.retries ?? 2 : 0;
         return this.send(route, url, headers, body, options, retries);
+    }
+    /**
+     * Opens a route's server-sent events with fetch, so the client's headers and credentials go
+     * with it, and reconnects when the connection drops, sending Last-Event-ID.
+     */
+    events(route, args, handlers, options = {}) {
+        const stop = new AbortController();
+        if (options.signal?.aborted)
+            stop.abort();
+        options.signal?.addEventListener("abort", () => stop.abort(), { once: true });
+        let lastEventId = options.lastEventId;
+        let retry = options.retry ?? 3_000;
+        const run = async () => {
+            for (let failures = 0; !stop.signal.aborted;) {
+                let wait = retry;
+                try {
+                    const headers = { ...options.headers, Accept: "text/event-stream" };
+                    if (lastEventId !== undefined)
+                        headers["Last-Event-ID"] = lastEventId;
+                    const { response } = await this.exchange(route, args, { headers, signal: stop.signal, timeout: options.timeout, retries: 0, validate: false });
+                    if (!response?.body) {
+                        throw new ApiError(0, { title: "This fetch can't stream responses",
+                            detail: "Server-sent events need a fetch whose Response has a body stream, such as a browser's, Node's or Bun's." });
+                    }
+                    failures = 0;
+                    handlers.onOpen?.();
+                    await readEvents(response.body, stop.signal, (event) => {
+                        if (event.id !== undefined)
+                            lastEventId = event.id;
+                        handlers.onEvent(event);
+                    }, (ms) => { retry = ms; });
+                    if (stop.signal.aborted)
+                        return;
+                    handlers.onError?.(new ApiError(0, { title: "The event stream ended", detail: `${route.method} ${route.path}` }), true);
+                }
+                catch (e) {
+                    if (stop.signal.aborted)
+                        return;
+                    const error = e instanceof ApiError ? e : new ApiError(0, { title: "The event stream failed", detail: String(e) }, undefined, e);
+                    const retrying = error.status === 0 || RETRIED.has(error.status);
+                    handlers.onError?.(error, retrying);
+                    if (!retrying)
+                        return;
+                    wait = (error.response && retryAfter(error.response)) ?? Math.max(retry, backoff(failures++));
+                }
+                await abortableSleep(wait, stop.signal);
+            }
+        };
+        const closed = run();
+        return {
+            close: () => stop.abort(),
+            get lastEventId() { return lastEventId; },
+            closed,
+        };
     }
     /** Every page of a keyset-paged route, following `next` until there's none. */
     async *pages(route, args, options) {
@@ -223,6 +281,9 @@ export class Client {
             this.checkApi(response);
             await this.options.onResponse?.(response, request);
             if (response.ok) {
+                // An event stream's body is read as it arrives, by events().
+                if (route.returns === "events")
+                    return { data: undefined, response };
                 const data = await read(route, response);
                 await this.options.auth?.received?.(data, route);
                 return { data, response };
@@ -528,6 +589,80 @@ function backoff(attemptNo) {
 }
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function abortableSleep(ms, signal) {
+    return new Promise((resolve) => {
+        const done = () => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        signal.addEventListener("abort", done, { once: true });
+    });
+}
+/** Reads server-sent events from a body until it ends or `signal` aborts. */
+async function readEvents(body, signal, onEvent, onRetry) {
+    const reader = body.getReader();
+    const cancel = () => { reader.cancel().catch(() => { }); };
+    signal.addEventListener("abort", cancel, { once: true });
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let data = [];
+    let name = "";
+    let id;
+    const line = (text) => {
+        if (text === "") {
+            if (data.length > 0) {
+                const raw = data.join("\n");
+                let parsed = raw;
+                try {
+                    parsed = JSON.parse(raw);
+                }
+                catch {
+                    // Text, not JSON.
+                }
+                onEvent({ name: name || "message", id, data: parsed, text: raw });
+            }
+            data = [];
+            name = "";
+            return;
+        }
+        if (text.startsWith(":"))
+            return;
+        const colon = text.indexOf(":");
+        const field = colon < 0 ? text : text.slice(0, colon);
+        let value = colon < 0 ? "" : text.slice(colon + 1);
+        if (value.startsWith(" "))
+            value = value.slice(1);
+        if (field === "data")
+            data.push(value);
+        else if (field === "event")
+            name = value;
+        else if (field === "id" && !value.includes("\0"))
+            id = value;
+        else if (field === "retry" && /^\d+$/.test(value))
+            onRetry(Number(value));
+    };
+    try {
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (done)
+                break;
+            buffer += decoder.decode(value, { stream: true });
+            for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+                line(buffer.slice(0, end).replace(/\r$/, ""));
+                buffer = buffer.slice(end + 1);
+            }
+        }
+    }
+    catch (e) {
+        if (!signal.aborted)
+            throw e;
+    }
+    finally {
+        signal.removeEventListener("abort", cancel);
+    }
 }
 function uuid() {
     const c = globalThis.crypto;

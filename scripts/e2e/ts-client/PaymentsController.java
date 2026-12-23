@@ -9,11 +9,14 @@ import dev.blackmarlin.annotations.Param;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
 import dev.blackmarlin.annotations.Query;
+import dev.blackmarlin.core.http.EventStream;
+import dev.blackmarlin.core.http.ServerEvent;
 import dev.blackmarlin.validation.Max;
 import dev.blackmarlin.validation.Min;
 import dev.blackmarlin.validation.NotBlank;
 import dev.blackmarlin.validation.NotEmpty;
 import dev.blackmarlin.validation.Positive;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -56,6 +59,23 @@ public class PaymentsController {
     @Get("/{id}")
     public Optional<Payment> find(@Param String id) {
         return Optional.ofNullable(payments.get(id));
+    }
+
+    /**
+     * Ticks 1 to {@code count} as server-sent events. The first connection sends two and closes,
+     * so the client reconnects with Last-Event-ID and gets the rest.
+     */
+    @Get("/live")
+    public void live(@Query @Min(1) @Max(5) Integer count, EventStream stream) {
+        int from = stream.lastEventId().map(Integer::parseInt).orElse(0);
+        int last = count == null ? 3 : count;
+        for (int i = from + 1; i <= last; i++) {
+            stream.send(ServerEvent.of(Map.of("n", i)).name("tick").id(String.valueOf(i)).retry(Duration.ofMillis(100)));
+            if (from == 0 && i == 2) {
+                stream.close();
+                return;
+            }
+        }
     }
 
     @Get

@@ -17,6 +17,7 @@ import java.util.Map;
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * HTTP engine on the JDK's built-in server, with one virtual thread per request.
@@ -43,12 +44,16 @@ public final class JdkEngine implements Engine {
         HttpServer server = HttpServer.create(new InetSocketAddress(options.host(), options.port()), 0);
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
+        AtomicInteger active = new AtomicInteger();
         server.createContext("/", exchange -> {
+            active.incrementAndGet();
             try (exchange) {
                 if (refused(exchange, limits)) {
                     return;
                 }
                 dispatcher.dispatch(new JdkExchange(exchange));
+            } finally {
+                active.decrementAndGet();
             }
         });
         server.start();
@@ -60,8 +65,24 @@ public final class JdkEngine implements Engine {
 
             @Override
             public void stop(Duration grace) {
-                // The JDK server takes whole seconds and returns as soon as the last exchange ends.
-                server.stop((int) Math.max(0, Math.ceilDiv(grace.toMillis(), 1000)));
+                // The JDK server takes whole seconds and returns once the last exchange ends. A client
+                // that closes a keep-alive connection just as stopping starts leaves it waiting the
+                // whole grace period, though, so watch our own requests and release it with stop(0)
+                // when they have finished.
+                Thread stopping = Thread.ofVirtual().name("marlin-jdk-stop")
+                    .start(() -> server.stop((int) Math.max(0, Math.ceilDiv(grace.toMillis(), 1000))));
+                long deadline = System.nanoTime() + grace.toNanos();
+                try {
+                    while (stopping.isAlive() && active.get() > 0 && System.nanoTime() < deadline) {
+                        Thread.sleep(5);
+                    }
+                    if (stopping.isAlive()) {
+                        server.stop(0);
+                    }
+                    stopping.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
                 executor.shutdown();
             }
         };

@@ -66,6 +66,9 @@ final class DefaultContext implements Context {
     /** Gzips the buffered body when it should; set by the pipeline. */
     Compression compression = Compression.OFF;
 
+    /** Where event streams subscribe; set by the pipeline. */
+    EventChannels eventChannels = new EventChannels();
+
     /** Set by {@link #noCompression()}. */
     private boolean noCompression;
 
@@ -594,6 +597,33 @@ final class DefaultContext implements Context {
         }
         streamLength = length;
         streamWriter = download.whole();
+    }
+
+    @Override
+    public void events(EventStream.Handler handler) {
+        java.util.Objects.requireNonNull(handler, "handler");
+        jsonValue = null;
+        responseBody = new byte[0];
+        streamWriter = null;
+        responded = true;
+        if (eventChannels.stopping()) {
+            // The client's EventSource retries, and reaches an instance that isn't stopping.
+            status = 503;
+            header("Retry-After", "1");
+            bytes("The app is shutting down; reconnect.".getBytes(StandardCharsets.UTF_8), "text/plain; charset=utf-8");
+            return;
+        }
+        header("Content-Type", "text/event-stream; charset=utf-8");
+        header("Cache-Control", "no-cache");
+        // Proxies such as nginx otherwise hold events back to fill a buffer.
+        header("X-Accel-Buffering", "no");
+        noCompression = true;
+        java.time.Duration heartbeat = config.getDuration("marlin.server.events.heartbeat", java.time.Duration.ofSeconds(15));
+        int buffer = config.getInt("marlin.server.events.buffer", 256);
+        String name = route == null ? path : method + " " + route.path();
+        DefaultEventStream stream = new DefaultEventStream(eventChannels, name, heartbeat, buffer, header("Last-Event-ID").orElse(null));
+        streamLength = -1;
+        streamWriter = out -> ScopedValue.where(RequestScope.CURRENT, this).run(() -> stream.run(out, handler));
     }
 
     private boolean notModified(Download download) {

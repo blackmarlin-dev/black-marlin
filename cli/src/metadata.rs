@@ -573,6 +573,10 @@ pub fn routes(project: &Project) -> Result<Output> {
 /// What a route reads from the request body: `JSON CreateOrder`, `form SignIn` or
 /// `multipart NewPost`. Empty for routes without a body.
 fn route_body(route: &Value) -> String {
+    // A server-sent events route (ADR 0064) reads no body; it answers with a stream.
+    if route["events"] == true {
+        return "-> event stream".to_string();
+    }
     let Some(body) = route["body"].as_str() else { return String::new() };
     let kind = match route["bodyMedia"].as_str() {
         Some("multipart/form-data") => "multipart",
@@ -956,6 +960,7 @@ mod tests {
         assert_eq!(route_body(&json!({ "body": "shop.SignIn", "bodyMedia": "application/x-www-form-urlencoded" })), "form SignIn");
         assert_eq!(route_body(&json!({ "body": "shop.Old" })), "JSON Old", "metadata from before forms");
         assert_eq!(route_body(&json!({ "body": null })), "");
+        assert_eq!(route_body(&json!({ "body": null, "events": true })), "-> event stream");
     }
 
     #[test]
