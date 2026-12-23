@@ -50,6 +50,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
   apps/orders` adds a library and makes the app import its module. Every command works in a
   project's folder or with `--project apps/orders`. From the root, `marlin dev` runs every app
   (or `--project apps/a,apps/b`), and `marlin build` and `marlin test` cover the whole workspace.
+- **Publishing libraries and images per app (ADR 0056, phase 3):** `marlin g library auth
+  --publish` or `marlin add publish` makes a workspace library publishable to a Maven repository
+  (`MARLIN_REPO_URL`, or `build/repo` to check), with sources and pinned versions; another
+  repository then imports its modules as usual, and `marlin routes` lists their routes. Workspace
+  apps get a Dockerfile, `marlin add docker` and `kubernetes` work in them, and `marlin add
+  github-actions` or `gitlab-ci` at the root writes one pipeline that builds everything and pushes
+  an image per app. Fixed: a library's metadata wasn't found in a published jar, only in a classes
+  folder, so the CLI missed its routes outside a workspace.
 - **Removing generated code (ADR 0058):** `marlin remove <kind> <name>` undoes `marlin g`.
   `marlin remove co OrdersController` deletes the class and its test and takes it out of its
   module. `marlin remove res customers` deletes the whole package and `AppModule`'s import of it.

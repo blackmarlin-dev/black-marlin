@@ -487,12 +487,26 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 return workspace::generate(&start_dir(&dir)?, &args).map(Some);
             }
             if workspace::options_given(&args.workspace) {
-                anyhow::bail!("--package, --arch, --server, --features and --into are for `marlin g app` and `marlin g library` in a workspace.");
+                anyhow::bail!("--package, --arch, --server, --features, --into and --publish are for `marlin g app` and `marlin g library` in a workspace.");
             }
             let project = project::Project::find(dir.as_deref())?;
             generate::run(&project, &args).map(Some)
         }
         Command::Add { capabilities: names, dry_run, force } => {
+            // At a workspace's root: one pipeline for it, or files in each app or library.
+            if let Some(root) = workspace::at(&start_dir(&dir)?) {
+                let names = capability_names(&names, |name| {
+                    if deploy::is_target(name) {
+                        return Ok(());
+                    }
+                    capabilities::check_name(name)?;
+                    anyhow::bail!(
+                        "`marlin add {name}` adds to one app or library: run it in its folder, or here with --project apps/<app>. \
+                         At the workspace's root, marlin add takes docker, kubernetes, github-actions, gitlab-ci and publish."
+                    )
+                })?;
+                return each_capability(&names, "add", "added", |name| deploy::add_to_workspace(&root, name, force, dry_run)).map(Some);
+            }
             let project = project::Project::find(dir.as_deref())?;
             let names = capability_names(&names, |name| {
                 if deploy::is_target(name) { Ok(()) } else { capabilities::check_name(name) }
@@ -530,8 +544,12 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                      removing a capability takes --dry-run only."
                 );
             }
-            let names = capability_names(&names, capabilities::check_name)?;
-            each_capability(&names, "remove", "removed", |name| capabilities::remove(&project, name, dry_run)).map(Some)
+            let names = capability_names(&names, |name| if name == "publish" { Ok(()) } else { capabilities::check_name(name) })?;
+            each_capability(&names, "remove", "removed", |name| match name {
+                "publish" => workspace::unpublish(&project, dry_run),
+                _ => capabilities::remove(&project, name, dry_run),
+            })
+            .map(Some)
         }
         Command::Start { profile, watch } => {
             let project = project::Project::find(dir.as_deref())?;

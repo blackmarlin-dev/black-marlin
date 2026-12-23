@@ -524,11 +524,38 @@ JAVA
     || { echo "error: marlin routes for orders didn't list the library's /tokens route" >&2; exit 1; }
   ! "$marlin" routes --project apps/billing | grep -q "/tokens" \
     || { echo "error: billing doesn't use auth, so it shouldn't serve /tokens" >&2; exit 1; }
-  if (cd apps/orders && "$marlin" add docker > "$work/acme-docker.txt" 2>&1); then
-    echo "error: marlin add docker in a workspace app should wait for ADR 0056 phase 3" >&2; exit 1
-  fi
-  grep -q "phase 3" "$work/acme-docker.txt" || { cat "$work/acme-docker.txt"; exit 1; }
-  rm "$work/acme-root.txt" "$work/acme-docker.txt"
+  grep -q "COPY build/install/orders/ ./" apps/orders/Dockerfile \
+    || { echo "error: a workspace app should start with a Dockerfile for its own install folder" >&2; exit 1; }
+  "$marlin" add github-actions >/dev/null
+  grep -q "app: \[billing, orders\]" .github/workflows/ci.yml \
+    || { echo "error: the workspace pipeline should publish an image per app" >&2; exit 1; }
+  # Published, the library's jar carries its metadata where javac finds it: next to the module class.
+  (cd libs/auth && "$marlin" add publish >/dev/null)
+  ./gradlew -q :libs:auth:publish
+  repo="$PWD/libs/auth/build/repo"
+  jar="$repo/com/example/acme/auth/auth/0.1.0/auth-0.1.0.jar"
+  unzip -l "$jar" > "$work/auth-jar.txt"
+  grep -q "com/example/acme/auth/AuthModule.marlin$" "$work/auth-jar.txt" \
+    || { cat "$work/auth-jar.txt"; echo "error: the published jar should carry AuthModule's metadata pointer" >&2; exit 1; }
+  grep -q "<artifactId>marlin-style-modules</artifactId>" "${jar%.jar}.pom" \
+    || { echo "error: the published POM should list the library's dependencies" >&2; exit 1; }
+  rm "$work/acme-root.txt" "$work/auth-jar.txt"
+)
+
+step "a library published from a workspace, used by an app in another repository; marlin routes lists its route"
+(
+  "$marlin" new shop --minimal --no-docker --skip-git >/dev/null
+  cd shop
+  perl -0pi -e 's|(    mavenCentral\(\)\n\})|    mavenCentral()\n    maven { url = uri("'"$work"'/acme/libs/auth/build/repo") }\n}|' build.gradle.kts
+  perl -0pi -e 's|(    // marlin:dependencies-end)|    implementation("com.example.acme.auth:auth:0.1.0")\n$1|' build.gradle.kts
+  perl -0pi -e 's|import dev.blackmarlin.annotations.Module;|import com.example.acme.auth.AuthModule;\nimport dev.blackmarlin.annotations.Module;|; s|imports = HelloModule.class|imports = {HelloModule.class, AuthModule.class}|' \
+    src/main/java/com/example/shop/AppModule.java
+  "$marlin" build > "$work/shop-build.txt" 2>&1 || { cat "$work/shop-build.txt"; exit 1; }
+  ! grep -q "built without this version" "$work/shop-build.txt" \
+    || { cat "$work/shop-build.txt"; echo "error: the processor should find the library's metadata in its jar" >&2; exit 1; }
+  "$marlin" routes | grep -q "^GET  *\/tokens  *PUBLIC  *TokensController" \
+    || { echo "error: marlin routes should list the published library's /tokens route" >&2; exit 1; }
+  rm "$work/shop-build.txt"
 )
 
 step "marlin add access: roles and groups in the database, migrated and tested on Postgres"

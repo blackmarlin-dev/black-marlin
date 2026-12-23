@@ -38,6 +38,11 @@ pub struct ProjectOptions {
     /// its AppModule imports the library's module.
     #[arg(long)]
     pub into: Option<String>,
+
+    /// For library: make it publishable to a Maven repository, so other repositories can use it
+    /// (as `marlin add publish` does in its folder).
+    #[arg(long)]
+    pub publish: bool,
 }
 
 /// `marlin g app` and `marlin g library` add projects to a workspace rather than code to an app.
@@ -62,8 +67,8 @@ pub fn generate(start: &Path, args: &crate::generate::GenerateArgs) -> Result<Ou
         clean_tree(&root)?;
     }
     if args.kind == "app" {
-        if args.workspace.into.is_some() {
-            bail!("--into is for libraries: `marlin g library auth --into apps/orders`.");
+        if args.workspace.into.is_some() || args.workspace.publish {
+            bail!("--into and --publish are for libraries: `marlin g library auth --into apps/orders --publish`.");
         }
         generate_app(&root, &args.name, &args.workspace, args.dry_run)
     } else {
@@ -76,7 +81,7 @@ pub fn generate(start: &Path, args: &crate::generate::GenerateArgs) -> Result<Ou
 
 /// Whether any option only `marlin g app` and `marlin g library` take was given.
 pub fn options_given(options: &ProjectOptions) -> bool {
-    options.package.is_some() || options.arch.is_some() || options.server.is_some() || !options.features.is_empty() || options.into.is_some()
+    options.package.is_some() || options.arch.is_some() || options.server.is_some() || !options.features.is_empty() || options.into.is_some() || options.publish
 }
 
 /// The projects `--project apps/a,apps/b` names, relative to the current folder or the workspace.
@@ -307,14 +312,18 @@ fn create_app(root: &Path, name: &str, options: &ProjectOptions) -> Result<Outpu
         minimal: false,
         dir: Some(root.join("apps").join(&segment)),
         skip_git: true,
-        no_docker: true,
+        // A Dockerfile, as `marlin new` writes; the workspace's pipeline publishes its image.
+        no_docker: false,
         ci: "none".into(),
         auth_default: false,
         workspace: false,
         apps: Vec::new(),
         inside: Some(root.to_path_buf()),
     };
-    let created = crate::new_project::run(args)?;
+    let mut created = crate::new_project::run(args)?;
+    for file in crate::deploy::joined_pipelines(root)? {
+        created.text.push_str(&format!("Updated {file}: it publishes this app's image too\n"));
+    }
     if port != crate::run::DEFAULT_PORT {
         let default = crate::run::DEFAULT_PORT;
         let application = root.join("apps").join(&segment).join("src/main/resources/application.yml");
@@ -360,8 +369,13 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
         ("marlinVersion", t::MARLIN_VERSION),
     ];
     let pkg_path = package.replace('.', "/");
+    let build = fill(t::W_LIB_BUILD, &values);
+    let build = match options.publish {
+        true => publishable(&build, &segment)?.unwrap_or(build),
+        false => build,
+    };
     let files: Vec<(String, String)> = vec![
-        ("build.gradle.kts".into(), fill(t::W_LIB_BUILD, &values)),
+        ("build.gradle.kts".into(), build),
         ("marlin.yml".into(), fill(t::W_LIB_MARLIN, &values)),
         (format!("src/main/java/{pkg_path}/{class}Module.java"), fill(t::W_LIB_MODULE, &values)),
         (format!("src/main/java/{pkg_path}/{class}Service.java"), fill(t::W_LIB_SERVICE, &values)),
@@ -395,9 +409,16 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
              {class}Module to its AppModule's imports; `--into apps/<app>` does both.\n"
         ),
     });
+    if options.publish {
+        text.push_str(&format!(
+            "./gradlew :libs:{segment}:publish puts it in build/repo, or in the Maven repository at MARLIN_REPO_URL; see the \
+             end of {rel}/build.gradle.kts.\n"
+        ));
+    }
     Ok(Output::new(
         json!({ "library": rel, "package": package, "module": format!("{package}.{class}Module"), "dryRun": dry_run,
-                "into": app.as_ref().map(|a| format!("apps/{}", file_name(&a.root))), "updated": changed }),
+                "into": app.as_ref().map(|a| format!("apps/{}", file_name(&a.root))), "updated": changed,
+                "publish": options.publish }),
         text,
     ))
 }
@@ -448,6 +469,144 @@ fn use_library(app: &Project, library: &str, module_fqn: &str, dry_run: bool) ->
         changed.push(app_module);
     }
     Ok(changed)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Publishing a library (ADR 0056 phase 3)
+
+const PUBLISH_PLUGIN: &str = "`maven-publish` // marlin:publish";
+const PUBLISH_START: &str = "// marlin:publish (";
+const PUBLISH_END: &str = "// marlin:publish-end";
+
+/// What `marlin add publish` appends to a library's build.gradle.kts.
+const PUBLISH_BLOCK: &str = r#"// marlin:publish (from `marlin add publish`; `marlin remove publish` takes it out)
+// ./gradlew :libs:{{name}}:publish puts this library and its sources in the Maven repository at
+// MARLIN_REPO_URL (or -PmarlinRepoUrl=...), or in build/repo when neither is set. Another repository
+// then depends on it as "<group>:{{name}}:<version>", with the group and version above.
+java {
+    withSourcesJar()
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("library") {
+            from(components["java"])
+            // The versions this build resolved go into the POM, so users need no Black Marlin BOM.
+            versionMapping {
+                allVariants { fromResolutionResult() }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = "library"
+            val repo = providers.gradleProperty("marlinRepoUrl").orElse(providers.environmentVariable("MARLIN_REPO_URL")).orNull
+            url = if (repo != null) uri(repo) else layout.buildDirectory.dir("repo").get().asFile.toURI()
+            // A repository that needs a login reads MARLIN_REPO_USER and MARLIN_REPO_PASSWORD.
+            providers.environmentVariable("MARLIN_REPO_USER").orNull?.let { user ->
+                credentials {
+                    username = user
+                    password = providers.environmentVariable("MARLIN_REPO_PASSWORD").orNull
+                }
+            }
+        }
+    }
+}
+// marlin:publish-end
+"#;
+
+/// A library's build file with publishing added, or None when it already has it.
+pub fn publishable(build: &str, library: &str) -> Result<Option<String>> {
+    if build.contains(PUBLISH_START) {
+        return Ok(None);
+    }
+    let Some(at) = build.find("// marlin:plugins-end") else {
+        bail!("build.gradle.kts has no `// marlin:plugins-end` marker in its plugins block; put it back, then run `marlin add publish` again.");
+    };
+    let line_start = build[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let indent = &build[line_start..at];
+    let with_plugin = format!("{}{indent}{PUBLISH_PLUGIN}\n{}", &build[..line_start], &build[line_start..]);
+    Ok(Some(format!("{}\n\n{}", with_plugin.trim_end(), PUBLISH_BLOCK.replace("{{name}}", library))))
+}
+
+/// A library's build file without what `publishable` added, or None when it has none of it.
+pub fn unpublishable(build: &str) -> Option<String> {
+    if !build.contains(PUBLISH_START) && !build.contains(PUBLISH_PLUGIN) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in build.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(PUBLISH_START) {
+            inside = true;
+        }
+        if !inside && trimmed != PUBLISH_PLUGIN {
+            out.push(line);
+        }
+        if inside && trimmed == PUBLISH_END {
+            inside = false;
+        }
+    }
+    Some(format!("{}\n", out.join("\n").trim_end()))
+}
+
+/// The value of `group = "..."` or `version = "..."` in a build file.
+fn build_value(build: &str, key: &str) -> Option<String> {
+    build.lines().find_map(|l| l.trim().strip_prefix(key)?.trim_start().strip_prefix('=')?.split('"').nth(1).map(str::to_string))
+}
+
+fn library_folder(project: &Project) -> Result<String> {
+    if !project.library {
+        bail!(
+            "`marlin add publish` is for libraries in a workspace, which other repositories can then use. An app ships as an \
+             image: `marlin add docker`."
+        );
+    }
+    Ok(file_name(&project.root))
+}
+
+/// `marlin add publish` in a library: Maven publishing, so other repositories can use it.
+pub fn publish(project: &Project, dry_run: bool) -> Result<Output> {
+    let library = library_folder(project)?;
+    let path = project.root.join("build.gradle.kts");
+    let build = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let updated = publishable(&build, &library)?;
+    if let (Some(text), false) = (&updated, dry_run) {
+        std::fs::write(&path, text)?;
+    }
+    let coordinates = format!(
+        "{}:{library}:{}",
+        build_value(&build, "group").unwrap_or_else(|| "<group>".into()),
+        build_value(&build, "version").unwrap_or_else(|| "<version>".into())
+    );
+    let next = format!(
+        "./gradlew :libs:{library}:publish from the workspace's root puts {coordinates} in build/repo; set MARLIN_REPO_URL \
+         (and MARLIN_REPO_USER, MARLIN_REPO_PASSWORD) to publish to your Maven repository instead. Another repository then \
+         adds implementation(\"{coordinates}\") and imports the library's modules as usual."
+    );
+    let text = match updated {
+        Some(_) => format!("{} build.gradle.kts: maven-publish, with sources\nNext: {next}\n", if dry_run { "Would update" } else { "Updated" }),
+        None => format!("Up to date: build.gradle.kts already publishes {library}.\nNext: {next}\n"),
+    };
+    Ok(Output::new(json!({ "library": library, "coordinates": coordinates, "dryRun": dry_run, "next": next }), text))
+}
+
+/// `marlin remove publish` in a library: takes out what `marlin add publish` added.
+pub fn unpublish(project: &Project, dry_run: bool) -> Result<Output> {
+    let library = library_folder(project)?;
+    let path = project.root.join("build.gradle.kts");
+    let build = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let Some(updated) = unpublishable(&build) else {
+        return Ok(Output::new(json!({ "library": library, "removed": false }), format!("{library} isn't published; nothing to remove.\n")));
+    };
+    if !dry_run {
+        std::fs::write(&path, updated)?;
+    }
+    Ok(Output::new(
+        json!({ "library": library, "removed": true, "dryRun": dry_run }),
+        format!("{} build.gradle.kts: publishing removed\n", if dry_run { "Would update" } else { "Updated" }),
+    ))
 }
 
 fn write(path: &Path, content: &[u8]) -> Result<()> {
@@ -599,5 +758,65 @@ mod tests {
         assert_eq!(both, vec![root.join("apps/orders"), root.join("apps/billing")]);
         let missing = listed(Path::new("apps/orders,apps/nope"), &root).err().unwrap().to_string();
         assert!(missing.contains("--project apps/nope"), "{missing}");
+    }
+    #[test]
+    fn a_library_publishes_and_unpublishes() {
+        let root = new_workspace(&scratch("publish"), &["orders"]);
+        let options = ProjectOptions { publish: true, ..Default::default() };
+        let out = generate_library(&root, "auth", &options, false).unwrap();
+        assert!(out.text.contains("./gradlew :libs:auth:publish"), "{}", out.text);
+        let path = root.join("libs/auth/build.gradle.kts");
+        let build = std::fs::read_to_string(&path).unwrap();
+        assert!(build.contains("    `maven-publish` // marlin:publish\n    // marlin:plugins-end"), "{build}");
+        assert!(build.contains("create<MavenPublication>(\"library\")") && build.ends_with("// marlin:publish-end\n"), "{build}");
+        assert!(build.contains("./gradlew :libs:auth:publish"), "{build}");
+        assert_eq!(publishable(&build, "auth").unwrap(), None);
+
+        let library = Project::load(&root.join("libs/auth")).unwrap();
+        let again = publish(&library, false).unwrap();
+        assert!(again.text.starts_with("Up to date") && again.text.contains("com.acme.auth:auth:0.1.0"), "{}", again.text);
+        unpublish(&library, false).unwrap();
+        let plain = std::fs::read_to_string(&path).unwrap();
+        let fresh = fill(t::W_LIB_BUILD, &[("basePkg", "com.acme.auth")]);
+        assert_eq!(plain, fresh, "remove publish leaves the file as generated");
+        publish(&library, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), build);
+
+        // Apps ship as images; libraries are what's published.
+        let app = Project::load(&root.join("apps/orders")).unwrap();
+        assert!(publish(&app, false).err().unwrap().to_string().contains("`marlin add docker`"));
+        let docker = crate::deploy::add(&library, "docker", false, false).err().unwrap().to_string();
+        assert!(docker.contains("is a library"), "{docker}");
+    }
+
+    #[test]
+    fn a_workspace_has_one_pipeline_with_an_image_per_app() {
+        let root = new_workspace(&scratch("pipeline"), &["orders", "billing"]);
+        // Workspace apps start with a Dockerfile, as `marlin new` writes.
+        let dockerfile = std::fs::read_to_string(root.join("apps/orders/Dockerfile")).unwrap();
+        assert!(dockerfile.contains("COPY build/install/orders/ ./"), "{dockerfile}");
+        let orders = Project::load(&root.join("apps/orders")).unwrap();
+        let in_app = crate::deploy::add(&orders, "github-actions", false, false).err().unwrap().to_string();
+        assert!(in_app.contains("workspace's root"), "{in_app}");
+
+        let out = crate::deploy::add_to_workspace(&root, "github-actions", false, false).unwrap();
+        assert!(out.text.contains("billing, orders"), "{}", out.text);
+        let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+        assert!(ci.contains("app: [billing, orders]") && ci.contains("context: apps/${{ matrix.app }}"), "{ci}");
+        assert!(ci.contains("path: |\n            settings.gradle.kts\n            apps/*/build/install/"), "{ci}");
+
+        // A new app with a Dockerfile joins the pipeline.
+        let added = generate_app(&root, "shipping", &ProjectOptions::default(), false).unwrap();
+        assert!(added.text.contains("Updated .github/workflows/ci.yml"), "{}", added.text);
+        let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+        assert!(ci.contains("app: [billing, orders, shipping]"), "{ci}");
+
+        let gitlab = crate::deploy::add_to_workspace(&root, "gitlab-ci", false, false).unwrap();
+        assert!(gitlab.text.contains("Wrote .gitlab-ci.yml"), "{}", gitlab.text);
+        let ci = std::fs::read_to_string(root.join(".gitlab-ci.yml")).unwrap();
+        assert!(ci.contains("- APP: [billing, orders, shipping]") && ci.contains("\"apps/$APP\""), "{ci}");
+
+        let k8s = crate::deploy::add_to_workspace(&root, "kubernetes", false, false).unwrap();
+        assert!(k8s.text.contains("apps/billing:\n") && root.join("apps/shipping/k8s/base/deployment.yaml").is_file(), "{}", k8s.text);
     }
 }
