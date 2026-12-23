@@ -98,6 +98,10 @@ pub fn run(project: &Project) -> Result<Output> {
         add(".env", Status::Warn, "No .env.example to show which variables the app needs.".into());
     }
 
+    if let Some((status, detail)) = compression(project) {
+        add("compression", status, detail);
+    }
+
     match crate::metadata::load(project) {
         Ok(m) if m.stale => add("metadata", Status::Warn, "marlin-metadata.json is older than the sources. Run `marlin build`.".into()),
         Ok(_) => add("metadata", Status::Ok, "marlin-metadata.json is up to date".into()),
@@ -126,6 +130,65 @@ pub fn run(project: &Project) -> Result<Output> {
     Ok(Output::new(json!({ "checks": json_checks, "failures": failures, "warnings": warnings }), text))
 }
 
+/// Response compression in prod (ADR 0052): a warning when a proxy in the deployment files already
+/// compresses, so the app would spend CPU on work the proxy does. Nothing when compression is off.
+fn compression(project: &Project) -> Option<(Status, String)> {
+    let read = |file: &str| crate::yaml::flatten(&std::fs::read_to_string(project.resources().join(file)).unwrap_or_default());
+    let key = "marlin.server.compression.enabled";
+    let (base, prod) = (read("application.yml"), read("application-prod.yml"));
+    if prod.get(key).or(base.get(key)).map(|v| v.trim()) != Some("true") {
+        return None;
+    }
+    Some(match compressing_proxy(&project.root, &project.root, 0) {
+        Some(file) => (
+            Status::Warn,
+            format!(
+                "{key} is on for prod, and {file} compresses responses too, so the app spends CPU on the proxy's work. \
+                 Set it to false in application-prod.yml, or turn the proxy's compression off."
+            ),
+        ),
+        None => (Status::Ok, "on; no compressing proxy in the deployment files".into()),
+    })
+}
+
+/// The first deployment file, relative to the project, that turns on a proxy's compression:
+/// nginx's `gzip on`, a Caddyfile's `encode`, or Traefik's `compress` middleware.
+fn compressing_proxy(root: &std::path::Path, dir: &std::path::Path, depth: usize) -> Option<String> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if path.is_dir() {
+            let skipped = name.starts_with('.') || ["build", "target", "node_modules", "src", "gradle"].contains(&name.as_str());
+            if depth < 3 && !skipped {
+                if let Some(found) = compressing_proxy(root, &path, depth + 1) {
+                    return Some(found);
+                }
+            }
+            continue;
+        }
+        let kind = if name == "Caddyfile" {
+            "caddy"
+        } else if name.ends_with(".conf") {
+            "nginx"
+        } else if name.ends_with(".yml") || name.ends_with(".yaml") || name.ends_with(".toml") {
+            "traefik"
+        } else {
+            continue;
+        };
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let compresses = text.lines().map(str::trim).filter(|l| !l.starts_with('#')).any(|l| match kind {
+            "caddy" => l == "encode" || l.starts_with("encode "),
+            "nginx" => l.starts_with("gzip on"),
+            _ => (l.contains("traefik.http.middlewares.") && l.contains(".compress")) || l.starts_with("compress: {}"),
+        });
+        if compresses {
+            return Some(path.strip_prefix(root).unwrap_or(&path).display().to_string());
+        }
+    }
+    None
+}
+
 fn java_major() -> Option<u32> {
     let out = Command::new("java").arg("-version").output().ok()?;
     let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
@@ -133,4 +196,25 @@ fn java_major() -> Option<u32> {
     let version = line.split('"').nth(1)?;
     let major = version.strip_prefix("1.").unwrap_or(version);
     major.split(['.', '-', '+']).next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proxy_that_compresses_is_found_in_the_deployment_files() {
+        let root = std::env::temp_dir().join(format!("marlin-doctor-proxy-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("deploy/nginx")).unwrap();
+        std::fs::create_dir_all(root.join("src/main")).unwrap();
+        std::fs::write(root.join("src/main/site.conf"), "gzip on;\n").unwrap();
+        assert_eq!(compressing_proxy(&root, &root, 0), None, "sources aren't deployment files");
+        std::fs::write(root.join("deploy/nginx/app.conf"), "server {\n  # gzip on;\n  listen 80;\n}\n").unwrap();
+        assert_eq!(compressing_proxy(&root, &root, 0), None, "a commented line doesn't count");
+        std::fs::write(root.join("deploy/nginx/app.conf"), "server {\n  gzip on;\n}\n").unwrap();
+        assert_eq!(compressing_proxy(&root, &root, 0).as_deref(), Some("deploy/nginx/app.conf"));
+        std::fs::write(root.join("Caddyfile"), "example.com {\n  encode gzip zstd\n}\n").unwrap();
+        assert_eq!(compressing_proxy(&root, &root, 0).as_deref(), Some("Caddyfile"), "sorted, so the root's file first");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

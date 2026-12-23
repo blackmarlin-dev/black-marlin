@@ -171,6 +171,14 @@ public final class StubServer implements AutoCloseable {
             return add(new Reply(status, Map.of("Content-Type", contentType), text.getBytes(StandardCharsets.UTF_8), Duration.ZERO));
         }
 
+        /**
+         * Answers with a status, bytes as they are and a content type, such as a gzipped body with
+         * {@code .header("Content-Encoding", "gzip")}.
+         */
+        public Stub replyBytes(int status, byte[] body, String contentType) {
+            return add(new Reply(status, Map.of("Content-Type", contentType), body.clone(), Duration.ZERO));
+        }
+
         /** Adds a header to the last reply, such as {@code Retry-After}. */
         public Stub header(String name, String value) {
             Reply last = last("header");

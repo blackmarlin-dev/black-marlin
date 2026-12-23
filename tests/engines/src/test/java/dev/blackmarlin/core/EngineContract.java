@@ -243,6 +243,57 @@ abstract class EngineContract {
         assertEquals(0, head.body().length);
     }
 
+    private static byte[] gzip(byte[] body) throws java.io.IOException {
+        var out = new java.io.ByteArrayOutputStream();
+        try (var gz = new java.util.zip.GZIPOutputStream(out)) {
+            gz.write(body);
+        }
+        return out.toByteArray();
+    }
+
+    private HttpResponse<String> post(RunningApp app, String path, byte[] body, String... headers) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(app.url() + path))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if (headers.length > 0) {
+            request.headers(headers);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private MarlinApp echoing(String... args) {
+        MarlinApp marlin = app(args);
+        marlin.route(HttpMethod.POST, "/echo", List.of(), ctx -> ctx.text(ctx.bodyText()), "test#echo");
+        return marlin;
+    }
+
+    @Test
+    void gzippedRequestBodiesAreRefusedUnlessTurnedOn() throws Exception {
+        RunningApp app = listen(echoing());
+        HttpResponse<String> refused = post(app, "/echo", gzip("hello".getBytes()), "Content-Encoding", "gzip");
+        assertEquals(415, refused.statusCode(), refused.body());
+        assertTrue(refused.body().contains("set marlin.server.compression.requests: true"), refused.body());
+        assertEquals("plain", post(app, "/echo", "plain".getBytes()).body());
+        assertEquals("plain", post(app, "/echo", "plain".getBytes(), "Content-Encoding", "identity").body());
+    }
+
+    @Test
+    void gzippedRequestBodiesAreReadWithTheLimitOnTheirDecompressedSize() throws Exception {
+        RunningApp app = listen(echoing("--marlin.server.compression.requests=true", "--marlin.server.max-body-size=4KB"));
+        HttpResponse<String> read = post(app, "/echo", gzip("héllo".repeat(100).getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+            "Content-Encoding", "gzip", "Content-Type", "text/plain; charset=utf-8");
+        assertEquals(200, read.statusCode(), read.body());
+        assertEquals("héllo".repeat(100), read.body());
+
+        byte[] bomb = gzip(new byte[1024 * 1024]);
+        assertTrue(bomb.length < 4096, "small on the wire: " + bomb.length);
+        assertEquals(413, post(app, "/echo", bomb, "Content-Encoding", "gzip").statusCode(), "a megabyte of zeros, unpacked, is past 4KB");
+
+        HttpResponse<String> broken = post(app, "/echo", "not gzip at all".getBytes(), "Content-Encoding", "gzip");
+        assertEquals(400, broken.statusCode(), broken.body());
+        assertTrue(broken.body().contains("isn't valid gzip"), broken.body());
+        assertEquals(415, post(app, "/echo", "x".getBytes(), "Content-Encoding", "br").statusCode());
+    }
+
     @Test
     void largeDownloadsStreamAndRangesSeek() throws Exception {
         java.nio.file.Path file = java.nio.file.Files.createTempFile("marlin-download", ".bin");

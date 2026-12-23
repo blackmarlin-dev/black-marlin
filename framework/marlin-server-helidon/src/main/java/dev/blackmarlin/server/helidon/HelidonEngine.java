@@ -56,6 +56,9 @@ public final class HelidonEngine implements Engine {
             // Only the protocols added here: with a second HTTP/1 found on the classpath, Helidon
             // waits for a new connection's first bytes, without a time limit, to choose between them.
             .protocolsDiscoverServices(false)
+            // Request bodies with a Content-Encoding reach Marlin as sent; Marlin decides (ADR 0052).
+            .contentEncoding(encoding -> encoding.contentEncodingsDiscoverServices(false)
+                .addContentEncoding(new PassThroughEncoding()))
             .idleConnectionTimeout(idle)
             .idleConnectionPeriod(Duration.ofMillis(Math.clamp(idle.toMillis() / 4, 100, 60_000)))
             .addProtocol(Http1Config.builder()
