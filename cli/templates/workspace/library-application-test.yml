@@ -1,0 +1,4 @@
+# Settings for the library's own tests. Apps that import the library use their own configuration.
+marlin:
+  server:
+    port: 0

@@ -737,7 +737,7 @@ fn auth_module(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
         ("name", project.name.as_str()),
     ]);
     let mut writes = vec![(file, source)];
-    let app_module = base.join("AppModule.java");
+    let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         let fqn = format!("{}.auth.AuthModule", project.base_package);
         if let Some(updated) = crate::generate::register(&text, "imports", "AuthModule", &fqn, &project.base_package)? {
@@ -770,7 +770,7 @@ fn access_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
         .replace("{{dbModuleImport}}\n", &db_import)
         .replace("{{dbModule}}", &db_module);
     writes.push((file, source));
-    let app_module = base.join("AppModule.java");
+    let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         let fqn = format!("{}.access.AccessModule", project.base_package);
         if let Some(updated) = crate::generate::register(&text, "imports", "AccessModule", &fqn, &project.base_package)? {
@@ -833,7 +833,7 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
             format!("{module_pkg}.AccountsModule")
         }
     };
-    let app_module = base.join("AppModule.java");
+    let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "AccountsModule", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
@@ -883,7 +883,7 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
             format!("{module_pkg}.OAuth2Module")
         }
     };
-    let app_module = base.join("AppModule.java");
+    let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "OAuth2Module", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
@@ -1101,7 +1101,7 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
         return Ok((writes, Some(backing.none_note.to_string())));
     };
     // Register on top of AppModule as this run leaves it: writing RedisModule above may have changed it.
-    let app_module = base.join("AppModule.java");
+    let app_module = project.root_module_file();
     let current = writes.iter().find(|(p, _)| *p == app_module).map(|(_, t)| t.clone())
         .or_else(|| std::fs::read_to_string(&app_module).ok());
     if let Some(text) = current {
@@ -1230,7 +1230,7 @@ fn module_file(project: &Project, path: &str, template: &str, class: &str, packa
         return Ok(vec![]);
     }
     let mut writes = vec![(file, crate::templates::fill(template, &[("basePkg", project.base_package.as_str())]))];
-    let app_module = base.join("AppModule.java");
+    let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         let fqn = format!("{}.{package}.{class}", project.base_package);
         if let Some(updated) = crate::generate::register(&text, "imports", class, &fqn, &project.base_package)? {
@@ -1319,7 +1319,7 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
 
     // AppModule without the modules being deleted.
-    let app_module = project.base_dir().join("AppModule.java");
+    let app_module = project.root_module_file();
     let mut unregistered = Vec::new();
     if let Ok(mut text) = std::fs::read_to_string(&app_module) {
         let before = text.clone();
@@ -1423,7 +1423,7 @@ struct Removal {
 }
 
 fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::added::Record) -> Removal {
-    let app_module = project.base_dir().join("AppModule.java");
+    let app_module = project.root_module_file();
     let mut plan = Removal::default();
     let mut seen = std::collections::HashSet::new();
     // Recorded by `add`: compared with the fingerprint of what it wrote.
@@ -1821,6 +1821,8 @@ mod tests {
             base_package: "com.acme.shop".into(),
             architecture: crate::arch::Arch::Feature,
             architecture_set: true,
+            workspace: None,
+            library: false,
         };
         std::fs::create_dir_all(project.java_main().join("com/acme/shop")).unwrap();
         std::fs::create_dir_all(project.resources().join("db/migration")).unwrap();
@@ -1869,6 +1871,8 @@ mod tests {
             base_package: "com.acme.shop".into(),
             architecture: crate::arch::Arch::Feature,
             architecture_set: true,
+            workspace: None,
+            library: false,
         };
         std::fs::create_dir_all(project.java_main().join("com/acme/shop")).unwrap();
         std::fs::create_dir_all(project.resources().join("db/migration")).unwrap();
@@ -1915,6 +1919,8 @@ mod tests {
             base_package: "com.acme.shop".into(),
             architecture: crate::arch::Arch::Feature,
             architecture_set: true,
+            workspace: None,
+            library: false,
         };
         let base = project.java_main().join("com/acme/shop");
         std::fs::create_dir_all(base.join("template")).unwrap();

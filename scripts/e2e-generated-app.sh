@@ -477,6 +477,60 @@ step "marlin remove <kind> <name>: a service still in use is refused, then a con
   ./gradlew --quiet build
 )
 
+step "marlin new --workspace: two apps and a library one of them uses, built as one Gradle build; the app serves the library's route"
+(
+  "$marlin" new acme --workspace --apps orders,billing >/dev/null
+  cd acme
+  [ -f apps/orders/build.gradle.kts ] && [ ! -e apps/orders/settings.gradle.kts ] && [ ! -e apps/orders/gradlew ] \
+    || { echo "error: a workspace app should build with the workspace's settings and wrapper" >&2; exit 1; }
+  grep -q "port: 8081" apps/billing/src/main/resources/application.yml \
+    || { echo "error: the second app should get the next port" >&2; exit 1; }
+  if "$marlin" routes > "$work/acme-root.txt" 2>&1; then
+    echo "error: marlin routes at the workspace root should say to pick an app" >&2; exit 1
+  fi
+  grep -q "is the acme workspace, not an app" "$work/acme-root.txt" || { cat "$work/acme-root.txt"; exit 1; }
+  "$marlin" g library auth --into apps/orders >/dev/null
+  grep -q 'implementation(project(":libs:auth"))' apps/orders/build.gradle.kts \
+    && grep -q "AuthModule.class" apps/orders/src/main/java/com/example/acme/orders/AppModule.java \
+    || { echo "error: g library --into didn't make orders use auth" >&2; exit 1; }
+  git add -A && git commit -q -m "Auth library"
+  (cd libs/auth && "$marlin" g co tokens >/dev/null)
+  git add -A && git commit -q -m "Tokens controller"
+  # orders injects what auth exports and serves the route auth's module declares.
+  cat > apps/orders/src/test/java/com/example/acme/orders/AuthLibraryTest.java <<'JAVA'
+package com.example.acme.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.acme.auth.AuthService;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class AuthLibraryTest {
+
+    @Test
+    void usesTheLibrary(AuthService auth, TestClient client) {
+        assertEquals("auth", auth.describe());
+        assertEquals(200, client.get("/tokens").status());
+    }
+}
+JAVA
+  "$marlin" build
+  [ -x apps/orders/build/install/orders/bin/orders ] && [ -x apps/billing/build/install/billing/bin/billing ] \
+    || { echo "error: marlin build at the workspace root didn't install both apps" >&2; exit 1; }
+  "$marlin" routes --project apps/orders | grep -q "^GET  *\/tokens  *PUBLIC  *TokensController" \
+    || { echo "error: marlin routes for orders didn't list the library's /tokens route" >&2; exit 1; }
+  ! "$marlin" routes --project apps/billing | grep -q "/tokens" \
+    || { echo "error: billing doesn't use auth, so it shouldn't serve /tokens" >&2; exit 1; }
+  if (cd apps/orders && "$marlin" add docker > "$work/acme-docker.txt" 2>&1); then
+    echo "error: marlin add docker in a workspace app should wait for ADR 0056 phase 3" >&2; exit 1
+  fi
+  grep -q "phase 3" "$work/acme-docker.txt" || { cat "$work/acme-docker.txt"; exit 1; }
+  rm "$work/acme-root.txt" "$work/acme-docker.txt"
+)
+
 step "marlin add access: roles and groups in the database, migrated and tested on Postgres"
 (
   cd agent-api

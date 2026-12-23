@@ -109,8 +109,11 @@ public final class AppModule {}
 
 The library's jar carries its own generated wiring, so nothing is scanned at startup. The same rules hold as for your own modules: you can inject only what the library's module `exports`, its routes keep their own access rules, and its `@Config` records read your app's configuration. An `@Authenticated` app default on your root module doesn't reach a library's routes, because their wiring was generated when the library was built. `marlin routes`, `marlin contract`, `/openapi.json`, the Dev UI and the TypeScript client list the library's routes with your app's.
 
+To keep apps and their libraries in one repository and one build, use a [workspace](./workspaces.md): `marlin g library auth --into apps/orders` writes the library and imports its module for you.
+
 ## Related pages
 
+- [Workspaces and libraries](./workspaces.md) — several apps and shared libraries in one build
 - [Controllers](../core/controllers.md) — routing, parameter binding, and responses
 - [Providers](../core/providers.md) — `@Injectable`, `@Provides`, and constructor injection
 - [Guards](../core/guards.md) — `@UseGuards` and deny-by-default access rules

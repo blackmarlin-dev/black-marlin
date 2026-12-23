@@ -1,0 +1,6 @@
+# Black Marlin workspace: apps in apps/, libraries in libs/, each with its own marlin.yml. Run marlin
+# commands in an app's folder, or here with --project apps/<name>.
+workspace: {{name}}
+# New apps and libraries go under this package: com.acme plus their name.
+base-package: {{basePkg}}
+framework-version: {{marlinVersion}}

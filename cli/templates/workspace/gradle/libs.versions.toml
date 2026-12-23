@@ -1,0 +1,4 @@
+# Versions every app and library in the workspace builds with.
+[versions]
+marlin = "{{marlinVersion}}"
+junit = "5.13.4"

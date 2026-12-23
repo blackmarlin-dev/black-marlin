@@ -81,9 +81,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
    access listing marks those routes "(app default)".
 7. Removing generated code (ADR 0058) is done: `marlin remove res orders`, `marlin remove co
    OrdersController` and the other generator kinds, refused while other code uses the class.
-8. Workspaces and libraries (ADR 0056). Phase 1 is done: modules from library jars wire and serve
-   like the app's own, and the CLI lists their routes. Next: `marlin new --workspace`, `marlin g app`
-   and `marlin g library`.
+8. Workspaces and libraries (ADR 0056). Phases 1 and 2 are done: modules from library jars wire
+   and serve like the app's own, and `marlin new --workspace`, `marlin g app` and `marlin g library`
+   build several apps and their libraries as one Gradle build. Next: publishing libraries, the
+   guide, and Docker images per app.
 9. The TypeScript client's query cache (ADR 0043).
 10. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.
@@ -105,9 +106,10 @@ After the launch: MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
   others the same knowledge.
 - `marlin-gateway`: a gateway on the same core that routes HTTP/1.1, HTTP/2 and gRPC traffic to
   services by name.
-- A system of services from one command: `marlin new fintech-backend --services user-service,payment-service`
-  writes the projects side by side, each in its own layout (`--arch`, settable per service), with
-  service discovery, deployment files for all of them and, later, a gateway (`--gateway`). Then
+- A system of services from one command. `marlin new fintech-backend --workspace --apps
+  user-service,payment-service` already writes the apps side by side, each in its own layout
+  (`marlin g app <name> --arch`), and runs them together with service discovery (ADR 0056). Still
+  to come: deployment files for all of them and, later, a gateway (`--gateway`). Then
   `marlin link payment-service --calls identity-service --via grpc`, or `--publishes` and
   `--consumes` for Kafka, adds the client, the server side and the contract check for one link.
 - CORS per controller or method: `@Cors("partners")` uses a named policy from

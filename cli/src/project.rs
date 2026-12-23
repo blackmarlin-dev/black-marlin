@@ -17,6 +17,10 @@ pub struct Project {
     pub architecture: Arch,
     /// Whether marlin.yml names the architecture.
     pub architecture_set: bool,
+    /// The workspace this project is in (ADR 0056): the folder above with a `workspace:` marlin.yml.
+    pub workspace: Option<PathBuf>,
+    /// `kind: library` in marlin.yml: modules for apps to import, with no Main.
+    pub library: bool,
 }
 
 impl Project {
@@ -30,6 +34,9 @@ impl Project {
         let mut dir = Some(start.as_path());
         while let Some(d) = dir {
             if d.join(PROJECT_FILE).is_file() {
+                if crate::workspace::is_workspace(d) {
+                    bail!("{}", crate::workspace::not_a_project(d));
+                }
                 return Project::load(d);
             }
             dir = d.parent();
@@ -56,7 +63,9 @@ impl Project {
             Some(key) => Arch::parse(key).map_err(|e| anyhow::anyhow!("{PROJECT_FILE}: {e}"))?,
             None => Arch::Feature,
         };
-        Ok(Project { root: root.to_path_buf(), name, base_package, architecture, architecture_set })
+        let workspace = root.parent().and_then(crate::workspace::containing);
+        let library = values.get("kind").is_some_and(|k| k == "library");
+        Ok(Project { root: root.to_path_buf(), name, base_package, architecture, architecture_set, workspace, library })
     }
 
     pub fn java_main(&self) -> PathBuf {
@@ -74,6 +83,17 @@ impl Project {
     /// `src/main/java/com/acme/payments`.
     pub fn base_dir(&self) -> PathBuf {
         self.java_main().join(self.base_package.replace('.', "/"))
+    }
+
+    /// The module the others hang from: AppModule in an app; in a library, the module `marlin g
+    /// library` wrote, such as AuthModule, which apps import.
+    pub fn root_module(&self) -> String {
+        if self.library { format!("{}Module", crate::names::pascal(&self.name)) } else { "AppModule".to_string() }
+    }
+
+    /// The root module's source file, in the base package.
+    pub fn root_module_file(&self) -> PathBuf {
+        self.base_dir().join(format!("{}.java", self.root_module()))
     }
 
     /// The Java package for a folder under src/main/java.

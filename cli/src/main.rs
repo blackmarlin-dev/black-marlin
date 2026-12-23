@@ -35,6 +35,7 @@ mod style;
 mod templates;
 mod testgen;
 mod tsclient;
+mod workspace;
 mod yaml;
 
 use std::path::PathBuf;
@@ -469,11 +470,25 @@ fn main() -> ExitCode {
     }
 }
 
+/// The folder a command starts from: --project, else the current folder.
+fn start_dir(dir: &Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    Ok(match dir {
+        Some(d) => d.clone(),
+        None => std::env::current_dir()?,
+    })
+}
+
 fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
     let dir = cli.project.clone();
     match cli.command {
         Command::New(args) => new_project::run(args).map(Some),
         Command::Generate(args) => {
+            if workspace::is_project_kind(&args.kind) {
+                return workspace::generate(&start_dir(&dir)?, &args).map(Some);
+            }
+            if workspace::options_given(&args.workspace) {
+                anyhow::bail!("--package, --arch, --server, --features and --into are for `marlin g app` and `marlin g library` in a workspace.");
+            }
             let project = project::Project::find(dir.as_deref())?;
             generate::run(&project, &args).map(Some)
         }
@@ -523,10 +538,14 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             run::start(&project, profile.as_deref(), watch).map(|_| None)
         }
         Command::Dev => {
-            let start = match dir.as_deref() {
-                Some(d) => d.to_path_buf(),
-                None => std::env::current_dir()?,
-            };
+            let cwd = std::env::current_dir()?;
+            if let Some(projects) = dir.as_deref().map(|d| workspace::listed(d, &cwd)).transpose()?.flatten() {
+                return run::start_projects(&projects, &cwd).map(|_| None);
+            }
+            let start = start_dir(&dir)?;
+            if let Some(root) = workspace::at(&start) {
+                return run::start_projects(&workspace::projects(&root, "apps"), &root).map(|_| None);
+            }
             match project::Project::find(Some(&start)) {
                 Ok(project) => run::start(&project, Some("dev"), true).map(|_| None),
                 Err(not_found) => match services::folder(&start) {
@@ -558,14 +577,23 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             services::run(&start, graph).map(Some)
         }
         Command::Build { native } => {
+            if let Some(root) = workspace::at(&start_dir(&dir)?).filter(|_| !native) {
+                return workspace::gradle(&root, &["build", "installDist"]).map(|_| None);
+            }
             let project = project::Project::find(dir.as_deref())?;
             run::build(&project, native).map(|_| None)
         }
         Command::Test { coverage } => {
+            if let Some(root) = workspace::at(&start_dir(&dir)?) {
+                return workspace::gradle(&root, if coverage { &["test", "jacocoTestReport"][..] } else { &["test"][..] }).map(|_| None);
+            }
             let project = project::Project::find(dir.as_deref())?;
             run::gradle(&project, if coverage { &["test", "jacocoTestReport"][..] } else { &["test"][..] }).map(|_| None)
         }
         Command::Lint => {
+            if let Some(root) = workspace::at(&start_dir(&dir)?) {
+                return workspace::gradle(&root, &["check"]).map(|_| None);
+            }
             let project = project::Project::find(dir.as_deref())?;
             run::gradle(&project, &["check"]).map(|_| None)
         }
@@ -574,6 +602,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             run::format(&project).map(|_| None)
         }
         Command::Clean => {
+            if let Some(root) = workspace::at(&start_dir(&dir)?) {
+                return workspace::gradle(&root, &["clean"]).map(|_| None);
+            }
             let project = project::Project::find(dir.as_deref())?;
             run::gradle(&project, &["clean"]).map(|_| None)
         }

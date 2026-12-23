@@ -4,7 +4,7 @@ title: The marlin CLI
 
 # The marlin CLI
 
-Every command takes `--json` for machine-readable output and `--project <dir>`.
+Every command takes `--json` for machine-readable output and `--project <dir>`, such as `--project apps/orders` in a [workspace](workspaces.md).
 
 In a terminal, output is in colour, using the same colours as the code on this site: Dracula on a
 dark background, GitHub on a light one. Completed steps start with ✓, warnings with ! and errors
@@ -16,14 +16,14 @@ plain text.
 
 | Command | What it does |
 | --- | --- |
-| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile, `--auth-default` (with `--features security`) makes [signed-in callers the default](security.md#signed-in-by-default) |
+| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile, `--auth-default` (with `--features security`) makes [signed-in callers the default](security.md#signed-in-by-default). `--workspace [--apps a,b]` creates a [workspace](workspaces.md) for several apps and their libraries |
 | `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)); `marlin g event <name> [--topic t]` an `@Event` record and `marlin g consumer <name> --event <Event>` a `@Consumer` and its test ([Kafka events](kafka.md)); `marlin g grpc <name>` a `.proto` file, its `@GrpcService` class and a test, and `marlin g grpc-client <name> --proto <file>` a `@GrpcClient` for another service ([gRPC](grpc.md)) |
 | `marlin add <capability>...` / `remove` | Several at once, in order: `marlin add redis queue cache` or `redis,queue,cache`. `marlin remove <kind> <name>` [removes generated code](#removing-generated-code). Capabilities: postgres, redis, [kafka](kafka.md), [grpc](grpc.md), [consul](service-discovery.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [locks](locks.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
-| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)). In a folder of services, runs them all ([several services](service-discovery.md#several-services-on-one-machine)) |
+| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)). In a folder of services or at a [workspace](workspaces.md#run-commands)'s root, runs them all; `--project apps/a,apps/b` runs some ([several services](service-discovery.md#several-services-on-one-machine)) |
 | `marlin build [--native]` | Distribution in `build/install`, or a native executable |
-| `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
+| `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks. `build`, `test`, `lint` and `clean` at a workspace's root cover every project |
 | `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
 | `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` for `marlin new`, and `theme` (dark or light) for the CLI's colours |
 | `marlin routes` | Every route, who may call it, handler and guards, and what its declared exceptions answer ([errors](../core/error-handling.md#where-the-answers-show)); gRPC rpcs as `GRPC` rows ([gRPC](grpc.md#seeing-it)) |
@@ -129,6 +129,8 @@ removes the capability, and `marlin remove grpc Greeter` removes that service.
 | mongo-migration | — | `src/main/java/<base-package>/migrations/V<n>Name.java`, a numbered `@Migration` class that runs before the app listens; automatically adds `marlin-mongo` if needed |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 | test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
+| app | — | in a workspace: a new app in `apps/<name>`; takes `--package`, `--arch`, `--server`, `--features` |
+| library | `lib` | in a workspace: a new library in `libs/<name>`; `--into apps/<app>` makes that app use it. See [workspaces](./workspaces.md) |
 
 ## Writing tests
 

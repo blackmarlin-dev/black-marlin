@@ -81,9 +81,26 @@ pub struct NewArgs {
     /// with no access rule fails the build.
     #[arg(long)]
     pub auth_default: bool,
+
+    /// Create a workspace instead of an app: one repository and one Gradle build for several apps
+    /// (apps/) and the libraries they share (libs/). See ADR 0056.
+    #[arg(long)]
+    pub workspace: bool,
+
+    /// With --workspace: apps to create in it, comma-separated, such as `--apps orders,billing`.
+    #[arg(long, value_delimiter = ',', requires = "workspace")]
+    pub apps: Vec<String>,
+
+    /// The workspace this app goes into (set by `marlin g app`): its build comes from the
+    /// workspace's settings and build logic, so it has no settings, wrapper or git of its own.
+    #[arg(skip)]
+    pub inside: Option<PathBuf>,
 }
 
 pub fn run(mut args: NewArgs) -> Result<Output> {
+    if args.workspace {
+        return crate::workspace::create(&args);
+    }
     if args.name.is_none() {
         wizard(&mut args)?;
     }
@@ -113,6 +130,17 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     validate_package(&package)?;
 
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from(&name));
+    if args.inside.is_none() {
+        let parent = std::path::absolute(&dir).ok().and_then(|d| d.parent().map(Path::to_path_buf));
+        if let Some(workspace) = parent.as_deref().and_then(crate::workspace::containing) {
+            bail!(
+                "{} is inside the workspace at {}. Add apps to it with `marlin g app {name}`, which builds them with the \
+                 workspace's settings.",
+                dir.display(),
+                workspace.display()
+            );
+        }
+    }
     if dir.exists() && std::fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(true) {
         bail!("{} already exists and isn't empty", dir.display());
     }
@@ -137,17 +165,13 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     if !hello_folder.is_empty() {
         hello_module = generate::add_import(&hello_module, &format!("{hello_pkg}.HelloController"));
     }
-    let files: Vec<(String, String)> = vec![
-        ("settings.gradle.kts".into(), fill(t::P_SETTINGS, &values)),
-        ("build.gradle.kts".into(), fill(t::P_BUILD, &values)),
+    let inside = args.inside.is_some();
+    let mut files: Vec<(String, String)> = vec![
+        ("build.gradle.kts".into(), fill(if inside { t::W_APP_BUILD } else { t::P_BUILD }, &values)),
         ("marlin.yml".into(), fill(t::P_MARLIN, &values)),
-        (".gitignore".into(), t::P_GITIGNORE.into()),
         (".env.example".into(), t::P_ENV.into()),
         ("README.md".into(), fill(t::P_README, &values)),
         ("AGENTS.md".into(), fill(t::P_AGENTS, &values)),
-        ("gradlew".into(), t::P_GRADLEW.into()),
-        ("gradlew.bat".into(), t::P_GRADLEW_BAT.into()),
-        ("gradle/wrapper/gradle-wrapper.properties".into(), t::GRADLE_WRAPPER_PROPERTIES.into()),
         (format!("src/main/java/{pkg_path}/Main.java"), fill(t::P_MAIN, &values)),
         (format!("src/main/java/{pkg_path}/AppModule.java"), app_module(&values, args.auth_default)),
         (format!("src/main/java/{pkg_path}/hello/HelloModule.java"), hello_module),
@@ -159,11 +183,23 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ("src/main/resources/application-prod.yml".into(), fill(t::P_APPLICATION_PROD, &values)),
         ("src/main/resources/application-test.yml".into(), fill(t::P_APPLICATION_TEST, &values)),
     ];
+    if !inside {
+        // A workspace's apps share its settings, wrapper and .gitignore.
+        files.extend([
+            ("settings.gradle.kts".to_string(), fill(t::P_SETTINGS, &values)),
+            (".gitignore".to_string(), t::P_GITIGNORE.to_string()),
+            ("gradlew".to_string(), t::P_GRADLEW.to_string()),
+            ("gradlew.bat".to_string(), t::P_GRADLEW_BAT.to_string()),
+            ("gradle/wrapper/gradle-wrapper.properties".to_string(), t::GRADLE_WRAPPER_PROPERTIES.to_string()),
+        ]);
+    }
     for (rel, content) in &files {
         write(&dir.join(rel), content.as_bytes())?;
     }
-    write(&dir.join("gradle/wrapper/gradle-wrapper.jar"), t::GRADLE_WRAPPER_JAR)?;
-    make_executable(&dir.join("gradlew"));
+    if !inside {
+        write(&dir.join("gradle/wrapper/gradle-wrapper.jar"), t::GRADLE_WRAPPER_JAR)?;
+        make_executable(&dir.join("gradlew"));
+    }
 
     let project = Project::load(&dir)?;
     let mut features: Vec<String> = Vec::new();
@@ -182,6 +218,18 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     }
     generate::update_agents_md(&project)?;
     let deployment = crate::deploy::for_new(&project, !args.no_docker, args.ci.trim())?;
+    if let Some(workspace) = &args.inside {
+        let rel = dir.strip_prefix(workspace).unwrap_or(&dir).display().to_string();
+        let text = format!(
+            "Created the app {rel}\n  Package:   {package}\n  Layout:    {}\n  Server:    {server}\n  Features:  {}\n",
+            arch.summary(),
+            if features.is_empty() { "none".to_string() } else { features.join(", ") },
+        );
+        return Ok(Output::new(
+            json!({ "name": name, "dir": rel, "package": package, "architecture": arch.key(), "server": server, "features": features }),
+            text,
+        ));
+    }
 
     let mut git = false;
     let mut committed = false;
@@ -245,7 +293,7 @@ fn app_module(values: &[(&str, &str)], auth_default: bool) -> String {
 
 /// `MARLIN_MAVEN_LOCAL=1` makes new apps read the framework from Maven Local first: for working on
 /// Black Marlin itself, after `./gradlew publishToMavenLocal`. Apps otherwise use Maven Central only.
-fn maven_local_repository() -> &'static str {
+pub(crate) fn maven_local_repository() -> &'static str {
     match std::env::var("MARLIN_MAVEN_LOCAL") {
         Ok(v) if !v.is_empty() && v != "0" => {
             "    // MARLIN_MAVEN_LOCAL was set: the framework from `./gradlew publishToMavenLocal` comes first.\n    mavenLocal()\n"
@@ -352,7 +400,7 @@ fn write(path: &Path, content: &[u8]) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn make_executable(path: &Path) {
+pub(crate) fn make_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = std::fs::metadata(path) {
         let mut perms = meta.permissions();
@@ -362,7 +410,7 @@ fn make_executable(path: &Path) {
 }
 
 #[cfg(not(unix))]
-fn make_executable(_path: &Path) {}
+pub(crate) fn make_executable(_path: &Path) {}
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,7 @@
+# Black Marlin library: modules that apps in this workspace import. The marlin CLI reads it.
+name: {{name}}
+kind: library
+base-package: {{basePkg}}
+style: modules
+architecture: {{architecture}}
+framework-version: {{marlinVersion}}
