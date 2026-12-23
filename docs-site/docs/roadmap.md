@@ -81,10 +81,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
    access listing marks those routes "(app default)".
 7. Removing generated code (ADR 0058) is done: `marlin remove res orders`, `marlin remove co
    OrdersController` and the other generator kinds, refused while other code uses the class.
-8. Workspaces and libraries (ADR 0056). Phases 1 and 2 are done: modules from library jars wire
-   and serve like the app's own, and `marlin new --workspace`, `marlin g app` and `marlin g library`
-   build several apps and their libraries as one Gradle build. Next: publishing libraries, the
-   guide, and Docker images per app.
+8. Workspaces and libraries (ADR 0056) are done: modules from library jars wire and serve like
+   the app's own; `marlin new --workspace`, `marlin g app` and `marlin g library` build several
+   apps and their libraries as one Gradle build; libraries publish to a Maven repository with
+   `marlin add publish`; and each app ships as its own image from one workspace pipeline.
 9. `@Global` modules (ADR 0057): a module whose exports every module can inject, imported once by
    the root module, and marked as global in `marlin explain` and the Dev UI.
 10. The TypeScript client's query cache (ADR 0043).
@@ -117,8 +117,8 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
   services by name.
 - A system of services from one command. `marlin new fintech-backend --workspace --apps
   user-service,payment-service` already writes the apps side by side, each in its own layout
-  (`marlin g app <name> --arch`), and runs them together with service discovery (ADR 0056). Still
-  to come: deployment files for all of them and, later, a gateway (`--gateway`). Then
+  (`marlin g app <name> --arch`), runs them together with service discovery, and builds an image
+  for each from one pipeline (ADR 0056). Still to come: a gateway (`--gateway`). Then
   `marlin link payment-service --calls identity-service --via grpc`, or `--publishes` and
   `--consumes` for Kafka, adds the client, the server side and the contract check for one link.
 - CORS per controller or method: `@Cors("partners")` uses a named policy from

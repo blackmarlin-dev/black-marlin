@@ -18,6 +18,9 @@ Black Marlin writes the files that build, ship and run your app, from what the a
 `marlin add redis`, run `marlin add docker` and it adds `compose.yaml`. `marlin add postgres` and
 `marlin add redis` remind you when the deployment files don't run the new service yet.
 
+In a [workspace](workspaces.md#docker-images-and-kubernetes), each app has its own Docker and
+Kubernetes files, and one pipeline at the root builds an image for every app.
+
 ## Rerunning is safe
 
 Every generated file ends with a `# marlin:generated <hash>` line. Running the command again

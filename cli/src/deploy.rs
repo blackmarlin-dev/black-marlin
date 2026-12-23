@@ -6,6 +6,10 @@
 //! - kubernetes: Kustomize under k8s/: the app in base/, a dev overlay that also runs those
 //!   services in the cluster, and a prod overlay that expects them from outside.
 //! - github-actions, gitlab-ci: a pipeline that builds and tests, then publishes the image.
+//! - publish (a workspace's libraries): see `workspace::publish`.
+//!
+//! In a workspace (ADR 0056), Docker and Kubernetes files go in each app's folder, and one
+//! pipeline at the root builds everything and publishes an image for each app with a Dockerfile.
 //!
 //! Every file ends with a `marlin:generated <hash>` line. Running the command again replaces a
 //! file only while that hash still matches, so files you've edited are kept unless `--force`.
@@ -19,7 +23,7 @@ use crate::output::Output;
 use crate::project::Project;
 
 /// The names `marlin add` hands to this module.
-pub const TARGETS: [&str; 5] = ["docker", "github-actions", "gitlab-ci", "kubernetes", "k8s"];
+pub const TARGETS: [&str; 6] = ["docker", "github-actions", "gitlab-ci", "kubernetes", "k8s", "publish"];
 
 /// A service the app connects to, recognised from build.gradle.kts.
 struct Service {
@@ -98,16 +102,25 @@ pub fn is_target(name: &str) -> bool {
 
 /// Writes the files for `target`.
 pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Result<Output> {
+    if target == "publish" {
+        return crate::workspace::publish(project, dry_run);
+    }
     if let Some(workspace) = &project.workspace {
-        // A workspace app builds from the workspace's root (its settings, build logic and
-        // libraries), which the single-app Dockerfile and pipelines don't know about yet.
-        bail!(
-            "`marlin add {target}` doesn't support apps in a workspace yet; images and pipelines per app come with \
-             ADR 0056 phase 3. Until then, build {} from {} with `marlin build` and package build/install/{}.",
-            project.name,
-            workspace.display(),
-            project.name
-        );
+        if project.library {
+            bail!(
+                "{} is a library: apps that use it are what's deployed. Run `marlin add {target}` in an app's folder, or \
+                 `marlin add publish` here to share the library with other repositories.",
+                project.name
+            );
+        }
+        // One pipeline builds the whole workspace, since its apps share libraries and the wrapper.
+        if matches!(target, "github-actions" | "gitlab-ci") {
+            bail!(
+                "a workspace has one pipeline for all its apps. Run `marlin add {target}` at the workspace's root ({}): \
+                 it builds and tests everything, then publishes an image for each app with a Dockerfile.",
+                workspace.display()
+            );
+        }
     }
     let files = match target {
         "docker" => docker(project, true),
@@ -118,10 +131,15 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
     };
     let mut report = Report::default();
     for (path, content) in files {
-        write_generated(project, &path, &content, force, dry_run, &mut report)?;
+        write_generated(&project.root, &path, &content, force, dry_run, &mut report)?;
     }
     if matches!(target, "kubernetes" | "k8s") {
         ignore(project, "k8s/overlays/*/secrets.env", dry_run, &mut report)?;
+    }
+    // A new Dockerfile joins the workspace's pipeline, which publishes an image per app.
+    let mut pipeline = Report::default();
+    if let (Some(root), "docker") = (&project.workspace, target) {
+        refresh_pipelines(root, force, dry_run, &mut pipeline)?;
     }
     let found = services(project);
     let next = match target {
@@ -148,12 +166,97 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
             .to_string(),
     };
     let mut text = report.text(dry_run);
+    for f in &pipeline.written {
+        text.push_str(&format!("{} the workspace's {f}: it publishes this app's image too\n", if dry_run { "Would update" } else { "Updated" }));
+    }
+    for f in &pipeline.kept {
+        text.push_str(&format!("Kept the workspace's {f}: it has your edits. Add {} to its list of apps yourself.\n", name(project)));
+    }
     text.push_str(&format!("Next: {next}\n"));
     Ok(Output::new(
         json!({ "target": target, "dryRun": dry_run, "written": report.written, "unchanged": report.unchanged,
-                "kept": report.kept, "services": found.iter().map(|s| s.name).collect::<Vec<_>>(), "next": next }),
+                "kept": report.kept, "services": found.iter().map(|s| s.name).collect::<Vec<_>>(), "next": next,
+                "workspacePipeline": pipeline.written }),
         text,
     ))
+}
+
+/// `marlin add <target>` at a workspace's root: one pipeline for the whole workspace, Docker or
+/// Kubernetes files in each app, or publishing in each library.
+pub fn add_to_workspace(root: &Path, target: &str, force: bool, dry_run: bool) -> Result<Output> {
+    if matches!(target, "github-actions" | "gitlab-ci") {
+        let apps = imaged_apps(root);
+        let (path, content) = workspace_pipeline(root, target, &apps);
+        let mut report = Report::default();
+        write_generated(root, &path, &content, force, dry_run, &mut report)?;
+        let file = if target == "github-actions" { ".github/workflows/ci.yml" } else { ".gitlab-ci.yml" };
+        let images = if apps.is_empty() {
+            "No app has a Dockerfile yet, so it publishes no images; `marlin add docker` in an app adds that app's.".to_string()
+        } else {
+            format!("It publishes an image for {}; `marlin add docker` in another app adds that app's.", apps.join(", "))
+        };
+        let next = format!(
+            "Commit {file}. {images} Until Black Marlin is on Maven Central, set the {} variable so the pipeline can \
+             build it from source (see the comment in the file).",
+            if target == "github-actions" { "MARLIN_REPOSITORY" } else { "MARLIN_REPOSITORY_URL CI/CD" }
+        );
+        let mut text = report.text(dry_run);
+        text.push_str(&format!("Next: {next}\n"));
+        return Ok(Output::new(
+            json!({ "target": target, "dryRun": dry_run, "written": report.written, "unchanged": report.unchanged,
+                    "kept": report.kept, "images": apps, "next": next }),
+            text,
+        ));
+    }
+    let group = if target == "publish" { "libs" } else { "apps" };
+    let members = crate::workspace::projects(root, group);
+    if members.is_empty() {
+        bail!(
+            "the workspace has no {} yet. Add one with `marlin g {} <name>`, then run `marlin add {target}` again.",
+            if group == "libs" { "libraries" } else { "apps" },
+            if group == "libs" { "library" } else { "app" }
+        );
+    }
+    let mut texts = Vec::new();
+    let mut results = Vec::new();
+    for dir in members {
+        let label = format!("{group}/{}", dir.file_name().unwrap_or_default().to_string_lossy());
+        let project = Project::load(&dir)?;
+        let out = add(&project, target, force, dry_run).map_err(|e| anyhow::anyhow!("{label}: {e:#}"))?;
+        let body: Vec<String> = out.text.lines().map(|l| format!("  {l}")).collect();
+        texts.push(format!("{label}:\n{}", body.join("\n")));
+        results.push(json!({ "project": label, "result": out.json }));
+    }
+    Ok(Output::new(serde_json::Value::Array(results), texts.join("\n\n") + "\n"))
+}
+
+/// The apps in a workspace with a Dockerfile, whose images the workspace's pipeline publishes.
+fn imaged_apps(root: &Path) -> Vec<String> {
+    crate::workspace::projects(root, "apps")
+        .iter()
+        .filter(|dir| dir.join("Dockerfile").is_file())
+        .filter_map(|dir| dir.file_name().map(|n| n.to_string_lossy().to_string()))
+        .collect()
+}
+
+/// After `marlin g app`: the workspace's pipelines, rewritten to publish the new app's image too.
+/// Returns the files it changed.
+pub fn joined_pipelines(root: &Path) -> Result<Vec<String>> {
+    let mut report = Report::default();
+    refresh_pipelines(root, false, false, &mut report)?;
+    Ok(report.written)
+}
+
+/// Rewrites the workspace's pipelines that exist, for the apps that now have a Dockerfile.
+fn refresh_pipelines(root: &Path, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
+    let apps = imaged_apps(root);
+    for target in ["github-actions", "gitlab-ci"] {
+        let (path, content) = workspace_pipeline(root, target, &apps);
+        if path.exists() {
+            write_generated(root, &path, &content, force, dry_run, report)?;
+        }
+    }
+    Ok(())
 }
 
 /// After `marlin remove`: compose.yaml and k8s/ rewritten for the services the app still uses,
@@ -174,14 +277,14 @@ pub fn refresh(project: &Project) -> Result<String> {
                 report.kept.push("compose.yaml".to_string());
             }
         } else {
-            write_generated(project, &compose_file, &compose(project, &found), false, false, &mut report)?;
+            write_generated(&project.root, &compose_file, &compose(project, &found), false, false, &mut report)?;
         }
     }
     let k8s = project.root.join("k8s");
     if k8s.join("base/kustomization.yaml").exists() {
         let files = kubernetes(project);
         for (path, content) in &files {
-            write_generated(project, path, content, false, false, &mut report)?;
+            write_generated(&project.root, path, content, false, false, &mut report)?;
         }
         let mut stack = vec![k8s];
         while let Some(dir) = stack.pop() {
@@ -221,7 +324,7 @@ pub fn for_new(project: &Project, docker: bool, ci: &str) -> Result<Vec<String>>
     let mut report = Report::default();
     if docker {
         for (path, content) in self::docker(project, false) {
-            write_generated(project, &path, &content, false, false, &mut report)?;
+            write_generated(&project.root, &path, &content, false, false, &mut report)?;
         }
     }
     // After the Dockerfile, so the pipeline sees it and publishes the image.
@@ -231,7 +334,7 @@ pub fn for_new(project: &Project, docker: bool, ci: &str) -> Result<Vec<String>>
         _ => None,
     };
     if let Some((path, content)) = pipeline {
-        write_generated(project, &path, &content, false, false, &mut report)?;
+        write_generated(&project.root, &path, &content, false, false, &mut report)?;
     }
     Ok(report.written)
 }
@@ -266,7 +369,12 @@ pub fn hint_after_capability(project: &Project, capability: &str) -> Option<Stri
 // Docker
 
 fn name(project: &Project) -> String {
-    crate::run::root_project_name(project)
+    // In a workspace, the app's Gradle project is named after its folder, and so is
+    // build/install/<name>.
+    match &project.workspace {
+        Some(_) => project.root.file_name().map_or_else(|| project.name.clone(), |n| n.to_string_lossy().to_string()),
+        None => crate::run::root_project_name(project),
+    }
 }
 
 fn image(project: &Project) -> String {
@@ -872,15 +980,41 @@ spec:
 
 fn github_actions(project: &Project) -> (PathBuf, String) {
     let n = name(project);
-    let mut s = GITHUB_ACTIONS.replace("{{name}}", &n);
+    let mut s = GITHUB_ACTIONS
+        .replace("{{about}}", "Builds and tests every push and pull request; on main, also publishes the image to GitHub's\n# container registry (ghcr.io) when the project has a Dockerfile.")
+        .replace("{{reports}}", "build/reports/tests/")
+        .replace("{{distribution}}", &format!("build/install/{n}/"));
     if project.root.join("Dockerfile").exists() {
         s.push_str(&GITHUB_IMAGE_JOB.replace("{{name}}", &n));
     }
     (project.root.join(".github/workflows/ci.yml"), s)
 }
 
-const GITHUB_ACTIONS: &str = r#"# Builds and tests every push and pull request; on main, also publishes the image to GitHub's
-# container registry (ghcr.io) when the project has a Dockerfile.
+/// The workspace's pipeline (ADR 0056): one build for every app and library, then an image for
+/// each app in `apps`.
+fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> (PathBuf, String) {
+    if target == "github-actions" {
+        let mut s = GITHUB_ACTIONS
+            .replace("{{about}}", "Builds and tests the workspace on every push and pull request; on main, also publishes an\n# image to GitHub's container registry (ghcr.io) for each app with a Dockerfile.")
+            .replace("{{reports}}", "\"**/build/reports/tests/\"")
+            // settings.gradle.kts keeps the artifact's paths starting at the workspace's root.
+            .replace("{{distribution}}", "|\n            settings.gradle.kts\n            apps/*/build/install/");
+        if !apps.is_empty() {
+            s.push_str(&GITHUB_IMAGES_JOB.replace("{{apps}}", &apps.join(", ")));
+        }
+        (root.join(".github/workflows/ci.yml"), s)
+    } else {
+        let mut s = GITLAB_CI
+            .replace("{{about}}", "Builds and tests the workspace on every push and merge request; on the default branch, also\n# publishes an image to the project's container registry for each app with a Dockerfile.")
+            .replace("{{artifacts}}", "[apps/*/build/install/, \"**/build/reports/tests/\"]");
+        if !apps.is_empty() {
+            s.push_str(&GITLAB_IMAGES_JOB.replace("{{apps}}", &apps.join(", ")));
+        }
+        (root.join(".gitlab-ci.yml"), s)
+    }
+}
+
+const GITHUB_ACTIONS: &str = r#"# {{about}}
 name: CI
 
 on:
@@ -929,11 +1063,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
-          path: build/reports/tests/
+          path: {{reports}}
       - uses: actions/upload-artifact@v4
         with:
           name: distribution
-          path: build/install/{{name}}/
+          path: {{distribution}}
           retention-days: 3
 "#;
 
@@ -967,17 +1101,51 @@ const GITHUB_IMAGE_JOB: &str = r#"
             ghcr.io/${{ github.repository }}:latest
 "#;
 
+const GITHUB_IMAGES_JOB: &str = r#"
+  image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        # The apps with a Dockerfile. `marlin add docker` in an app adds it here.
+        app: [{{apps}}]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: distribution
+      - name: Make the launcher executable
+        run: chmod +x apps/${{ matrix.app }}/build/install/${{ matrix.app }}/bin/*
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: apps/${{ matrix.app }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}/${{ matrix.app }}:${{ github.sha }}
+            ghcr.io/${{ github.repository }}/${{ matrix.app }}:latest
+"#;
+
 fn gitlab_ci(project: &Project) -> (PathBuf, String) {
     let n = name(project);
-    let mut s = GITLAB_CI.replace("{{name}}", &n);
+    let mut s = GITLAB_CI
+        .replace("{{about}}", "Builds and tests every push and merge request; on the default branch, also publishes the image\n# to the project's container registry when the project has a Dockerfile.")
+        .replace("{{artifacts}}", &format!("[build/install/{n}/, build/reports/tests/]"));
     if project.root.join("Dockerfile").exists() {
         s.push_str(&GITLAB_IMAGE_JOB.replace("{{name}}", &n));
     }
     (project.root.join(".gitlab-ci.yml"), s)
 }
 
-const GITLAB_CI: &str = r#"# Builds and tests every push and merge request; on the default branch, also publishes the image
-# to the project's container registry when the project has a Dockerfile.
+const GITLAB_CI: &str = r#"# {{about}}
 stages: [build, image]
 
 variables:
@@ -1008,7 +1176,7 @@ build:
     - ./gradlew build installDist
   artifacts:
     when: always
-    paths: [build/install/{{name}}/, build/reports/tests/]
+    paths: {{artifacts}}
     expire_in: 3 days
 "#;
 
@@ -1025,6 +1193,25 @@ image:
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
     - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" -t "$CI_REGISTRY_IMAGE:latest" .
     - docker push --all-tags "$CI_REGISTRY_IMAGE"
+"#;
+
+const GITLAB_IMAGES_JOB: &str = r#"
+image:
+  stage: image
+  image: docker:27
+  services:
+    - docker:27-dind
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: [build]
+  parallel:
+    matrix:
+      # The apps with a Dockerfile. `marlin add docker` in an app adds it here.
+      - APP: [{{apps}}]
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE/$APP:$CI_COMMIT_SHA" -t "$CI_REGISTRY_IMAGE/$APP:latest" "apps/$APP"
+    - docker push --all-tags "$CI_REGISTRY_IMAGE/$APP"
 "#;
 
 // ---------------------------------------------------------------------------------------------
@@ -1079,8 +1266,8 @@ fn unedited(existing: &str) -> Option<bool> {
     Some(recorded == hash(body.trim_end()))
 }
 
-fn write_generated(project: &Project, path: &Path, content: &str, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
-    let relative = project.relative(path);
+fn write_generated(root: &Path, path: &Path, content: &str, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
+    let relative = path.strip_prefix(root).unwrap_or(path).display().to_string().replace('\\', "/");
     let is_secrets = path.file_name().is_some_and(|f| f == "secrets.env");
     let new = if is_secrets { content.to_string() } else { stamped(content) };
     if let Ok(existing) = std::fs::read_to_string(path) {

@@ -221,12 +221,14 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     if let Some(workspace) = &args.inside {
         let rel = dir.strip_prefix(workspace).unwrap_or(&dir).display().to_string();
         let text = format!(
-            "Created the app {rel}\n  Package:   {package}\n  Layout:    {}\n  Server:    {server}\n  Features:  {}\n",
+            "Created the app {rel}\n  Package:   {package}\n  Layout:    {}\n  Server:    {server}\n  Features:  {}\n  Deploy:    {}\n",
             arch.summary(),
             if features.is_empty() { "none".to_string() } else { features.join(", ") },
+            if deployment.is_empty() { "none (marlin add docker)".to_string() } else { deployment.join(", ") },
         );
         return Ok(Output::new(
-            json!({ "name": name, "dir": rel, "package": package, "architecture": arch.key(), "server": server, "features": features }),
+            json!({ "name": name, "dir": rel, "package": package, "architecture": arch.key(), "server": server, "features": features,
+                    "deployment": deployment }),
             text,
         ));
     }

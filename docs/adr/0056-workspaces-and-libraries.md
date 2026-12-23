@@ -1,6 +1,6 @@
 # 0056. Workspaces and libraries
 
-**Status:** accepted; phases 1 and 2 built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
+**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
 
 ## Context
 Spring Boot teams split a codebase into Maven or Gradle subprojects to enforce boundaries, share
@@ -67,8 +67,8 @@ the other half:
   that name. Only the CLI, which reads the app's build output, missed library routes.
 - Merging changed from the plan. The CLI doesn't know the app's classpath without running Gradle,
   but the processor does, and it knows exactly which library modules the app imports. So:
-  - each compilation also writes `META-INF/marlin/libraries/<first module>.json`, its metadata
-    without libraries, and one `META-INF/marlin/modules/<module>` file per module pointing at it;
+  - each compilation also writes a copy of its metadata without libraries, and one pointer file
+    per module naming that copy (where these live changed in phase 3, below);
   - compiling the app, the processor follows imports into modules it isn't compiling, transitively,
     reads each one's pointer and copy from the compile classpath, and embeds each library once
     under `libraries` in the app's metadata;
@@ -119,8 +119,7 @@ the other half:
 - In a library, `marlin g` and `marlin add` register code in the library's module instead of
   `AppModule`, and generated tests start that module.
 - `marlin new` inside a workspace is refused and points to `marlin g app`. `marlin add docker`,
-  `kubernetes` and the CI targets are refused in workspace apps until phase 3 builds per-app
-  images.
+  `kubernetes` and the CI targets were refused in workspace apps until phase 3.
 - The e2e creates a workspace with two apps and a library one of them uses. The library gets a
   controller, and `marlin build` builds all three with their tests. `marlin routes` for that app
   lists the library's route, and the other app's routes don't. This confirms phase 1's
@@ -134,6 +133,45 @@ the other half:
   - The build-logic plugins target Java 17 for both Java and Kotlin, which avoids Gradle's
     mismatched-target warning.
 - The roadmap's `marlin new <name> --services a,b` is now `marlin new <name> --workspace --apps a,b`.
+
+### Phase 3 as built (2026-12-24)
+- **Publishing.** `marlin g library auth --publish`, or `marlin add publish` in a library, adds
+  `maven-publish` to its build file with a block between `// marlin:publish` markers:
+  - a `library` publication from the Java component, with a sources jar;
+  - `versionMapping { fromResolutionResult() }`, so the POM pins the Black Marlin versions the
+    library resolved and users need no BOM;
+  - one repository: `MARLIN_REPO_URL` or `-PmarlinRepoUrl`, defaulting to `build/repo`, with a
+    login from `MARLIN_REPO_USER` and `MARLIN_REPO_PASSWORD` when set.
+
+  `marlin remove publish` takes the block out and leaves the file as generated. At the workspace
+  root, `marlin add publish` covers every library. The coordinates are the library's `group` and
+  `version` and its folder name.
+- **Found by publishing: library metadata was invisible in jars.** javac's `Filer.getResource`
+  finds a jar's resources only under folders that are valid package names, so `META-INF/...`
+  inside a jar is out of its reach. Phase 1's pointer and copy worked from a classes folder, which
+  is how workspace libraries reach an app, but not from a published jar. Both now sit next to the
+  module's class: `lib/auth/AuthModule.marlin` points at `lib/auth/AuthModule.marlin.json`.
+  `LibrariesTest` now compiles the app against jars of the libraries, which fails with the old
+  layout. A trial confirmed it in Gradle: a separate app depending on the published jar
+  embeds the library's metadata with no warning. `META-INF/marlin/marlin-metadata.json` stays
+  where it is, since runtime readers load it through the class loader, which reads jars fully.
+- **Docker and Kubernetes per app.** The refusal is gone. In an app's folder the files are the
+  single-app ones: `marlin build` there builds the libraries the app uses and puts their jars in
+  `build/install/<app>/lib`, so the image needs nothing else from the workspace. Images are named
+  after the app's folder, which is its Gradle project name. `marlin g app` now writes a Dockerfile,
+  as `marlin new` does. In a library the commands refuse, since libraries aren't deployed. At the
+  root, `marlin add docker` and `marlin add kubernetes` run for every app.
+- **One pipeline per workspace.** `marlin add github-actions` or `gitlab-ci` at the root writes a
+  pipeline that builds and tests everything (`./gradlew build installDist`), then builds and
+  pushes an image per app with a Dockerfile, as a matrix: `ghcr.io/<repository>/<app>` or
+  `$CI_REGISTRY_IMAGE/<app>`. The GitHub artifact also holds `settings.gradle.kts`, so its paths
+  start at the workspace's root whatever the number of apps. The apps are listed in the file;
+  `marlin g app` and `marlin add docker` rewrite an unedited pipeline to add the new app. In an
+  app's folder, the CI targets refuse and point to the root. Single-app pipelines are unchanged.
+- **Guide.** The workspaces guide covers Docker and Kubernetes per app, the pipeline, publishing,
+  and using a library from another repository through a Maven repository or a Gradle composite
+  build (`includeBuild`). A trial confirmed the composite build: with nothing published, the
+  other app built the library from source and its test passed.
 
 ## Not doing
 - Path aliases or source sharing without a jar: a library is a Gradle project.

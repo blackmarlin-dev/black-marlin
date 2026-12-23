@@ -162,10 +162,10 @@ class LibrariesTest {
         billing.assertSucceeded();
         assertTrue(billing.resource("META-INF/marlin/marlin-metadata.json").contains("/auth/tokens/{who}"),
             "a library compiled against another carries it too");
-        assertEquals("META-INF/marlin/libraries/lib.billing.BillingModule.json\n",
-            billing.resource("META-INF/marlin/modules/lib.billing.BillingModule"));
+        assertEquals("lib/billing/BillingModule.marlin.json\n", billing.resource("lib/billing/BillingModule.marlin"));
 
-        Compilation app = Compilation.compileAgainst(billing, sources("shop", """
+        // From jars, as published libraries arrive: javac sees a jar's resources only in package folders.
+        Compilation app = Compilation.compileAgainstJars(billing, sources("shop", """
                 package shop;
 
                 import dev.blackmarlin.annotations.*;
@@ -185,6 +185,6 @@ class LibrariesTest {
         assertTrue(libs.contains("/invoices") && libs.contains("/auth/tokens/{who}"), libs);
         assertEquals(libs.indexOf("lib.auth.AuthModule_Wiring"), libs.lastIndexOf("lib.auth.AuthModule_Wiring"),
             "auth is embedded once, not again inside billing: " + libs);
-        assertTrue(app.resource("META-INF/marlin/libraries/shop.AppModule.json").startsWith("{"));
+        assertTrue(app.resource("shop/AppModule.marlin.json").startsWith("{"));
     }
 }

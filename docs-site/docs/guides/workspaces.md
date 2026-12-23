@@ -37,7 +37,7 @@ marlin g app payments                      # apps/payments, package com.acme.pay
 marlin g app search --features postgres,security --arch hexagonal
 ```
 
-`marlin g app` takes `--package`, `--arch`, `--server` and `--features`, as `marlin new` does. Each new app gets the next free port after the ones the other apps use, so they run side by side. A workspace app has no Gradle wrapper, settings or git repository of its own; it uses the workspace's.
+`marlin g app` takes `--package`, `--arch`, `--server` and `--features`, as `marlin new` does. Each new app gets the next free port after the ones the other apps use, so they run side by side. A workspace app has no Gradle wrapper, settings or git repository of its own; it uses the workspace's. Like an app from `marlin new`, it starts with a Dockerfile; see [Docker images](#docker-images-and-kubernetes).
 
 ## Add a library
 
@@ -93,14 +93,92 @@ Other commands need a project. Run at the root, they list the workspace's projec
 
 When `marlin dev` runs several apps, each app learns the others' addresses as `marlin.discovery.services.<name>`, so a client with `service: billing` reaches the `billing` app. See [service discovery](./service-discovery.md).
 
-## What comes next
+## Docker images and Kubernetes
 
-Not available yet (ADR 0056, phase 3):
+Each app ships as its own image. `marlin add docker` and `marlin add kubernetes` work in an app's folder as in a single app, and write their files there:
 
-- publishing a library to a Maven repository, for use outside the workspace;
-- a Docker image per app.
+```text
+apps/orders/
+├── Dockerfile        # packages apps/orders/build/install/orders
+├── .dockerignore
+├── compose.yaml      # the services orders uses, when it uses any
+└── k8s/              # after marlin add kubernetes
+```
 
-Until then, `marlin add docker` and the CI targets are refused in workspace apps. Build with `marlin build` and package `apps/<name>/build/install/<name>` yourself.
+```bash
+cd apps/orders
+marlin build && docker build -t orders .
+```
+
+`marlin build` in an app's folder builds the libraries it uses too, and puts their jars in `build/install/orders/lib`, so the image needs nothing from the rest of the workspace. Run at the workspace's root, `marlin add docker` and `marlin add kubernetes` write the files for every app.
+
+Libraries aren't deployed, so these commands refuse to run in a library's folder.
+
+## One pipeline for the workspace
+
+Apps in a workspace share libraries and the build, so the workspace has one pipeline. Run this at the root:
+
+```bash
+marlin add github-actions    # or gitlab-ci
+```
+
+The pipeline builds and tests every project on each push and pull request. On `main`, it also builds and pushes an image for each app with a Dockerfile, one job per app:
+
+| CI | Image for `apps/orders` |
+| --- | --- |
+| GitHub Actions | `ghcr.io/<owner>/<repository>/orders`, tagged with the commit and `latest` |
+| GitLab CI | `$CI_REGISTRY_IMAGE/orders`, tagged the same way |
+
+The list of apps is written into the file. `marlin g app` and `marlin add docker` add the new app to it, unless you've edited the file. In that case, add the app to the list yourself. Run in an app's folder, `marlin add github-actions` refuses and points to the root.
+
+## Publish a library
+
+Apps in the workspace use a library straight from `libs/`. To use it from another repository, publish it to a Maven repository:
+
+```bash
+marlin g library auth --publish       # a new library, ready to publish
+marlin add publish                    # in libs/auth, for a library you already have
+```
+
+This adds Gradle's `maven-publish` plugin to the library's `build.gradle.kts`, with a block between `// marlin:publish` markers. `marlin remove publish` takes it out again. To publish, run this at the workspace's root:
+
+```bash
+./gradlew :libs:auth:publish
+```
+
+| Setting | What it does |
+| --- | --- |
+| no settings | Publishes to `libs/auth/build/repo`, to check the result |
+| `MARLIN_REPO_URL`, or `-PmarlinRepoUrl=...` | Publishes to that repository, such as Nexus, Artifactory or GitHub Packages |
+| `MARLIN_REPO_USER`, `MARLIN_REPO_PASSWORD` | The login for a repository that needs one |
+
+The library is published as `<group>:auth:<version>`, with the `group` and `version` in its `build.gradle.kts`; change them there. The jar carries the library's wiring and its sources jar comes with it. The POM lists the exact Black Marlin versions the library was built with, so users don't need the Black Marlin BOM. Run at the workspace's root, `marlin add publish` makes every library publishable.
+
+## Use a library from another repository
+
+In the other app's `build.gradle.kts`, add the repository and the dependency:
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven { url = uri("https://maven.acme.internal/releases") }
+}
+
+dependencies {
+    implementation("com.acme.auth:auth:0.1.0")
+}
+```
+
+Then import the library's module, as in the workspace:
+
+```java
+@Module(imports = {HelloModule.class, AuthModule.class})
+public final class AppModule {}
+```
+
+The processor finds the library's routes, config and modules in its jar, so `marlin routes`, the OpenAPI document and the TypeScript client include them. The library must be built with the same Black Marlin version as the app. If it isn't, the build warns that the CLI can't list the library's routes; the routes still work.
+
+To work on a library and an app from different repositories at the same time without publishing, use a Gradle composite build. In the app's `settings.gradle.kts`, add `includeBuild("../acme")`, and Gradle builds the library from source in place of the published jar.
 
 ## Related pages
 

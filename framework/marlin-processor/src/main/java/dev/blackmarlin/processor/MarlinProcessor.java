@@ -3143,19 +3143,29 @@ public final class MarlinProcessor extends AbstractProcessor {
             writeResource("META-INF/marlin/marlin-metadata.json",
                 body + ",\n  \"libraries\": [" + String.join(",\n", libraryMetadata()) + "]\n}\n");
             // A copy without the libraries, for apps compiled against this one as a library: they find it
-            // from any of its modules, since a module's name is all an app's imports know.
-            String copy = LIBRARY_DIR + ownModules.iterator().next() + ".json";
+            // from any of its modules, since a module's name is all an app's imports know. Both go next
+            // to the module's class, because javac finds a jar's resources only in package folders, so
+            // a published library's META-INF is out of its reach.
+            String copy = besideModule(ownModules.iterator().next(), ".marlin.json");
             writeResource(copy, body + "\n}\n");
             for (String module : ownModules) {
-                writeResource(MODULE_DIR + module, copy + "\n");
+                writeResource(besideModule(module, MODULE_POINTER), copy + "\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());
         }
     }
 
-    private static final String LIBRARY_DIR = "META-INF/marlin/libraries/";
-    private static final String MODULE_DIR = "META-INF/marlin/modules/";
+    /** Next to each module's class, such as lib/auth/AuthModule.marlin: where its library's copy is. */
+    private static final String MODULE_POINTER = ".marlin";
+
+    /** The resource path next to {@code module}'s class with {@code suffix}, such as lib/auth/AuthModule.marlin. */
+    private String besideModule(String module, String suffix) {
+        TypeElement type = processingEnv.getElementUtils().getTypeElement(module);
+        String pkg = type == null ? "" : processingEnv.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+        String simple = pkg.isEmpty() ? module : module.substring(pkg.length() + 1);
+        return (pkg.isEmpty() ? "" : pkg.replace('.', '/') + "/") + simple + suffix;
+    }
 
     private void writeResource(String name, String text) throws IOException {
         FileObject file = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "", name);
@@ -3189,7 +3199,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     queue.add(next.getQualifiedName().toString());
                 }
             }
-            String copy = readResource(MODULE_DIR + module);
+            String copy = readResource(besideModule(module, MODULE_POINTER));
             if (copy == null) {
                 processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, module + " comes from a library built"
                     + " without this version of the Black Marlin processor, so marlin routes and the API tools won't list"
@@ -3208,10 +3218,16 @@ public final class MarlinProcessor extends AbstractProcessor {
         return out;
     }
 
-    /** A resource from the compile classpath, such as a library jar's, or null when there's none. */
-    private String readResource(String name) {
+    /**
+     * A resource from the compile classpath, such as a library jar's, or null when there's none. The
+     * path is split into package and name: in a jar, javac looks up resources by package folder.
+     */
+    private String readResource(String path) {
+        int slash = path.lastIndexOf('/');
+        String pkg = slash < 0 ? "" : path.substring(0, slash).replace('/', '.');
+        String name = path.substring(slash + 1);
         try {
-            return processingEnv.getFiler().getResource(StandardLocation.CLASS_PATH, "", name).getCharContent(true).toString();
+            return processingEnv.getFiler().getResource(StandardLocation.CLASS_PATH, pkg, name).getCharContent(true).toString();
         } catch (IOException | IllegalArgumentException e) {
             return null;
         }

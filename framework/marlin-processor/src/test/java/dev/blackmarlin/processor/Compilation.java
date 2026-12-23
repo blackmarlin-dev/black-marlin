@@ -65,6 +65,37 @@ final class Compilation {
         return compile(sources, List.of(), libraries);
     }
 
+    /**
+     * Like {@link #compileAgainst}, with {@code library}'s classes and those it was compiled against
+     * packed into jars first, as a published library arrives in a build.
+     */
+    static Compilation compileAgainstJars(Compilation library, Map<String, String> sources) {
+        library.assertSucceeded();
+        List<Path> folders = new ArrayList<>(library.libraries);
+        folders.add(library.classOutput);
+        List<Path> jars = new ArrayList<>();
+        for (Path folder : folders) {
+            jars.add(folder.toString().endsWith(".jar") ? folder : jar(folder));
+        }
+        return compile(sources, List.of(), jars);
+    }
+
+    private static Path jar(Path folder) {
+        try {
+            Path jar = Files.createTempFile("marlin-library", ".jar");
+            try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar)); Stream<Path> files = Files.walk(folder)) {
+                for (Path file : files.filter(Files::isRegularFile).toList()) {
+                    out.putNextEntry(new java.util.jar.JarEntry(folder.relativize(file).toString().replace('\\', '/')));
+                    Files.copy(file, out);
+                    out.closeEntry();
+                }
+            }
+            return jar;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private static Compilation compile(Map<String, String> sources, List<String> extraOptions, List<Path> libraries) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
