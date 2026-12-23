@@ -84,6 +84,52 @@ try (Lock lock = locks.acquire("import:" + feed, Duration.ofMinutes(1), Duration
 
 When the app stops, it releases the locks it holds.
 
+## A leader on one instance
+
+Some work runs all the time but must run on one instance only, such as reading an external feed.
+Put `@Leader` on a public provider method that takes nothing:
+
+```java
+public class WarehouseFeed {
+    private final FeedClient feed;
+    private final Stock stock;
+
+    public WarehouseFeed(FeedClient feed, Stock stock) {
+        this.feed = feed;
+        this.stock = stock;
+    }
+
+    @Leader("inventory:warehouse-feed")
+    public void read() throws InterruptedException {
+        while (!Thread.currentThread().isInterrupted()) {
+            feed.next().forEach(stock::apply);
+        }
+    }
+}
+```
+
+- Every instance tries to take the lock named in `@Leader`. The one that gets it runs the method,
+  on its own virtual thread, and keeps the lock renewed.
+- If the lock is lost (its lease ran out, or the store says another instance has it), the method
+  is interrupted. It's also interrupted when the app stops. Check
+  `Thread.currentThread().isInterrupted()`, or let `InterruptedException` end the method.
+- When the method returns or throws, the lock is released and any instance may take it, this one
+  included. A method that throws is tried again after a pause that grows to 30 seconds. A method
+  meant to run for ever loops, as above.
+- `lease` sets how long the lock lasts without renewal (`30s` by default; `500ms`, `2m` and `1h`
+  also work). After a crash, another instance takes over within about that long.
+
+Names like `inventory:warehouse-feed`, with the feature first, keep leaders easy to find. Two
+`@Leader` methods can't share a name, and the build says so. It also checks that the method is
+public, takes nothing and returns `void`.
+
+Leaders don't run in the `test` profile, so they don't start in the middle of other tests. Call
+the method in a test, or turn leaders on for one test class:
+`@MarlinTest(value = AppModule.class, properties = "marlin.leaders.enabled=true")`.
+
+For work that runs on a schedule rather than all the time, use a
+[scheduled job](scheduler.md). With locks in the app, a job's runs never overlap across instances.
+
 ## Fencing tokens
 
 `isHeld()` can't catch everything. An instance can check it, pause, and then write after its lease
@@ -123,7 +169,21 @@ use memory locks instead, override `Locks`:
 TestApp.builder(AppModule.class).override(Locks.class, Locks.of(new MemoryLocks())).start();
 ```
 
+## In the Dev UI
+
+The Dev UI's **Locks** section shows each `@Leader` method, whether this instance leads it, and
+which instance holds its lock, with its token and the lease left. It also lists the locks this
+instance holds. `GET /_marlin/api/locks` returns the same data as JSON.
+
+## Configuration
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `marlin.leaders.enabled` | `false` in the test profile, else `true` | whether `@Leader` methods run here |
+| `marlin.server.shutdown-grace` | `10s` | how long shutdown waits for an interrupted leader to finish |
+
 ## Your own store
 
-`LockStore` has three methods: `tryAcquire`, `renew` and `release`. Implement them, then pass your
-store to `Locks.of(store)` in `LocksModule`.
+`LockStore` has three methods to implement: `tryAcquire`, `renew` and `release`. A fourth,
+`holder`, tells the Dev UI who holds a lock; it's optional. Pass your store to `Locks.of(store)` in
+`LocksModule`.

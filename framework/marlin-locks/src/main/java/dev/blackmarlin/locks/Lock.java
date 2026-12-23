@@ -78,7 +78,8 @@ public final class Lock implements AutoCloseable {
         return owner;
     }
 
-    Duration lease() {
+    /** How long the lock lasts without renewal. */
+    public Duration lease() {
         return lease;
     }
 

@@ -694,7 +694,7 @@ JAVA
     || { echo "error: the worker isn't in the generated wiring" >&2; exit 1; }
 )
 
-step "marlin add locks: once-only work and fencing tokens in Postgres"
+step "marlin add locks: once-only work, fencing tokens and a @Leader in Postgres"
 (
   cd agent-api
   "$marlin" add locks
@@ -740,9 +740,60 @@ class LocksAppTest {
     }
 }
 JAVA
+  cat > src/main/java/com/example/agentapi/locks/SupplierFeed.java <<'JAVA'
+package com.example.agentapi.locks;
+
+import dev.blackmarlin.locks.Leader;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class SupplierFeed {
+
+    public final AtomicInteger reads = new AtomicInteger();
+
+    @Leader(value = "inventory:supplier-feed", lease = "2s")
+    public void read() throws InterruptedException {
+        while (!Thread.currentThread().isInterrupted()) {
+            reads.incrementAndGet();
+            Thread.sleep(20);
+        }
+    }
+}
+JAVA
+  cat > src/test/java/com/example/agentapi/locks/SupplierFeedTest.java <<'JAVA'
+package com.example.agentapi.locks;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.locks.Locks;
+import dev.blackmarlin.testing.MarlinTest;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(value = AppModule.class, properties = "marlin.leaders.enabled=true")
+class SupplierFeedTest {
+
+    @Test
+    void theLeaderRunsHoldingItsLockInPostgres(SupplierFeed feed, Locks locks) throws Exception {
+        long until = System.nanoTime() + 10_000_000_000L;
+        while (feed.reads.get() < 3 && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertTrue(feed.reads.get() >= 3, "the leader ran");
+        assertTrue(locks.holder("inventory:supplier-feed").orElseThrow().instance().equals(locks.instance()));
+    }
+}
+JAVA
+  sed -i.bak 's/@Module(imports = DatabaseModule.class, exports = Locks.class)/@Module(imports = DatabaseModule.class, exports = Locks.class, providers = SupplierFeed.class)/' \
+    src/main/java/com/example/agentapi/locks/LocksModule.java && rm src/main/java/com/example/agentapi/locks/LocksModule.java.bak
+  grep -q "providers = SupplierFeed.class" src/main/java/com/example/agentapi/locks/LocksModule.java \
+    || { echo "error: couldn't list SupplierFeed in LocksModule" >&2; exit 1; }
   ./gradlew --quiet build
   grep -q 'testcase name="oneHolderAtATimeWithGrowingTokens' build/test-results/test/*LocksAppTest*.xml \
     || { echo "error: LocksAppTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="theLeaderRunsHoldingItsLockInPostgres' build/test-results/test/*SupplierFeedTest*.xml \
+    || { echo "error: SupplierFeedTest didn't run" >&2; exit 1; }
+  grep -rq 'dev.blackmarlin.locks.Leaders.of(c).leader("inventory:supplier-feed"' build/generated \
+    || { echo "error: the leader isn't in the generated wiring" >&2; exit 1; }
 )
 
 step "marlin add storage: an @Form upload stored, served back and shared with a signed link"

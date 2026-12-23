@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Locks in this JVM, for tests and apps that run one instance. They don't stop another instance
@@ -47,6 +48,16 @@ public final class MemoryLocks implements LockStore {
         }
         locks.put(name, new Held(owner, clock.instant().plus(lease), token));
         return true;
+    }
+
+    @Override
+    public synchronized Optional<LockHolder> holder(String name) {
+        Held held = locks.get(name);
+        Instant now = clock.instant();
+        if (held == null || held.owner() == null || !held.until().isAfter(now)) {
+            return Optional.empty();
+        }
+        return Optional.of(new LockHolder(held.owner(), held.token(), Duration.between(now, held.until()).toMillis()));
     }
 
     @Override

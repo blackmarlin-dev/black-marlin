@@ -1,6 +1,7 @@
 package dev.blackmarlin.locks;
 
 import java.time.Duration;
+import java.util.Optional;
 
 /**
  * Where locks live: {@link DatabaseLocks} (Postgres), {@link MongoLocks}, {@link RedisLocks} or
@@ -29,4 +30,13 @@ public interface LockStore {
 
     /** Gives the lock up, when {@code owner} still holds it with {@code token}. The token is kept. */
     void release(String name, String owner, long token);
+
+    /**
+     * Who holds {@code name} now, for the Dev UI. Stores that can't tell return empty.
+     *
+     * @return the holder, or empty when the lock is free
+     */
+    default Optional<LockHolder> holder(String name) {
+        return Optional.empty();
+    }
 }

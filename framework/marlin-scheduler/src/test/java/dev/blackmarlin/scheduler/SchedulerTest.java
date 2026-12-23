@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.locks.Locks;
+import dev.blackmarlin.locks.MemoryLocks;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -113,6 +115,44 @@ class SchedulerTest {
 
         assertEquals(1, most.get());
         assertTrue(((Number) scheduler.status().getFirst().get("skipped")).longValue() > 0);
+    }
+
+    @Test
+    void withLocksASlowJobDoesntOverlapAcrossInstances() throws Exception {
+        Set<String> claimed = ConcurrentHashMap.newKeySet();
+        JobLock shared = (job, tick, hold) -> claimed.add(job + "@" + tick);
+        MemoryLocks store = new MemoryLocks();
+        Locks locksA = Locks.of(store);
+        Locks locksB = Locks.of(store);
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger most = new AtomicInteger();
+        AtomicInteger runs = new AtomicInteger();
+        Job.Task slow = job -> {
+            most.accumulateAndGet(running.incrementAndGet(), Math::max);
+            runs.incrementAndGet();
+            Thread.sleep(150);
+            running.decrementAndGet();
+        };
+        // Each instance claims every other tick, so without the run lock B would start while A's run goes on.
+        Scheduler a = new Scheduler(config(), List.of(every("slow", "30ms", slow)), shared, locksA, Clock.systemUTC());
+        Scheduler b = new Scheduler(config(), List.of(every("slow", "30ms", slow)), shared, locksB, Clock.systemUTC());
+        started.add(a);
+        started.add(b);
+        a.onStart();
+        b.onStart();
+
+        Thread.sleep(600);
+        a.onStop();
+        b.onStop();
+
+        assertTrue(runs.get() >= 2, "it ran: " + runs.get());
+        assertEquals(1, most.get(), "never two runs at once, on either instance");
+        long skipped = ((Number) a.status().getFirst().get("skipped")).longValue()
+            + ((Number) b.status().getFirst().get("skipped")).longValue();
+        assertTrue(skipped > 0, "runs due while the other instance ran were skipped");
+        assertTrue(store.holder(Scheduler.lockName(every("slow", "30ms", slow))).isEmpty(), "the run lock is released");
+        locksA.onStop();
+        locksB.onStop();
     }
 
     @Test

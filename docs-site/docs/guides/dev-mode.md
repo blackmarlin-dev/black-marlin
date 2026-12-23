@@ -77,6 +77,12 @@ run, its last run (time, statements and error) and a **Run now** button.
 Apps with [queues](queue.md) get a **Queues** section: counts per state for each queue, the jobs
 behind each count with their payload and error, and **Retry** and **Remove** for failed jobs.
 
+Apps with [locks](locks.md) get a **Locks** section. It lists each `@Leader` method: whether this
+instance leads it, waits or has it turned off; which instance holds its lock, with the token and
+the lease left; how often it has led here; and its last error. Below that are the locks this
+instance holds now, from `tryRun`, `acquire`, leaders and scheduled runs. The section refreshes
+every few seconds while it's open.
+
 ## Entities and repositories
 
 Apps with [marlin-data](data.md) get a **Data** section. Everything in it comes from what the

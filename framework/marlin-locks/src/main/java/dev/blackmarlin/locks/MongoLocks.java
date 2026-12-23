@@ -11,6 +11,7 @@ import dev.blackmarlin.mongo.Mongo;
 import java.time.Duration;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 
@@ -72,6 +73,21 @@ public final class MongoLocks implements LockStore {
     public void release(String name, String owner, long token) {
         locks().updateOne(held(name, owner, token), Updates.combine(Updates.set("owner", null),
             Updates.set("leaseUntil", new Date(0))));
+    }
+
+    @Override
+    public Optional<LockHolder> holder(String name) {
+        // The lease left on the server's clock, as leases are taken and renewed.
+        Document lock = locks().aggregate(List.of(
+            new Document("$match", new Document("_id", name)),
+            new Document("$project", new Document("owner", 1).append("token", 1)
+                .append("left", new Document("$subtract", List.of("$leaseUntil", "$$NOW")))))).first();
+        if (lock == null || lock.getString("owner") == null) {
+            return Optional.empty();
+        }
+        long left = lock.get("left", Number.class).longValue();
+        return left <= 0 ? Optional.empty()
+            : Optional.of(new LockHolder(lock.getString("owner"), lock.get("token", Number.class).longValue(), left));
     }
 
     private static Bson held(String name, String owner, long token) {

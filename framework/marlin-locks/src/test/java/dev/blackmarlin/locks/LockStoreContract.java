@@ -63,6 +63,21 @@ abstract class LockStoreContract {
     }
 
     @Test
+    void theHolderIsShownWhileHeld() {
+        LockStore store = store();
+        String name = name();
+        assertTrue(store.holder(name).isEmpty(), "free before");
+        long token = store.tryAcquire(name, "web-1-abcd1234-0001", Duration.ofSeconds(30));
+        LockHolder holder = store.holder(name).orElseThrow();
+        assertEquals("web-1-abcd1234-0001", holder.owner());
+        assertEquals("web-1-abcd1234", holder.instance());
+        assertEquals(token, holder.token());
+        assertTrue(holder.leaseLeftMs() > 20_000 && holder.leaseLeftMs() <= 30_000, "lease left: " + holder.leaseLeftMs());
+        store.release(name, "web-1-abcd1234-0001", token);
+        assertTrue(store.holder(name).isEmpty(), "free after release");
+    }
+
+    @Test
     void racingOwnersGetOneWinner() throws Exception {
         LockStore store = store();
         String name = name();

@@ -181,7 +181,8 @@ const CAPABILITIES: &[Capability] = &[
         note: "Inject Locks where work must run on one instance at a time: locks.tryRun(\"rebuild-index\", Duration.ofMinutes(5), \
                () -> ...) runs it here unless another instance is, and try (Lock lock = locks.acquire(\"order:\" + id, \
                Duration.ofSeconds(30), Duration.ofSeconds(10))) waits for it (409 when it doesn't come). A held lock is \
-               renewed until closed; pass lock.token() to what you write so a late write from an old holder can be refused.",
+               renewed until closed; pass lock.token() to what you write so a late write from an old holder can be refused. \
+               @Leader(\"feature:name\") on a provider method runs it on one instance at a time.",
     },
     Capability {
         name: "queue",

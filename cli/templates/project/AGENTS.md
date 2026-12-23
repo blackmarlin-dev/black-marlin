@@ -131,7 +131,10 @@ Guidance for AI coding agents working in this Black Marlin project.
   runs it unless another instance is, and `try (Lock lock = locks.acquire(name, lease, wait))` holds a
   lock (`LockUnavailable`, a 409, when the wait runs out). Pass `lock.token()` to conditional writes
   (`where lock_token < ?`) so a lapsed holder's late write is refused. Don't hand-roll locks with
-  `select ... for update` or Redis `SETNX`.
+  `select ... for update` or Redis `SETNX`. For work that runs all the time on one instance, put
+  `@Leader("feature:name")` on a public provider method that takes nothing; it's interrupted when
+  the lock is lost or the app stops, so loop while `!Thread.currentThread().isInterrupted()`.
+  With locks, scheduled jobs never overlap across instances.
 - Tests: `@MarlinTest(AppModule.class)` starts the app once per test class on a free port with the
   `test` profile; take `TestClient` or any provider as a test method parameter. Name a feature
   module instead of AppModule to start only that slice. Replace a provider with

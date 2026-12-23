@@ -209,7 +209,8 @@ So does a cron expression that never matches, such as 30 February.
 
 - **Virtual threads.** Each run gets its own virtual thread. One timer thread only starts them.
 - **No overlap.** While a run is going, the job's next due run on that instance is skipped, and
-  the log says so.
+  the log says so. With [locks](locks.md) in the app, this holds across instances too (see
+  below).
 - **No catch-up.** Runs missed while the app was down aren't run on startup. The next run is the
   next due time.
 - **Failures.** An exception is logged with the job's name and class. The job keeps its schedule.
@@ -236,6 +237,21 @@ deletes rows older than a week.
 If an instance can't reach the lock, it skips that run instead of risking it twice. The lock
 applies to scheduled runs only. **Run now** in the Dev UI always runs the job on the instance you
 asked.
+
+### Slow jobs on several instances
+
+A `JobLock` makes each run happen once, but it doesn't stop two runs overlapping. If a run on one
+instance is still going when the next one is due, another instance can claim that next run and
+start it alongside.
+
+To stop that, run `marlin add locks`. When the app has `Locks`, each scheduled run also holds a
+lock named `marlin.job:<job name>` until it finishes. A run that comes due while another instance
+holds the lock is skipped, and the log says so. The lock lasts 30 seconds and is renewed while the
+run goes on, so an instance that crashes mid-run frees it within 30 seconds.
+
+There's nothing to configure: a job never runs twice at once, on one instance or across several.
+For work that should stay running on one instance, rather than run on a schedule, use a
+[`@Leader` method](locks.md#a-leader-on-one-instance).
 
 ## Tests
 

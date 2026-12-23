@@ -2,6 +2,8 @@ description = "Scheduled jobs: @Cron and @Every methods registered at build time
 
 dependencies {
     api(project(":framework:marlin-core"))
+    // With the app's Locks, a job's run holds a lock, so no instance starts the next while it runs.
+    api(project(":framework:marlin-locks"))
     // The locks that make a tick run once across instances; apps that use them already have these.
     compileOnly(project(":framework:marlin-redis"))
     compileOnly(project(":framework:marlin-data"))

@@ -54,7 +54,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.PermissionGroup.Members", "dev.blackmarlin.annotations.PermissionGroup.Stored",
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.data.Stored", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
-    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker",
+    "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker", "dev.blackmarlin.locks.Leader",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
@@ -329,6 +329,12 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
     private final Set<String> wiredWorkerOwners = new HashSet<>();
     private final Map<String, String> workerQueues = new HashMap<>();
+    private LeaderMethods leaderMethods;
+    /** Checked @Leader methods; null for one with errors, so each is reported once. */
+    private final Map<Element, LeaderMethods.Method> leaderChecks = new HashMap<>();
+    private final Map<String, Element> seenLeaderOwners = new LinkedHashMap<>();
+    private final Set<String> wiredLeaderOwners = new HashSet<>();
+    private final Map<String, String> leaderNames = new HashMap<>();
     private MongoChangeListeners changeListeners;
     /** Checked @OnChange methods; null for one with errors, so each is reported once. */
     private final Map<Element, MongoChangeListeners.Method> changeMethods = new HashMap<>();
@@ -418,6 +424,26 @@ public final class MarlinProcessor extends AbstractProcessor {
                     changeMethods.put(member, changeListeners.check((ExecutableElement) member, type, mongoRepositories(), this::error));
                 }
                 MongoChangeListeners.Method m = changeMethods.get(member);
+                if (m != null) {
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The checked @Leader methods of {@code type}, reporting each method's errors once. */
+    private List<LeaderMethods.Method> leadersOf(TypeElement type) {
+        if (leaderMethods == null) {
+            leaderMethods = new LeaderMethods(processingEnv);
+        }
+        List<LeaderMethods.Method> out = new ArrayList<>();
+        for (Element member : processingEnv.getElementUtils().getAllMembers(type)) {
+            if (member.getKind() == ElementKind.METHOD && LeaderMethods.annotated(member)) {
+                if (!leaderChecks.containsKey(member)) {
+                    leaderChecks.put(member, leaderMethods.check((ExecutableElement) member, type, this::error));
+                }
+                LeaderMethods.Method m = leaderChecks.get(member);
                 if (m != null) {
                     out.add(m);
                 }
@@ -648,6 +674,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+        // And @Leader methods.
+        TypeElement leaderAnnotation = processingEnv.getElementUtils().getTypeElement(LeaderMethods.LEADER);
+        if (leaderAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(leaderAnnotation)) {
+                if (element.getEnclosingElement() instanceof TypeElement owner) {
+                    seenLeaderOwners.putIfAbsent(qualified(owner), element);
+                    leadersOf(owner);
+                }
+            }
+        }
         // And @OnChange listeners.
         TypeElement onChangeAnnotation = processingEnv.getElementUtils().getTypeElement(MongoChangeListeners.ON_CHANGE);
         if (onChangeAnnotation != null) {
@@ -802,6 +838,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (sawModule && !wiredChangeOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @OnChange methods but no @Module lists it in providers,"
+                            + " so they never run. Add it to a module's providers.", element);
+                }
+            });
+            seenLeaderOwners.forEach((name, element) -> {
+                if (sawModule && !wiredLeaderOwners.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getEnclosingElement().getSimpleName() + " has @Leader methods but no @Module lists it in providers,"
                             + " so they never run. Add it to a module's providers.", element);
                 }
             });
@@ -1290,6 +1333,22 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     wiredWorkerOwners.add(qualified(worker.method().getEnclosingElement()));
                     jobCode.add(QueueWorkers.line(containerVar, node.var(), type, worker));
+                }
+                for (LeaderMethods.Method leader : leadersOf(type)) {
+                    if (controller) {
+                        fail(leader.method(), "@Leader goes on a provider, not a controller. Move "
+                            + leader.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
+                        continue;
+                    }
+                    String source = type.getQualifiedName() + "#" + leader.method().getSimpleName();
+                    String other = leaderNames.putIfAbsent(leader.name(), source);
+                    if (other != null && !other.equals(source)) {
+                        fail(leader.method(), "Two @Leader methods use lock " + leader.name() + ": " + other + " and " + source
+                            + ". Give one another name, so each has its own lock.");
+                        continue;
+                    }
+                    wiredLeaderOwners.add(qualified(leader.method().getEnclosingElement()));
+                    jobCode.add(LeaderMethods.line(containerVar, node.var(), type, leader));
                 }
                 for (MongoChangeListeners.Method listener : changeListenersOf(type)) {
                     if (controller) {

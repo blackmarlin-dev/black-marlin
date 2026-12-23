@@ -1,6 +1,8 @@
 package dev.blackmarlin.scheduler;
 
 import dev.blackmarlin.core.Lifecycle;
+import dev.blackmarlin.locks.Lock;
+import dev.blackmarlin.locks.Locks;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.query.QueryLog;
 import java.time.Clock;
@@ -31,7 +33,8 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>A job never overlaps itself on one instance: a run due while the last is still going is
- *       skipped, with a warning.</li>
+ *       skipped, with a warning. With the app's {@link Locks}, a run holds a lock, so no
+ *       instance starts the job again until it finishes.</li>
  *   <li>With a {@link JobLock}, each run happens on one instance only.</li>
  *   <li>Runs missed while the app was down or the machine asleep aren't caught up.</li>
  *   <li>A failed run is logged; the next one happens as planned. For retries, use a queue.</li>
@@ -45,10 +48,13 @@ import java.util.regex.Pattern;
 public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.MetricsSource {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.scheduler");
+    /** A run's lock lease; it's renewed while the run goes on. */
+    private static final Duration RUN_LEASE = Duration.ofSeconds(30);
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]+)(?::([^}]*))?}");
 
     private final List<Entry> entries = new ArrayList<>();
     private final JobLock lock;
+    private final Locks locks;
     private final boolean enabled;
     private final Duration grace;
     private final Clock clock;
@@ -80,7 +86,18 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
      * @param lock the lock that makes runs happen once across instances, or null
      */
     public Scheduler(Config config, List<Job> jobs, JobLock lock, Clock clock) {
+        this(config, jobs, lock, null, clock);
+    }
+
+    /**
+     * As above, and with the app's locks, so a job's run on one instance stops the others from
+     * starting it again until it finishes.
+     *
+     * @param locks the app's locks, or null
+     */
+    public Scheduler(Config config, List<Job> jobs, JobLock lock, Locks locks, Clock clock) {
         this.lock = lock;
+        this.locks = locks;
         this.clock = clock;
         this.enabled = config.getBoolean("marlin.scheduler.enabled", !config.hasProfile("test"));
         this.grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
@@ -210,6 +227,11 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
         return lock;
     }
 
+    /** The locks that stop runs overlapping across instances, or null. */
+    public Locks locks() {
+        return locks;
+    }
+
     @Override
     public synchronized void onStart() {
         if (!enabled) {
@@ -232,7 +254,8 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
         }
         if (on > 0) {
             LOG.log(System.Logger.Level.INFO, "Scheduled " + on + (on == 1 ? " job" : " jobs")
-                + (lock == null ? "; each instance runs them (provide a JobLock to run each once across instances)." : "."));
+                + (lock == null ? "; each instance runs them (provide a JobLock to run each once across instances)" : "")
+                + (locks == null ? "." : (lock == null ? ", and" : ";") + " a run holds a lock, so jobs don't overlap across instances."));
         }
     }
 
@@ -387,6 +410,27 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
                 return false;
             }
         }
+        Lock held = null;
+        if (!manual && locks != null) {
+            try {
+                held = locks.tryAcquire(lockName(job), RUN_LEASE).orElse(null);
+            } catch (RuntimeException e) {
+                entry.busy.set(false);
+                entry.failures.incrementAndGet();
+                LOG.log(System.Logger.Level.WARNING, "Couldn't take the lock of job " + job.name() + " for its run due at " + tick
+                    + ", so it didn't run: " + e.getMessage() + ". Check the " + locks.store().getClass().getSimpleName()
+                    + "'s connection.");
+                return false;
+            }
+            if (held == null) {
+                entry.busy.set(false);
+                entry.skipped.incrementAndGet();
+                LOG.log(System.Logger.Level.WARNING, "Job " + job.name() + " is still running on another instance, so its run due at "
+                    + tick + " was skipped. Make it faster, or run it less often.");
+                return false;
+            }
+        }
+        Lock runLock = held;
         Thread.ofVirtual().name("job-" + job.name()).start(() -> {
             running.add(Thread.currentThread());
             Instant started = clock.instant();
@@ -403,10 +447,20 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
                 record(entry, tick, started, System.nanoTime() - began, failure[0], log.count(), manual);
             } finally {
                 running.remove(Thread.currentThread());
+                if (runLock != null) {
+                    runLock.close();
+                }
                 entry.busy.set(false);
             }
         });
         return true;
+    }
+
+    /** The lock a job's runs hold: its name, or a hash of a name too long for a lock. */
+    static String lockName(Job job) {
+        String name = "marlin.job:" + job.name();
+        return name.length() <= 200 ? name : "marlin.job:" + Integer.toHexString(job.name().hashCode()) + ":"
+            + job.name().substring(0, 150);
     }
 
     private void record(Entry entry, Instant tick, Instant started, long nanos, Throwable failure, int statements, boolean manual) {
