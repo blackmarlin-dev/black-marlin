@@ -8,6 +8,7 @@ import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.validation.Violations;
 import dev.blackmarlin.security.ApiKeys;
 import dev.blackmarlin.security.Jwt;
+import dev.blackmarlin.security.PasswordHasher;
 import dev.blackmarlin.security.Sessions;
 import java.security.SecureRandom;
 import java.time.Clock;

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.validation.ValidationException;
 import dev.blackmarlin.core.json.Json;
+import dev.blackmarlin.security.PasswordHasher;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;

@@ -10,7 +10,7 @@ import java.util.Optional;
 
 /**
  * Second factors in {@code marlin_second_factors} and {@code marlin_recovery_codes}. The TOTP
- * secret and the phone are encrypted with the {@code marlin.data.encryption} keys (ADR 0025), so a
+ * secret and the phone are encrypted with the {@code marlin.encryption} keys (ADR 0025), so a
  * copy of the table can't make an account's codes; recovery codes are SHA-256 hashes.
  */
 public final class DatabaseSecondFactorStore implements SecondFactorStore {

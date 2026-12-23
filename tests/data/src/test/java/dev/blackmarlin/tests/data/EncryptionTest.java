@@ -129,7 +129,7 @@ class EncryptionTest {
 
             DataException gone = assertThrows(DataException.class, () -> new Customers_Impl(after).getById(ada.id()));
             assertTrue(gone.getMessage().contains("customers.tax_id has a value encrypted with key k1, which isn't under"
-                + " marlin.data.encryption.keys (k2). Add it back until Encryption.reencrypt"), gone.getMessage());
+                + " marlin.encryption.keys (k2). Add it back until Encryption.reencrypt"), gone.getMessage());
 
             assertEquals(1, Encryption.reencrypt(during, Customer_.ENCRYPTED), "only Ada's tax id was on k1");
             assertEquals(0, Encryption.reencrypt(during, Customer_.ENCRYPTED));
@@ -174,8 +174,8 @@ class EncryptionTest {
         Db none = db(config, null);
         try {
             ConfigException missing = assertThrows(ConfigException.class, () -> new Customers_Impl(none));
-            assertTrue(missing.getMessage().startsWith("Customer has @Encrypt components, but marlin.data.encryption has no keys."
-                + " Make one with `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile <profile>`"),
+            assertTrue(missing.getMessage().startsWith("Customer has @Encrypt components, but marlin.encryption has no keys."
+                + " Make one with `marlin secrets set marlin.encryption.keys.k1 --generate --profile <profile>`"),
                 missing.getMessage());
         } finally {
             none.close();

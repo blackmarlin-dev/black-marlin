@@ -320,7 +320,7 @@ enum SecretsAction {
         /// Read the value from a file, such as a PEM key.
         #[arg(long)]
         from_file: Option<std::path::PathBuf>,
-        /// Set a new random key, 32 bytes in base64, such as for marlin.data.encryption.keys.k1.
+        /// Set a new random key, 32 bytes in base64, such as for marlin.encryption.keys.k1.
         /// It's encrypted straight into the file and never shown.
         #[arg(long, conflicts_with = "from_file")]
         generate: bool,

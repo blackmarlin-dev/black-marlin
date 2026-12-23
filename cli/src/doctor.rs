@@ -101,6 +101,16 @@ pub fn run(project: &Project) -> Result<Output> {
     if let Some((status, detail)) = compression(project) {
         add("compression", status, detail);
     }
+    if let Some(file) = old_encryption_name(&project.resources()) {
+        add(
+            "encryption",
+            Status::Warn,
+            format!(
+                "{file} sets marlin.data.encryption, the old name of marlin.encryption. It still works; rename the keys \
+                 to marlin.encryption.* (in secrets files: `marlin secrets set` the new key, then `marlin secrets remove` the old)."
+            ),
+        );
+    }
 
     match crate::metadata::load(project) {
         Ok(m) if m.stale => add("metadata", Status::Warn, "marlin-metadata.json is older than the sources. Run `marlin build`.".into()),
@@ -189,6 +199,23 @@ fn compressing_proxy(root: &std::path::Path, dir: &std::path::Path, depth: usize
     None
 }
 
+/// The first config or secrets file, relative to the resources, that still sets keys under
+/// `marlin.data.encryption` (ADR 0053 renamed it `marlin.encryption`).
+fn old_encryption_name(resources: &std::path::Path) -> Option<String> {
+    let mut files: Vec<_> = std::fs::read_dir(resources).ok()?.flatten().map(|e| e.path()).collect();
+    files.sort();
+    files.into_iter().find_map(|path| {
+        let name = path.file_name()?.to_string_lossy().to_string();
+        let config = (name.starts_with("application") || name.starts_with("secrets-"))
+            && (name.ends_with(".yml") || name.ends_with(".yaml"));
+        let text = if config { std::fs::read_to_string(&path).ok()? } else { return None };
+        let flat = crate::yaml::flatten(&text);
+        let secrets = flat.keys().filter_map(|k| k.strip_prefix("secrets.")).map(str::to_string);
+        let old = flat.keys().cloned().chain(secrets).any(|k| k.starts_with("marlin.data.encryption."));
+        old.then_some(name)
+    })
+}
+
 fn java_major() -> Option<u32> {
     let out = Command::new("java").arg("-version").output().ok()?;
     let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
@@ -216,5 +243,19 @@ mod tests {
         std::fs::write(root.join("Caddyfile"), "example.com {\n  encode gzip zstd\n}\n").unwrap();
         assert_eq!(compressing_proxy(&root, &root, 0).as_deref(), Some("Caddyfile"), "sorted, so the root's file first");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_old_encryption_name_is_found_in_config_and_secrets_files() {
+        let dir = std::env::temp_dir().join(format!("marlin-doctor-encryption-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("application.yml"), "marlin:\n  encryption:\n    primary: k1\n").unwrap();
+        assert_eq!(old_encryption_name(&dir), None, "the new name is fine");
+        let sealed = "secrets:\n  marlin.data.encryption.keys.k1: |\n    -----BEGIN AGE ENCRYPTED FILE-----\n    YWdl\n";
+        std::fs::write(dir.join("secrets-prod.yml"), format!("recipients:\n  - age1x\n{sealed}")).unwrap();
+        assert_eq!(old_encryption_name(&dir).as_deref(), Some("secrets-prod.yml"));
+        std::fs::write(dir.join("application-dev.yml"), "marlin.data.encryption.primary: k1\n").unwrap();
+        assert_eq!(old_encryption_name(&dir).as_deref(), Some("application-dev.yml"), "sorted, so application files first");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

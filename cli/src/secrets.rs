@@ -392,7 +392,7 @@ fn base64(bytes: &[u8]) -> String {
 
 /// A note when no @Config record reads the key, which usually means a typo.
 fn unread(project: &Project, key: &str) -> Option<String> {
-    // Framework settings such as marlin.data.encryption.keys.k1 aren't read by app records.
+    // Framework settings such as marlin.encryption.keys.k1 aren't read by app records.
     if key.starts_with("marlin.") {
         return None;
     }

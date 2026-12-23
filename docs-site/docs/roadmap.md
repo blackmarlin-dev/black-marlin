@@ -70,6 +70,8 @@ Before the launch on 1 January 2027, in this order, one at a time:
    accepted when allowed, counted unpacked against the body limit, and marlin-client asks for and
    unpacks gzip.
 4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053).
+   Phase 1 is built: `PasswordHasher` and `Encryptor` are in marlin-security, with the keys under
+   `marlin.encryption` and `@Encrypt` columns on top. Next, `@Encrypt` on MongoDB documents.
 5. Locks and leader election for app code (ADR 0054).
 6. The app-wide access default (ADR 0034).
 7. Workspaces and libraries (ADR 0056).

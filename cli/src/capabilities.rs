@@ -89,7 +89,7 @@ const CAPABILITIES: &[Capability] = &[
                address; behind a proxy, set marlin.server.trusted-proxies. MfaController sets up second factors \
                (authenticator apps, recovery codes; email and SMS codes once AccountsModule has a CodeSender), and \
                @SecondFactor(within = \"PT10M\") asks for a recent one on sensitive routes. TOTP secrets are encrypted: \
-               run `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).",
+               run `marlin secrets set marlin.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).",
     },
     Capability {
         name: "oauth2",

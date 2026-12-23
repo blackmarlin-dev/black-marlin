@@ -1,7 +1,7 @@
 -- Accounts, refresh tokens, issued API keys and second factors for marlin-accounts.
 -- Passwords are Argon2id hashes in PHC format; refresh tokens, API keys and recovery codes are
 -- stored as SHA-256 hashes, never as usable values. TOTP secrets and phones are encrypted with the
--- marlin.data.encryption keys.
+-- marlin.encryption keys.
 
 create table marlin_accounts (
     id varchar(36) primary key,

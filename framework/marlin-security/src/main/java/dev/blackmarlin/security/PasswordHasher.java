@@ -1,4 +1,4 @@
-package dev.blackmarlin.accounts;
+package dev.blackmarlin.security;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

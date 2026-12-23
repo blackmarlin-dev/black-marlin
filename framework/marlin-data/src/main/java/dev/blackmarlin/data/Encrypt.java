@@ -8,7 +8,7 @@ import java.lang.annotation.Target;
 
 /**
  * Stores the component encrypted with AES-256-GCM, in a {@code bytea} column, with the keys in
- * {@code marlin.data.encryption} (see {@link Encryption}). Works on {@code String},
+ * {@code marlin.encryption} (see {@link Encryption}). Works on {@code String},
  * {@code byte[]} and {@link Json @Json} components. A value copied into another column or table
  * doesn't decrypt.
  *

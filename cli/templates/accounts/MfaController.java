@@ -24,8 +24,8 @@ import dev.blackmarlin.core.access.Principal;
  *       their hashes are kept.
  *   <li>Turning factors off, and new recovery codes, need a second factor in the last 10 minutes.
  * </ul>
- * TOTP secrets and phones are encrypted with marlin.data.encryption keys: make one per profile with
- * `marlin secrets set marlin.data.encryption.keys.k1 --generate --profile <profile>` (tests get a
+ * TOTP secrets and phones are encrypted with marlin.encryption keys: make one per profile with
+ * `marlin secrets set marlin.encryption.keys.k1 --generate --profile <profile>` (tests get a
  * random one). Codes by email and SMS need a CodeSender in AccountsModule. Added by `marlin add accounts`.
  */
 @Controller("/auth/me/mfa")

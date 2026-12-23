@@ -516,7 +516,7 @@ step "marlin ts-client with accounts: tokens, a session, second factors and step
   jwt="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
   data_key="$(python3 -c 'import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
   DB_URL="jdbc:postgresql://127.0.0.1:$db_port/agentapi" DB_USER=postgres DB_PASSWORD=postgres JWT_SECRET="$jwt" \
-    build/install/agent-api/bin/agent-api --marlin.server.port="$port" --marlin.data.encryption.keys.k1="$data_key" > app.log 2>&1 &
+    build/install/agent-api/bin/agent-api --marlin.server.port="$port" --marlin.encryption.keys.k1="$data_key" > app.log 2>&1 &
   app_pid=$!
   for _ in $(seq 1 90); do
     curl -fsS "http://127.0.0.1:$port/health/ready" >/dev/null 2>&1 && break
