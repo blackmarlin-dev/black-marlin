@@ -25,6 +25,9 @@ public interface DocumentMapper<T> extends Codec<T> {
         return stored;
     }
 
+    /** The record's {@link Encrypt @Encrypt} fields, in component order. */
+    default java.util.List<EncryptedField> encrypted() { return java.util.List.of(); }
+
     /** References declared on this record, in component order. */
     default java.util.List<ReferenceSpec> references() { return java.util.List.of(); }
 

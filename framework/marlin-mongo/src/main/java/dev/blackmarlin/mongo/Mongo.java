@@ -37,6 +37,8 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
     private final Map<String, Declared> declared = new ConcurrentHashMap<>();
     private final java.util.Set<String> applied = ConcurrentHashMap.newKeySet();
     private final ScopedValue<Tx> current = ScopedValue.newInstance();
+    /** The keys of @Encrypt fields, or null when none are set. */
+    private final dev.blackmarlin.security.Encryptor encryptor;
 
     private static final class Tx {
         private final ClientSession session;
@@ -44,8 +46,9 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
         private Tx(ClientSession session) { this.session = session; }
     }
 
-    private Mongo(MongoClient client, String database, boolean applyCollections) {
+    private Mongo(MongoClient client, String database, boolean applyCollections, dev.blackmarlin.security.Encryptor encryptor) {
         this.client = java.util.Objects.requireNonNull(client);
+        this.encryptor = encryptor;
         if (database == null || database.isBlank()) {
             throw new IllegalArgumentException("Set mongo.database to the database name.");
         }
@@ -59,7 +62,41 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
 
     /** Use a client created by the application. Closing this object closes the client. */
     public static Mongo of(MongoClient client, String database) {
-        return new Mongo(client, database, true);
+        return new Mongo(client, database, true, null);
+    }
+
+    /**
+     * {@link #of(MongoClient, String)}, with the keys of {@link Encrypt @Encrypt} fields.
+     *
+     * @param client    the client; closing this object closes it
+     * @param database  the database name
+     * @param encryptor the keys, such as {@code Encryptor.require(config)}
+     * @return the Mongo
+     */
+    public static Mongo of(MongoClient client, String database, dev.blackmarlin.security.Encryptor encryptor) {
+        return new Mongo(client, database, true, java.util.Objects.requireNonNull(encryptor));
+    }
+
+    /**
+     * The keys of {@link Encrypt @Encrypt} fields: {@code marlin.encryption} when built from
+     * config.
+     *
+     * @return the keys, or empty when none are set
+     */
+    public java.util.Optional<dev.blackmarlin.security.Encryptor> encryptor() {
+        return java.util.Optional.ofNullable(encryptor);
+    }
+
+    /**
+     * Runs {@code work} with this Mongo's keys bound, so {@link MongoEncryption}'s helpers and
+     * generated codecs can encrypt in it. Generated repositories, change listeners and migrations
+     * do this already; use it for a batch job such as {@link MongoEncryption#reencrypt}.
+     *
+     * @param work the work
+     * @return what it returns
+     */
+    public <R> R withKeys(java.util.function.Supplier<R> work) {
+        return MongoEncryption.with(encryptor, work);
     }
 
     public MongoDatabase database() {
@@ -263,6 +300,7 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
         private String url = "mongodb://localhost:27017";
         private String database;
         private boolean applyCollections = true;
+        private dev.blackmarlin.security.Encryptor encryptor;
 
         public Builder url(String url) {
             this.url = java.util.Objects.requireNonNull(url);
@@ -284,11 +322,24 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
             return this;
         }
 
-        /** Read mongo.url, mongo.database and mongo.collections.apply. */
+        /**
+         * The keys of {@link Encrypt @Encrypt} fields; {@link #fromConfig} reads them from
+         * {@code marlin.encryption}.
+         */
+        public Builder encryptor(dev.blackmarlin.security.Encryptor encryptor) {
+            this.encryptor = encryptor;
+            return this;
+        }
+
+        /**
+         * Read mongo.url, mongo.database, mongo.collections.apply and the keys in
+         * marlin.encryption (random ones in the test profile).
+         */
         public Builder fromConfig(Config config) {
             url = config.getString("mongo.url", url);
             database = config.getString("mongo.database", database);
             applyCollections = config.getBoolean("mongo.collections.apply", applyCollections);
+            dev.blackmarlin.security.Encryptor.fromConfig(config).ifPresent(keys -> encryptor = keys);
             return this;
         }
 
@@ -296,7 +347,7 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
             if (database == null || database.isBlank()) {
                 throw new IllegalStateException("Set mongo.database to the database name before building Mongo.");
             }
-            return new Mongo(MongoClients.create(url), database, applyCollections);
+            return new Mongo(MongoClients.create(url), database, applyCollections, encryptor);
         }
     }
 }

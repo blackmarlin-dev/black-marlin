@@ -197,6 +197,77 @@ mongo:
 At startup the app then logs which collections it didn't apply. Repositories still work, and
 MongoDB creates a collection on its first insert.
 
+## Encrypted fields
+
+`@Encrypt` stores a `String` or `byte[]` component encrypted with AES-256-GCM. It works without
+MongoDB's own client-side encryption, so there's no native library and no Atlas or Enterprise
+edition to set up.
+
+```java
+@Document("patients")
+public record Patient(
+    @Id ObjectId id,
+    String name,
+    @Unique @Encrypt(searchable = true) String nationalId,   // stored encrypted, found by exact value
+    @Encrypt byte[] scan) {}                                 // stored encrypted, never searched
+```
+
+- The generated codec encrypts in `toDocument` and decrypts in `fromDocument`, with the keys the
+  `Mongo` holds. Generated code never holds a key. MongoDB sees a base64 string, and the
+  validator expects one. The record's own constraints, such as `@Size`, check the plain value
+  before it's encrypted.
+- Each value is bound to its `collection.field`, so a value copied into another field or
+  collection fails to read instead of reading as the other's.
+- `searchable = true` also stores a keyed hash in `<field>_idx`. `findByNationalId`,
+  `findByNationalIdIn`, `Patient_.nationalId.eq(...)` and `.in(...)` compare hashes, and an
+  `@Index` or `@Unique` on the field goes on the hash. The hash shows which documents share a
+  value, so add it only to fields you look up.
+- The build refuses what can't work on ciphertext: other finder suffixes (`GreaterThan`, `After`
+  and the like), `@Query` and `@Aggregate` templates that name the field, an index on a field that
+  isn't searchable, and `@Encrypt` on an `@Id`, `@Ref`, system field or embedded record.
+  `Patient_.scan` has only `isNull` and `isNotNull`. Sorting by an encrypted field answers 400.
+
+The keys are the app's `marlin.encryption` keys, the same ones
+[encrypted columns](data.md#encrypted-columns) use. `Mongo.builder().fromConfig(config)` reads
+them, and the test profile makes random ones. An app with encrypted fields and no keys stops at
+startup and names the command:
+
+```bash
+marlin secrets set marlin.encryption.keys.k1 --generate --profile prod
+marlin secrets set marlin.encryption.index-key --generate --profile prod   # for searchable fields
+```
+
+Encrypted values decrypt through generated repositories and `@OnChange` listeners. A typed driver
+collection (`mongo.collection(name, Patient.class)`) can't decrypt, and says so. The Dev UI marks
+encrypted fields, and its document browser shows them as stored.
+
+### Encrypting values already stored
+
+Add `@Encrypt` to the component, then generate a migration for the field:
+
+```bash
+marlin g mongo-migration encrypt-national-ids --encrypt patients.nationalId
+```
+
+It calls `MongoEncryption.encryptExisting`, which encrypts plain values in batches of 500 (and
+writes their hashes when the field is searchable) and skips values that already decrypt.
+Migrations run before the app listens, so requests never see a plain value. Deploy the migration
+together with the `@Encrypt` change, because instances still on the old code would write plain
+values.
+
+### Rotating keys
+
+Add the new key, make it primary (`marlin.encryption.primary: k2`) and restart. New values use it
+and old ones still decrypt. Then move the old values, in a migration or a one-off job:
+
+```java
+mongo.withKeys(() -> MongoEncryption.reencrypt(mongo.database().getCollection("patients"), "nationalId"));
+```
+
+It returns how many values it rewrote; once it returns 0 for each encrypted field, remove the old
+key. After changing `index-key`, `MongoEncryption.reindex` rewrites the hashes; lookups miss
+documents until it finishes.
+
 ## Configuration and local development
 
 The generated defaults use `MONGO_URL` and `MONGO_DATABASE`:
@@ -337,6 +408,6 @@ transaction. A change stream sees every writer but can't be part of the transact
 The built MongoDB scope includes generated codecs and validators, CRUD, derived finders, paging,
 indexes, typed filters, checked `@Query` and aggregation templates, batched references, audit and
 soft-delete fields, tenant scoping, optimistic locking, replica-set transactions and numbered
-startup migrations, and the Dev UI's [Documents section](dev-mode.md#mongodb-documents) with a
-read-only document browser, [`@OnChange` listeners](#reacting-to-changes) on change streams, and
+startup migrations, [encrypted fields](#encrypted-fields), and the Dev UI's
+[Documents section](dev-mode.md#mongodb-documents) with a read-only document browser, [`@OnChange` listeners](#reacting-to-changes) on change streams, and
 marlin-kafka's [outbox in MongoDB](kafka.md#on-mongodb).

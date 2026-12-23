@@ -108,6 +108,7 @@ fn tools() -> Value {
               "topic": { "type": "string", "description": "For an event: its Kafka topic, such as orders.placed." },
               "event": { "type": "string", "description": "For a consumer: the @Event record it consumes, such as OrderPlaced." },
               "proto": { "type": "string", "description": "For a grpc-client: the path of the service's .proto file, copied into src/main/proto." },
+              "encrypt": { "type": "string", "description": "For a mongo-migration: encrypt the plain values of an @Encrypt field, as collection.field." },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
               "project": project },
             "required": ["kind", "name"] } }
@@ -176,6 +177,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 topic: args["topic"].as_str().map(str::to_string),
                 event: args["event"].as_str().map(str::to_string),
                 proto: args["proto"].as_str().map(str::to_string),
+                encrypt: args["encrypt"].as_str().map(str::to_string),
             })
         }
         other => bail!("unknown tool {other}"),

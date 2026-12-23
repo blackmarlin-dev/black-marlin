@@ -40,7 +40,7 @@ public final class MongoMigrationRunner {
         MongoCollection<Document> lock = database.getCollection(LOCK_COLLECTION);
         acquire(lock, owner);
         try {
-            return apply(database, ordered);
+            return apply(mongo, database, ordered);
         } finally {
             lock.deleteOne(Filters.eq("owner", owner));
         }
@@ -59,7 +59,7 @@ public final class MongoMigrationRunner {
         return List.copyOf(ordered);
     }
 
-    private int apply(MongoDatabase database, List<MongoMigrationDefinition> migrations) {
+    private int apply(Mongo mongo, MongoDatabase database, List<MongoMigrationDefinition> migrations) {
         MongoCollection<Document> history = database.getCollection(HISTORY_COLLECTION);
         Map<Integer, Document> applied = new HashMap<>();
         for (Document entry : history.find()) {
@@ -97,7 +97,15 @@ public final class MongoMigrationRunner {
 
             long started = System.nanoTime();
             try {
-                migration.migration().migrate(database);
+                // With the app's keys bound, so a migration can encrypt existing values (MongoEncryption).
+                mongo.withKeys(() -> {
+                    try {
+                        migration.migration().migrate(database);
+                        return null;
+                    } catch (Exception failure) {
+                        throw new MigrationFailure(failure);
+                    }
+                });
                 history.insertOne(new Document("_id", migration.version())
                     .append("description", migration.description())
                     .append("checksum", migration.checksum())
@@ -105,7 +113,7 @@ public final class MongoMigrationRunner {
             } catch (Exception error) {
                 throw new IllegalStateException("Mongo migration V" + migration.version() + " (" + migration.description()
                     + ") failed. Fix the database or migration, then retry; if the migration partly ran, make its operations"
-                    + " safe to repeat before retrying.", error);
+                    + " safe to repeat before retrying.", error instanceof MigrationFailure wrapped ? wrapped.getCause() : error);
             }
             count++;
             LOG.log(System.Logger.Level.INFO, "Applied Mongo migration V" + migration.version() + " "
@@ -140,6 +148,15 @@ public final class MongoMigrationRunner {
                         + " finish before starting another application instance.", interrupted);
                 }
             }
+        }
+    }
+
+    /** Carries a migration's checked exception out of {@link Mongo#withKeys}. */
+    private static final class MigrationFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        MigrationFailure(Exception cause) {
+            super(cause);
         }
     }
 }

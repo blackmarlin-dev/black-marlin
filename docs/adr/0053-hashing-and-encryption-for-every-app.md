@@ -1,6 +1,6 @@
 # 0053. Password hashing and encryption for every app, and encrypted MongoDB fields
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0025](0025-encrypted-columns-and-masked-values.md), [0026](0026-second-factors-and-one-time-codes.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0025](0025-encrypted-columns-and-masked-values.md), [0026](0026-second-factors-and-one-time-codes.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 NestJS's "Encryption and hashing" page points at Node's `crypto` for AES and at bcrypt or argon2
@@ -82,6 +82,39 @@ modules:
 - `marlin doctor` warns when an `application*.yml` or `secrets-*.yml` still sets
   `marlin.data.encryption.*`. The CLI, the accounts template, the e2e script and the guides use
   `marlin.encryption`.
+
+### Phase 2 as built (2026-12-23)
+- `dev.blackmarlin.mongo.Encrypt(searchable)` on a `@Document` record's `String` or `byte[]`
+  component. marlin-mongo depends on marlin-security. `Mongo.builder().fromConfig` reads
+  `marlin.encryption` (random keys in the test profile); `Builder.encryptor(...)` and
+  `Mongo.of(client, database, encryptor)` take keys in code.
+- **How the keys reach the codec:** generated codecs stay singletons and call `MongoEncryption`
+  (`encrypt`, `index`, `decryptString`, `decryptBytes`). `Mongo.withKeys` binds the keys in a
+  `ScopedValue` where codecs run: the repository's writes and reads, `@OnChange` listeners and the
+  migration runner. It's public for batch jobs. Outside those, such as in a typed driver
+  collection, reading an encrypted field fails, saying to use the repository.
+- A repository whose document has encrypted fields refuses to start without keys, naming
+  `marlin secrets set marlin.encryption.keys.k1 --generate`.
+- Searchable fields store the hash in `<field>_idx`. Derived `findByX` and `findByXIn`, and the
+  generated `SearchableProperty`'s `eq` and `in`, build a filter that hashes when the repository
+  runs it (`MongoEncryption.matches`), so the keys are bound by then. A non-searchable field's
+  `EncryptedProperty` has only null checks, so comparing it doesn't compile. Other finder suffixes,
+  `@Query`/`@Aggregate` templates naming the field, an index on a non-searchable field, a stored
+  name colliding with `<field>_idx`, and `@Encrypt` on an `@Id`, `@Ref`, system field, embedded
+  record or other type fail the build. Sorting by an encrypted field (`PageRequest`) answers 400.
+- The validator expects strings for the field and its hash; an `@Index`/`@Unique` goes on the
+  hash, and a duplicate's 409 names the component.
+- `MongoEncryption.encryptExisting(collection, field, searchable)` encrypts plain values in
+  batches of 500 and skips values that decrypt, so it can run again. `reencrypt` and `reindex`
+  (beyond the decision) do rotation the way marlin-data's do. `marlin g mongo-migration <name>
+  --encrypt collection.field` finds the record and component in the sources, checks it has
+  `@Encrypt`, and writes the migration with the right `searchable`.
+- The Dev UI marks `@Encrypt` and `@Encrypt(searchable, hash in <field>_idx)` fields and notes
+  that the browser shows ciphertext, which it does because it reads raw documents.
+- Fixed on the way: `In` finders refused `List<String>` parameters, because the check compared
+  them with the generic `List<E>`.
+- Not built: live key reload for MongoDB. `Db` swaps keys on a config reload; `Mongo` reads them
+  at startup, so rotating keys for documents needs a restart.
 
 ## Not doing
 - MongoDB's own field-level or Queryable Encryption: native libraries and paid editions. Apps

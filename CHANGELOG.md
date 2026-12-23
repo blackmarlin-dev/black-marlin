@@ -38,7 +38,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   AES-256-GCM, bound to a name the caller gives, with key ids for rotation and a keyed hash for
   exact-match lookups. `@Encrypt` columns use it, and values they wrote before still decrypt. The
   keys move to `marlin.encryption`; `marlin.data.encryption` still works, and `marlin doctor`
-  suggests the new name. marlin-data now depends on marlin-security.
+  suggests the new name. marlin-data now depends on marlin-security. `@Encrypt` works on
+  MongoDB `@Document` fields too, with the same keys: the generated codec encrypts and decrypts,
+  `searchable = true` keeps a hash for exact-match finders, typed `eq` and indexes, the build
+  refuses comparisons and queries that can't work on ciphertext, and
+  `marlin g mongo-migration --encrypt collection.field` encrypts values already stored.
 - **Response compression (ADR 0052):** `marlin.server.compression.enabled: true` gzips responses
   the client accepts gzip for, at least `min-size` (1KB) and of a listed type, on both engines,
   with `Vary: Accept-Encoding` and a weak ETag. Streams and answers that set a cookie are never

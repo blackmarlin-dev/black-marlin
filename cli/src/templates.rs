@@ -28,6 +28,7 @@ templates! {
     MIGRATION => "java/migration.sql",
     MIGRATION_DRAFT => "java/migration-draft.sql",
     MONGO_MIGRATION => "java/mongo-migration.java",
+    MONGO_MIGRATION_ENCRYPT => "java/mongo-migration-encrypt.java",
     CLIENT => "java/client.java",
     CLIENT_TEST => "java/client-test.java",
     EVENT => "java/event.java",

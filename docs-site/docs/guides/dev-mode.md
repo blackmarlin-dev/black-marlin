@@ -160,7 +160,9 @@ what the processor read when the app was built. Rebuild to see changes.
 
 - **Documents** lists each `@Document` record. Each one shows:
   - its collection, repository and module;
-  - each component with the field it's stored as, its Java type and its markers (`@Id`, `@Version`, `@TenantId`, `@Ref(Customer)`, ...);
+  - each component with the field it's stored as, its Java type and its markers (`@Id`, `@Version`, `@TenantId`, `@Ref(Customer)`,
+    `@Encrypt`, `@Encrypt(searchable, hash in nationalId_idx)`, ...). [Encrypted fields](mongodb.md#encrypted-fields) show in the
+    browser as stored, never as plain values;
   - its indexes, with keys, uniqueness, partial filters and TTL;
   - the generated `$jsonSchema` validator.
 - **Repositories** lists each repository's methods. Each shows its signature, how it was written
