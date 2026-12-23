@@ -267,7 +267,8 @@ public final class ChangeStreamRunner implements AutoCloseable {
             default -> DocumentChange.Operation.DELETE;
         };
         Document full = change.getFullDocument();
-        T document = full == null ? null : listener.mapper().fromDocument(full, references(listener.mapper(), full));
+        // With the Mongo's keys bound, so @Encrypt fields decrypt.
+        T document = full == null ? null : mongo.withKeys(() -> listener.mapper().fromDocument(full, references(listener.mapper(), full)));
         List<String> changed = new ArrayList<>();
         if (change.getUpdateDescription() != null) {
             if (change.getUpdateDescription().getUpdatedFields() != null) {

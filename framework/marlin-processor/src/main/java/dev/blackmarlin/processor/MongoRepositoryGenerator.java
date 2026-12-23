@@ -47,6 +47,7 @@ final class MongoRepositoryGenerator {
     static final String DELETED_AT = PACKAGE + "DeletedAt";
     static final String TENANT_ID = PACKAGE + "TenantId";
     static final String VERSION = PACKAGE + "Version";
+    static final String ENCRYPT = PACKAGE + "Encrypt";
 
     record Result(String implName, boolean tenants, boolean softDelete) {}
 
@@ -177,6 +178,7 @@ final class MongoRepositoryGenerator {
         List<Field> ids = new ArrayList<>();
         boolean ok = true;
         Set<String> storedNames = new HashSet<>();
+        Map<String, String> hashes = new HashMap<>();
         for (RecordComponentElement component : type.getRecordComponents()) {
             TypeMirror value = component.asType();
             boolean id = annotation(component, PACKAGE + "Id") != null;
@@ -211,8 +213,21 @@ final class MongoRepositoryGenerator {
                 ok = false;
             }
             if (!storedNames.add(fieldName)) {
-                fail.accept(component, type.getSimpleName() + " stores two components as " + fieldName + ". Give them different @Field names.");
+                fail.accept(component, hashes.containsKey(fieldName)
+                    ? type.getSimpleName() + "." + hashes.get(fieldName) + " is searchable, so its hash is stored as " + fieldName
+                        + ", but another component uses that name. Rename one with @Field."
+                    : type.getSimpleName() + " stores two components as " + fieldName + ". Give them different @Field names.");
                 ok = false;
+            }
+            AnnotationMirror encrypt = annotation(component, ENCRYPT);
+            if (encrypt != null) {
+                ok &= checkEncrypted(type, component, value, id, reference != null, fail);
+                if (bool(encrypt, "searchable")) hashes.put(fieldName + "_idx", component.getSimpleName().toString());
+                if (bool(encrypt, "searchable") && !storedNames.add(fieldName + "_idx")) {
+                    fail.accept(component, type.getSimpleName() + "." + component.getSimpleName() + " is searchable, so its hash is"
+                        + " stored as " + fieldName + "_idx, but another component uses that name. Rename one with @Field.");
+                    ok = false;
+                }
             }
             Field field = new Field(component, fieldName, value, id);
             validateSystemField(field, fail);
@@ -244,6 +259,24 @@ final class MongoRepositoryGenerator {
         return result;
     }
 
+    /** The checks on an {@code @Encrypt} component of a {@code @Document} record. */
+    private boolean checkEncrypted(TypeElement type, RecordComponentElement component, TypeMirror value, boolean id,
+                                   boolean reference, BiConsumer<Element, String> fail) {
+        String name = type.getSimpleName() + "." + component.getSimpleName();
+        if (id || reference || List.of(CREATED_AT, UPDATED_AT, CREATED_BY, UPDATED_BY, DELETED_AT, TENANT_ID, VERSION).stream()
+                .anyMatch(marker -> annotation(component, marker) != null)) {
+            fail.accept(component, "@Encrypt on " + name + " can't go on an @Id, @Ref or system field, because Marlin reads"
+                + " those to find and scope documents. Encrypt another component, or remove @Encrypt.");
+            return false;
+        }
+        if (!List.of("java.lang.String", "byte[]").contains(raw(value))) {
+            fail.accept(component, "@Encrypt on " + name + " needs a String or byte[] component, not "
+                + MarlinProcessor.simple(value.toString()) + ". Store the value as a String (such as its JSON), or remove @Encrypt.");
+            return false;
+        }
+        return true;
+    }
+
     private Entity embedded(TypeElement type, BiConsumer<Element, String> fail) {
         String qualified = type.getQualifiedName().toString();
         if (entities.containsKey(qualified)) return entities.get(qualified);
@@ -259,6 +292,12 @@ final class MongoRepositoryGenerator {
             String name = named == null ? component.getSimpleName().toString() : string(named, "value");
             if (annotation(component, PACKAGE + "Id") != null) {
                 fail.accept(component, "Embedded MongoDB records cannot declare @Id. Put @Id on the @Document record instead.");
+                entities.put(qualified, null);
+                return null;
+            }
+            if (annotation(component, ENCRYPT) != null) {
+                fail.accept(component, "@Encrypt on " + type.getSimpleName() + "." + component.getSimpleName() + " is on an embedded"
+                    + " record. Put @Encrypt on a String or byte[] component of the @Document record itself.");
                 entities.put(qualified, null);
                 return null;
             }
@@ -424,9 +463,18 @@ final class MongoRepositoryGenerator {
             }
             for (int i = 0; i < parts.size(); i++) {
                 Field field = entity.field(fieldPart(parts.get(i))).orElseThrow();
+                if (encrypted(field) && (!searchable(field) || !List.of("", "In").contains(operator(parts.get(i))))) {
+                    fail.accept(method, name + " compares " + entity.simple() + "." + field.javaName() + ", which is encrypted."
+                        + (searchable(field) ? " Only exact matches work on it: use findBy" + cap(field.javaName()) + " or findBy"
+                            + cap(field.javaName()) + "In." : " Add @Encrypt(searchable = true) to find by exact value, or remove the method."));
+                    ok = false;
+                    continue;
+                }
                 TypeMirror expectedType = operator(parts.get(i)).equals("In")
                     ? env.getElementUtils().getTypeElement("java.util.List").asType() : field.type();
-                if (!env.getTypeUtils().isAssignable(boxed(method.getParameters().get(i).asType()), boxed(expectedType))) {
+                // Erased, so List<String> matches the List an In finder takes.
+                if (!env.getTypeUtils().isAssignable(env.getTypeUtils().erasure(boxed(method.getParameters().get(i).asType())),
+                        env.getTypeUtils().erasure(boxed(expectedType)))) {
                     fail.accept(method.getParameters().get(i), name + " parameter " + method.getParameters().get(i).getSimpleName()
                         + " must have type " + MarlinProcessor.simple(expectedType.toString()) + " for " + field.javaName() + ".");
                     ok = false;
@@ -662,6 +710,13 @@ final class MongoRepositoryGenerator {
             }
             selected = next.get();
         }
+        if (encrypted(field.get())) {
+            fail.accept(owner, "MongoDB query reads " + entity.simple() + "." + field.get().javaName() + ", which is encrypted, so"
+                + " MongoDB only sees its ciphertext. " + (searchable(field.get()) ? "Find it by exact value with findBy"
+                    + cap(field.get().javaName()) + " or " + entity.simple() + "_." + field.get().javaName() + ".eq(...)."
+                    : "Add @Encrypt(searchable = true) to find it by exact value, or leave it out of the query."));
+            return false;
+        }
         return true;
     }
 
@@ -750,6 +805,16 @@ final class MongoRepositoryGenerator {
                     Field field = entity.field(fieldPart(part)).orElseThrow();
                     String value = method.getParameters().get(i).getSimpleName().toString();
                     String wrapped;
+                    if (encrypted(field)) {
+                        String where = MarlinProcessor.q(entity.collection() + "." + field.name());
+                        String index = MarlinProcessor.q(field.name() + "_idx");
+                        filters.add(operator(part).equals("In")
+                            ? "dev.blackmarlin.mongo.MongoEncryption.matchesAny(" + index + ", " + value + ", " + where + ")"
+                            : "dev.blackmarlin.mongo.MongoEncryption.matches(" + index + ", " + value + ", " + where + ")");
+                        shown.add(SchemaCheck.quote(field.name() + "_idx") + ": "
+                            + (operator(part).equals("In") ? "{\"$in\": hash(?" + i + ")}" : "hash(?" + i + ")"));
+                        continue;
+                    }
                     if (operator(part).equals("In")) {
                         wrapped = "Values.map(" + value + ", item -> " + mongoWrite(field, "item") + ")";
                     } else {
@@ -835,6 +900,17 @@ final class MongoRepositoryGenerator {
                     continue;
                 }
             }
+            if (encrypted(field)) {
+                String where = MarlinProcessor.q(entity.collection() + "." + field.name());
+                s.append("        document.put(").append(MarlinProcessor.q(field.name())).append(", dev.blackmarlin.mongo.MongoEncryption.encrypt(value.")
+                    .append(field.javaName()).append("(), ").append(where).append("));\n");
+                if (searchable(field)) {
+                    s.append("        document.put(").append(MarlinProcessor.q(field.name() + "_idx"))
+                        .append(", dev.blackmarlin.mongo.MongoEncryption.index(value.").append(field.javaName()).append("(), ")
+                        .append(where).append("));\n");
+                }
+                continue;
+            }
             s.append("        document.put(").append(MarlinProcessor.q(field.name())).append(", ")
                 .append(encode(field.type(), "value." + field.javaName() + "()"))
                 .append(");\n");
@@ -846,12 +922,21 @@ final class MongoRepositoryGenerator {
             .append(entity.qualified()).append("(");
         s.append(entity.fields().stream().map(f -> annotation(f.component(), REF) != null
                 ? "(" + f.type() + ") references.get(" + MarlinProcessor.q(f.javaName()) + ")"
+                : encrypted(f) ? "dev.blackmarlin.mongo.MongoEncryption." + (raw(f.type()).equals("byte[]") ? "decryptBytes" : "decryptString")
+                    + "(document.get(" + MarlinProcessor.q(f.name()) + "), " + MarlinProcessor.q(entity.collection() + "." + f.name()) + ")"
                 : decode(f.type(), f, "document.get(" + MarlinProcessor.q(f.name()) + ")"))
             .collect(java.util.stream.Collectors.joining(", ")));
         s.append(");\n    }\n");
         entity.fields().stream().filter(Field::id).findFirst().ifPresent(id -> s
             .append("    @Override public Object id(Object stored) { return stored == null ? null : ")
             .append(decode(id.type(), id, "stored")).append("; }\n"));
+        List<String> encryptedFields = entity.fields().stream().filter(this::encrypted).map(f -> "new dev.blackmarlin.mongo.EncryptedField("
+            + MarlinProcessor.q(entity.collection()) + ", " + MarlinProcessor.q(f.name()) + ", "
+            + (searchable(f) ? MarlinProcessor.q(f.name() + "_idx") : "null") + ", " + raw(f.type()).equals("byte[]") + ")").toList();
+        if (!encryptedFields.isEmpty()) {
+            s.append("    @Override public List<dev.blackmarlin.mongo.EncryptedField> encrypted() { return List.of(")
+                .append(String.join(", ", encryptedFields)).append("); }\n");
+        }
         s.append("    @Override public List<dev.blackmarlin.mongo.ReferenceSpec> references() { return List.of(")
             .append(entity.fields().stream().filter(f -> annotation(f.component(), REF) != null).map(f -> {
                 TypeElement target = referencedType(annotation(f.component(), REF));
@@ -896,6 +981,7 @@ final class MongoRepositoryGenerator {
                 default -> "version";
             });
         }
+        if (encrypted(field)) markers.add(searchable(field) ? "searchable" : "encrypted");
         if (!repeated(field.component(), PACKAGE + "Unique").isEmpty()) markers.add("unique");
         if (!repeated(field.component(), PACKAGE + "Index").isEmpty()) markers.add("indexed");
         AnnotationMirror reference = annotation(field.component(), REF);
@@ -928,6 +1014,16 @@ final class MongoRepositoryGenerator {
         source.append("/** Typed MongoDB component names for ").append(entity.simple()).append(". */\n")
             .append("public final class ").append(simple).append(" {\n    private ").append(simple).append("() {}\n");
         for (Field field : entity.fields()) {
+            if (encrypted(field)) {
+                // Encrypted: no comparisons or sorting; a searchable field matches by its hash.
+                source.append(searchable(field)
+                    ? "    public static final dev.blackmarlin.mongo.SearchableProperty<" + entity.qualified() + ", " + field.type() + "> "
+                        + field.javaName() + " = new dev.blackmarlin.mongo.SearchableProperty<>(" + MarlinProcessor.q(field.name()) + ", "
+                        + MarlinProcessor.q(entity.collection()) + ");\n"
+                    : "    public static final dev.blackmarlin.mongo.EncryptedProperty<" + entity.qualified() + "> " + field.javaName()
+                        + " = new dev.blackmarlin.mongo.EncryptedProperty<>(" + MarlinProcessor.q(field.name()) + ");\n");
+                continue;
+            }
             String writer = "dev.blackmarlin.mongo.Values::write";
             AnnotationMirror ref = annotation(field.component(), REF);
             if (ref != null) {
@@ -980,6 +1076,17 @@ final class MongoRepositoryGenerator {
         List<String> properties = new ArrayList<>();
         List<String> required = new ArrayList<>();
         for (Field field : entity.fields()) {
+            if (encrypted(field)) {
+                // Stored as base64 text; the record's constraints apply to the plain value, before encrypting.
+                String text = required(field) ? "{\"bsonType\":\"string\"}" : "{\"bsonType\":[\"string\",\"null\"]}";
+                properties.add(MarlinProcessor.q(field.name()) + ":" + text);
+                if (searchable(field)) properties.add(MarlinProcessor.q(field.name() + "_idx") + ":" + text);
+                if (required(field)) {
+                    required.add(MarlinProcessor.q(field.name()));
+                    if (searchable(field)) required.add(MarlinProcessor.q(field.name() + "_idx"));
+                }
+                continue;
+            }
             properties.add(MarlinProcessor.q(field.name()) + ":" + schemaType(field.type(), field, path, fail));
             if (required(field)) {
                 required.add(MarlinProcessor.q(field.name()));
@@ -1111,6 +1218,16 @@ final class MongoRepositoryGenerator {
                 return;
             }
             indexedFields.add(field.get());
+            if (encrypted(field.get())) {
+                if (!searchable(field.get())) {
+                    fail.accept(on, "@Index on " + entity.simple() + " names " + property + ", which is encrypted, so an index on it"
+                        + " can't find anything. Add @Encrypt(searchable = true) to index its hash, or remove it from the index.");
+                    return;
+                }
+                // The index goes on the hash, the only part of the value MongoDB can compare.
+                keys.add(field.get().name() + "_idx:" + (descending ? "-1" : "1"));
+                continue;
+            }
             keys.add(field.get().name() + ":" + (descending ? "-1" : "1"));
         }
         String indexName = name.isBlank()
@@ -1199,6 +1316,14 @@ final class MongoRepositoryGenerator {
             if (part.endsWith(suffix)) return decap(part.substring(0, part.length() - suffix.length()));
         }
         return decap(part);
+    }
+
+    private boolean encrypted(Field field) {
+        return field.component() != null && annotation(field.component(), ENCRYPT) != null;
+    }
+
+    private boolean searchable(Field field) {
+        return encrypted(field) && bool(annotation(field.component(), ENCRYPT), "searchable");
     }
 
     private String specialKind(Field field) {

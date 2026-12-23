@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+import org.bson.BsonDocument;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 
@@ -34,6 +35,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     private final List<DocumentField> metadata;
     private final MongoTenants tenants;
     private final String entity;
+    private final List<EncryptedField> encrypted;
 
     /** Kept for small hand-written repositories; generated implementations use the full constructor. */
     protected DocumentRepository(Mongo mongo, DocumentMapper<T> mapper, String collectionName,
@@ -51,6 +53,10 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         this.tenants = tenants;
         this.uniqueIndexes = uniqueIndexes(indexes, fields);
         this.entity = mapper.getEncoderClass().getSimpleName();
+        this.encrypted = mapper.encrypted();
+        if (!encrypted.isEmpty() && mongo.encryptor().isEmpty()) {
+            throw MongoEncryption.missing(entity);
+        }
         mongo.register(mapper);
         mongo.prepare(collectionName, schema, indexes);
         this.collectionName = collectionName;
@@ -98,7 +104,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     }
 
     private Document forInsert(T value) {
-        Document doc = mapper.toDocument(mapper.checked(value));
+        Document doc = mongo.withKeys(() -> mapper.toDocument(mapper.checked(value)));
         if (doc.get("_id") == null) {
             Object id = generatedId();
             if (id == null) throw new IllegalArgumentException("Set " + entity + "'s @Id before inserting it.");
@@ -114,7 +120,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
 
     @Override
     public T update(T value) {
-        Document doc = mapper.toDocument(mapper.checked(value));
+        Document doc = mongo.withKeys(() -> mapper.toDocument(mapper.checked(value)));
         Object id = doc.get("_id");
         if (id == null) throw new IllegalArgumentException("Set " + entity + "'s @Id before updating it.");
         DocumentField version = field(DocumentField.Kind.VERSION);
@@ -234,6 +240,10 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         String stored = fields.get(property);
         if (stored == null) throw HttpStatusException.badRequest("Unknown " + entity + " component " + property
             + ". Sort by one of " + fields.keySet() + ".");
+        if (encrypted.stream().anyMatch(field -> field.field().equals(stored))) {
+            throw HttpStatusException.badRequest(entity + "." + property + " is encrypted, so it can't be sorted. Sort by"
+                + " another component.");
+        }
         return stored;
     }
 
@@ -248,6 +258,11 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     }
 
     private Bson scoped(Bson filter, boolean withDeleted, boolean forWrite) {
+        if (!encrypted.isEmpty() && filter != null && !(filter instanceof Document) && !(filter instanceof BsonDocument)) {
+            // Searchable fields' filters hash their values here, with the Mongo's keys.
+            Bson typed = filter;
+            filter = mongo.withKeys(() -> typed.toBsonDocument(BsonDocument.class, mongo.database().getCodecRegistry()));
+        }
         List<Bson> parts = new ArrayList<>();
         if (filter != null && !(filter instanceof Document doc && doc.isEmpty())) parts.add(filter);
         DocumentField tenant = field(DocumentField.Kind.TENANT_ID);
@@ -371,8 +386,13 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         return metadata.stream().filter(candidate -> candidate.kind() == kind).findFirst().orElse(null);
     }
 
+    /** Documents as records, with the Mongo's keys bound so @Encrypt fields decrypt. */
     private List<T> hydrate(List<Document> documents) {
         if (documents.isEmpty()) return List.of();
+        return mongo.withKeys(() -> decode(documents));
+    }
+
+    private List<T> decode(List<Document> documents) {
         Map<String, Map<Object, Object>> resolved = new HashMap<>();
         for (ReferenceSpec reference : mapper.references()) {
             List<Object> ids = documents.stream().map(doc -> doc.get(reference.stored())).filter(java.util.Objects::nonNull).distinct().toList();
@@ -476,7 +496,9 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         Map<String, List<String>> result = new java.util.HashMap<>();
         for (IndexSpec index : indexes) {
             if (!index.unique() || index.name().isBlank()) continue;
-            result.put(index.name(), index.keys().keySet().stream().map(key -> components.getOrDefault(key, key)).toList());
+            // A searchable @Encrypt field's index is on its <field>_idx hash; name the component.
+            result.put(index.name(), index.keys().keySet().stream().map(key -> components.getOrDefault(key,
+                key.endsWith("_idx") ? components.getOrDefault(key.substring(0, key.length() - 4), key) : key)).toList());
         }
         return Map.copyOf(result);
     }

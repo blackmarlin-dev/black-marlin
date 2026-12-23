@@ -12,6 +12,8 @@ import dev.blackmarlin.testing.TestResponse;
 import dev.blackmarlin.tests.mongo.app.MongoTestModule;
 import dev.blackmarlin.tests.mongo.app.Order;
 import dev.blackmarlin.tests.mongo.app.Orders;
+import dev.blackmarlin.tests.mongo.app.Patient;
+import dev.blackmarlin.tests.mongo.app.Patients;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +71,21 @@ class DevUiDocumentsTest {
                 "sort", "{\"email\": 1}", "skip", 2), 200);
             assertEquals(1, ((List<?>) second.get("documents")).size());
             assertEquals(false, second.get("more"));
+        }
+
+        @Test
+        void encryptedFieldsAreMarkedAndBrowsedAsStored(TestClient client, Patients patients, Mongo mongo) {
+            Map<String, Object> catalog = (Map<String, Object>) client.get("/_marlin/api/mongo").json();
+            Map<String, Object> patient = ((List<Map<String, Object>>) catalog.get("documents")).stream()
+                .filter(d -> "patients".equals(d.get("collection"))).findFirst().orElseThrow();
+            String fields = String.valueOf(patient.get("fields"));
+            assertTrue(fields.contains("nationalId") && fields.contains("searchable") && fields.contains("encrypted"), fields);
+
+            mongo.database().getCollection("patients").deleteMany(new Document());
+            patients.insert(new Patient(null, "Ada", "NG-1001", null));
+            String shown = String.valueOf(find(client, Map.of("collection", "patients"), 200).get("documents"));
+            assertTrue(shown.contains("Ada") && shown.contains("nationalId_idx"), shown);
+            assertFalse(shown.contains("NG-1001"), "the browser never shows the plain value: " + shown);
         }
 
         @Test

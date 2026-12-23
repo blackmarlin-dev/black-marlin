@@ -24,7 +24,8 @@ final class MongoCatalog {
     /**
      * One record component and the field it's stored as.
      *
-     * @param markers such as {@code id}, {@code version}, {@code tenant}, {@code deletedAt}, {@code ref}
+     * @param markers such as {@code id}, {@code version}, {@code tenant}, {@code deletedAt}, {@code ref},
+     *                {@code encrypted} or {@code searchable} (an encrypted field with a hash)
      * @param ref the referenced document's record, for {@code @Ref}; otherwise null
      */
     record Field(String component, String field, String javaType, List<String> markers, String ref) {

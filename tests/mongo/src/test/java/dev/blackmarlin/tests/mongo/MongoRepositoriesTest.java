@@ -76,8 +76,10 @@ class MongoRepositoriesTest {
         MongoMigrationRunner runner = new MongoMigrationRunner();
         assertEquals(0, runner.run(mongo, migrations));
         assertEquals(1, database.getCollection("migration_probe").countDocuments());
-        IllegalStateException changed = assertThrows(IllegalStateException.class, () -> runner.run(mongo, List.of(
-            new MongoMigrationDefinition(1, "create migration probe", "changed", migrations.getFirst().migration()))));
+        // Every migration, with V1's checksum changed.
+        List<MongoMigrationDefinition> edited = migrations.stream().map(m -> m.version() != 1 ? m
+            : new MongoMigrationDefinition(1, "create migration probe", "changed", m.migration())).toList();
+        IllegalStateException changed = assertThrows(IllegalStateException.class, () -> runner.run(mongo, edited));
         assertTrue(changed.getMessage().contains("checksum changed"), changed.getMessage());
         IllegalStateException removed = assertThrows(IllegalStateException.class, () -> runner.run(mongo, List.of()));
         assertTrue(removed.getMessage().contains("no migration classes"), removed.getMessage());

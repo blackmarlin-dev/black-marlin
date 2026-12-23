@@ -81,6 +81,10 @@ pub struct GenerateArgs {
     /// For a grpc-client: the service's .proto file, copied into src/main/proto.
     #[arg(long)]
     pub proto: Option<String>,
+
+    /// For a mongo-migration: encrypt the plain values of an @Encrypt field, as `collection.field`.
+    #[arg(long, value_name = "COLLECTION.FIELD")]
+    pub encrypt: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -364,6 +368,24 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
             .transpose()?.unwrap_or_else(|| project.base_dir().join("migrations"));
         let package = project.package_of(&dir);
         let description = java_literal(&names::kebab(&args.name).replace('-', " "));
+        if let Some(target) = &args.encrypt {
+            let field = encrypted_field(&project.java_main(), target)?;
+            let (collection, stored) = target.split_once('.').unwrap_or_default();
+            let searchable = field.searchable.to_string();
+            let note = if field.searchable { format!(", and writes each value's hash to {stored}_idx") } else { String::new() };
+            plan.files.push((dir.join(format!("{class}.java")), fill(t::MONGO_MIGRATION_ENCRYPT, &[
+                ("pkg", package.as_str()), ("version", &version.to_string()), ("Name", simple.as_str()),
+                ("description", description.as_str()), ("collection", collection), ("field", stored),
+                ("record", field.record.as_str()), ("component", field.component.as_str()), ("searchableNote", note.as_str()),
+                ("collectionLiteral", &java_literal(collection)), ("fieldLiteral", &java_literal(stored)),
+                ("searchable", searchable.as_str()),
+            ])));
+            plan.notes.push(format!(
+                "The migration runs before the app listens, so {target} is encrypted before any request reads it. \
+                 Deploy it with the @Encrypt change; instances still on the old code would write plain values."
+            ));
+            return Ok(plan);
+        }
         plan.files.push((dir.join(format!("{class}.java")), fill(t::MONGO_MIGRATION, &[
             ("pkg", package.as_str()), ("version", &version.to_string()), ("Name", simple.as_str()),
             ("description", description.as_str()),
@@ -495,6 +517,76 @@ fn uses_kafka(project: &Project) -> bool {
 fn uses_mongo(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts"))
         .is_ok_and(|build| build.contains("dev.blackmarlin:marlin-mongo"))
+}
+
+/// An `@Encrypt` component of a `@Document` record, found from `collection.field`.
+struct EncryptedField {
+    record: String,
+    component: String,
+    searchable: bool,
+}
+
+/// Finds the `@Document("collection")` record and the `@Encrypt` component stored as `field`
+/// (its name, or its `@Field` name).
+fn encrypted_field(java_root: &Path, target: &str) -> Result<EncryptedField> {
+    let Some((collection, field)) = target.split_once('.').filter(|(c, f)| !c.is_empty() && !f.is_empty() && !f.contains('.')) else {
+        bail!("--encrypt takes collection.field, such as --encrypt orders.taxId.");
+    };
+    fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "java") {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    out.push((path, text));
+                }
+            }
+        }
+    }
+    let mut all = Vec::new();
+    sources(java_root, &mut all);
+    let marker = format!("@Document(\"{collection}\")");
+    let Some(source) = all.iter().map(|(_, text)| text).find(|text| text.contains(&marker)) else {
+        bail!("No @Document(\"{collection}\") record in src/main/java. Check the collection name in --encrypt {target}.");
+    };
+    let after = &source[source.find(&marker).unwrap_or(0)..];
+    let header = after.find("record ").map(|at| &after[at + "record ".len()..]).unwrap_or_default();
+    let record: String = header.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    let open = header.find('(').map(|at| at + 1).unwrap_or(header.len());
+    let mut depth = 1;
+    let mut components = vec![String::new()];
+    for c in header[open..].chars() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' | '>' => depth -= 1,
+            ',' if depth == 1 => {
+                components.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        if depth == 0 {
+            break;
+        }
+        components.last_mut().unwrap().push(c);
+    }
+    let named = |text: &str| text.split_whitespace().last().unwrap_or_default().to_string();
+    let found = components.iter().find(|text| {
+        text.contains(&format!("@Field(\"{field}\")")) || (!text.contains("@Field(") && named(text) == field)
+    });
+    let Some(text) = found else {
+        bail!(
+            "{record} has no component stored as {field}. Use one of: {}.",
+            components.iter().map(|c| named(c)).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(", ")
+        );
+    };
+    let component = named(text);
+    if !text.contains("@Encrypt") {
+        bail!("{record}.{component} has no @Encrypt yet. Add @Encrypt (or @Encrypt(searchable = true)) to it, then generate the migration.");
+    }
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    Ok(EncryptedField { record, component, searchable: compact.contains("searchable=true") })
 }
 
 /// The next Mongo migration version, read from existing Java migration classes.
@@ -1678,7 +1770,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None }
     }
 
     #[test]
@@ -1694,6 +1786,38 @@ mod tests {
         assert!(source.contains("public final class V2AddAuditField implements MongoMigration"), "{source}");
         assert!(source.contains("void migrate(MongoDatabase database)"), "{source}");
         assert_eq!(Kind::parse("mongo-migration").unwrap(), Kind::MongoMigration);
+    }
+
+    #[test]
+    fn an_encrypt_migration_finds_the_field_and_whether_it_is_searchable() {
+        let p = project_in("feature", "-mongo-encrypt");
+        let patients = p.base_dir().join("patients");
+        std::fs::create_dir_all(&patients).unwrap();
+        std::fs::write(patients.join("Patient.java"), "package com.acme.shop.patients;\n@Document(\"patients\")\n\
+            public record Patient(@Id ObjectId id, @Encrypt(searchable = true) String nationalId,\n    \
+            @Encrypt @Field(\"scan_v1\") byte[] scan, List<String> tags, String name) {}\n").unwrap();
+
+        let mut encrypt = args("encrypt-national-ids", None);
+        encrypt.encrypt = Some("patients.nationalId".into());
+        let planned = super::plan(&p, Kind::MongoMigration, &encrypt).unwrap();
+        let source = file(&planned, &p, "migrations/V1EncryptNationalIds.java");
+        assert!(source.contains("MongoEncryption.encryptExisting(database.getCollection(\"patients\"), \"nationalId\", true);"), "{source}");
+        assert!(source.contains("(Patient.nationalId)") && source.contains("hash to nationalId_idx"), "{source}");
+
+        encrypt.encrypt = Some("patients.scan_v1".into());
+        let source = super::plan(&p, Kind::MongoMigration, &encrypt).unwrap().files[0].1.clone();
+        assert!(source.contains("\"scan_v1\", false);") && source.contains("(Patient.scan)"), "{source}");
+
+        for (target, message) in [
+            ("patients", "--encrypt takes collection.field"),
+            ("people.name", "No @Document(\"people\") record"),
+            ("patients.missing", "Patient has no component stored as missing. Use one of: id, nationalId, scan, tags, name."),
+            ("patients.name", "Patient.name has no @Encrypt yet"),
+        ] {
+            encrypt.encrypt = Some(target.into());
+            let error = super::plan(&p, Kind::MongoMigration, &encrypt).err().unwrap().to_string();
+            assert!(error.contains(message), "{target}: {error}");
+        }
     }
 
     fn file<'a>(plan: &'a Plan, project: &Project, rel: &str) -> &'a str {

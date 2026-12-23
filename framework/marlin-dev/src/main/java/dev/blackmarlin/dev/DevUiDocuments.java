@@ -134,7 +134,8 @@ final class DevUiDocuments {
                   }
                   const marks = list => list.length ? el("span", { className: "marks" }, ...list.map(m => el("code", { className: "mark" }, m))) : none("–");
                   const MARKS = { id: "@Id", createdAt: "@CreatedAt", updatedAt: "@UpdatedAt", createdBy: "@CreatedBy", updatedBy: "@UpdatedBy",
-                    deletedAt: "@DeletedAt", tenant: "@TenantId", version: "@Version", unique: "@Unique", indexed: "@Index", ref: "@Ref" };
+                    deletedAt: "@DeletedAt", tenant: "@TenantId", version: "@Version", unique: "@Unique", indexed: "@Index", ref: "@Ref",
+                    encrypted: "@Encrypt" };
                   const pretty = text => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
                   function options(i) {
                     const out = [];
@@ -179,7 +180,12 @@ final class DevUiDocuments {
                       el("thead", {}, el("tr", {}, th("Component"), th("Stored as"), th("Java type"), th("Markers"))),
                       el("tbody", {}, ...d.fields.map(f => el("tr", {},
                         el("td", {}, el("code", {}, f.component)), el("td", {}, el("code", {}, f.field)), el("td", {}, el("code", {}, f.javaType)),
-                        el("td", {}, marks(f.markers.map(m => m === "ref" && f.ref ? "@Ref(" + f.ref + ")" : MARKS[m] || m)))))))));
+                        el("td", {}, marks(f.markers.map(m => m === "ref" && f.ref ? "@Ref(" + f.ref + ")"
+                          : m === "searchable" ? "@Encrypt(searchable, hash in " + f.field + "_idx)" : MARKS[m] || m)))))))));
+                    if (d.fields.some(f => f.markers.includes("encrypted") || f.markers.includes("searchable"))) {
+                      out.push(el("p", { className: "hint" }, "Encrypted fields hold ciphertext in MongoDB, and the document browser shows them as stored. ",
+                        "The app decrypts them with the keys in ", el("code", {}, "marlin.encryption"), "."));
+                    }
                     out.push(el("h4", {}, "Indexes"));
                     out.push(...indexTable(d));
                     if (!live && !catalog.browser) out.push(el("p", { className: "hint" }, "Whether each index is built shows when the document browser is on: in the dev profile, from this machine."));
