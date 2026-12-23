@@ -385,7 +385,7 @@ fn package_version(given: Option<&str>, meta: &Value, project: Option<&Project>)
 
 const INDEX: &str = "\nexport { createClient } from \"./client\";\nexport type { Api } from \"./client\";\n\
 export * from \"./schemas\";\nexport { ApiError, bearer } from \"./runtime\";\n\
-export type { Auth, CallOptions, ClientOptions, Pending, Problem, Result, Slice, Upload, Validation } from \"./runtime\";\n";
+export type { Auth, CallOptions, ClientOptions, DeclaredError, Pending, Problem, Result, Slice, Upload, Validation } from \"./runtime\";\n";
 
 struct Gen<'a> {
     meta: &'a Value,
@@ -410,10 +410,10 @@ enum Mode {
 /// Top-level names in the runtime and the generated code. A record or enum with one of them gets
 /// a `_` added, so it can't hide or clash with them in one file or behind `export *`.
 const RESERVED: &[&str] = &[
-    "Api", "ApiError", "At", "Auth", "AuthRoutes", "Call", "CallOptions", "Check", "Client", "ClientOptions", "EARLY", "EMAIL",
+    "Api", "ApiError", "At", "Auth", "AuthRoutes", "Call", "CallOptions", "Check", "Client", "ClientOptions", "DeclaredError", "EARLY", "EMAIL",
     "Kept", "OptionalCall", "PagedCall", "PathOf", "Pending", "Problem", "RETRIED", "Result", "RouteDef", "Routes", "SessionAuth",
     "SessionOptions", "Slice", "StepUp", "TokenAuth", "TokenStore", "TokensOptions", "Upload", "Validation", "at", "backoff",
-    "bearer", "check", "createClient", "encode", "isSafe", "isTokens", "locked", "memoryStore", "pending", "result",
+    "bearer", "check", "createClient", "encode", "errors", "isSafe", "isTokens", "locked", "memoryStore", "pending", "result",
     "retryAfter", "routes", "session", "sessionAuth", "size", "sleep", "stepUpNeeded", "tokenAuth", "tokens", "uuid",
     "validators",
 ];
@@ -437,6 +437,17 @@ struct Route {
     /** The Java type it returns, and its body record's field names, to find the sign-in routes. */
     returns_java: String,
     body_fields: Vec<String>,
+    /** The declared errors with a status, as `errors.OrderNotFound (404)`, for the call's comment. */
+    throws: Vec<String>,
+}
+
+/// An error routes declare (ADR 0051): an `@ErrorStatus` exception in a method's `throws`.
+struct DeclaredError {
+    /// Its key in `errors`: the simple name, or the enclosing name in front when two share one.
+    key: String,
+    status: i64,
+    title: Option<String>,
+    kind: Option<String>,
 }
 
 impl<'a> Gen<'a> {
@@ -646,6 +657,7 @@ impl<'a> Gen<'a> {
                               return Object.keys(fields).length === 0 ? { ok: true } : { ok: false, fields };\n}\n");
             }
         }
+        out.push_str(&self.errors_const(mode));
         let body = format!("{types}{out}");
         if mode != Mode::Ts {
             return body;
@@ -770,7 +782,73 @@ impl<'a> Gen<'a> {
 
     // ------------------------------------------------------------------------------- routes
 
+    /// The errors the routes declare with a status, by exception class. A mapper's answer is code,
+    /// so exceptions a mapper shapes aren't listed.
+    fn declared_errors(&self) -> BTreeMap<String, DeclaredError> {
+        let mut found: BTreeMap<String, &Value> = BTreeMap::new();
+        for route in self.meta["routes"].as_array().into_iter().flatten() {
+            for e in route["errors"].as_array().into_iter().flatten() {
+                if let (Some(fqn), Some(_)) = (e["exception"].as_str(), e["status"].as_i64()) {
+                    found.entry(fqn.to_string()).or_insert(e);
+                }
+            }
+        }
+        let mut count: BTreeMap<String, usize> = BTreeMap::new();
+        for fqn in found.keys() {
+            *count.entry(simple(fqn)).or_default() += 1;
+        }
+        let mut taken = BTreeSet::new();
+        found
+            .into_iter()
+            .map(|(fqn, e)| {
+                let s = simple(&fqn);
+                let mut key = if count[&s] > 1 { two_last(&fqn) } else { s };
+                while !taken.insert(key.clone()) {
+                    key.push('_');
+                }
+                let text = |name: &str| e[name].as_str().filter(|t| !t.is_empty()).map(str::to_string);
+                let error = DeclaredError { key, status: e["status"].as_i64().unwrap_or(500), title: text("title"), kind: text("type") };
+                (fqn, error)
+            })
+            .collect()
+    }
+
+    /// `errors`, each declared error's status and its type or title, for `ApiError.is(error, errors.X)`.
+    fn errors_const(&self, mode: Mode) -> String {
+        let errors = self.declared_errors();
+        if errors.is_empty() {
+            return String::new();
+        }
+        let quote = |s: &str| serde_json::to_string(s).unwrap_or_default();
+        let mut out = String::from(
+            "\n/** The errors routes declare: an `@ErrorStatus` exception in a method's `throws`. \
+             Test for one with `ApiError.is(error, errors.OrderNotFound)`. */\n",
+        );
+        out.push_str(if mode == Mode::Dts { "export declare const errors: {\n" } else { "export const errors = {\n" });
+        for (fqn, e) in &errors {
+            let (field, sep) = if mode == Mode::Dts { ("readonly ", ": ") } else { ("", ": ") };
+            let mut parts = vec![format!("{field}status{sep}{}", e.status)];
+            if let Some(t) = &e.kind {
+                parts.push(format!("{field}type{sep}{}", quote(t)));
+            }
+            if let Some(t) = &e.title {
+                parts.push(format!("{field}title{sep}{}", quote(t)));
+            }
+            out.push_str(&format!("  /** {} */\n", java_doc(fqn)));
+            out.push_str(&match mode {
+                Mode::Dts => format!("  readonly {}: {{ {} }};\n", e.key, parts.join("; ")),
+                _ => format!("  {}: {{ {} }},\n", e.key, parts.join(", ")),
+            });
+        }
+        out.push_str(match mode {
+            Mode::Ts => "} as const;\n",
+            _ => "};\n",
+        });
+        out
+    }
+
     fn routes(&self) -> Vec<Route> {
+        let declared = self.declared_errors();
         let list = self.meta["routes"].as_array().cloned().unwrap_or_default();
         // Groups by controller; two controllers with one group name get their module's in front.
         let group_of = |handler: &str| -> String {
@@ -848,6 +926,10 @@ impl<'a> Gen<'a> {
                 body_fields: r["body"].as_str().and_then(|b| self.schemas.get(b))
                     .map(|fields| fields.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect())
                     .unwrap_or_default(),
+                throws: r["errors"].as_array().into_iter().flatten()
+                    .filter_map(|e| declared.get(e["exception"].as_str()?))
+                    .map(|e| format!("errors.{} ({})", e.key, e.status))
+                    .collect(),
             });
         }
         routes
@@ -1004,7 +1086,8 @@ impl<'a> Gen<'a> {
                     None if optional => format!("OptionalCall<{args}, {}>", r.result),
                     None => format!("Call<{args}, {}>", r.result),
                 };
-                out.push_str(&format!("    /** {} */\n    {}: {ty};\n", r.doc, key(&r.name)));
+                let throws = if r.throws.is_empty() { String::new() } else { format!(". Errors: {}", r.throws.join(", ")) };
+                out.push_str(&format!("    /** {}{throws} */\n    {}: {ty};\n", r.doc, key(&r.name)));
             }
             out.push_str("  };\n");
         }
@@ -1096,7 +1179,9 @@ mod tests {
                   "body": null, "bodyMedia": null, "returns": "dev.blackmarlin.data.Slice<shop.Order>", "status": 200, "idempotent": null },
                 { "method": "GET", "path": "/orders/{id}", "handler": "shop.OrdersController#find", "module": "shop.OrdersModule",
                   "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
-                  "body": null, "returns": "java.util.Optional<shop.Order>", "status": 200, "idempotent": null },
+                  "body": null, "returns": "java.util.Optional<shop.Order>", "status": 200, "idempotent": null,
+                  "errors": [{ "exception": "shop.OrderNotFound", "status": 404, "title": "Order not found",
+                               "type": "https://acme.dev/e/nf", "mapper": null }] },
                 { "method": "POST", "path": "/orders/{id}/files", "handler": "shop.OrdersController#attach", "module": "shop.OrdersModule",
                   "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
                   "body": "shop.Attachment", "bodyMedia": "multipart/form-data", "returns": null, "status": 204,
@@ -1108,7 +1193,11 @@ mod tests {
                   "params": [], "body": null, "returns": null, "status": 204, "idempotent": null },
                 { "method": "POST", "path": "/orders/{id}/pay", "handler": "shop.OrdersController#pay", "module": "shop.OrdersModule",
                   "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
-                  "body": null, "returns": "shop.Payment", "status": 200, "idempotent": null }
+                  "body": null, "returns": "shop.Payment", "status": 200, "idempotent": null,
+                  "errors": [{ "exception": "shop.PaymentDeclined", "status": null, "title": null, "type": null, "mapper": "shop.PaymentErrors" },
+                             { "exception": "shop.CardExpired", "status": 410, "title": null, "type": null, "mapper": null },
+                             { "exception": "shop.OrderNotFound", "status": 404, "title": "Order not found",
+                               "type": "https://acme.dev/e/nf", "mapper": null }] }
             ],
             "schemas": {
                 "shop.Order": [
@@ -1190,6 +1279,10 @@ mod tests {
         assert!(schemas.contains("if (Array.isArray(list)) list.forEach((item, i) => checkOrderLine(item, at(at(path, \"lines\"), i), out));"), "{schemas}");
         assert!(schemas.contains("export type Payment = Paid | Declined;"), "a sealed interface is a union: {schemas}");
         assert!(!schemas.contains("checkInvoiceLine"), "records without checks get no validator: {schemas}");
+        assert!(schemas.contains("export const errors = {\n  /** `shop.CardExpired` */\n  CardExpired: { status: 410 },\n  \
+            /** `shop.OrderNotFound` */\n  OrderNotFound: { status: 404, type: \"https://acme.dev/e/nf\", title: \"Order not found\" },\n} as const;\n"),
+            "declared errors, each once: {schemas}");
+        assert!(!schemas.contains("PaymentDeclined"), "a mapper's answer is code, so it isn't listed: {schemas}");
 
         let routes = file(&files, "routes.ts");
         assert!(routes.contains("orders_attach: { method: \"POST\", path: \"/orders/{id}/files\", params: { id: \"path\" }, body: \"multipart\", validate: validators.Attachment.validate, returns: \"void\", idempotent: true },"), "{routes}");
@@ -1200,6 +1293,8 @@ mod tests {
         let client = file(&files, "client.ts");
         assert!(client.contains("    list: PagedCall<{ cursor?: string; status?: S.Status }, Slice<S.Order>, S.Order>;"), "{client}");
         assert!(client.contains("    find: Call<{ id: string }, S.Order | null>;"), "{client}");
+        assert!(client.contains("    /** GET /orders/{id}. Errors: errors.OrderNotFound (404) */\n    find:"), "{client}");
+        assert!(client.contains("    /** POST /orders/{id}/pay. Errors: errors.CardExpired (410), errors.OrderNotFound (404) */"), "{client}");
         assert!(client.contains("    pay: Call<{ id: string }, S.Payment>;"), "{client}");
         assert!(client.contains("    receipt: Call<{ id: string }, Blob>;"), "{client}");
         assert!(client.contains("  deleteRoutes: {\n    /** DELETE /admin/cache */\n    clear: OptionalCall<{}, void>;"), "{client}");
@@ -1275,7 +1370,8 @@ mod tests {
             assert!(!generated.contains(typed), "{typed} in {generated}");
         }
         for part in ["export function createClient(options) {", "export const routes = {", "export const StatusValues = [\"NEW\", \"PAID\"];",
-                     "export function checkOrder(value, path, out) {", "  Order: { validate: (value) => result("] {
+                     "export function checkOrder(value, path, out) {", "  Order: { validate: (value) => result(",
+                     "export const errors = {\n", "  CardExpired: { status: 410 },\n"] {
             assert!(js.contains(part), "missing {part} in {js}");
         }
 
@@ -1283,7 +1379,9 @@ mod tests {
         assert!(dts.contains(RUNTIME_DTS));
         for part in ["export declare function createClient(options: ClientOptions): Api;", "  readonly orders_list: RouteDef;",
                      "export declare const StatusValues: readonly [\"NEW\", \"PAID\"];", "export interface Order {",
-                     "  Order: { validate: (value: unknown) => Validation };", "    find: Call<{ id: string }, Order | null>;"] {
+                     "  Order: { validate: (value: unknown) => Validation };", "    find: Call<{ id: string }, Order | null>;",
+                     "export declare const errors: {\n",
+                     "  readonly OrderNotFound: { readonly status: 404; readonly type: \"https://acme.dev/e/nf\"; readonly title: \"Order not found\" };\n"] {
             assert!(dts.contains(part), "missing {part} in {dts}");
         }
         assert!(!dts.contains(" => client."), "{dts}");

@@ -1662,6 +1662,7 @@ pub fn check_requested(project: &Project, path: &str) -> Result<Output> {
             ) });
         }
     }
+    problems.extend(undeclared_errors(&requested, &actual));
     let matched = requested_routes
         .iter()
         .filter(|r| {
@@ -1718,6 +1719,57 @@ pub fn check_requested(project: &Project, path: &str) -> Result<Output> {
         text,
     );
     Ok(if errors == 0 { out } else { out.failing() })
+}
+
+/// The 4xx answers a requested contract lists that its served route won't give (ADR 0051): no
+/// exception the method declares answers that status, and Marlin doesn't answer it on its own.
+/// Warnings, since a deeper exception or an `HttpStatusException` can still answer it.
+fn undeclared_errors(requested: &Value, actual: &Value) -> Vec<Problem> {
+    let mut out = Vec::new();
+    let served: Vec<&Value> = actual["routes"].as_array().into_iter().flatten().collect();
+    for (path, item) in requested["paths"].as_object().into_iter().flatten() {
+        for (method, op) in item.as_object().into_iter().flatten() {
+            let method = method.to_uppercase();
+            let Some(route) = served.iter().find(|r| {
+                r["method"] == method.as_str() && r["path"].as_str().is_some_and(|p| same_path(p, path))
+            }) else {
+                continue;
+            };
+            if route["stub"] == true {
+                continue;
+            }
+            let mut answered: Vec<u64> = vec![400, 405, 406, 409, 413, 415];
+            if route["access"]["public"] != true {
+                answered.extend([401, 403]);
+            }
+            if !route["idempotent"].is_null() {
+                answered.push(422);
+            }
+            if !route["rateLimit"].is_null() {
+                answered.push(429);
+            }
+            answered.extend(route["errors"].as_array().into_iter().flatten().filter_map(|e| e["status"].as_u64()));
+            let mapped = route["errors"].as_array().into_iter().flatten().any(|e| e["status"].is_null());
+            for (code, response) in op["responses"].as_object().into_iter().flatten() {
+                let Ok(status) = code.parse::<u64>() else { continue };
+                if !(400..500).contains(&status) || answered.contains(&status) {
+                    continue;
+                }
+                let about = response["description"].as_str().map(|d| format!(" ({d})")).unwrap_or_default();
+                let handler = route["handler"].as_str().unwrap_or("the route");
+                out.push(Problem {
+                    level: Level::Warning,
+                    call: format!("requested.{method} {path}"),
+                    text: format!(
+                        "the contract answers {status}{about}, but {handler} declares no exception that answers it{}. \
+                         Add an @ErrorStatus({status}) exception to the method's throws, or remove {status} from the contract.",
+                        if mapped { " (a mapper's status isn't known until it runs)" } else { "" }
+                    ),
+                });
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone)]
@@ -2237,6 +2289,34 @@ components:
                     && problem.text.contains("expects a whole number")),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn requested_errors_need_a_declared_exception() {
+        let requested = json!({ "paths": {
+            "/orders/{id}": { "get": { "responses": {
+                "200": { "description": "The order" },
+                "404": { "description": "No such order" },
+                "410": { "description": "Archived" },
+                "401": { "description": "Not signed in" },
+                "429": { "description": "Too many" }
+            }}},
+            "/drafts": { "post": { "responses": { "404": { "description": "x" } } } }
+        }});
+        let actual = json!({ "routes": [
+            { "method": "GET", "path": "/orders/{orderId}", "handler": "shop.Orders#find", "access": { "summary": "signed in" },
+              "idempotent": null, "rateLimit": null, "stub": false,
+              "errors": [{ "exception": "shop.OrderNotFound", "status": 404, "title": null, "type": null, "mapper": null }] },
+            { "method": "POST", "path": "/drafts", "handler": "shop.Drafts#create", "access": { "public": true },
+              "idempotent": null, "rateLimit": null, "stub": true, "errors": [] }
+        ]});
+        let problems = undeclared_errors(&requested, &actual);
+        let texts: Vec<&str> = problems.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(problems.len(), 2, "{texts:?}");
+        assert!(texts[0].starts_with("the contract answers 410 (Archived), but shop.Orders#find declares no exception"), "{texts:?}");
+        assert!(texts[1].starts_with("the contract answers 429 (Too many)"), "not rate limited: {texts:?}");
+        assert!(problems.iter().all(|p| p.level == Level::Warning && p.call == "requested.GET /orders/{id}"));
+        assert!(undeclared_errors(&requested, &json!({ "routes": [] })).is_empty(), "no served route, nothing to say");
     }
 
     #[test]

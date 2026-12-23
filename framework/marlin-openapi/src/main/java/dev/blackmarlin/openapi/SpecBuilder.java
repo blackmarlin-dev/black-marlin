@@ -1,6 +1,7 @@
 package dev.blackmarlin.openapi;
 
 import dev.blackmarlin.core.MarlinApp;
+import dev.blackmarlin.core.http.Problem;
 import dev.blackmarlin.core.http.Route;
 import dev.blackmarlin.core.json.Json;
 import java.io.IOException;
@@ -152,6 +153,24 @@ final class SpecBuilder {
             }
             if (access != null) {
                 operation.put("x-marlin-access", access.get("summary"));
+            }
+            if (route.get("errors") instanceof List<?> errors && !errors.isEmpty()) {
+                // Your own exceptions (ADR 0051): a status each; a mapper's answer is code, so only listed.
+                for (Object listed : errors) {
+                    Map<String, Object> error = (Map<String, Object>) listed;
+                    if (!(error.get("status") instanceof Number number)) {
+                        continue;
+                    }
+                    String exception = (String) error.get("exception");
+                    String line = (error.get("title") instanceof String title ? title : Problem.reason(number.intValue()))
+                        + " (" + exception.substring(exception.lastIndexOf('.') + 1) + ")";
+                    String code = String.valueOf(number.intValue());
+                    Map<String, Object> response = new LinkedHashMap<>((Map<String, Object>) responses.getOrDefault(code,
+                        Map.of("content", Map.of("application/problem+json", Map.of("schema", Map.of("$ref", "#/components/schemas/Problem"))))));
+                    response.put("description", response.get("description") instanceof String before ? before + "; " + line : line);
+                    responses.put(code, response);
+                }
+                operation.put("x-marlin-errors", errors);
             }
             responses.put("default", Map.of("description", "Error (RFC 9457 problem)",
                 "content", Map.of("application/problem+json", Map.of("schema", Map.of("$ref", "#/components/schemas/Problem")))));

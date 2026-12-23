@@ -962,7 +962,13 @@ final class DevUiPage {
                 const STREAMS = { SERVER_STREAMING: "stream of replies", CLIENT_STREAMING: "stream of requests", BIDI_STREAMING: "streams both ways" };
                 fetch("/_marlin/api/routes").then(r => r.json()).then(routes => {
                   const body = document.getElementById("routes");
-                  routes.filter(r => !r.internal).forEach(r => { const tr = document.createElement("tr"); tr.append(cell(r.method, "method"), cell(r.path), cell(r.source)); body.append(tr); });
+                  routes.filter(r => !r.internal).forEach(r => {
+                    const source = cell(r.source);
+                    // What the exceptions it declares answer: a status, or the mapper that shapes it.
+                    if (r.errors && r.errors.length) source.append(el("div", { className: "hint" }, "Throws: " + r.errors.map(e =>
+                      simple(e.exception) + " → " + (e.status ? e.status + (e.title ? " " + e.title : "") : simple(e.mapper))).join(", ")));
+                    const tr = document.createElement("tr"); tr.append(cell(r.method, "method"), cell(r.path), source); body.append(tr);
+                  });
                   // gRPC methods, when the app serves any (marlin-grpc answers this in dev).
                   return fetch("/_marlin/api/grpc").then(r => r.ok ? r.json() : null).then(grpc => {
                     (grpc ? grpc.rpcs : []).forEach(r => {

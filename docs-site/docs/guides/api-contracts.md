@@ -109,6 +109,13 @@ The command reports how many requested routes are served, which routes still ans
 route, parameter, request, or response mismatches. It exits with an error when required parts do
 not match.
 
+It also warns when the contract lists a 4xx answer that a served route won't give. A route gives
+the statuses of the exceptions its method declares in `throws`
+([Your own exceptions](../core/error-handling.md#your-own-exceptions)), plus the ones Marlin
+answers on its own: 400, 405, 406, 409, 413 and 415, 401 and 403 when the route isn't public,
+422 when it's idempotent, and 429 when it's rate limited. A warning doesn't fail the check, since
+an exception thrown deeper in a service can still answer that status.
+
 An agreed route difference can be recorded in a sibling `contract-exceptions.yaml`. Exceptions
 name a method, path, and reason; a matching exception suppresses that operation's reported
 mismatches. A stale exception fails the check, so remove it after the route is aligned:

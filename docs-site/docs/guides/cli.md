@@ -26,7 +26,7 @@ plain text.
 | `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks |
 | `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
 | `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` for `marlin new`, and `theme` (dark or light) for the CLI's colours |
-| `marlin routes` | Every route, who may call it, handler and guards; gRPC rpcs as `GRPC` rows ([gRPC](grpc.md#seeing-it)) |
+| `marlin routes` | Every route, who may call it, handler and guards, and what its declared exceptions answer ([errors](../core/error-handling.md#where-the-answers-show)); gRPC rpcs as `GRPC` rows ([gRPC](grpc.md#seeing-it)) |
 | `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json` (tables, columns, keys and indexes), which the build checks entities, `@Index` and `@Unique`, and queries against |
 | `marlin ts-client [--out FILE.ts\|DIR] [--from URL\|FILE] [--token-env VAR] [--package NAME [--version V]] [--check]` | Write a typed TypeScript client for the routes into a frontend, as one file or a folder; `--from` reads the API from a running app or a contract file instead of this project; `--package` writes an npm package (JavaScript and declarations) into `--out` for CI to publish; `--check` exits 1 when it's out of date ([frontend client](frontend-client.md)) |
 | `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |

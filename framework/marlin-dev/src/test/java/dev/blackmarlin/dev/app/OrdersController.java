@@ -25,7 +25,7 @@ public class OrdersController {
 
     @Public
     @Get("/{id}")
-    public String order(@Param("id") long id) {
+    public String order(@Param("id") long id) throws OrderNotFound {
         LOG.debug("Looking up order {}", id);
         long price = prices.price(id % 5);
         db.queryOne("select 1", rs -> rs.getInt(1));

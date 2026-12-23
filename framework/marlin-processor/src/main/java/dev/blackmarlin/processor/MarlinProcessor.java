@@ -293,6 +293,21 @@ public final class MarlinProcessor extends AbstractProcessor {
     private ErrorRules errorRules;
     /** Each mapped exception's ErrorMapper, so two for one exception fail the build. */
     private final Map<String, String> errorMappers = new HashMap<>();
+    /**
+     * The exceptions each route declares in {@code throws} (ADR 0051), by the placeholder in its
+     * route entry. Mappers can be listed by any module, so the entries are finished when the
+     * metadata is written.
+     */
+    private final List<List<DeclaredError>> routeErrors = new ArrayList<>();
+
+    /**
+     * An exception a route declares: its class and superclasses, nearest first, and the nearest
+     * {@code @ErrorStatus} among them (its index in {@code lineage}, or -1).
+     */
+    private record DeclaredError(String exception, List<String> lineage, int statusAt, int status, String title, String type) {
+    }
+
+    private static final String ERRORS_MARK = "\u0000errors:";
 
     private RepositoryGenerator repositories;
     private MongoRepositoryGenerator mongoRepositories;
@@ -1976,6 +1991,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue ? 200 : 204)
                     + ",\"stub\":" + (annotation(method, A + "ContractStub") != null)
+                    + ",\"errors\":" + ERRORS_MARK + declaredErrors(method) + "\u0000"
                     + "}");
             }
         }
@@ -2842,6 +2858,71 @@ public final class MarlinProcessor extends AbstractProcessor {
         return "{" + String.join(",", parts) + "}";
     }
 
+    /** Records the exceptions {@code method} declares in {@code throws}; returns their placeholder's number. */
+    private int declaredErrors(ExecutableElement method) {
+        List<DeclaredError> declared = new ArrayList<>();
+        for (TypeMirror thrown : method.getThrownTypes()) {
+            if (!(thrown instanceof DeclaredType dt) || !(dt.asElement() instanceof TypeElement type)) {
+                continue;
+            }
+            List<String> lineage = new ArrayList<>();
+            int statusAt = -1;
+            int status = 0;
+            String title = "";
+            String errorType = "";
+            for (TypeElement at = type; at != null; ) {
+                String name = at.getQualifiedName().toString();
+                if (name.equals("java.lang.Object")) {
+                    break;
+                }
+                AnnotationMirror errorStatus = annotation(at, A + "ErrorStatus");
+                if (errorStatus != null && statusAt < 0) {
+                    statusAt = lineage.size();
+                    status = ((Number) value(errorStatus, "value").getValue()).intValue();
+                    title = string(errorStatus, "title");
+                    errorType = string(errorStatus, "type");
+                }
+                lineage.add(name);
+                at = at.getSuperclass() instanceof DeclaredType parent && parent.asElement() instanceof TypeElement p ? p : null;
+            }
+            declared.add(new DeclaredError(type.getQualifiedName().toString(), lineage, statusAt, status, title, errorType));
+        }
+        routeErrors.add(declared);
+        return routeErrors.size() - 1;
+    }
+
+    /**
+     * Replaces each route's errors placeholder with what its exceptions answer: the nearest
+     * mapper or {@code @ErrorStatus} up the hierarchy, the mapper winning on one class, as at
+     * runtime. Exceptions with neither answer 500 and aren't listed.
+     */
+    private String withErrors(String route) {
+        int start = route.indexOf(ERRORS_MARK);
+        if (start < 0) {
+            return route;
+        }
+        int end = route.indexOf('\u0000', start + ERRORS_MARK.length());
+        List<DeclaredError> declared = routeErrors.get(Integer.parseInt(route.substring(start + ERRORS_MARK.length(), end)));
+        List<String> json = new ArrayList<>();
+        for (DeclaredError e : declared) {
+            int mapperAt = -1;
+            for (int i = 0; i < e.lineage().size() && mapperAt < 0; i++) {
+                if (errorMappers.containsKey(e.lineage().get(i))) {
+                    mapperAt = i;
+                }
+            }
+            if (mapperAt >= 0 && (e.statusAt() < 0 || mapperAt <= e.statusAt())) {
+                json.add("{\"exception\":" + q(e.exception()) + ",\"status\":null,\"title\":null,\"type\":null,\"mapper\":"
+                    + q(errorMappers.get(e.lineage().get(mapperAt))) + "}");
+            } else if (e.statusAt() >= 0) {
+                json.add("{\"exception\":" + q(e.exception()) + ",\"status\":" + e.status()
+                    + ",\"title\":" + (e.title().isEmpty() ? "null" : q(e.title()))
+                    + ",\"type\":" + (e.type().isEmpty() ? "null" : q(e.type())) + ",\"mapper\":null}");
+            }
+        }
+        return route.substring(0, start) + "[" + String.join(",", json) + "]" + route.substring(end + 1);
+    }
+
     /**
      * What the TypeScript client is made from, hashed: the routes (sorted, so compile order doesn't
      * matter), records, enums and unions. The client carries it and the app sends it in the
@@ -2877,6 +2958,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     w.write(wiring + "\n");
                 }
             }
+            routeJson.replaceAll(this::withErrors);
             if (clients != null) {
                 clients.schemaTypes().forEach(this::collectSchema);
             }
