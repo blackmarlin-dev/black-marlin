@@ -81,7 +81,9 @@ Before the launch on 1 January 2027, in this order, one at a time:
    access listing marks those routes "(app default)".
 7. Removing generated code (ADR 0058) is done: `marlin remove res orders`, `marlin remove co
    OrdersController` and the other generator kinds, refused while other code uses the class.
-8. Workspaces and libraries (ADR 0056).
+8. Workspaces and libraries (ADR 0056). Phase 1 is done: modules from library jars wire and serve
+   like the app's own, and the CLI lists their routes. Next: `marlin new --workspace`, `marlin g app`
+   and `marlin g library`.
 9. The TypeScript client's query cache (ADR 0043).
 10. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.

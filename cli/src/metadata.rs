@@ -54,8 +54,65 @@ pub fn load(project: &Project) -> Result<Metadata> {
     };
     let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
     let value: Value = serde_json::from_str(&text).context("marlin-metadata.json isn't valid JSON; rebuild the app")?;
+    let value = with_libraries(value);
     let stale = stale(&path, &project.java_main());
     Ok(Metadata { value, path, stale })
+}
+
+/// The app's metadata with its libraries' merged in (ADR 0056): the processor embeds the metadata
+/// of every library module the app imports under `libraries`, so routes, modules, config and
+/// schemas from library jars are listed with the app's. The app's own entries win on a clash.
+pub fn with_libraries(mut value: Value) -> Value {
+    let Some(libraries) = value.get("libraries").and_then(Value::as_array).cloned() else { return value };
+    for library in &libraries {
+        for key in ["modules", "routes", "groups", "config", "clients", "events"] {
+            merge_list(&mut value, &[key], library.get(key));
+        }
+        for key in ["services", "clients"] {
+            merge_list(&mut value, &["grpc", key], library.get("grpc").and_then(|g| g.get(key)));
+        }
+        for key in ["schemas", "enums", "unions", "services"] {
+            if let (Some(theirs), Some(ours)) = (library.get(key).and_then(Value::as_object), value.get_mut(key).and_then(Value::as_object_mut)) {
+                for (name, entry) in theirs {
+                    ours.entry(name.clone()).or_insert_with(|| entry.clone());
+                }
+            }
+        }
+        for key in ["roles", "permissions"] {
+            let Some(theirs) = library.pointer(&format!("/catalog/{key}")).and_then(Value::as_array).cloned() else { continue };
+            let slot = &mut value["catalog"][key];
+            if !slot.is_array() {
+                *slot = Value::Array(Vec::new());
+            }
+            if let Some(ours) = slot.as_array_mut() {
+                for name in theirs {
+                    if !ours.contains(&name) {
+                        ours.push(name);
+                    }
+                }
+            }
+        }
+    }
+    value
+}
+
+/// Appends the entries of `theirs` to the list at `path`, skipping ones already there.
+fn merge_list(value: &mut Value, path: &[&str], theirs: Option<&Value>) {
+    let Some(theirs) = theirs.and_then(Value::as_array) else { return };
+    let mut slot = &mut *value;
+    for key in path {
+        if !slot[*key].is_object() && !slot[*key].is_array() {
+            slot[*key] = if *key == path[path.len() - 1] { Value::Array(Vec::new()) } else { serde_json::json!({}) };
+        }
+        slot = &mut slot[*key];
+    }
+    if let Some(ours) = slot.as_array_mut() {
+        for entry in theirs {
+            if !ours.contains(entry) {
+                ours.push(entry.clone());
+            }
+        }
+    }
 }
 
 /// The metadata, compiling the app first when there's none or the sources are newer than it.
@@ -747,6 +804,36 @@ pub fn metadata_path(project: &Project) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_librarys_routes_modules_and_config_are_listed_with_the_apps() {
+        let app = serde_json::json!({
+            "modules": [{ "type": "shop.AppModule" }],
+            "routes": [{ "method": "GET", "path": "/greetings" }],
+            "config": [],
+            "schemas": { "shop.Greeting": { "own": true } },
+            "catalog": { "roles": null, "permissions": null },
+            "grpc": { "services": [], "clients": [] },
+            "libraries": [{
+                "modules": [{ "type": "lib.auth.AuthModule" }],
+                "routes": [{ "method": "GET", "path": "/auth/tokens/{who}" }],
+                "config": [{ "prefix": "auth" }],
+                "schemas": { "shop.Greeting": { "own": false }, "lib.auth.Token": {} },
+                "catalog": { "roles": ["ADMIN"], "permissions": null },
+                "grpc": { "services": [{ "name": "Tokens" }], "clients": [] }
+            }]
+        });
+        let merged = super::with_libraries(app);
+        let paths: Vec<&str> = merged["routes"].as_array().unwrap().iter().map(|r| r["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["/greetings", "/auth/tokens/{who}"]);
+        assert_eq!(merged["modules"].as_array().unwrap().len(), 2);
+        assert_eq!(merged["config"][0]["prefix"], "auth");
+        assert_eq!(merged["schemas"]["shop.Greeting"]["own"], true, "the app's own entry wins");
+        assert!(merged["schemas"]["lib.auth.Token"].is_object());
+        assert_eq!(merged["catalog"]["roles"], serde_json::json!(["ADMIN"]));
+        assert_eq!(merged["grpc"]["services"][0]["name"], "Tokens");
+        assert_eq!(super::with_libraries(serde_json::json!({ "routes": [] })), serde_json::json!({ "routes": [] }), "no libraries, no change");
+    }
 
     #[test]
     fn topics_in_a_folder_say_who_declares_and_who_consumes() {

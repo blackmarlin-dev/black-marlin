@@ -30,15 +30,18 @@ final class Compilation {
     private final List<Diagnostic<? extends JavaFileObject>> diagnostics;
     private final Path sourceOutput;
     private final Path classOutput;
+    /** Classes compiled earlier that this compilation was compiled against, such as a library's. */
+    private final List<Path> libraries;
     /** One loader per compilation, so classes loaded separately still see each other. */
     private ClassLoader loader;
 
     private Compilation(boolean success, List<Diagnostic<? extends JavaFileObject>> diagnostics,
-                        Path sourceOutput, Path classOutput) {
+                        Path sourceOutput, Path classOutput, List<Path> libraries) {
         this.success = success;
         this.diagnostics = diagnostics;
         this.sourceOutput = sourceOutput;
         this.classOutput = classOutput;
+        this.libraries = libraries;
     }
 
     /** Compiles {@code sources}, keyed by fully qualified class name. */
@@ -48,6 +51,21 @@ final class Compilation {
 
     /** Compiles {@code sources} with extra javac options, such as {@code -Amarlin.schema=...}. */
     static Compilation compile(Map<String, String> sources, List<String> extraOptions) {
+        return compile(sources, extraOptions, List.of());
+    }
+
+    /**
+     * Compiles {@code sources} with {@code library}'s classes on the classpath, as an app is
+     * compiled against a library jar; the library's sources aren't part of this compilation.
+     */
+    static Compilation compileAgainst(Compilation library, Map<String, String> sources) {
+        library.assertSucceeded();
+        List<Path> libraries = new ArrayList<>(library.libraries);
+        libraries.add(library.classOutput);
+        return compile(sources, List.of(), libraries);
+    }
+
+    private static Compilation compile(Map<String, String> sources, List<String> extraOptions, List<Path> libraries) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
         try {
@@ -56,8 +74,10 @@ final class Compilation {
             Path classes = Files.createDirectories(root.resolve("classes"));
             List<JavaFileObject> units = new ArrayList<>();
             sources.forEach((name, code) -> units.add(new Source(name, code)));
+            StringBuilder classpath = new StringBuilder(System.getProperty("java.class.path"));
+            libraries.forEach(l -> classpath.append(java.io.File.pathSeparator).append(l));
             List<String> options = new ArrayList<>(List.of(
-                "-classpath", System.getProperty("java.class.path"),
+                "-classpath", classpath.toString(),
                 "-d", classes.toString(),
                 "-s", generated.toString(),
                 "-Xlint:-options"));
@@ -66,7 +86,7 @@ final class Compilation {
             // Setting the processor explicitly turns off service discovery, so it runs exactly once.
             task.setProcessors(List.of(new MarlinProcessor()));
             boolean ok = task.call();
-            return new Compilation(ok, collector.getDiagnostics(), generated, classes);
+            return new Compilation(ok, collector.getDiagnostics(), generated, classes, libraries);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -125,8 +145,11 @@ final class Compilation {
         assertSucceeded();
         try {
             if (loader == null) {
-                loader = new java.net.URLClassLoader(new java.net.URL[] {classOutput.toUri().toURL()},
-                    Compilation.class.getClassLoader());
+                List<java.net.URL> urls = new ArrayList<>(List.of(classOutput.toUri().toURL()));
+                for (Path library : libraries) {
+                    urls.add(library.toUri().toURL());
+                }
+                loader = new java.net.URLClassLoader(urls.toArray(java.net.URL[]::new), Compilation.class.getClassLoader());
             }
             return loader.loadClass(qualifiedName);
         } catch (IOException | ClassNotFoundException e) {
