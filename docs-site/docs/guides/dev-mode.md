@@ -83,6 +83,16 @@ the lease left; how often it has led here; and its last error. Below that are th
 instance holds now, from `tryRun`, `acquire`, leaders and scheduled runs. The section refreshes
 every few seconds while it's open.
 
+Apps with [devices](security.md#devices) get a **Devices** section: the latest devices of every
+account, with what each client declared, whether it's signed in, trusted (and until when) or
+signed out, whether `DeviceContext.isNew()` is true, and when it was first and last seen. Its
+note shows the new-device rule, how new devices are told about, and the trust, new and retention
+times. Apps with [network](security.md#networks) get a **Networks** section: the latest
+sightings, each with its address, ISP and ASN, place, Tor, VPN, proxy and hosting flags, account
+and device, and how often it was seen. Its note says which IP files are loaded and how old they
+are, whether the Tor list has been downloaded, and whether a `NetworkIntelligence` is provided.
+Both are read-only, and neither shows a device's key or its hash.
+
 ## Entities and repositories
 
 Apps with [marlin-data](data.md) get a **Data** section. Everything in it comes from what the

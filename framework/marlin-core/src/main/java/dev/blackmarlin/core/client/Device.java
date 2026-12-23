@@ -15,7 +15,7 @@ import java.time.Instant;
  * @param manufacturer declared, by native apps
  * @param timezone     declared, such as {@code Africa/Lagos}
  * @param language     declared, such as {@code en-NG}
- * @param isNew        the account first signed in on it within marlin.devices.new-for; never its first device
+ * @param isNew        the account first signed in on it within marlin.devices.new-for, its first device included
  * @param trusted      after a second factor and "remember this device", until it expires
  * @param revoked      signed out from another device; its sign-ins no longer work
  * @param emulator     whether it's an emulator: declared, or attested in a later phase

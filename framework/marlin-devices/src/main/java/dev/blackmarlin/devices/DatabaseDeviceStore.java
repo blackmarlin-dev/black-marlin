@@ -40,6 +40,12 @@ public final class DatabaseDeviceStore implements DeviceStore {
     }
 
     @Override
+    public List<StoredDevice> recent(int limit) {
+        return db.query("select " + COLUMNS + " from marlin_devices order by last_seen_at desc fetch first " + Math.max(1, limit)
+            + " rows only", DatabaseDeviceStore::device);
+    }
+
+    @Override
     public int count(String accountId) {
         return db.queryOne("select count(*) as n from marlin_devices where account_id = ?", row -> row.getInt("n"), accountId)
             .orElse(0);

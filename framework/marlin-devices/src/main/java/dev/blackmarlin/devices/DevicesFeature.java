@@ -3,6 +3,7 @@ package dev.blackmarlin.devices;
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.core.MarlinApp;
 import dev.blackmarlin.core.client.DeviceContext;
+import dev.blackmarlin.core.http.HttpMethod;
 import dev.blackmarlin.core.spi.Feature;
 import dev.blackmarlin.security.Sessions;
 import java.util.Collections;
@@ -53,6 +54,10 @@ public final class DevicesFeature implements Feature {
         provided(app, NewDeviceNotice.class).stream().findFirst().ifPresent(devices::noticeIfUnset);
         if (mailPresent()) {
             MailNotice.from(app).ifPresent(devices::noticeIfUnset);
+        }
+        if (app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
+            // The Dev UI's Devices section; never outside dev.
+            app.internalRoute(HttpMethod.GET, "/_marlin/api/devices", ctx -> ctx.json(devices.devStatus(50)), "marlin-devices#dev-ui");
         }
     }
 

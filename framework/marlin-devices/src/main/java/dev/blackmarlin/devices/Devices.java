@@ -310,6 +310,43 @@ public final class Devices implements SignInDevices {
             x.rooted() == null ? Flag.UNKNOWN : Flag.declared(x.rooted()), firstSeen, lastSeen);
     }
 
+    // ------------------------------------------------------------------ Dev UI
+
+    /** What the Dev UI's Devices section shows: the settings and the latest devices of every account. */
+    Map<String, Object> devStatus(int limit) {
+        Instant now = clock.instant();
+        List<Map<String, Object>> latest = new java.util.ArrayList<>();
+        for (StoredDevice d : store.recent(limit)) {
+            DeviceDetails x = d.details();
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("id", d.id());
+            one.put("account", d.accountId());
+            one.put("name", d.name());
+            one.put("platform", x.platform());
+            one.put("browser", x.browser());
+            one.put("os", x.os());
+            one.put("appVersion", x.appVersion());
+            one.put("model", x.model());
+            one.put("isNew", d.firstSeen().plus(newFor).isAfter(now));
+            one.put("trustedUntil", d.isTrusted(now) ? d.trustedUntil() : null);
+            one.put("signedOut", d.signedOutAt());
+            one.put("firstSeen", d.firstSeen());
+            one.put("lastSeen", d.lastSeen());
+            latest.add(one);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("newDevice", policy.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'));
+        out.put("trustFor", trustFor.toString());
+        out.put("newFor", newFor.toString());
+        out.put("retention", retention.toString());
+        NewDeviceNotice tell = notice;
+        // By name: MailNotice needs marlin-mail, which the app may not have.
+        out.put("notice", tell == null ? null
+            : tell.getClass().getName().equals("dev.blackmarlin.devices.MailNotice") ? "email" : "your NewDeviceNotice");
+        out.put("devices", latest);
+        return out;
+    }
+
     // ------------------------------------------------------------------ connected by DevicesFeature
 
     /** Connects what signing devices out needs, and where the device of a request goes. DevicesFeature calls it. */

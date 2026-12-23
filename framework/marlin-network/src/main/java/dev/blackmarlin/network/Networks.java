@@ -219,6 +219,36 @@ public final class Networks {
         store.deleteNotSeenSince(now.minus(retention));
     }
 
+    // ------------------------------------------------------------------ Dev UI
+
+    /** What the Dev UI's Networks section shows: the sources and the latest sightings of every account. */
+    Map<String, Object> devStatus(int limit) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("asnDatabase", file(asn));
+        out.put("cityDatabase", file(city));
+        Map<String, Object> exits = new LinkedHashMap<>();
+        exits.put("enabled", tor != null);
+        exits.put("loaded", tor != null && tor.loaded());
+        exits.put("addresses", tor == null ? 0 : tor.size());
+        out.put("tor", exits);
+        out.put("intelligence", intelligence != null);
+        out.put("newFor", newFor.toString());
+        out.put("touchEvery", touchEvery.toString());
+        out.put("retention", retention.toString());
+        out.put("sightings", store.recent(limit));
+        return out;
+    }
+
+    private static Map<String, Object> file(IpDatabase database) {
+        if (database == null) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("type", database.type());
+        out.put("built", database.built().orElse(null));
+        return out;
+    }
+
     // ------------------------------------------------------------------ connected by NetworkFeature
 
     /** Where the device and the request's network come from. NetworkFeature calls it. */

@@ -77,7 +77,10 @@ public final class DeviceContext {
         return Optional.ofNullable(current().platform());
     }
 
-    /** The account first signed in on this device within {@code marlin.devices.new-for} (default a day); never its first device. */
+    /**
+     * The account first signed in on this device within {@code marlin.devices.new-for} (default a day),
+     * including a new account's first device. Sign-in's new-device rules skip the first device.
+     */
     public boolean isNew() {
         return current().isNew();
     }

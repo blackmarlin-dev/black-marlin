@@ -10,9 +10,9 @@ final class DevUiPage {
      * The page. Java caps one string constant at 64 KB, so it's written in parts and joined
      * once, when the class loads.
      */
-    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, DevUiDocuments.STYLE, DevUiLocks.STYLE, Parts.HEAD_END,
-        Parts.PAGE, DevUiData.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, Parts.SCRIPTS, Parts.SECTIONS, DevUiData.SCRIPT,
-        DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, Parts.END);
+    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, DevUiDocuments.STYLE, DevUiLocks.STYLE, DevUiClients.STYLE,
+        Parts.HEAD_END, Parts.PAGE, DevUiData.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, DevUiClients.MARKUP, Parts.SCRIPTS,
+        Parts.SECTIONS, DevUiData.SCRIPT, DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, DevUiClients.SCRIPT, Parts.END);
 
     /**
      * The page for an app that serves {@code routes}, each {@code METHOD /_marlin/api/...}.
@@ -1075,7 +1075,7 @@ final class DevUiPage {
 
         /** The overview, logs, caches, health and modules sections, and the section links. */
         static final String SECTIONS = """
-                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["events", "Events"], ["mail", "Mail"],
+                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["events", "Events"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
                 // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
                 const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);
