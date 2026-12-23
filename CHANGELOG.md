@@ -13,6 +13,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
   and address in `marlin_network_sightings`, written at most every five minutes off the
   request's thread. Devices' last-seen times now move with every request, not only when
   `DeviceContext` is read.
+- **Dev UI: Devices and Networks (ADR 0059):** apps with `devices` or `network` get a section
+  listing the latest devices or sightings of every account, with the settings and sources
+  (new-device rule, IP files and their age, the Tor list, a `NetworkIntelligence`).
 - **Devices (ADR 0059, phase 1):** `marlin add devices` (after `accounts`) records the device
   behind every sign-in and writes a `DevicesController`: `GET /me/devices`, renaming, signing one
   device or all the others out (their refresh tokens and sessions stop working), and "remember

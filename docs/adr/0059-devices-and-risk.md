@@ -1,6 +1,6 @@
 # 0059. Devices, network, locations and risk
 
-**Status:** accepted; phase 1 devices and network built, Dev UI next · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
+**Status:** accepted; phase 1 built; phases 2 and 3 after launch · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
 
 ## Context
 Apps that handle money or personal data all end up building the same things:
@@ -234,7 +234,10 @@ When an app has `devices`, the generated client does this without the frontend w
   device), ask for one (`step-up`), or refuse (`block`). After it, the device is recorded and
   linked to the refresh family or session, which is how signing a device out ends them
   (`Accounts.endSignIn`, `Sessions.end`).
-- **An account's first device is never new,** so sign-up isn't stepped up, blocked or emailed.
+- **The new-device rules skip an account's first device,** so sign-up isn't stepped up, blocked
+  or emailed. `DeviceContext.isNew()` is still true on it for `new-for`: a brand-new account on a
+  brand-new device is new. `NetworkContext.isNewForAccount()` differs on purpose: an address is
+  new only against the account's other addresses, so the first one isn't.
 - **Step-up without a second factor.** Accounts that have none are asked for an emailed code
   when the app's code sender sends email; the challenge records that only email counts. Without
   one, the sign-in is refused with a 403 naming the fix, rather than letting the new device in.
@@ -267,6 +270,9 @@ When an app has `devices`, the generated client does this without the frontend w
 - **Not stored yet:** the connection type, which the client would declare.
 - **Devices' last seen.** Step 1 only moved `lastSeen` when something read `DeviceContext`.
   marlin-devices now does the same after-handler touch, once per `marlin.devices.touch-every`.
+- **Dev UI.** Devices and Networks sections, each from a dev-only route its module serves
+  (`/_marlin/api/devices`, `/_marlin/api/network`) and hidden without it: the latest 50 devices or
+  sightings of every account, with the settings and sources. Read-only; no key hashes.
 
 ## Not doing
 - Machine-learned scoring. Weights and thresholds are configuration a team can read and audit.

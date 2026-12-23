@@ -18,6 +18,9 @@ public interface DeviceStore {
     /** The account's devices, most recently seen first. */
     List<StoredDevice> forAccount(String accountId);
 
+    /** The most recently seen devices of every account, for the Dev UI. */
+    List<StoredDevice> recent(int limit);
+
     /** How many devices the account has, signed out or not. */
     int count(String accountId);
 

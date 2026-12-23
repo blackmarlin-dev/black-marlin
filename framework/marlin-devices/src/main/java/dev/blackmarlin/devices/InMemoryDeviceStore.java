@@ -31,6 +31,11 @@ public final class InMemoryDeviceStore implements DeviceStore {
     }
 
     @Override
+    public List<StoredDevice> recent(int limit) {
+        return devices.values().stream().sorted(Comparator.comparing(StoredDevice::lastSeen).reversed()).limit(limit).toList();
+    }
+
+    @Override
     public int count(String accountId) {
         return (int) devices.values().stream().filter(d -> d.accountId().equals(accountId)).count();
     }

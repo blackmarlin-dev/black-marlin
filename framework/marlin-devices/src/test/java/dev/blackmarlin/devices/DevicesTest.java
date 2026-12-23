@@ -164,4 +164,21 @@ class DevicesTest {
             assertTrue(java.time.Instant.parse(after).isAfter(java.time.Instant.parse(before)), before + " then " + after);
         }
     }
+
+    @Test
+    void theDevUiSeesTheLatestDevicesOnlyInDev() {
+        try (TestApp app = TestApp.builder(DevicesTestModule.class).property("marlin.dev.enabled", "true").start()) {
+            app.client().post("/auth/register", ADA);
+            signIn(laptop(app));
+            Map<?, ?> status = (Map<?, ?>) app.client().get("/_marlin/api/devices").json();
+            assertEquals("notify", status.get("newDevice"));
+            assertEquals("your NewDeviceNotice", status.get("notice"));
+            Map<?, ?> device = (Map<?, ?>) ((List<?>) status.get("devices")).getFirst();
+            assertEquals("Chrome on macOS", device.get("name"));
+            assertFalse(device.containsKey("keyHash"), "the key's hash stays in the database");
+        }
+        try (TestApp app = start("notify")) {
+            assertEquals(404, app.client().get("/_marlin/api/devices").status());
+        }
+    }
 }

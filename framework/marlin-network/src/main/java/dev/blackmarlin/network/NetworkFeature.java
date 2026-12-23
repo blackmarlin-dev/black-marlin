@@ -3,6 +3,7 @@ package dev.blackmarlin.network;
 import dev.blackmarlin.core.MarlinApp;
 import dev.blackmarlin.core.client.DeviceContext;
 import dev.blackmarlin.core.client.NetworkContext;
+import dev.blackmarlin.core.http.HttpMethod;
 import dev.blackmarlin.core.spi.Feature;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -43,6 +44,10 @@ public final class NetworkFeature implements Feature {
                 networks.afterRequest(invocation.context());
             }
         });
+        if (app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
+            // The Dev UI's Networks section; never outside dev.
+            app.internalRoute(HttpMethod.GET, "/_marlin/api/network", ctx -> ctx.json(networks.devStatus(50)), "marlin-network#dev-ui");
+        }
         TorExits tor = networks.tor();
         if (tor != null) {
             app.afterListen("tor-exits", running -> tor.start());

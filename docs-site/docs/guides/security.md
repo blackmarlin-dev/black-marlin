@@ -733,8 +733,8 @@ hasn't used is `marlin.devices.new-device`:
 | `step-up` | Also asks for a second factor. Accounts without one get an emailed code when MfaController's code sender sends email; otherwise the sign-in is refused with 403 |
 | `block` | Refused with 403 |
 
-An account's first device is never new, so sign-up and the first sign-in go ahead under any
-value. Every new device is a `device.new` audit event. A trusted device skips the second factor
+The new-device rules skip an account's first device, so sign-up and the first sign-in go ahead
+under any value. Every new device is a `device.new` audit event. A trusted device skips the second factor
 at sign-in for `marlin.devices.trust-for` (30 days); a route's `@SecondFactor(within = ...)`
 still asks when the last one is older than its window. Trusting needs a sign-in with a second
 factor, so a stolen password can't make a device trusted. To tell owners some other way than
@@ -765,7 +765,8 @@ public Payout create(@Body NewPayout request) {
 }
 ```
 
-`isNew()` is true for `marlin.devices.new-for` (a day) after the account first signed in on it.
+`isNew()` is true for `marlin.devices.new-for` (a day) after the account first signed in on it,
+a new account's first device included.
 Fields the client declares, such as `platform()` or `isEmulator()`, are for display and soft
 decisions; `isEmulator()` and `isRooted()` return a `Flag` that says whether the value was
 declared or attested, and nothing is attested yet. Without marlin-devices, or outside a request,

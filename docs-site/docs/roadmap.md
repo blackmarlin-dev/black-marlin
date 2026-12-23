@@ -97,8 +97,9 @@ Before the launch on 1 January 2027, in this order, one at a time:
 12. Devices and network (ADR 0059, phase 1). `marlin add devices` and `marlin add network` are
     done: device lists, remote sign-out, new-device emails or step-up, trusted devices, the ISP,
     country and Tor for each caller, sightings per account and address, `DeviceContext` and
-    `NetworkContext` for business logic, and the TypeScript client sending the device's key and
-    details. Next: the Dev UI sections. Locations and risk checks follow after launch.
+    `NetworkContext` for business logic, the TypeScript client sending the device's key and
+    details, and Devices and Networks sections in the Dev UI. Locations and risk checks follow
+    after launch.
 13. The first batteries (ADR 0060): signed webhooks out and verified webhooks in, feature flags,
     and `marlin seed`.
 14. The performance programme (ADR 0046): measurement first, then the hot path, startup and the

@@ -121,4 +121,19 @@ class NetworksTest {
             assertEquals("2c0f:f4c0::1", ((Map<?, ?>) seen.getFirst()).get("ip"));
         }
     }
+
+    @Test
+    void theDevUiSeesTheSourcesAndSightingsOnlyInDev() {
+        try (TestApp app = TestApp.builder(NetworkTestModule.class).property("marlin.dev.enabled", "true").start()) {
+            network(from(app, "41.58.3.4").as(ADA));
+            Map<?, ?> status = (Map<?, ?>) app.client().get("/_marlin/api/network").json();
+            assertEquals("GeoLite2-ASN", ((Map<?, ?>) status.get("asnDatabase")).get("type"));
+            assertEquals(Map.of("enabled", true, "loaded", true, "addresses", 1L), status.get("tor"));
+            assertEquals(true, status.get("intelligence"));
+            assertEquals(1, ((List<?>) status.get("sightings")).size());
+        }
+        try (TestApp app = TestApp.builder(NetworkTestModule.class).start()) {
+            assertEquals(404, app.client().get("/_marlin/api/network").status());
+        }
+    }
 }
