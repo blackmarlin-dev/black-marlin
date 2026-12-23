@@ -318,4 +318,52 @@ class HttpTest {
     private static Config config(String... args) {
         return Config.load(Path.of("build", "no-config"), args, Map.of(), HttpTest.class.getClassLoader());
     }
+
+    private static byte[] gzip(String text) {
+        var out = new java.io.ByteArrayOutputStream();
+        try (var gz = new java.util.zip.GZIPOutputStream(out)) {
+            gz.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return out.toByteArray();
+    }
+
+    @Test
+    void gzippedAnswersAreAskedForAndUnpacked() throws Exception {
+        String json = "{\"name\":\"hello\",\"stars\":42}";
+        stub.on("GET", "/v1/repo").replyBytes(200, gzip(json), "application/json").header("Content-Encoding", "gzip");
+
+        Response response = http.get("/repo").send();
+        assertEquals("gzip", stub.lastRequest().header("Accept-Encoding").orElseThrow());
+        assertEquals(json, response.text());
+        assertTrue(response.header("Content-Encoding").isEmpty(), "the body is unpacked: " + response.headers());
+        assertTrue(response.header("Content-Length").isEmpty(), response.headers().toString());
+        assertEquals(new Repo("hello", 42), http.get("/repo").json(Repo.class));
+        try (var in = http.get("/repo").stream()) {
+            assertEquals(json, new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), "streamed too");
+        }
+    }
+
+    @Test
+    void theSizeLimitAppliesToTheUnpackedAnswer() {
+        stub.on("GET", "/v1/big").replyBytes(200, gzip("x".repeat(100_000)), "text/plain").header("Content-Encoding", "gzip");
+        try (Http small = Http.builder().baseUrl(stub.url()).maxBody(4096).build()) {
+            var e = assertThrows(HttpCallException.BadBody.class, () -> small.get("/v1/big").text());
+            assertTrue(e.getMessage().contains("answered more than 4 KB"), e.getMessage());
+        }
+    }
+
+    @Test
+    void anAcceptEncodingOfYourOwnGetsTheBodyAsSent() {
+        byte[] packed = gzip("raw");
+        stub.on("GET", "/v1/raw").replyBytes(200, packed, "text/plain").header("Content-Encoding", "gzip");
+        Response response = http.get("/raw").header("Accept-Encoding", "gzip").send();
+        assertTrue(java.util.Arrays.equals(packed, response.bytes()));
+        assertEquals("gzip", response.header("Content-Encoding").orElseThrow());
+
+        stub.on("GET", "/v1/broken").replyBytes(200, "not gzip".getBytes(), "text/plain").header("Content-Encoding", "gzip");
+        var e = assertThrows(HttpCallException.BadBody.class, () -> http.get("/broken").text());
+        assertTrue(e.getMessage().contains("isn't valid gzip"), e.getMessage());
+    }
 }

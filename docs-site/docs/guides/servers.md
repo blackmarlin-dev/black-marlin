@@ -173,3 +173,23 @@ These always go out as they are:
 
 Both engines compress the same way, and `tests/engines` checks they do. Only gzip is offered:
 the JDK has no Brotli or zstd.
+
+`marlin doctor` warns when compression is on for `prod` and a proxy in the project's deployment
+files compresses too: nginx's `gzip on`, a Caddyfile's `encode`, or Traefik's `compress`
+middleware.
+
+### Compressed request bodies
+
+A request body with `Content-Encoding: gzip` is refused with 415 unless you allow it:
+
+```yaml
+marlin:
+  server:
+    compression:
+      requests: true
+```
+
+Then the body is unpacked as it's read, and `max-body-size` counts the unpacked bytes, so a small
+gzipped body can't expand past the limit (413). A body that says gzip but isn't answers 400. Other
+codings, such as `br`, answer 415. This setting is separate from `enabled`: an app can accept
+gzipped uploads without compressing its answers.

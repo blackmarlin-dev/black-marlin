@@ -1,6 +1,6 @@
 # 0052. Response compression
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
 
 ## Context
 Marlin sends every response uncompressed. Large JSON lists and HTML pages cost bandwidth, and
@@ -65,6 +65,24 @@ engine has none, but the JDK has `GZIPOutputStream`.
 - Streamed bodies never pass through it, so files, `Range` answers and (when they arrive)
   server-sent events are unchanged.
 - `marlin doctor`'s note about a compressing proxy moves to phase 2.
+
+### Phase 2 as built (2026-12-23)
+- `marlin.server.compression.requests` (off), separate from `enabled`. A gzip (or `x-gzip`) body
+  is unpacked in `DefaultContext.bodyStream`, under the `LimitedInputStream`, so
+  `max-body-size` counts unpacked bytes; a declared `Content-Length` past the limit is still
+  refused before reading. Off, it answers 415 naming the setting; other codings answer 415; a
+  body that isn't gzip answers 400.
+- Helidon refuses a request with `Content-Encoding` itself when it has no decoder, and turning off
+  its header validation would undo ADR 0044. The Helidon engine registers a pass-through
+  `ContentEncoding` (gzip, x-gzip, deflate, br, zstd, compress) with a no-op decoder and no
+  encoder, so those bodies reach Marlin as sent and both engines answer alike.
+- marlin-client sends `Accept-Encoding: gzip` unless the call sets its own, and unpacks gzipped
+  answers (buffered and streamed), dropping `Content-Encoding` and `Content-Length`; `maxBody`
+  counts unpacked bytes; a body that isn't gzip fails with `BadBody`. `StubServer.replyBytes`
+  was added for tests.
+- `marlin doctor` warns when `marlin.server.compression.enabled` is on for prod and a deployment
+  file (outside `src` and build folders, three levels deep) turns on nginx's `gzip`, Caddy's
+  `encode` or Traefik's `compress`.
 
 ## Not doing
 - Brotli or zstd. The JDK has neither; they'd need a native library. Reconsider when one ships

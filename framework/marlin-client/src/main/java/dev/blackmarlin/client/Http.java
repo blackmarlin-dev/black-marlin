@@ -297,6 +297,11 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
             .version(version != null ? version : "https".equalsIgnoreCase(out.uri().getScheme())
                 ? java.net.http.HttpClient.Version.HTTP_2 : java.net.http.HttpClient.Version.HTTP_1_1)
             .method(method, out.body() == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(out.body()));
+        // Asks for gzip and unpacks it, unless the caller chose an Accept-Encoding of their own (ADR 0052).
+        boolean gzip = out.headers().keySet().stream().noneMatch(h -> h.equalsIgnoreCase("Accept-Encoding"));
+        if (gzip) {
+            builder.header("Accept-Encoding", "gzip");
+        }
         out.headers().forEach((header, values) -> values.forEach(value -> {
             try {
                 builder.header(header, value);
@@ -309,11 +314,18 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
         try {
             if (streaming) {
                 HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                if (gzip && gzipped(response.headers().map())) {
+                    return Response.streamed(response.statusCode(), unpacked(response.headers().map()),
+                        new java.util.zip.GZIPInputStream(response.body(), 8192));
+                }
                 return Response.streamed(response.statusCode(), response.headers().map(), response.body());
             }
             CompletableFuture<HttpResponse<byte[]>> pending = client.sendAsync(request, limited(maxBody));
             try {
                 HttpResponse<byte[]> response = pending.get(wait.toNanos(), TimeUnit.NANOSECONDS);
+                if (gzip && gzipped(response.headers().map()) && response.body().length > 0) {
+                    return Response.of(response.statusCode(), unpacked(response.headers().map()), gunzip(response.body(), maxBody));
+                }
                 return Response.of(response.statusCode(), response.headers().map(), response.body());
             } catch (java.util.concurrent.TimeoutException e) {
                 pending.cancel(true);
@@ -338,6 +350,9 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
             case HttpTimeoutException t -> new HttpCallException.Timeout(method, target, name, wait, false, t);
             case TooLarge big -> new HttpCallException.BadBody(method, target, name, "answered more than " + bytes(big.limit)
                 + ". Call .stream() for large answers, or raise the limit with Http.builder().maxBody(...).", big);
+            case java.util.zip.ZipException bad -> new HttpCallException.BadBody(method, target, name, "answered Content-Encoding:"
+                + " gzip, but the body isn't valid gzip (" + bad.getMessage() + "). Set an Accept-Encoding header on the call"
+                + " to receive the body as it's sent.", bad);
             default -> new HttpCallException.Unreachable(method, target, name, cause);
         };
     }
@@ -443,6 +458,41 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
         TooLarge(long limit) {
             super("body larger than " + limit + " bytes");
             this.limit = limit;
+        }
+    }
+
+    private static boolean gzipped(Map<String, List<String>> headers) {
+        return headers.entrySet().stream().anyMatch(e -> e.getKey().equalsIgnoreCase("Content-Encoding")
+            && e.getValue().stream().anyMatch(v -> v.strip().equalsIgnoreCase("gzip") || v.strip().equalsIgnoreCase("x-gzip")));
+    }
+
+    /** The headers of an unpacked body: its encoding and length described the gzipped bytes. */
+    private static Map<String, List<String>> unpacked(Map<String, List<String>> headers) {
+        Map<String, List<String>> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.forEach((name, values) -> {
+            if (!name.equalsIgnoreCase("Content-Encoding") && !name.equalsIgnoreCase("Content-Length")) {
+                out.put(name, values);
+            }
+        });
+        return out;
+    }
+
+    /** Gunzips an answer, failing once it passes {@code max} bytes unpacked. */
+    private static byte[] gunzip(byte[] body, long max) throws IOException {
+        try (InputStream in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(body), 8192)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(256, body.length * 4));
+            byte[] chunk = new byte[8192];
+            long seen = 0;
+            for (int n; (n = in.read(chunk)) > 0; ) {
+                seen += n;
+                if (seen > max) {
+                    throw new TooLarge(max);
+                }
+                out.write(chunk, 0, n);
+            }
+            return out.toByteArray();
+        } catch (java.io.EOFException e) {
+            throw new java.util.zip.ZipException("it ends early");
         }
     }
 

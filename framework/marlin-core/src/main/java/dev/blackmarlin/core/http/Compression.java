@@ -3,12 +3,14 @@ package dev.blackmarlin.core.http;
 import dev.blackmarlin.core.config.Config;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -26,31 +28,43 @@ final class Compression {
     static final String ENABLED = "marlin.server.compression.enabled";
     static final String MIN_SIZE = "marlin.server.compression.min-size";
     static final String TYPES = "marlin.server.compression.types";
+    static final String REQUESTS = "marlin.server.compression.requests";
 
     static final List<String> DEFAULT_TYPES = List.of("application/json", "application/problem+json", "text/html",
         "text/plain", "text/css", "text/javascript", "application/javascript", "image/svg+xml");
 
-    static final Compression OFF = new Compression(false, 0, Set.of());
+    static final Compression OFF = new Compression(false, 0, Set.of(), false);
 
     private final boolean enabled;
     private final long minSize;
     private final Set<String> types;
+    private final boolean requests;
 
-    private Compression(boolean enabled, long minSize, Set<String> types) {
+    private Compression(boolean enabled, long minSize, Set<String> types, boolean requests) {
         this.enabled = enabled;
         this.minSize = minSize;
         this.types = types;
+        this.requests = requests;
+    }
+
+    /** Whether gzipped request bodies are read ({@code marlin.server.compression.requests}); refused with 415 otherwise. */
+    boolean requests() {
+        return requests;
     }
 
     static Compression from(Config config) {
-        if (config == null || !config.getBoolean(ENABLED, false)) {
+        if (config == null) {
             return OFF;
+        }
+        boolean requests = config.getBoolean(REQUESTS, false);
+        if (!config.getBoolean(ENABLED, false)) {
+            return requests ? new Compression(false, 0, Set.of(), true) : OFF;
         }
         long minSize = config.getSize(MIN_SIZE, 1024);
         List<String> listed = config.getList(TYPES);
         Set<String> types = (listed.isEmpty() ? DEFAULT_TYPES : listed).stream()
             .map(t -> t.strip().toLowerCase(Locale.ROOT)).filter(t -> !t.isEmpty()).collect(Collectors.toUnmodifiableSet());
-        return new Compression(true, minSize, types);
+        return new Compression(true, minSize, types, requests);
     }
 
     /**
@@ -118,6 +132,77 @@ final class Compression {
             }
         }
         return Boolean.TRUE.equals(star);
+    }
+
+    /**
+     * A request body as sent: unchanged without a {@code Content-Encoding} (or with
+     * {@code identity}), gunzipped for gzip when {@link #requests()} allows it, and refused with
+     * 415 otherwise. The caller limits what's read from it, so the body limit applies to the
+     * decompressed size.
+     */
+    InputStream requestBody(InputStream raw, String contentEncoding) {
+        String encoding = contentEncoding == null ? "" : contentEncoding.strip().toLowerCase(Locale.ROOT);
+        if (encoding.isEmpty() || encoding.equals("identity")) {
+            return raw;
+        }
+        if (!encoding.equals("gzip") && !encoding.equals("x-gzip")) {
+            throw new HttpStatusException(415, "Content-Encoding " + contentEncoding.strip() + " isn't supported. Send the body"
+                + (requests ? " uncompressed or gzipped." : " uncompressed."));
+        }
+        if (!requests) {
+            throw new HttpStatusException(415, "Compressed request bodies are off. Send the body uncompressed, or set"
+                + " marlin.server.compression.requests: true.");
+        }
+        return new Gunzip(raw);
+    }
+
+    /** Gunzips a request body, answering 400 when it isn't gzip. Opened on the first read. */
+    private static final class Gunzip extends InputStream {
+        private final InputStream raw;
+        private GZIPInputStream in;
+
+        Gunzip(InputStream raw) {
+            this.raw = raw;
+        }
+
+        private GZIPInputStream in() throws IOException {
+            if (in == null) {
+                in = new GZIPInputStream(raw, 8192);
+            }
+            return in;
+        }
+
+        @Override
+        public int read() throws IOException {
+            try {
+                return in().read();
+            } catch (java.util.zip.ZipException | java.io.EOFException e) {
+                throw invalid(e);
+            }
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            try {
+                return in().read(b, off, len);
+            } catch (java.util.zip.ZipException | java.io.EOFException e) {
+                throw invalid(e);
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (in != null) {
+                in.close();
+            } else {
+                raw.close();
+            }
+        }
+
+        private static HttpStatusException invalid(IOException e) {
+            return new HttpStatusException(400, "The body says Content-Encoding: gzip, but it isn't valid gzip (" + e.getMessage()
+                + "). Gzip the whole body, or send it uncompressed without the header.", e);
+        }
     }
 
     private static byte[] gzip(byte[] body) {

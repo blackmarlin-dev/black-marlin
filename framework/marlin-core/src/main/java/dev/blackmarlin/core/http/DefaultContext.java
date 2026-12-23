@@ -337,7 +337,9 @@ final class DefaultContext implements Context {
             }
         }
         try {
-            body = new LimitedInputStream(exchange.bodyStream(), limit, key, readWatch);
+            // A gzipped body is unpacked before the limit counts it, so it can't expand past it.
+            body = new LimitedInputStream(compression.requestBody(exchange.bodyStream(), header("Content-Encoding").orElse(null)),
+                limit, key, readWatch);
             return body;
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read the request body", e);

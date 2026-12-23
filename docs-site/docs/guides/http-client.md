@@ -177,6 +177,11 @@ Then it ends with what you want back: `.json(type)`, `.optional(type)`, `.text()
 
 Answers are read into memory up to 10 MB; `maxBody(...)` raises the limit, and `.stream()` has none.
 
+Every call sends `Accept-Encoding: gzip`, and a gzipped answer arrives unpacked, without its
+`Content-Encoding` and `Content-Length` headers. The 10 MB limit counts the unpacked body, so a
+small compressed answer can't fill memory. A call that sets its own `Accept-Encoding` header gets
+the body exactly as it was sent.
+
 ## When a call fails
 
 Failures are thrown as an `HttpCallException`. Each subtype is one kind of failure:
