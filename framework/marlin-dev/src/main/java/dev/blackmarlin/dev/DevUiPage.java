@@ -14,6 +14,22 @@ final class DevUiPage {
         Parts.PAGE, DevUiData.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, Parts.SCRIPTS, Parts.SECTIONS, DevUiData.SCRIPT,
         DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, Parts.END);
 
+    /**
+     * The page for an app that serves {@code routes}, each {@code METHOD /_marlin/api/...}.
+     *
+     * @param routes the app's Dev UI API routes
+     * @return the page
+     */
+    static String html(java.util.Collection<String> routes) {
+        StringBuilder set = new StringBuilder("const MARLIN_ROUTES = new Set([");
+        String separator = "";
+        for (String route : routes) {
+            set.append(separator).append('"').append(route.replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
+            separator = ", ";
+        }
+        return HTML.replace("/*marlin:routes*/", set.append("]);").toString());
+    }
+
     private static final class Parts {
 
         private Parts() {
@@ -465,6 +481,17 @@ final class DevUiPage {
         static final String SCRIPTS = """
               </main>
               <script>
+                /*marlin:routes*/
+                // The page asks only for what this app serves: a section whose module isn't
+                // installed gets no request, so the app's log has no 404s for it.
+                const nativeFetch = window.fetch.bind(window);
+                window.fetch = (url, options) => {
+                  if (typeof url === "string" && url.startsWith("/_marlin/api/")) {
+                    const key = ((options && options.method) || "GET").toUpperCase() + " " + url.split("?")[0];
+                    if (!MARLIN_ROUTES.has(key)) return Promise.resolve(new Response(null, { status: 404, statusText: "Not installed" }));
+                  }
+                  return nativeFetch(url, options);
+                };
                 const cell = (text, cls) => { const td = document.createElement("td"); const c = document.createElement("code"); c.textContent = text; if (cls) c.className = cls; td.append(c); return td; };
                 const el = (tag, props, ...children) => { const e = document.createElement(tag); Object.assign(e, props || {}); e.append(...children.filter(c => c !== null && c !== undefined)); return e; };
                 const ms = v => (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toString()) + " ms";

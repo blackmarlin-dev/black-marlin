@@ -37,6 +37,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   another jar, such as a shared library, and it wires, serves and keeps its access rules like the
   app's own. The processor embeds each imported library's metadata in the app's, so `marlin
   routes`, `marlin contract` and the TypeScript client list library routes too.
+- **Quieter dev logs:** the Dev UI asks only for the sections the app has, so modules that aren't
+  installed no longer show 404s in the log, and its own requests log at DEBUG. The outbox relay
+  shows the stack trace of the first failure when the database is unreachable, then one line a
+  minute, and says when it reads again.
 - **Workspaces (ADR 0056, phase 2):** `marlin new acme --workspace` starts one repository and one
   Gradle build, with apps in `apps/`, libraries in `libs/`, a version catalog and shared build
   logic. `marlin g app orders` adds an app on its own port. `marlin g library auth --into

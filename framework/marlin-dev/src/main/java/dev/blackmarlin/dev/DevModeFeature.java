@@ -36,7 +36,18 @@ public final class DevModeFeature implements Feature {
         if (!app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
             return;
         }
-        app.internalRoute(HttpMethod.GET, "/_marlin", ctx -> ctx.html(DevUiPage.HTML), "marlin-dev#ui");
+        // Routes are complete once the app listens, so the page is made on the first request.
+        java.util.concurrent.atomic.AtomicReference<String> page = new java.util.concurrent.atomic.AtomicReference<>();
+        app.internalRoute(HttpMethod.GET, "/_marlin", ctx -> ctx.html(page.updateAndGet(html -> html != null ? html
+            : DevUiPage.html(app.routes().stream()
+                .filter(r -> r.internal() && r.path().startsWith("/_marlin/api/"))
+                .map(r -> r.method() + " " + r.path())
+                .toList()))), "marlin-dev#ui");
+        // The Dev UI polls its API; those requests are logged at DEBUG, not between the app's own.
+        app.use("/_marlin/api", (ctx, next) -> {
+            ctx.attribute(dev.blackmarlin.core.http.Context.QUIET, true);
+            next.run();
+        });
         app.startupLink("dev ui", "/_marlin");
         app.internalRoute(HttpMethod.GET, "/_marlin/api/info", ctx -> {
             Map<String, Object> info = new LinkedHashMap<>();

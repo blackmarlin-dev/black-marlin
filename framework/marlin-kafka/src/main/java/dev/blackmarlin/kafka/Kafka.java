@@ -296,6 +296,18 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
     // ---------------------------------------------------------------- the outbox relay
 
+    /** {@code message} without its full stop, so a sentence can go on after it. */
+    static String withoutFinalStop(String message) {
+        if (message == null) {
+            return "no details";
+        }
+        String trimmed = message.strip();
+        while (trimmed.endsWith(".")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
     /** The most events the relay sends in one batch. */
     static final int RELAY_BATCH = 500;
     /** How long the relay waits for a commit to wake it before looking anyway, for other instances' events. */
@@ -318,6 +330,8 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
      */
     private void relayLoop() {
         int failures = 0;
+        int readFailures = 0;
+        long lastReadWarning = 0;
         while (!stopping) {
             boolean full = false;
             boolean failed;
@@ -326,12 +340,29 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
                 int n = outbox.relay(RELAY_BATCH, batch -> deliver(batch, result));
                 full = n == RELAY_BATCH;
                 failed = result.failed;
+                if (readFailures > 0) {
+                    LOG.log(System.Logger.Level.INFO, "The outbox relay reads the outbox again, after " + readFailures
+                        + (readFailures == 1 ? " failed attempt." : " failed attempts."));
+                    readFailures = 0;
+                }
             } catch (RuntimeException e) {
                 if (stopping) {
                     return;
                 }
-                LOG.log(System.Logger.Level.WARNING, "The outbox relay couldn't read the outbox: " + e.getMessage()
-                    + ". It tries again; check the database.", e);
+                // The first failure in a row shows its stack trace; while the database stays
+                // unreachable, such as when a laptop sleeps, one line a minute says it's still trying.
+                readFailures++;
+                long now = System.nanoTime();
+                String reason = withoutFinalStop(e.getMessage());
+                if (readFailures == 1) {
+                    lastReadWarning = now;
+                    LOG.log(System.Logger.Level.WARNING, "The outbox relay couldn't read the outbox: " + reason
+                        + ". It tries again; check the database.", e);
+                } else if (now - lastReadWarning >= TimeUnit.MINUTES.toNanos(1)) {
+                    lastReadWarning = now;
+                    LOG.log(System.Logger.Level.WARNING, "The outbox relay still can't read the outbox (" + readFailures
+                        + " attempts): " + reason + ". It keeps trying; check the database.");
+                }
                 failed = true;
             }
             failures = failed ? failures + 1 : 0;
