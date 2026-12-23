@@ -113,6 +113,29 @@ marlin:
 - `marlin.cache.enabled: false` turns caching off, such as while debugging; `marlin.caches.<name>.enabled: false`
   turns off one cache. Settings are read again on a [config reload](configuration.md).
 
+## ETags from cached results
+
+A route that answers with a `@Cached` result, as it came from the cache, gets the entry's version
+as its [ETag](servers.md#etags). A client that already has that version gets a 304, and the
+result isn't written as JSON at all:
+
+```java
+@Get("/products/{id}")
+public Product product(@Param long id) {
+    return catalogue.product(id);   // @Cached("products")
+}
+```
+
+- The version changes each time the entry is stored, so after an eviction the next answer has a
+  new ETag and clients fetch the new data.
+- In Redis, the version is a hash of the stored JSON, so every instance gives the same one. In
+  memory, each instance has its own versions, and a client that moves between instances
+  downloads the data again.
+- The first answer, the miss that fills the entry, has an ETag hashed from its body. The next
+  answers have the version, so a client downloads the data once more before getting 304s.
+- Only the cached object itself counts. A handler that builds another value from it gets an
+  ETag hashed from its body, like any answer.
+
 ## Using caches directly
 
 Inject `Caches` to evict from code that has no annotation, such as a message handler:
@@ -147,7 +170,8 @@ class CatalogueTest {
 
 ## What it doesn't do
 
-- Cache HTTP responses by URL. Set `Cache-Control` and `ETag` on routes, and cache responses in a
-  CDN or proxy.
+- Cache HTTP responses by URL. JSON answers get [ETags](servers.md#etags), so clients can skip
+  downloading unchanged data; to skip running handlers, set `Cache-Control` on routes and cache
+  responses in a CDN or proxy.
 - `@CachePut`. Evict instead: the next read loads exactly what a read would.
 - Refresh entries before they expire.

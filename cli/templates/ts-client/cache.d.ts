@@ -120,6 +120,8 @@ export interface DehydratedQuery {
     args: Record<string, unknown>;
     data: unknown;
     updatedAt: number;
+    /** The server's ETag for the data, sent back when it's revalidated. */
+    etag?: string | null;
 }
 /** The cache's data, for server-side rendering: `cache.dehydrate()` on the server, `cache.hydrate(state)` in the browser. */
 export interface DehydratedCache {

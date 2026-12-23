@@ -51,10 +51,12 @@ public final class HttpPipeline implements RequestDispatcher {
         this.proxies = TrustedProxies.fromConfig(config);
         this.readWatch = config == null ? ReadWatch.NONE : ReadWatch.from(config);
         this.compression = Compression.from(config);
+        this.etags = config == null || config.getBoolean(ETags.ENABLED, true);
     }
 
     private final ReadWatch readWatch;
     private final Compression compression;
+    private final boolean etags;
 
     /**
      * Sets the template engine and view globals that {@link Context#render(View)} uses; MarlinApp
@@ -150,6 +152,7 @@ public final class HttpPipeline implements RequestDispatcher {
             ctx.views = views;
             ctx.readWatch = readWatch;
             ctx.compression = compression;
+            ctx.etags = etags;
             ctx.eventChannels = eventChannels;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
@@ -158,6 +161,8 @@ public final class HttpPipeline implements RequestDispatcher {
             dev.blackmarlin.core.query.QueryLog queries = dev.blackmarlin.core.query.QueryLog.create();
             ScopedValue.where(RequestScope.CURRENT, ctx).run(() -> dev.blackmarlin.core.query.QueryLog.run(queries, () -> {
                 process(ctx);
+                // Before the log and the observers, so they see a 304 as one.
+                ctx.conditional();
                 logRequest(ctx);
             }));
             if (!observers.isEmpty()) {

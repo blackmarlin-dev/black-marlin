@@ -16,8 +16,12 @@ import tools.jackson.core.type.TypeReference;
  */
 public final class InMemoryCacheStore implements CacheStore {
 
-    private record Entry(Object value, Instant expiresAt) {
+    private record Entry(Object value, Instant expiresAt, String version) {
     }
+
+    // Versions are unique to this store: a random part, then a count of the values stored.
+    private final String versions = Long.toString(new java.security.SecureRandom().nextLong() & Long.MAX_VALUE, 36) + ".";
+    private final java.util.concurrent.atomic.AtomicLong stored = new java.util.concurrent.atomic.AtomicLong();
 
     private final Map<String, LinkedHashMap<String, Entry>> caches = new ConcurrentHashMap<>();
     private final ToIntFunction<String> maxEntries;
@@ -35,8 +39,13 @@ public final class InMemoryCacheStore implements CacheStore {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public <T> Optional<T> get(String cache, String key, TypeReference<T> type) {
+        return getVersioned(cache, key, type).map(Versioned::value);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T> Optional<Versioned<T>> getVersioned(String cache, String key, TypeReference<T> type) {
         LinkedHashMap<String, Entry> entries = caches.get(cache);
         if (entries == null) {
             return Optional.empty();
@@ -50,7 +59,7 @@ public final class InMemoryCacheStore implements CacheStore {
                 entries.remove(key);
                 return Optional.empty();
             }
-            return Optional.of((T) entry.value());
+            return Optional.of(new Versioned<>((T) entry.value(), entry.version()));
         }
     }
 
@@ -59,7 +68,7 @@ public final class InMemoryCacheStore implements CacheStore {
         int max = Math.max(1, maxEntries.applyAsInt(cache));
         LinkedHashMap<String, Entry> entries = caches.computeIfAbsent(cache, c -> new LinkedHashMap<>(16, 0.75f, true));
         synchronized (entries) {
-            entries.put(key, new Entry(value, clock.instant().plus(ttl)));
+            entries.put(key, new Entry(value, clock.instant().plus(ttl), versions + Long.toString(stored.incrementAndGet(), 36)));
             var oldest = entries.entrySet().iterator();
             while (entries.size() > max && oldest.hasNext()) {
                 oldest.next();
