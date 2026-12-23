@@ -118,6 +118,13 @@ public final class Sessions implements Authenticator, dev.blackmarlin.core.spi.V
         ctx.attribute(CURRENT, null);
     }
 
+    /** Ends one session by its stored id hash ({@link Session#idHash()}), such as when its device is signed out. */
+    public void end(String idHash) {
+        if (idHash != null) {
+            store.delete(idHash);
+        }
+    }
+
     /** Ends every session of {@code subject}, such as after a password change or when disabling them. */
     public int endAllFor(String subject) {
         return store.deleteAllFor(subject);

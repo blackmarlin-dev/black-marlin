@@ -210,8 +210,15 @@ public final class Mfa {
 
     /** Sends a sign-in code by {@code method} ({@code email} or {@code sms}) and returns when it expires. */
     Instant send(Account account, String method) {
-        SecondFactors f = active(account.id()).orElseThrow(() -> HttpStatusException.conflict(
-            "This account has no second factor to send a code for."));
+        return send(account, method, false);
+    }
+
+    /**
+     * {@link #send(Account, String)}, where {@code emailOnly} means a new device asked for a second
+     * factor the account doesn't have, so an emailed code stands in for one.
+     */
+    Instant send(Account account, String method, boolean emailOnly) {
+        SecondFactors f = factorsFor(account.id(), emailOnly, "This account has no second factor to send a code for.");
         CodeSender.Channel channel = switch (method == null ? "" : method) {
             case "email" -> CodeSender.Channel.EMAIL;
             case "sms" -> CodeSender.Channel.SMS;
@@ -233,8 +240,12 @@ public final class Mfa {
      * is wrong or used.
      */
     Optional<List<String>> verify(Account account, String method, String code) {
-        SecondFactors f = active(account.id()).orElseThrow(() -> HttpStatusException.conflict(
-            "This account has no second factor. Sign in with the password alone."));
+        return verify(account, method, code, false);
+    }
+
+    /** {@link #verify(Account, String, String)}, with an emailed code standing in for a missing factor when {@code emailOnly}. */
+    Optional<List<String>> verify(Account account, String method, String code, boolean emailOnly) {
+        SecondFactors f = factorsFor(account.id(), emailOnly, "This account has no second factor. Sign in with the password alone.");
         List<String> offered = methods(f);
         if (method == null || !offered.contains(method)) {
             throw new HttpStatusException(400, "method must be one of " + String.join(", ", offered) + " for this account,"
@@ -257,6 +268,23 @@ public final class Mfa {
             default -> codes.verify(SIGN_IN, account.id(), code);
         };
         return right ? Optional.of(List.of("pwd", method.equals("sms") ? "sms" : "otp", "mfa")) : Optional.empty();
+    }
+
+    /** Whether sign-in codes can be emailed, so a new device can ask for one from an account without a second factor. */
+    boolean sendsEmail() {
+        return sends(CodeSender.Channel.EMAIL);
+    }
+
+    /** The account's factors, or for {@code emailOnly}, emailed codes alone when it has none. */
+    private SecondFactors factorsFor(String accountId, boolean emailOnly, String none) {
+        Optional<SecondFactors> active = active(accountId);
+        if (active.isPresent()) {
+            return active.get();
+        }
+        if (emailOnly && sendsEmail()) {
+            return new SecondFactors(accountId, null, null, 0, true, null, null);
+        }
+        throw HttpStatusException.conflict(none);
     }
 
     private boolean sends(CodeSender.Channel channel) {

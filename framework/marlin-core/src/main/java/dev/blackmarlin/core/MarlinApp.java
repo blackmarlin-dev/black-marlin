@@ -127,6 +127,12 @@ public final class MarlinApp {
         container.register(dev.blackmarlin.core.http.EventChannels.class, eventChannels);
         // Tells clients' caches what changed (ADR 0043), when marlin.client.changes.enabled; a Broadcast subscriber.
         container.register(dev.blackmarlin.core.http.LiveChanges.class, liveChanges);
+        // The caller's device and network for business logic (ADR 0059); marlin-devices and marlin-network fill them in.
+        dev.blackmarlin.core.client.DeviceContext device = new dev.blackmarlin.core.client.DeviceContext();
+        dev.blackmarlin.core.client.NetworkContext network = new dev.blackmarlin.core.client.NetworkContext();
+        container.register(dev.blackmarlin.core.client.DeviceContext.class, device);
+        container.register(dev.blackmarlin.core.client.NetworkContext.class, network);
+        container.register(dev.blackmarlin.core.client.ClientContext.class, new dev.blackmarlin.core.client.ClientContext(device, network));
         // Reloads config while the app runs; a Lifecycle (watches ./config), a HealthCheck and a Broadcast subscriber.
         container.register(dev.blackmarlin.core.config.ConfigReloader.class,
             new dev.blackmarlin.core.config.ConfigReloader(config, container));
