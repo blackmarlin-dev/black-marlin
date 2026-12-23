@@ -18,7 +18,7 @@ plain text.
 | --- | --- |
 | `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile, `--auth-default` (with `--features security`) makes [signed-in callers the default](security.md#signed-in-by-default) |
 | `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)); `marlin g event <name> [--topic t]` an `@Event` record and `marlin g consumer <name> --event <Event>` a `@Consumer` and its test ([Kafka events](kafka.md)); `marlin g grpc <name>` a `.proto` file, its `@GrpcService` class and a test, and `marlin g grpc-client <name> --proto <file>` a `@GrpcClient` for another service ([gRPC](grpc.md)) |
-| `marlin add <capability>...` / `remove` | Several at once, in order: `marlin add redis queue cache` or `redis,queue,cache`. Capabilities: postgres, redis, [kafka](kafka.md), [grpc](grpc.md), [consul](service-discovery.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [locks](locks.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
+| `marlin add <capability>...` / `remove` | Several at once, in order: `marlin add redis queue cache` or `redis,queue,cache`. `marlin remove <kind> <name>` [removes generated code](#removing-generated-code). Capabilities: postgres, redis, [kafka](kafka.md), [grpc](grpc.md), [consul](service-discovery.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [locks](locks.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |
 | `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
 | `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](dev-mode.md)). In a folder of services, runs them all ([several services](service-discovery.md#several-services-on-one-machine)) |
@@ -74,12 +74,51 @@ Running `marlin add` again is safe. Lines already in `build.gradle.kts`, tagged 
 are kept, and anything a newer CLI adds to the capability is filled in. After you upgrade the CLI,
 rerun `marlin add <capability>` to pick up new pieces.
 
+### Removing generated code
+
+`marlin remove` with a [generator kind](#generate) and a name takes out what `marlin g` wrote:
+
+```bash
+marlin remove co OrdersController    # the controller, its test, and its entry in the module
+marlin remove s OrdersService        # the service, its test, and its entries in providers and exports
+marlin remove res customers          # the whole customers package, its tests, and AppModule's import
+```
+
+The name is the class name or the name you gave `marlin g`. When two classes share it, add
+`--path` with the package. `marlin remove`:
+
+- deletes the class and the test `marlin g` wrote for it, edited or not;
+- takes the class out of every `@Module` list that names it (`imports`, `controllers`,
+  `providers`, `exports`), with its import line;
+- for `res` and `m`, deletes the module's whole package and its tests. It asks first about files
+  `marlin g` didn't write there (`--yes` answers for scripts), and refuses when the package holds
+  another module, naming it;
+- for `cl` and `grpc-client`, takes out the client's settings in `application.yml` and
+  `.env.example`. For `grpc`, it deletes the `.proto` file `marlin g grpc` wrote, unless other code
+  uses its classes. A `grpc-client` keeps its `.proto`, since another service owns it;
+- keeps migrations, including the one `marlin g res` wrote, and prints the command for a migration
+  that drops the table. `marlin remove mig` is refused for the same reason;
+- compiles the app afterwards and says whether it still compiles (`--no-check` skips that).
+
+When code that stays still uses a class that would go, nothing is removed:
+
+```
+OrdersService is still used, so nothing was removed:
+  src/main/java/com/example/shop/orders/controller/OrdersController.java:24  private final OrdersService service;
+Change that code first, or pass --force to remove it anyway and fix these lines yourself.
+```
+
+`--force` removes it anyway and leaves those lines for you; code that stays is never edited.
+Like `marlin g`, `marlin remove` needs a clean git tree, so `git restore .` undoes it, and
+`--dry-run` shows everything first. `grpc` is both a kind and a capability: `marlin remove grpc`
+removes the capability, and `marlin remove grpc Greeter` removes that service.
+
 ## Generate
 
 | Kind | Aliases | Registered in the module's |
 | --- | --- | --- |
 | module | `m`, `mo` | `imports` |
-| controller | `co` | `controllers` (with a test) |
+| controller | `co`, `c` | `controllers` (with a test) |
 | service | `s` | `providers` (with a test) |
 | repository | `repo` | `providers` |
 | guard | `gu` | `providers` |

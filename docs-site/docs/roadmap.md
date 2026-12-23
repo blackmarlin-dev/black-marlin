@@ -79,8 +79,8 @@ Before the launch on 1 January 2027, in this order, one at a time:
 6. The app-wide access default (ADR 0034) is done: `@Authenticated` on the root module is the rule
    for routes without their own, `marlin new --auth-default` starts an app that way, and every
    access listing marks those routes "(app default)".
-7. Removing generated code (ADR 0058): `marlin remove res orders`, `marlin remove co
-   OrdersController` and the other generator kinds.
+7. Removing generated code (ADR 0058) is done: `marlin remove res orders`, `marlin remove co
+   OrdersController` and the other generator kinds, refused while other code uses the class.
 8. Workspaces and libraries (ADR 0056).
 9. The TypeScript client's query cache (ADR 0043).
 10. The performance programme (ADR 0046): measurement first, then the hot path, startup and the

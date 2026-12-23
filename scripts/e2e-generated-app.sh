@@ -441,6 +441,42 @@ step "marlin new --auth-default: signed in by default, g co follows it, and the 
   rm diff.txt
 )
 
+step "marlin remove <kind> <name>: a service still in use is refused, then a controller and a whole resource go and the app still builds"
+(
+  "$marlin" new trim-api >/dev/null
+  cd trim-api
+  "$marlin" g res orders >/dev/null
+  git add -A && git commit -q -m "Orders"
+  "$marlin" g res customers >/dev/null
+  git add -A && git commit -q -m "Customers"
+  # Outputs go outside the app, so its git tree stays clean for the next removal.
+  out="$work/trim-api-remove.txt"
+  if "$marlin" remove s OrdersService > "$out"; then
+    echo "error: marlin remove s OrdersService passed although OrdersController uses it" >&2; exit 1
+  fi
+  grep -q "OrdersService is still used, so nothing was removed" "$out" \
+    || { cat "$out"; echo "error: marlin remove didn't say why it refused" >&2; exit 1; }
+  [ -n "$(find src/main/java -name OrdersService.java)" ] \
+    || { echo "error: a refused marlin remove deleted OrdersService" >&2; exit 1; }
+  "$marlin" remove c OrdersController > "$out"
+  grep -q "The app still compiles." "$out" || { cat "$out"; echo "error: the app didn't compile after removing OrdersController" >&2; exit 1; }
+  [ -z "$(find src -name 'OrdersController*.java')" ] \
+    || { echo "error: marlin remove c left OrdersController or its test" >&2; exit 1; }
+  ! grep -q "OrdersController" "$(find src/main/java -name OrdersModule.java)" \
+    || { echo "error: marlin remove c left OrdersController in OrdersModule" >&2; exit 1; }
+  git add -A && git commit -q -m "No orders controller"
+  "$marlin" remove res customers > "$out"
+  grep -q "The app still compiles." "$out" || { cat "$out"; echo "error: the app didn't compile after removing the customers resource" >&2; exit 1; }
+  grep -q "__create_customers.sql: the customers table stays" "$out" \
+    || { cat "$out"; echo "error: marlin remove res didn't say the migration stays" >&2; exit 1; }
+  [ ! -d src/main/java/com/example/trimapi/customers ] && [ ! -d src/test/java/com/example/trimapi/customers ] \
+    || { echo "error: marlin remove res left the customers package" >&2; exit 1; }
+  ! grep -q "CustomersModule" src/main/java/com/example/trimapi/AppModule.java \
+    || { echo "error: marlin remove res left CustomersModule in AppModule's imports" >&2; exit 1; }
+  rm "$out"
+  ./gradlew --quiet build
+)
+
 step "marlin add access: roles and groups in the database, migrated and tested on Postgres"
 (
   cd agent-api

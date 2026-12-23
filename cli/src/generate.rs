@@ -28,7 +28,7 @@ use crate::templates::{self as t, fill};
 
 #[derive(clap::Args, Clone)]
 pub struct GenerateArgs {
-    /// module (m, mo), controller (co), service (s), repository (repo), guard (gu), interceptor (itc),
+    /// module (m, mo), controller (co, c), service (s), repository (repo), guard (gu), interceptor (itc),
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
     /// Mongo migration (mongo-migration), resource (res),
     /// client (cl), event (ev), consumer (cons), grpc, grpc-client, or test: `marlin g test c|s|res <Class>`.
@@ -115,7 +115,7 @@ impl Kind {
     pub fn parse(s: &str) -> Result<Kind> {
         Ok(match s.to_lowercase().as_str() {
             "module" | "m" | "mo" => Kind::Module,
-            "controller" | "co" => Kind::Controller,
+            "controller" | "co" | "c" => Kind::Controller,
             "service" | "s" => Kind::Service,
             "repository" | "repo" => Kind::Repository,
             "guard" | "gu" => Kind::Guard,
@@ -135,14 +135,14 @@ impl Kind {
             "grpc" => Kind::Grpc,
             "grpc-client" => Kind::GrpcClient,
             other => bail!(
-                "unknown kind '{other}'. Use module (m), controller (co), service (s), repository (repo), guard (gu), \
+                "unknown kind '{other}'. Use module (m), controller (co, c), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
                  migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client or test."
             ),
         })
     }
 
-    fn suffix(self) -> &'static str {
+    pub(crate) fn suffix(self) -> &'static str {
         match self {
             Kind::Module => "Module",
             Kind::Controller => "Controller",
@@ -1277,7 +1277,7 @@ fn exception_status(name: &str) -> &'static str {
     }
 }
 
-fn check_clean_tree(project: &Project) -> Result<()> {
+pub(crate) fn check_clean_tree(project: &Project) -> Result<()> {
     let Ok(out) = Command::new("git").arg("status").arg("--porcelain").current_dir(&project.root).output() else {
         return Ok(());
     };
