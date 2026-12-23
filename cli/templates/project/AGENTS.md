@@ -23,15 +23,17 @@ Guidance for AI coding agents working in this Black Marlin project.
   dependencies, cycles and route parameter mismatches; the error names the fix.
 - Constructor injection only, one public constructor per provider or controller.
 - Routes are denied by default: every controller or route has `@Public`, `@Authenticated`,
-  `@Roles(...)` or `@Permission(...)`, and the build fails without one. Never mark a route
-  `@Public` to make an error go away; ask which callers it's for. Lists match any name;
-  `match = ALL` needs every one. Checks that need the request's data are a `Rule<T>` in
-  `@Permission(rule = ...)`, not code in the handler. Shared role or permission sets are groups
-  (`@RoleGroup.Members` on a String constant, then `@RoleGroup(Groups.X)`). Who holds a role is
-  data: grant it with `AccessAdmin` (marlin-access) or the identity provider, never with
-  `if (user.id().equals(...))` in code. `marlin routes --json` shows each route's
-  access; after changing access, run `marlin security diff` and explain any route that became more
-  open. Tests sign in with `@WithUser` or `client.as(TestUser.of("id").roles(...))`, not real tokens.
+  `@Roles(...)` or `@Permission(...)`, and the build fails without one. If `AppModule` has
+  `@Authenticated`, routes without a rule are for signed-in callers ("app default"); still give a
+  route `@Roles` or `@Permission` when it needs more, and never remove a rule just because the
+  default covers it. Never mark a route `@Public` to make an error go away; ask which callers it's
+  for. Lists match any name; `match = ALL` needs every one. Checks that need the request's data are
+  a `Rule<T>` in `@Permission(rule = ...)`, not code in the handler. Shared role or permission sets
+  are groups (`@RoleGroup.Members` on a String constant, then `@RoleGroup(Groups.X)`). Who holds a
+  role is data: grant it with `AccessAdmin` (marlin-access) or the identity provider, never with
+  `if (user.id().equals(...))` in code. `marlin routes --json` shows each route's access; after
+  changing access, run `marlin security diff` and explain any route that became more open.
+  Tests sign in with `@WithUser` or `client.as(TestUser.of("id").roles(...))`, not real tokens.
 - Passwords and sign-in belong to `Accounts` (marlin-accounts, `marlin add accounts`): never hash
   passwords, compare them or mint tokens yourself, and never return `Account` (it holds the hash)
   from a route; map it to a view record. Service API keys come from `IssuedApiKeys.issue`.

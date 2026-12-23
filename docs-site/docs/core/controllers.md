@@ -55,7 +55,7 @@ Every route—or its controller—must declare who may call it (`@Public`, `@Aut
 You can generate a controller quickly with the CLI:
 
 ```bash
-marlin g c users
+marlin g co users
 ```
 
 The `@Get` annotation before `findAll()` tells Black Marlin to create a handler for `GET /users`. If you pass a path to `@Get`, such as `@Get("/active")`, the route maps to `GET /users/active`.

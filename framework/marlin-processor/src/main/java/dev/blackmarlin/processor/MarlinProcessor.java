@@ -101,16 +101,21 @@ public final class MarlinProcessor extends AbstractProcessor {
      */
     record Access(boolean isPublic, List<String> roles, boolean allRoles, List<String> permissions, boolean allPermissions,
                   List<TypeElement> rules, String param, List<Group> roleGroups, boolean allRoleGroups,
-                  List<Group> permissionGroups, boolean allPermissionGroups, String secondFactor) {
+                  List<Group> permissionGroups, boolean allPermissionGroups, String secondFactor, boolean fromDefault) {
 
         static Access open() {
-            return new Access(true, List.of(), false, List.of(), false, List.of(), "", List.of(), false, List.of(), false, null);
+            return new Access(true, List.of(), false, List.of(), false, List.of(), "", List.of(), false, List.of(), false, null, false);
+        }
+
+        /** Any signed-in caller, because the root module's @Authenticated is the app's default (ADR 0034). */
+        static Access appDefault() {
+            return new Access(false, List.of(), false, List.of(), false, List.of(), "", List.of(), false, List.of(), false, null, true);
         }
 
         /** With @SecondFactor: "" for any time, or an ISO duration such as PT10M. */
         Access withSecondFactor(String within) {
             return new Access(isPublic, roles, allRoles, permissions, allPermissions, rules, param, roleGroups, allRoleGroups,
-                permissionGroups, allPermissionGroups, within);
+                permissionGroups, allPermissionGroups, within, fromDefault);
         }
 
         /**
@@ -210,6 +215,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"permissionGroups\":[" + String.join(",", permissionGroups.stream().map(Group::json).toList()) + "]"
                 + ",\"permissionGroupsMatch\":" + q(allPermissionGroups ? "ALL" : "ANY")
                 + (secondFactor == null ? "" : ",\"secondFactor\":" + q(secondFactor.isEmpty() ? "any" : secondFactor))
+                + (fromDefault ? ",\"from\":\"app default\"" : "")
                 + ",\"summary\":" + q(summary()) + "}";
         }
 
@@ -228,7 +234,7 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     /** Marks an element whose access annotations were reported as wrong. */
     private static final Access INVALID = new Access(false, List.of(), false, List.of(), false, List.of(), "", List.of(), false,
-        List.of(), false, null);
+        List.of(), false, null, false);
     private static final String INTERCEPTOR = "dev.blackmarlin.core.http.Interceptor";
     private static final String IDEMPOTENCY = "dev.blackmarlin.core.http.IdempotencyInterceptor";
     private static final String RATE_LIMIT = "dev.blackmarlin.core.http.RateLimitInterceptor";
@@ -329,6 +335,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
     private final Set<String> wiredWorkerOwners = new HashSet<>();
     private final Map<String, String> workerQueues = new HashMap<>();
+    /** Modules whose routes fall back to their root module's @Authenticated (ADR 0034): the root and what it imports. */
+    private final Set<String> defaultModules = new HashSet<>();
     private LeaderMethods leaderMethods;
     /** Checked @Leader methods; null for one with errors, so each is reported once. */
     private final Map<Element, LeaderMethods.Method> leaderChecks = new HashMap<>();
@@ -430,6 +438,56 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
         }
         return out;
+    }
+
+    /**
+     * The app-wide access default (ADR 0034): {@code @Authenticated} on a root module, one no other
+     * module imports, makes routes without a rule of their own need a signed-in caller, in the
+     * root's wiring and in the wiring of every module it imports. Any other access annotation on a
+     * module, or {@code @Authenticated} on a module something imports, fails the build.
+     */
+    private void findAppDefault(Set<? extends Element> annotated) {
+        List<TypeElement> modules = annotated.stream().filter(e -> e.getKind() == ElementKind.CLASS)
+            .map(TypeElement.class::cast).toList();
+        Map<String, List<TypeElement>> importers = new HashMap<>();
+        for (TypeElement module : modules) {
+            for (TypeElement imported : classes(annotation(module, A + "Module"), "imports")) {
+                importers.computeIfAbsent(imported.getQualifiedName().toString(), k -> new ArrayList<>()).add(module);
+            }
+        }
+        for (TypeElement module : modules) {
+            String name = module.getSimpleName().toString();
+            for (String other : List.of("Public", "Roles", "Permission", "RoleGroup", "PermissionGroup")) {
+                if (annotation(module, A + other) != null) {
+                    error(module, "@" + other + " on " + name + " would be the app's default access rule, but only @Authenticated"
+                        + " can be: " + (other.equals("Public") ? "a public default would open every route that forgot its rule."
+                        : "a default role or permission hides which routes really need it.")
+                        + " Put @" + other + " on the controllers or routes that need it, and @Authenticated on the root module if"
+                        + " signed-in callers should be the default.");
+                }
+            }
+            if (annotation(module, A + "Authenticated") == null) {
+                continue;
+            }
+            List<TypeElement> by = importers.get(module.getQualifiedName().toString());
+            if (by != null) {
+                error(module, "@Authenticated on " + name + " sets the app's default access rule, so it goes on the root module,"
+                    + " which nothing imports; " + by.getFirst().getSimpleName() + " imports " + name + ". Move @Authenticated to"
+                    + " the root module, such as AppModule.");
+                continue;
+            }
+            // The root and everything it imports, so a feature module's own wiring (as in slice tests) follows the app.
+            List<TypeElement> queue = new ArrayList<>(List.of(module));
+            while (!queue.isEmpty()) {
+                TypeElement at = queue.removeLast();
+                if (defaultModules.add(at.getQualifiedName().toString())) {
+                    AnnotationMirror mirror = annotation(at, A + "Module");
+                    if (mirror != null) {
+                        queue.addAll(classes(mirror, "imports"));
+                    }
+                }
+            }
+        }
     }
 
     /** The checked @Leader methods of {@code type}, reporting each method's errors once. */
@@ -709,6 +767,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         }
         TypeElement moduleAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Module");
         if (moduleAnnotation != null) {
+            findAppDefault(round.getElementsAnnotatedWith(moduleAnnotation));
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
                 sawModule = true;
                 if (element.getKind() != ElementKind.CLASS || !(element instanceof TypeElement type)) {
@@ -1072,8 +1131,12 @@ public final class MarlinProcessor extends AbstractProcessor {
         private final List<String> wiringFields = new ArrayList<>();
         private final Map<String, String> resolverFields = new HashMap<>();
 
+        /** Whether routes without a rule fall back to the root module's @Authenticated (ADR 0034). */
+        private final boolean appDefault;
+
         ModuleGenerator(TypeElement module) {
             this.module = module;
+            this.appDefault = defaultModules.contains(module.getQualifiedName().toString());
             this.pkg = processingEnv.getElementUtils().getPackageOf(module).getQualifiedName().toString();
             this.wiringName = module.getSimpleName() + "_Wiring";
         }
@@ -2044,7 +2107,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                 }
                 code.add("        // " + httpMethod + " " + path + " -> " + controller.getSimpleName() + "." + method.getSimpleName()
-                    + " (" + access.summary() + ")\n"
+                    + " (" + access.summary() + (access.fromDefault() ? ", the app default" : "") + ")\n"
                     + "        " + appVar + ".route(HttpMethod." + httpMethod + ", " + q(path) + ", " + guardList(guardExprs)
                     + (interceptorExprs.isEmpty() ? "" : ", " + guardList(interceptorExprs)) + ", " + ctxVar + " -> {\n"
                     + lambda
@@ -2284,10 +2347,14 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (inherited == INVALID) {
                 return null;
             }
+            if (inherited == null && appDefault) {
+                return Access.appDefault();
+            }
             if (inherited == null) {
                 fail(method, route + " (" + controller.getSimpleName() + "." + method.getSimpleName() + ") doesn't say who may"
                     + " call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...)"
-                    + " to the method or to " + controller.getSimpleName() + ".");
+                    + " to the method or to " + controller.getSimpleName() + ", or @Authenticated to the root module to make"
+                    + " signed-in callers the app's default.");
                 return null;
             }
             return inherited;
@@ -2339,7 +2406,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return INVALID;
             }
             return new Access(false, roleNames, all(roles), permissionNames, all(permission), rules, param,
-                inRoleGroups, all(roleGroup), inPermissionGroups, all(permissionGroup), null);
+                inRoleGroups, all(roleGroup), inPermissionGroups, all(permissionGroup), null, false);
         }
 
         /** The groups a @RoleGroup or @PermissionGroup names, or null after reporting an unknown one. */

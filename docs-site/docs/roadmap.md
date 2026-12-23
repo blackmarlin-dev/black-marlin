@@ -76,7 +76,9 @@ Before the launch on 1 January 2027, in this order, one at a time:
    `locks.tryRun`, `locks.acquire`, fencing tokens and `marlin add locks` on Postgres, MongoDB,
    Redis or memory; `@Leader` methods; scheduled jobs that don't overlap across instances; and a
    Locks section in the Dev UI.
-6. The app-wide access default (ADR 0034).
+6. The app-wide access default (ADR 0034) is done: `@Authenticated` on the root module is the rule
+   for routes without their own, `marlin new --auth-default` starts an app that way, and every
+   access listing marks those routes "(app default)".
 7. Workspaces and libraries (ADR 0056).
 8. The TypeScript client's query cache (ADR 0043).
 9. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
@@ -152,9 +154,6 @@ After the launch: MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
 - Queues: flows, per-queue rate limits, progress events and pausing.
 - Passkeys.
 - Sign in with Apple, and OAuth2 token exchange (RFC 8693) and introspection (RFC 7662).
-- An app-wide access default (ADR 0034, proposed): `@Authenticated` on the root module covers
-  routes that declare no rule, so controllers only state `@Public`, `@Roles` or `@Permission`
-  where they differ. Opt-in, and shown as "(app default)" wherever access is listed.
 - Moving a NestJS project to Marlin: `marlin migrate .` reads the NestJS project at the given
   folder and writes a Marlin project with the same modules, controllers, providers, DTOs with
   their validation, and guards, then lists what it couldn't carry over. `--dir` names the folder

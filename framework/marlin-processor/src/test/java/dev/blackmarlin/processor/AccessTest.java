@@ -34,7 +34,72 @@ class AccessTest {
     void aRouteThatSaysNothingFailsTheBuild() {
         api("", "@Get(\"/orders\") public String list() { return \"\"; }")
             .assertError("GET /api/orders (Api.list) doesn't say who may call it, and routes are denied by default",
-                "Add @Public, @Authenticated, @Roles(...) or @Permission(...) to the method or to Api.");
+                "Add @Public, @Authenticated, @Roles(...) or @Permission(...) to the method or to Api,");
+    }
+
+    /** {@code @Authenticated} on the root module (ADR 0034), a feature module with {@code Api}, and {@code moreSources}. */
+    private static Compilation withDefault(String rootAnnotations, String featureAnnotations, String controllerAnnotations,
+                                           String body) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.AppModule", IMPORTS + rootAnnotations + "\n@Module(imports = OrdersModule.class) public final class AppModule {}");
+        sources.put("shop.OrdersModule", IMPORTS + featureAnnotations + "\n@Module(controllers = Api.class) public final class OrdersModule {}");
+        sources.put("shop.Api", IMPORTS + controllerAnnotations + "\n@Controller(\"/api\")\npublic class Api {\n"
+            + "    public Api() {}\n" + body + "\n}");
+        return Compilation.compile(sources);
+    }
+
+    @Test
+    void authenticatedOnTheRootModuleIsTheDefaultForRoutesWithoutARule() {
+        Compilation compilation = withDefault("@Authenticated", "", "", """
+            @Get("/orders") public String list() { return ""; }
+            @Get("/health") @Public public String health() { return ""; }
+            @Delete("/orders/{id}") @Roles("ADMIN") public void delete(@Param String id) {}
+            """);
+        compilation.assertSucceeded();
+        // The feature module's wiring holds its routes; the root's default reaches it through the import.
+        String wiring = compilation.generatedSource("shop.OrdersModule_Wiring");
+        assertTrue(wiring.contains("// GET /api/orders -> Api.list (signed in, the app default)"), wiring);
+        assertTrue(wiring.contains("app.access(dev.blackmarlin.core.access.AccessRule.authenticated())"), wiring);
+        assertTrue(wiring.contains("// GET /api/health -> Api.health (public)"), wiring);
+        assertTrue(wiring.contains("// DELETE /api/orders/{id} -> Api.delete (role ADMIN)"), wiring);
+
+        String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"from\":\"app default\",\"summary\":\"signed in\"}"), metadata);
+        assertFalse(metadata.contains("\"from\":\"app default\",\"summary\":\"public\""), metadata);
+    }
+
+    @Test
+    void aControllersRuleStillWinsOverTheDefault() {
+        Compilation compilation = withDefault("@Authenticated", "", "@Roles(\"SUPPORT\")", "@Get public String list() { return \"\"; }");
+        compilation.assertSucceeded();
+        String wiring = compilation.generatedSource("shop.OrdersModule_Wiring");
+        assertTrue(wiring.contains("// GET /api -> Api.list (role SUPPORT)"), wiring);
+    }
+
+    @Test
+    void theDefaultGoesOnTheRootModule() {
+        withDefault("", "@Authenticated", "", "@Get public String list() { return \"\"; }")
+            .assertError("@Authenticated on OrdersModule sets the app's default access rule, so it goes on the root module,"
+                + " which nothing imports; AppModule imports OrdersModule. Move @Authenticated to the root module");
+    }
+
+    @Test
+    void onlyAuthenticatedCanBeTheDefault() {
+        withDefault("@Public", "", "@Authenticated", "@Get public String list() { return \"\"; }")
+            .assertError("@Public on AppModule would be the app's default access rule, but only @Authenticated can be: a public"
+                + " default would open every route that forgot its rule.");
+        withDefault("@Roles(\"ADMIN\")", "", "@Authenticated", "@Get public String list() { return \"\"; }")
+            .assertError("@Roles on AppModule would be the app's default access rule, but only @Authenticated can be: a default"
+                + " role or permission hides which routes really need it.");
+        withDefault("", "@Permission(\"orders:read\")", "@Authenticated", "@Get public String list() { return \"\"; }")
+            .assertError("@Permission on OrdersModule would be the app's default access rule");
+    }
+
+    @Test
+    void withoutTheDefaultAForgottenRuleStillFailsTheBuild() {
+        withDefault("", "", "", "@Get public String list() { return \"\"; }")
+            .assertError("GET /api (Api.list) doesn't say who may call it, and routes are denied by default",
+                "or @Authenticated to the root module to make signed-in callers the app's default.");
     }
 
     @Test

@@ -220,6 +220,8 @@ fn openapi(project: &Project, meta: &Value) -> Value {
         else { operation.insert("security".into(), json!([{"bearerAuth":[]}])) ; }
         if access["roles"].is_array() && !access["roles"].as_array().unwrap().is_empty() { operation.insert("x-marlin-roles".into(), access["roles"].clone()); }
         if access["permissions"].is_array() && !access["permissions"].as_array().unwrap().is_empty() { operation.insert("x-marlin-permissions".into(), access["permissions"].clone()); }
+        // Routes relying on the root module's @Authenticated (ADR 0034) say so, for review.
+        if access["from"] == "app default" { operation.insert("x-marlin-access-from".into(), json!("app default")); }
         paths.entry(path).or_insert_with(|| json!({}))[method] = Value::Object(operation);
     }
     let mut schemas = Map::new();

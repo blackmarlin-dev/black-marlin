@@ -409,6 +409,38 @@ step "marlin security lock, then diff fails when a route becomes more open"
   mv "$controller.orig" "$controller" && rm diff.txt
 )
 
+step "marlin new --auth-default: signed in by default, g co follows it, and the diff catches a route falling back"
+(
+  "$marlin" new secure-api --features security --auth-default >/dev/null
+  cd secure-api
+  grep -q "^@Authenticated$" src/main/java/com/example/secureapi/AppModule.java \
+    || { echo "error: marlin new --auth-default didn't put @Authenticated on AppModule" >&2; exit 1; }
+  "$marlin" g co orders >/dev/null
+  controller=$(find src/main/java -name OrdersController.java)
+  if grep -q "^@Authenticated$" "$controller"; then
+    echo "error: marlin g co wrote @Authenticated although the app's default already requires it" >&2; exit 1
+  fi
+  ./gradlew --quiet build
+  grep -q "GET /orders answers 401 without credentials" build/test-results/test/*AccessTest*.xml \
+    || { echo "error: the generated AccessTest didn't check the route on the app default" >&2; exit 1; }
+  "$marlin" routes | grep -qE "^GET +/orders +signed in \(app default\)" \
+    || { echo "error: marlin routes didn't mark GET /orders as on the app default" >&2; exit 1; }
+  # Lock it with a rule of its own, then take the rule away: the route falls back to the default.
+  perl -pi -e 's/^\@Controller\("\/orders"\)$/\@Authenticated\n\@Controller("\/orders")/; s/^import dev\.blackmarlin\.annotations\.Controller;$/import dev.blackmarlin.annotations.Authenticated;\nimport dev.blackmarlin.annotations.Controller;/' "$controller"
+  grep -q "^@Authenticated$" "$controller" || { echo "error: couldn't add @Authenticated to $controller" >&2; exit 1; }
+  ./gradlew --quiet classes
+  "$marlin" security lock >/dev/null
+  git add -A && git commit -q -m "Orders, locked"
+  sed -i.bak '/^@Authenticated$/d; /^import dev.blackmarlin.annotations.Authenticated;$/d' "$controller" && rm "$controller.bak"
+  ./gradlew --quiet classes
+  if "$marlin" security diff --against HEAD | tee diff.txt; then
+    echo "error: marlin security diff passed although GET /orders now relies on the app default" >&2; exit 1
+  fi
+  grep -qE "ON DEFAULT +GET /orders +was signed in, now signed in \(app default\)" diff.txt \
+    || { echo "error: marlin security diff didn't report GET /orders as on the app default" >&2; exit 1; }
+  rm diff.txt
+)
+
 step "marlin add access: roles and groups in the database, migrated and tested on Postgres"
 (
   cd agent-api

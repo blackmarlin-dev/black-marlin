@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import dev.blackmarlin.core.Marlin;
 import dev.blackmarlin.core.json.Json;
+import dev.blackmarlin.openapi.app.ProfileModule;
 import dev.blackmarlin.openapi.app.ReportsModule;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -85,6 +86,20 @@ class SpecBuilderTest {
         Map<String, Object> get = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("paths"))
             .get("/reports/payouts")).get("get");
         assertEquals("PT10M", get.get("x-second-factor"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void routesOnTheAppDefaultSaySo() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ProfileModule.class)));
+        Map<String, Object> paths = (Map<String, Object>) spec.get("paths");
+        Map<String, Object> me = (Map<String, Object>) ((Map<String, Object>) paths.get("/profile")).get("get");
+        assertEquals("app default", me.get("x-marlin-access-from"));
+        assertEquals("Requires: signed in (the app's default).", me.get("description"));
+        assertEquals("Not signed in, or the credential is invalid",
+            ((Map<String, Object>) responses(spec, "/profile").get("401")).get("description"));
+        Map<String, Object> terms = (Map<String, Object>) ((Map<String, Object>) paths.get("/profile/terms")).get("get");
+        assertEquals(null, terms.get("x-marlin-access-from"), "its own @Public");
     }
 
     @Test

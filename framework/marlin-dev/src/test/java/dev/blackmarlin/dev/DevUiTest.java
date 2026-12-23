@@ -75,6 +75,7 @@ class DevUiTest {
             assertEquals("dev.blackmarlin.dev.app.OrderNotFound", error.get("exception"));
             assertEquals(404, ((Number) error.get("status")).intValue());
             assertEquals("Order not found", error.get("title"));
+            assertEquals("public", route.get("access"), "who may call it, as the build resolved it");
         }
     }
 

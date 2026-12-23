@@ -16,7 +16,7 @@ plain text.
 
 | Command | What it does |
 | --- | --- |
-| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile |
+| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile, `--auth-default` (with `--features security`) makes [signed-in callers the default](security.md#signed-in-by-default) |
 | `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](http-client.md)); `marlin g event <name> [--topic t]` an `@Event` record and `marlin g consumer <name> --event <Event>` a `@Consumer` and its test ([Kafka events](kafka.md)); `marlin g grpc <name>` a `.proto` file, its `@GrpcService` class and a test, and `marlin g grpc-client <name> --proto <file>` a `@GrpcClient` for another service ([gRPC](grpc.md)) |
 | `marlin add <capability>...` / `remove` | Several at once, in order: `marlin add redis queue cache` or `redis,queue,cache`. Capabilities: postgres, redis, [kafka](kafka.md), [grpc](grpc.md), [consul](service-discovery.md#consul), [cache](caching.md), security, access, accounts, [oauth2](security.md#sign-in-with-google-github-and-others), cors, http-client, [scheduler](scheduler.md), [queue](queue.md), [locks](locks.md), [storage](files.md#storage), [template, handlebars](templates.md), [mail](mail.md), [secrets](configuration.md#secrets), [ops](ops.md), openapi, ai, dev-ui, native, format |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](deployment.md) |

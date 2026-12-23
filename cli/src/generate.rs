@@ -459,11 +459,11 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
     };
     let secured = has_security(project);
-    plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(template, &values), secured)));
+    plan.files.push((dir.join(format!("{class}.java")), access_for(project, &fill(template, &values), secured)));
     match kind {
         Kind::Controller => plan.files.push((
             project.test_dir_for(&dir).join(format!("{class}Test.java")),
-            with_access(&fill(t::CONTROLLER_TEST, &values), secured),
+            access_for(project, &fill(t::CONTROLLER_TEST, &values), secured),
         )),
         Kind::Service => plan.files.push((
             project.test_dir_for(&dir).join(format!("{class}Test.java")),
@@ -694,7 +694,7 @@ fn plan_grpc(project: &Project, mut plan: Plan, dir: &Path, pkg: &str, simple: &
     let values = [("pkg", pkg), ("protoPkg", proto_pkg.as_str()), ("basePkg", project.base_package.as_str()), ("Name", simple),
         ("proto", proto_name.as_str())];
     plan.files.push((proto, fill(t::GRPC_PROTO, &values)));
-    plan.files.push((dir.join(format!("{class}.java")), with_access(&fill(t::GRPC_SERVICE, &values), secured)));
+    plan.files.push((dir.join(format!("{class}.java")), access_for(project, &fill(t::GRPC_SERVICE, &values), secured)));
     // TestApp.grpc calls aren't signed in; @WithUser covers the HTTP client only.
     let (stub, user_import) = if secured {
         (format!("app.grpcAs(TestUser.of(\"ada\"), {simple}Grpc::newBlockingStub)"), "import dev.blackmarlin.testing.TestUser;\n")
@@ -1064,7 +1064,7 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
             ("repositoryClass", repository_class.as_str()),
             ("dbModule", db_module.as_str()),
         ];
-        let mut source = with_access(&fill(template, &values), secured);
+        let mut source = access_for(project, &fill(template, &values), secured);
         if template == t::RES_DATA_MODULE && !db_module_fqn.starts_with(&format!("{file_pkg}.")) {
             source = add_import(&source, &db_module_fqn);
         }
@@ -1327,6 +1327,33 @@ fn has_postgres(project: &Project) -> bool {
 
 fn has_security(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("// marlin:security"))
+}
+
+/// Whether the root module's `@Authenticated` makes signed-in callers the app's default (ADR 0034).
+pub fn has_auth_default(project: &Project) -> bool {
+    let root = project.java_main().join(project.base_package.replace('.', "/")).join("AppModule.java");
+    std::fs::read_to_string(root).is_ok_and(|text| {
+        let before = text.split("@Module").next().unwrap_or("");
+        before.lines().any(|l| l.trim() == "@Authenticated")
+    })
+}
+
+/// [`with_access`] for this app: with the app default, a new controller carries no access line,
+/// since routes without one already need a signed-in caller; its test still signs in.
+fn access_for(project: &Project, source: &str, secured: bool) -> String {
+    if secured && has_auth_default(project) { with_default_access(source) } else { with_access(source, secured) }
+}
+
+fn with_default_access(source: &str) -> String {
+    let mut out = source.to_string();
+    for what in ["routes", "rpcs"] {
+        out = out.replace(
+            &format!("// Who may call these {what}: @Public, @Authenticated, @Roles(...) or @Permission(...).\n{{{{access}}}}\n"),
+            &format!("// Who may call these {what}: signed-in callers, the app's default (@Authenticated on AppModule).\n\
+                      // @Public, @Roles(...) or @Permission(...) here or on a method changes that.\n"),
+        );
+    }
+    with_access(&out.replace("{{access}}\n", ""), true)
 }
 
 /// Fills the access placeholders: routes are denied by default, so a new controller starts
@@ -1713,6 +1740,36 @@ mod tests {
         assert!(super::with_access(test, false).contains("\n\n@MarlinTest"));
         let signed_in = super::with_access(test, true);
         assert!(signed_in.contains("@WithUser\n@MarlinTest") && signed_in.contains("import dev.blackmarlin.testing.WithUser;"));
+    }
+
+    #[test]
+    fn with_the_app_default_a_controller_carries_no_access_line() {
+        let controller = format!("package a;\n\nimport dev.blackmarlin.annotations.Controller;\n\n{}\n@Controller(\"/x\")\nclass X {{}}\n",
+            "// Who may call these routes: @Public, @Authenticated, @Roles(...) or @Permission(...).\n{{access}}");
+        let out = super::with_default_access(&controller);
+        assert!(out.contains("signed-in callers, the app's default (@Authenticated on AppModule).\n\
+            // @Public, @Roles(...) or @Permission(...) here or on a method changes that.\n@Controller"), "{out}");
+        assert!(!out.contains("{{access}}") && !out.contains("import dev.blackmarlin.annotations.Authenticated;"), "{out}");
+        let test = "package a;\n\nimport dev.blackmarlin.testing.MarlinTest;\n\n{{testUser}}\n@MarlinTest(AppModule.class)\nclass XTest {}\n";
+        assert!(super::with_default_access(test).contains("@WithUser\n@MarlinTest"), "the test still signs in");
+
+        let root = std::env::temp_dir().join(format!("marlin-auth-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = crate::project::Project {
+            root: root.clone(),
+            name: "shop".into(),
+            base_package: "com.acme.shop".into(),
+            architecture: crate::arch::Arch::Feature,
+            architecture_set: true,
+        };
+        let dir = project.java_main().join("com/acme/shop");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AppModule.java"), "package com.acme.shop;\n\n@Module(imports = A.class)\nfinal class AppModule {}\n").unwrap();
+        assert!(!super::has_auth_default(&project));
+        std::fs::write(dir.join("AppModule.java"), "package com.acme.shop;\n\n@Authenticated\n@Module(imports = A.class)\nfinal class AppModule {}\n").unwrap();
+        assert!(super::has_auth_default(&project));
+        assert!(!super::access_for(&project, &controller, true).contains("@Authenticated\n@Controller"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     use super::*;
