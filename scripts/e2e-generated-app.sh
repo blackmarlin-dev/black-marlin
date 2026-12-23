@@ -265,22 +265,31 @@ cd "$work"
 "$marlin" new tsshop >/dev/null
 cd tsshop
 "$marlin" g res orders >/dev/null
-cp "$repo/scripts/e2e/ts-client/PaymentsController.java" src/main/java/com/example/tsshop/orders/controller/
+cp "$repo/scripts/e2e/ts-client/PaymentsController.java" "$repo/scripts/e2e/ts-client/StockController.java" \
+  src/main/java/com/example/tsshop/orders/controller/
 module=src/main/java/com/example/tsshop/orders/OrdersModule.java
-sed -i.bak 's/    controllers = OrdersController.class,/    controllers = {OrdersController.class, PaymentsController.class},/; s/^import com.example.tsshop.orders.controller.OrdersController;/import com.example.tsshop.orders.controller.OrdersController;\
-import com.example.tsshop.orders.controller.PaymentsController;/' "$module" && rm -f "$module.bak"
+sed -i.bak 's/    controllers = OrdersController.class,/    controllers = {OrdersController.class, PaymentsController.class, StockController.class},/; s/^import com.example.tsshop.orders.controller.OrdersController;/import com.example.tsshop.orders.controller.OrdersController;\
+import com.example.tsshop.orders.controller.PaymentsController;\
+import com.example.tsshop.orders.controller.StockController;/' "$module" && rm -f "$module.bak"
 set +e
 "$marlin" ts-client --check > ts-check.txt 2>&1
 code=$?
 set -e
 [ "$code" = 1 ] || { cat ts-check.txt; echo "error: marlin ts-client --check passed before the client was written" >&2; exit 1; }
-"$marlin" ts-client --out ../web/api
+"$marlin" ts-client --out ../web/api --react
 grep -q "^  out: ../web/api$" marlin.yml || { echo "error: marlin ts-client didn't save ts-client.out" >&2; exit 1; }
+grep -q "^  react: true$" marlin.yml || { echo "error: marlin ts-client --react didn't save ts-client.react" >&2; exit 1; }
 "$marlin" ts-client --check
-mkdir -p ../ts-tools && (cd ../ts-tools && npm init -y >/dev/null && npm install --silent --no-audit --no-fund typescript@7 >/dev/null)
+mkdir -p ../ts-tools && (cd ../ts-tools && npm init -y >/dev/null && npm install --silent --no-audit --no-fund typescript@7 \
+  react@19 react-dom@19 @types/react@19 @types/react-dom@19 jsdom @types/jsdom >/dev/null)
 cp "$repo/scripts/e2e/ts-client/check.ts" ../web/check.ts
 ../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
   --module commonjs --outDir ../web/dist ../web/check.ts
+# The query cache and the React hooks (ADR 0043), with React and jsdom from ts-tools.
+ln -s ../ts-tools/node_modules ../web/node_modules
+cp "$repo/scripts/e2e/ts-client/cache-check.ts" "$repo/scripts/e2e/ts-client/react-check.ts" ../web/
+../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
+  --module commonjs --esModuleInterop --skipLibCheck --outDir ../web/dist ../web/cache-check.ts ../web/react-check.ts
 ./gradlew --quiet installDist
 port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 # The client contract is on, with a token, so the frontend side can read it like staging.
@@ -294,6 +303,10 @@ for _ in $(seq 1 60); do
 done
 node ../web/dist/check.js "http://127.0.0.1:$port" > ts-run.txt 2>&1 || true
 cat ts-run.txt
+node ../web/dist/cache-check.js "http://127.0.0.1:$port" > ts-cache.txt 2>&1 || true
+cat ts-cache.txt
+node ../web/dist/react-check.js "http://127.0.0.1:$port" > ts-react.txt 2>&1 || true
+cat ts-react.txt
 # One file, read from the running app as a frontend developer would, without the backend.
 mkdir -p ../web-one
 (cd ../web-one && CONTRACT_TOKEN=e2e-contract "$marlin" ts-client --from "http://127.0.0.1:$port" \
@@ -332,14 +345,16 @@ cat ts-pkg-run.txt
 kill "$app_pid"; wait "$app_pid" 2>/dev/null || true
 trap - EXIT
 grep -q "^ts-client OK" ts-run.txt || { cat app.log; echo "error: the TypeScript client's calls failed" >&2; exit 1; }
+grep -q "^cache OK" ts-cache.txt || { cat app.log; echo "error: the TypeScript client's query cache failed" >&2; exit 1; }
+grep -q "^react OK" ts-react.txt || { cat app.log; echo "error: the generated React hooks failed" >&2; exit 1; }
 grep -q "^ts-client OK" ts-one-run.txt || { cat app.log; echo "error: the one-file TypeScript client's calls failed" >&2; exit 1; }
 grep -q "^ts-client OK" ts-pkg-run.txt || { cat app.log; echo "error: the packaged client's calls failed" >&2; exit 1; }
-# The package's runtime.js and runtime.d.ts are compiled from runtime.ts and checked in.
+# The package's runtime, cache and React files are compiled from the .ts files and checked in.
 "$repo/cli/templates/ts-client/compile.sh" "$PWD/../ts-tools/node_modules/.bin/tsc" "$PWD/../web-pkg" >/dev/null
-for f in runtime.js runtime.d.ts; do
+for f in runtime.js runtime.d.ts cache.js cache.d.ts react.js react.d.ts; do
   cmp -s "../web-pkg/$f" "$repo/cli/templates/ts-client/$f" || {
     diff "../web-pkg/$f" "$repo/cli/templates/ts-client/$f" | head -20
-    echo "error: cli/templates/ts-client/$f doesn't match runtime.ts. Run cli/templates/ts-client/compile.sh <path to tsc> and commit both files." >&2
+    echo "error: cli/templates/ts-client/$f doesn't match its .ts file. Run cli/templates/ts-client/compile.sh <path to tsc> and commit the results." >&2
     exit 1
   }
 done

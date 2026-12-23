@@ -163,6 +163,13 @@ public User create(@Body CreateUserRequest request) {
 
 See [Validation & parameter binding](validation-and-binding.md) for the full list of validation constraints.
 
+## Telling clients what a change refreshes
+
+The TypeScript client's [query cache](../guides/frontend-client.md#what-refreshes-after-a-change)
+refreshes the GET routes under a path after a change under it. Where paths don't say it, tag the
+routes: `@Changes("stock")` on the route that changes data, `@Reads("stock")` on the routes that
+show it. On a controller, `@Reads` covers its GET routes and `@Changes` the others.
+
 ## Using `Context` directly
 
 When you need full control over the HTTP exchange—reading cookies, setting response headers, streaming bytes, or redirecting—add `Context ctx` as a method parameter:

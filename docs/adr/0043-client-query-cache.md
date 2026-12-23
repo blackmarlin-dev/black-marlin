@@ -1,6 +1,6 @@
 # 0043. A query cache in the TypeScript client, with keys and invalidation from the backend
 
-**Status:** proposed, before launch · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
 
 ## Context
 The generated client (`marlin ts-client`) calls the API with typed functions, retries, timeouts,
@@ -72,6 +72,54 @@ on request.
 
 Tags change `marlin-metadata.json`, so `cli/src/metadata.rs` and the OpenAPI builder change with
 them.
+
+## Phase 1 as built
+- **Backend:** `@Reads` and `@Changes` (marlin-annotations) on route methods or a `@Controller`.
+  A controller's `@Reads` covers its GET routes and its `@Changes` the others.
+  - Each route's tags go into the metadata as `"reads"` and `"changes"`, and into OpenAPI as
+    `x-marlin-reads` and `x-marlin-changes`.
+  - The build fails on `@Reads` on a route that isn't GET, `@Changes` on a GET, a tag that
+    isn't a plain name, or either annotation on a class that isn't a controller.
+  - A changed tag that no route reads is a warning, not an error, because a library's routes may
+    read it.
+- **The cache is its own file**, `cache.ts`. The client tells an optional `cache` link (in
+  `ClientOptions`) about each change that succeeded, and calls `reset()` when the signed-in user
+  changes. Bundlers leave the cache out unless the app imports `createCache`. Measured with
+  esbuild, minified, on the e2e's tsshop app:
+  - a client without the cache: 14.0 KB (5.4 KB gzipped), with no cache code in it;
+  - with the cache and the React hooks: 21.0 KB (7.9 KB gzipped).
+- **Keys** are the call's key (`[group, name, args]`, args with sorted keys) plus the cache's
+  `scope()`, such as the tenant. Rather than putting the user in the key, the generated
+  `tokens()` and `session()` clear the cache on signing in and out. Refreshing tokens and
+  stepping up don't clear it.
+- **Refreshing after a change:**
+  - Paths: the change's path up to its first parameter contains the GET route's path.
+  - Tags: the routes share a tag.
+  - Answers: a PUT or PATCH of one record that returns it updates that record's GET query
+    instead of refetching it. A POST's answer doesn't update anything, because it would replace
+    a list with one record.
+- **Queries:**
+  - shared entries and requests;
+  - `staleTime` (default 0) and `gcTime` (default 5 minutes);
+  - refetch on focus and when the network comes back, with `cache.focus()` and
+    `cache.online()` for React Native;
+  - `refetchInterval`, `enabled`, `initialData` and `placeholderData`;
+  - `fetch`, `prefetch`, `get`, `set` (which returns the old data, for rollback), `invalidate`
+    (everything, a tag, a path or a call), `clear` and `entries()`;
+  - infinite queries over `Slice`, whose refresh fetches as many pages as were shown.
+
+  Timers are unref'd, so the cache doesn't keep a Node process alive.
+- **React** (`--react`, saved as `ts-client.react` in marlin.yml): `createHooks(cache)` gives
+  `useQuery` (with `select`), `useSuspenseQuery`, `useInfiniteQuery` and `useMutation`
+  (`mutate`, `mutateAsync`, `onMutate`, `onSuccess`, `onError`, `onSettled`), on
+  `useSyncExternalStore`.
+  - Hooks rather than a provider, so there's no context to set up.
+  - In a package, the hooks are a second entry (`<name>/react`) with React as a peer dependency.
+- **TanStack:** each call has `route` and `options(args)`, which gives `queryKey`, `queryFn`
+  and `meta` (path and tags). `tanstack(queryClient)` is a cache link that invalidates matching
+  queries and clears on sign-in changes.
+- The e2e runs the cache and a jsdom React component against a live app, beside the existing
+  client checks.
 
 ## Not doing
 - A general state manager: the cache holds server data, not UI state.

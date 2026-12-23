@@ -60,6 +60,12 @@ final class SpecBuilder {
             Map<String, Object> operation = new LinkedHashMap<>();
             operation.put("operationId", controller + "_" + handler.substring(handler.indexOf('#') + 1));
             operation.put("tags", List.of(controller.replace("Controller", "")));
+            // Cache tags (ADR 0043): what a GET reads and what a change refreshes, for client generators.
+            for (String kind : List.of("reads", "changes")) {
+                if (route.get(kind) instanceof List<?> tags && !tags.isEmpty()) {
+                    operation.put("x-marlin-" + kind, tags);
+                }
+            }
             List<Object> parameters = new ArrayList<>();
             for (Map<String, Object> p : (List<Map<String, Object>>) route.get("params")) {
                 Map<String, Object> parameter = new LinkedHashMap<>();

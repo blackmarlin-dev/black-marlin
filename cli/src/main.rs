@@ -190,6 +190,10 @@ enum Command {
         /// The package's version, instead of the app's (app.version, or the Gradle version).
         #[arg(long = "version", requires = "package")]
         package_version: Option<String>,
+        /// Also write React hooks over the query cache: useQuery, useMutation, useInfiniteQuery
+        /// (react.ts). Saved in marlin.yml when run in the backend project.
+        #[arg(long)]
+        react: bool,
     },
 
     /// The services in this folder (or beside this project): each one's dev port and what it calls.
@@ -572,7 +576,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 },
             }
         }
-        Command::TsClient { out, check, from, token_env, package, package_version } => {
+        Command::TsClient { out, check, from, token_env, package, package_version, react } => {
             let project = match from {
                 Some(_) => project::Project::find(dir.as_deref()).ok(),
                 None => Some(project::Project::find(dir.as_deref())?),
@@ -584,6 +588,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 token_env: token_env.as_deref(),
                 package: package.as_deref(),
                 version: package_version.as_deref(),
+                react,
             };
             tsclient::run(project.as_ref(), options).map(Some)
         }

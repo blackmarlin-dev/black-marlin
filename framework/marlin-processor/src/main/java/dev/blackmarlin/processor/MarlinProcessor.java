@@ -48,6 +48,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.annotations.ContractStub",
     "dev.blackmarlin.annotations.Config",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.NoCompression", "dev.blackmarlin.annotations.Transactional",
+    "dev.blackmarlin.annotations.Reads", "dev.blackmarlin.annotations.Changes",
     "dev.blackmarlin.annotations.QueryBudget",
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
@@ -263,10 +264,14 @@ public final class MarlinProcessor extends AbstractProcessor {
     }
 
     private static final Pattern PATH_PARAM = Pattern.compile("\\{([A-Za-z0-9_]+)}");
+    private static final Pattern CACHE_TAG = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]*");
 
     private final List<String> wirings = new ArrayList<>();
     private final List<String> moduleJson = new ArrayList<>();
     private final List<String> routeJson = new ArrayList<>();
+    /** Cache tags (ADR 0043): those GET routes read, and the first route that changes each. */
+    private final Set<String> readTags = new HashSet<>();
+    private final Map<String, Element> changedTags = new LinkedHashMap<>();
     private final Map<String, String> schemaJson = new TreeMap<>();
     // Enum constants by enum, and public methods by provider class: for `marlin g test` and OpenAPI.
     private final Map<String, String> enumJson = new TreeMap<>();
@@ -925,6 +930,23 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+        for (String kind : List.of("Reads", "Changes")) {
+            TypeElement tagAnnotation = processingEnv.getElementUtils().getTypeElement(A + kind);
+            if (tagAnnotation == null) {
+                continue;
+            }
+            for (Element element : round.getElementsAnnotatedWith(tagAnnotation)) {
+                if (element instanceof TypeElement) {
+                    if (annotation(element, A + "Controller") == null) {
+                        error(element, "@" + kind + " on a class goes on a @Controller, where it covers each route. Add @Controller to "
+                            + element.getSimpleName() + ", or put @" + kind + " on its route methods.");
+                    }
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
+                    error(element, "@" + kind + " goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to "
+                        + element.getSimpleName() + ", or remove @" + kind + ".");
+                }
+            }
+        }
         TypeElement budgetAnnotation = processingEnv.getElementUtils().getTypeElement(A + "QueryBudget");
         if (budgetAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(budgetAnnotation)) {
@@ -956,6 +978,14 @@ public final class MarlinProcessor extends AbstractProcessor {
         cacheChecks.collect(round, this::error);
         errorRules().collect(round, this::error);
         if (round.processingOver()) {
+            changedTags.forEach((tag, element) -> {
+                if (!readTags.contains(tag)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, "@Changes(\"" + tag + "\") on "
+                        + element.getSimpleName() + " refreshes nothing: no GET route here has @Reads(\"" + tag + "\"). Add it to the"
+                        + " routes that show that data, or fix the tag's spelling. (A library's routes may read it; then ignore this.)",
+                        element);
+                }
+            });
             // Checked last so every module has been seen. Apps without modules create repositories themselves.
             seenRepositories.forEach((name, element) -> {
                 if (sawModule && !listedRepositories.contains(name)) {
@@ -2280,6 +2310,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + lambda
                     + "        }, " + q(source) + ");\n");
 
+                List<String> reads = cacheTags("Reads", controller, method, httpMethod.equals("GET"));
+                List<String> changes = cacheTags("Changes", controller, method, !httpMethod.equals("GET"));
+                readTags.addAll(reads);
+                changes.forEach(tag -> changedTags.putIfAbsent(tag, method));
                 routeJson.add("{\"method\":" + q(httpMethod) + ",\"path\":" + q(path)
                     + ",\"handler\":" + q(source)
                     + ",\"module\":" + q(module.getQualifiedName().toString())
@@ -2298,6 +2332,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue || streamLocal != null ? 200 : 204)
                     + (streamLocal != null ? ",\"events\":true" : "")
                     + ",\"stub\":" + (annotation(method, A + "ContractStub") != null)
+                    + ",\"reads\":" + qList(reads) + ",\"changes\":" + qList(changes)
                     + ",\"errors\":" + ERRORS_MARK + declaredErrors(method) + "\u0000"
                     + "}");
             }
@@ -2606,6 +2641,40 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return null;
             }
             return found;
+        }
+
+        /**
+         * A route's cache tags of one kind (ADR 0043): its controller's, when they apply to this
+         * method, then its own. @Reads belongs on GET routes, @Changes on the others.
+         */
+        private List<String> cacheTags(String kind, TypeElement controller, ExecutableElement method, boolean applies) {
+            AnnotationMirror own = annotation(method, A + kind);
+            if (own != null && !applies) {
+                fail(method, kind.equals("Reads")
+                    ? "@Reads on " + method.getSimpleName() + " has no effect: only GET answers are cached. Put @Changes on a route"
+                        + " that changes data, or remove @Reads."
+                    : "@Changes on " + method.getSimpleName() + " has no effect: a GET route doesn't change data, and the client"
+                        + " caches its answer. Make it a @Post, @Put, @Patch or @Delete route, or use @Reads.");
+                return List.of();
+            }
+            List<String> tags = new ArrayList<>();
+            for (AnnotationMirror mirror : applies ? new AnnotationMirror[] {annotation(controller, A + kind), own}
+                : new AnnotationMirror[0]) {
+                if (mirror == null) {
+                    continue;
+                }
+                Object raw = value(mirror, "value").getValue();
+                for (Object item : raw instanceof List<?> list ? list : List.of(raw)) {
+                    String tag = String.valueOf(item instanceof AnnotationValue av ? av.getValue() : item);
+                    if (!CACHE_TAG.matcher(tag).matches()) {
+                        fail(mirror == own ? method : controller, "@" + kind + " has the tag " + q(tag) + ". Tags are letters, digits"
+                            + " and . _ : -, starting with a letter or digit, such as @" + kind + "(\"orders\").");
+                    } else if (!tags.contains(tag)) {
+                        tags.add(tag);
+                    }
+                }
+            }
+            return tags;
         }
 
         private List<String> names(AnnotationMirror mirror, String annotation, String where, Element element, boolean hasRules) {

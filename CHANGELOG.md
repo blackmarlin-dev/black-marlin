@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Query cache in the TypeScript client (ADR 0043, phase 1):** `createCache()` keeps API data,
+  shares requests, refreshes stale data in the background and on focus or reconnect, and pages
+  through `Slice` routes. After a POST, PUT, PATCH or DELETE it refreshes the queries it affects:
+  by path, by the new `@Reads` and `@Changes` tags on routes, or from the record a PUT or PATCH
+  returns. Signing in and out clears it. `marlin ts-client --react` adds `useQuery`,
+  `useSuspenseQuery`, `useInfiniteQuery` and `useMutation`. Teams on TanStack Query get
+  `api.orders.findOne.options(args)` and `tanstack(queryClient)` for the same refreshing. Apps
+  that don't import the cache don't bundle it.
 - **Server-sent events (ADR 0064):** a route method that takes an `EventStream` keeps the response
   open and sends events as they happen: `stream.send("order.paid", order)`, with ids, retry hints
   and `lastEventId()` for clients that reconnect. Its other arguments are checked first, so a bad

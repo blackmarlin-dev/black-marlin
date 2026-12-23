@@ -7,6 +7,7 @@ import dev.blackmarlin.core.Marlin;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.openapi.app.ProfileModule;
 import dev.blackmarlin.openapi.app.ReportsModule;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -34,6 +35,10 @@ class SpecBuilderTest {
         Map<String, Object> content = (Map<String, Object>) ((Map<String, Object>) json.get("200")).get("content");
         assertEquals(true, content.containsKey("application/json"));
         assertFalse(json.containsKey("206"));
+        Map<String, Object> latest = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) spec.get("paths"))
+            .get("/reports/latest")).get("get");
+        assertEquals(List.of("reports"), latest.get("x-marlin-reads"));
+        assertFalse(latest.containsKey("x-marlin-changes"));
 
         Map<String, Object> page = (Map<String, Object>) responses(spec, "/reports/dashboard").get("200");
         assertEquals(Map.of("text/html", Map.of("schema", Map.of("type", "string"))), page.get("content"));
