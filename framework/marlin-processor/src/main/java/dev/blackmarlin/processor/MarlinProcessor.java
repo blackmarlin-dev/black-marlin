@@ -337,6 +337,9 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, String> workerQueues = new HashMap<>();
     /** Modules whose routes fall back to their root module's @Authenticated (ADR 0034): the root and what it imports. */
     private final Set<String> defaultModules = new HashSet<>();
+    /** The modules this compilation wires, and the modules they import (ADR 0056). */
+    private final Set<String> ownModules = new TreeSet<>();
+    private final Set<String> importedModules = new LinkedHashSet<>();
     private LeaderMethods leaderMethods;
     /** Checked @Leader methods; null for one with errors, so each is reported once. */
     private final Map<Element, LeaderMethods.Method> leaderChecks = new HashMap<>();
@@ -1470,6 +1473,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             for (TypeElement provider : providers) {
                 collectService(provider);
             }
+            ownModules.add(module.getQualifiedName().toString());
+            imports.forEach(t -> importedModules.add(t.getQualifiedName().toString()));
             moduleJson.add("{\"name\":" + q(module.getSimpleName().toString())
                 + ",\"type\":" + q(module.getQualifiedName().toString())
                 + ",\"wiring\":" + q((pkg.isEmpty() ? "" : pkg + ".") + wiringName)
@@ -3118,10 +3123,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 schemas.append(q(e.getKey())).append(':').append(e.getValue());
             }
             schemas.append('}');
-            FileObject metadata = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "",
-                "META-INF/marlin/marlin-metadata.json");
-            try (Writer w = metadata.openWriter()) {
-                w.write("{\n  \"version\": 1,\n  \"generator\": " + q("marlin-processor " + VERSION) + ",\n"
+            String body = "{\n  \"version\": 1,\n  \"generator\": " + q("marlin-processor " + VERSION) + ",\n"
                     + "  \"fingerprint\": " + q(fingerprint(schemas.toString())) + ",\n"
                     + "  \"modules\": [\n    " + String.join(",\n    ", moduleJson) + "\n  ],\n"
                     + "  \"routes\": [\n    " + String.join(",\n    ", routeJson) + "\n  ],\n"
@@ -3137,10 +3139,81 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "],\n"
                     + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "],\n"
                     + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "], \"clients\": ["
-                    + String.join(",", grpcClientsJson.values()) + "]}\n}\n");
+                    + String.join(",", grpcClientsJson.values()) + "]}";
+            writeResource("META-INF/marlin/marlin-metadata.json",
+                body + ",\n  \"libraries\": [" + String.join(",\n", libraryMetadata()) + "]\n}\n");
+            // A copy without the libraries, for apps compiled against this one as a library: they find it
+            // from any of its modules, since a module's name is all an app's imports know.
+            String copy = LIBRARY_DIR + ownModules.iterator().next() + ".json";
+            writeResource(copy, body + "\n}\n");
+            for (String module : ownModules) {
+                writeResource(MODULE_DIR + module, copy + "\n");
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());
+        }
+    }
+
+    private static final String LIBRARY_DIR = "META-INF/marlin/libraries/";
+    private static final String MODULE_DIR = "META-INF/marlin/modules/";
+
+    private void writeResource(String name, String text) throws IOException {
+        FileObject file = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "", name);
+        try (Writer w = file.openWriter()) {
+            w.write(text);
+        }
+    }
+
+    /**
+     * The metadata of each library the app's modules import, directly or through other library
+     * modules: the copy a library's compilation wrote, found from the imported module's name. So
+     * the CLI lists a library's routes, config and modules with the app's (ADR 0056).
+     */
+    private List<String> libraryMetadata() {
+        java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
+        Set<String> seen = new HashSet<>(ownModules);
+        for (String module : importedModules) {
+            if (seen.add(module)) {
+                queue.add(module);
+            }
+        }
+        Set<String> copies = new LinkedHashSet<>();
+        while (!queue.isEmpty()) {
+            String module = queue.poll();
+            TypeElement type = processingEnv.getElementUtils().getTypeElement(module);
+            if (type == null) {
+                continue;
+            }
+            for (TypeElement next : classes(annotation(type, A + "Module"), "imports")) {
+                if (seen.add(next.getQualifiedName().toString())) {
+                    queue.add(next.getQualifiedName().toString());
+                }
+            }
+            String copy = readResource(MODULE_DIR + module);
+            if (copy == null) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, module + " comes from a library built"
+                    + " without this version of the Black Marlin processor, so marlin routes and the API tools won't list"
+                    + " its routes. Rebuild the library with marlin-processor " + VERSION + ".");
+                continue;
+            }
+            copies.add(copy.strip());
+        }
+        List<String> out = new ArrayList<>();
+        for (String copy : copies) {
+            String json = readResource(copy);
+            if (json != null) {
+                out.add(json.strip());
+            }
+        }
+        return out;
+    }
+
+    /** A resource from the compile classpath, such as a library jar's, or null when there's none. */
+    private String readResource(String name) {
+        try {
+            return processingEnv.getFiler().getResource(StandardLocation.CLASS_PATH, "", name).getCharContent(true).toString();
+        } catch (IOException | IllegalArgumentException e) {
+            return null;
         }
     }
 

@@ -98,6 +98,17 @@ Move the providers they share into a module both import, and drop one of the imp
 
 When two modules need each other, extract the shared domain logic or port interface into a third module that both import.
 
+## Modules from a library jar
+
+A module can come from a jar, such as a library your team shares between apps. Compile the library with the processor, as you would an app, and import its module like your own:
+
+```java
+@Module(imports = AuthModule.class)   // lib.auth.AuthModule, from the library's jar
+public final class AppModule {}
+```
+
+The library's jar carries its own generated wiring, so nothing is scanned at startup. The same rules hold as for your own modules: you can inject only what the library's module `exports`, its routes keep their own access rules, and its `@Config` records read your app's configuration. An `@Authenticated` app default on your root module doesn't reach a library's routes, because their wiring was generated when the library was built. `marlin routes`, `marlin contract`, `/openapi.json`, the Dev UI and the TypeScript client list the library's routes with your app's.
+
 ## Related pages
 
 - [Controllers](../core/controllers.md) — routing, parameter binding, and responses

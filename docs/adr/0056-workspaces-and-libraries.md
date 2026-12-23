@@ -1,6 +1,6 @@
 # 0056. Workspaces and libraries
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
 
 ## Context
 Spring Boot teams split a codebase into Maven or Gradle subprojects to enforce boundaries, share
@@ -53,6 +53,34 @@ the other half:
 1. The cross-jar processor test and what it finds; merged metadata in the CLI.
 2. `--workspace`, `marlin g app`, `marlin g library`, `--project` across commands.
 3. Publishing libraries, the guide, Docker images per app.
+
+### Phase 1 as built (2026-12-23)
+- `LibrariesTest` compiles a library, then an app against its classes without its sources. The
+  app wires the library's module and serves its routes. It injects the exported provider, and the
+  library's `@Config` record reads the app's config. The library's `@Authenticated` route answers
+  401 until the app's own `Authenticator` signs the caller in. Injecting a provider the library
+  doesn't export fails the build with the usual message. All of this worked without changing the
+  processor: annotations are kept in class files and each jar carries its own `_Wiring` classes.
+  The test compiler gained `Compilation.compileAgainst(library, sources)`.
+- Runtime readers (OpenAPI, AsyncAPI, the Dev UI, access names, `/_marlin/client.json`) already
+  read every `META-INF/marlin/marlin-metadata.json` on the classpath, so the library's jar keeps
+  that name. Only the CLI, which reads the app's build output, missed library routes.
+- Merging changed from the plan. The CLI doesn't know the app's classpath without running Gradle,
+  but the processor does, and it knows exactly which library modules the app imports. So:
+  - each compilation also writes `META-INF/marlin/libraries/<first module>.json`, its metadata
+    without libraries, and one `META-INF/marlin/modules/<module>` file per module pointing at it;
+  - compiling the app, the processor follows imports into modules it isn't compiling, transitively,
+    reads each one's pointer and copy from the compile classpath, and embeds each library once
+    under `libraries` in the app's metadata;
+  - the CLI's `metadata::with_libraries` merges `libraries` into the top-level lists and maps
+    (modules, routes, groups, config, clients, events, gRPC, schemas, enums, unions, services,
+    catalog). The app's own entries win on a clash. Runtime readers ignore the key, so nothing is
+    counted twice.
+- A module from a jar without a pointer, such as one built with an older processor, gives a build
+  warning saying to rebuild the library. Its routes still serve, but the CLI can't list them.
+- Reading from the compile classpath is new for the processor, which tells Gradle it's
+  `aggregating`. Apps without libraries never read anything, so they're unaffected. Phase 2's
+  workspace e2e checks a real Gradle build with libraries.
 
 ## Not doing
 - Path aliases or source sharing without a jar: a library is a Gradle project.

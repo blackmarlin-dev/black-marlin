@@ -33,6 +33,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Modules from library jars (ADR 0056, phase 1):** an app can import a module compiled in
+  another jar, such as a shared library, and it wires, serves and keeps its access rules like the
+  app's own. The processor embeds each imported library's metadata in the app's, so `marlin
+  routes`, `marlin contract` and the TypeScript client list library routes too.
 - **Removing generated code (ADR 0058):** `marlin remove <kind> <name>` undoes `marlin g`.
   `marlin remove co OrdersController` deletes the class and its test and takes it out of its
   module. `marlin remove res customers` deletes the whole package and `AppModule`'s import of it.
