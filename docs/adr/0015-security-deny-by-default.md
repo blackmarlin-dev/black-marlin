@@ -132,7 +132,7 @@ marlin-data: `@OwnedBy` and tenant scoping applied to every generated query.
   of issued keys comes with accounts (S5).
 
 ## As built (S5a)
-- `marlin-accounts` holds `Accounts`, `PasswordHasher`, the stores and `IssuedApiKeys`. The store
+- `marlin-accounts` holds `Accounts`, `PasswordHasher` (in marlin-security since ADR 0053), the stores and `IssuedApiKeys`. The store
   interfaces are `AccountStore` (not `UserStore`: "user" already means the caller) and
   `RefreshTokenStore`, with `InMemoryAccountStore` and `Database*Store` on `Db`.
 - Argon2id through Bouncy Castle's `Argon2BytesGenerator`, 16-byte salt, 32-byte hash, PHC string

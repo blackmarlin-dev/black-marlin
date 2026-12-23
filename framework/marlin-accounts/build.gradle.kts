@@ -4,7 +4,6 @@ dependencies {
     api(project(":framework:marlin-core"))
     api(project(":framework:marlin-security"))
     api(project(":framework:marlin-data"))
-    implementation(libs.bcprov)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

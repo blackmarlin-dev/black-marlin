@@ -1,6 +1,6 @@
 # 0053. Password hashing and encryption for every app, and encrypted MongoDB fields
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0025](0025-encrypted-columns-and-masked-values.md), [0026](0026-second-factors-and-one-time-codes.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0025](0025-encrypted-columns-and-masked-values.md), [0026](0026-second-factors-and-one-time-codes.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 NestJS's "Encryption and hashing" page points at Node's `crypto` for AES and at bcrypt or argon2
@@ -60,6 +60,28 @@ modules:
 1. `PasswordHasher` and `Encryptor` in marlin-security, `marlin.encryption`, marlin-data on top,
    the compatibility tests.
 2. `@Encrypt` on MongoDB documents, searchable fields, the migration generator, the Dev UI.
+
+### Phase 1 as built (2026-12-23)
+- `dev.blackmarlin.security.PasswordHasher` and its test moved unchanged; Bouncy Castle is now
+  marlin-security's dependency, not marlin-accounts'.
+- `Encryptor`: `of`, `random`, `generate`, `fromConfig` (empty without keys, random keys in the
+  test profile), `require` (fails naming `marlin secrets set marlin.encryption.keys.k1
+  --generate`), `encrypt`/`decrypt`/`index` for `byte[]` and for `String` (base64 of the same
+  format), `keyOf`, `isEncrypted`, `primary`, `keyIds`, `indexes`. Failures are an
+  `EncryptionException` whose message names the fix; a missing `index-key` is a
+  `ConfigException`.
+- `marlin.encryption` is read first; `marlin.data.encryption` when it sets no keys. Both setting
+  keys fails at startup, saying to keep one. Messages name whichever the keys came from, so an app
+  on the old name sees the old name. `Encryptor.WATCHED` lists both patterns, and `Db` reloads
+  keys on either.
+- marlin-data's `Encryption` wraps an `Encryptor` (`Encryption.with(encryptor)`,
+  `encryption.encryptor()`) and keeps its API and its column-specific messages. marlin-data now
+  depends on marlin-security, so apps with marlin-data carry Bouncy Castle (about 8 MB).
+- The compatibility test decrypts a value and checks a lookup hash written by the old
+  `Encryption`, in both marlin-security and marlin-data.
+- `marlin doctor` warns when an `application*.yml` or `secrets-*.yml` still sets
+  `marlin.data.encryption.*`. The CLI, the accounts template, the e2e script and the guides use
+  `marlin.encryption`.
 
 ## Not doing
 - MongoDB's own field-level or Queryable Encryption: native libraries and paid editions. Apps

@@ -55,7 +55,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     private final long acquireTimeoutMs;
     /** The transaction open on this thread, for this Db. */
     private final ScopedValue<ConnectionTx> current = ScopedValue.newInstance();
-    // The keys of @Encrypt columns; swapped when marlin.data.encryption changes.
+    // The keys of @Encrypt columns; swapped when marlin.encryption changes.
     private volatile Encryption encryption;
     // How long callers waited for a connection; set when the app registers metrics.
     private volatile dev.blackmarlin.core.metrics.Timer acquireTimer;
@@ -73,7 +73,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
     /**
      * The keys of {@link Encrypt @Encrypt} columns.
      *
-     * @return the keys, or empty when {@code marlin.data.encryption} sets none
+     * @return the keys, or empty when {@code marlin.encryption} sets none
      */
     public Optional<Encryption> encryption() {
         return Optional.ofNullable(encryption);
@@ -380,7 +380,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             public void check(Config fresh) {
                 Encryption next = Encryption.fromConfig(fresh).orElse(null);
                 if (next == null && encryption != null) {
-                    throw new dev.blackmarlin.core.config.ConfigException("marlin.data.encryption has no keys any more, so"
+                    throw new dev.blackmarlin.core.config.ConfigException(encryption.settings() + " has no keys any more, so"
                         + " encrypted columns couldn't be read. Keep every key until no row uses it");
                 }
                 if (next != null) {
@@ -553,7 +553,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
         /**
          * The keys of {@code @Encrypt} columns; {@link #fromConfig} reads them from
-         * {@code marlin.data.encryption}.
+         * {@code marlin.encryption}.
          *
          * @param encryption the keys
          * @return this builder
@@ -623,7 +623,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             Db db = new Db(this);
             if (config != null) {
                 config.watch(List.of(prefix + ".user", prefix + ".password"), db.rotation(prefix));
-                config.watch(List.of("marlin.data.encryption.*"), db.keyRotation());
+                config.watch(dev.blackmarlin.security.Encryptor.WATCHED, db.keyRotation());
             }
             return db;
         }

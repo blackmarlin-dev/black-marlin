@@ -582,15 +582,18 @@ public record Customer(@Id UUID id, String name,
 Keys come from config, so they can live in a [secret store or encrypted secrets](configuration.md#secrets):
 
 ```bash
-marlin secrets set marlin.data.encryption.keys.k1 --generate --profile prod
-marlin secrets set marlin.data.encryption.index-key --generate --profile prod   # for searchable columns
+marlin secrets set marlin.encryption.keys.k1 --generate --profile prod
+marlin secrets set marlin.encryption.index-key --generate --profile prod   # for searchable columns
 ```
 
 `--generate` writes 32 random bytes in base64 without showing them. Each key has an id (`k1`
 here), which is stored with every value, so old values still decrypt after a new key is added.
-With more than one key, `marlin.data.encryption.primary` names the one new values use. The test
+With more than one key, `marlin.encryption.primary` names the one new values use. The test
 profile makes random keys when none are set; other profiles without keys fail at startup, naming
 the command above.
+The same keys encrypt values outside columns through [`Encryptor`](security.md#hashing-and-encrypting).
+`marlin.data.encryption`, the settings' earlier name, still works; `marlin doctor` suggests
+renaming it.
 
 ### Searching
 
@@ -604,7 +607,7 @@ so add it only for columns you look up.
 ### Rotating keys
 
 1. Add the new key next to the old one and make it primary:
-   `marlin.data.encryption.keys.k2` and `marlin.data.encryption.primary: k2`. With a
+   `marlin.encryption.keys.k2` and `marlin.encryption.primary: k2`. With a
    [secret store](configuration.md#secret-stores) polling, the running app picks it up without a
    restart; it checks the new keys first and keeps the old ones if they don't work.
 2. Move old values to the new key, from a job or a one-off command:
