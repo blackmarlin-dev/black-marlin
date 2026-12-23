@@ -13,6 +13,7 @@ Node 18+, Deno and Bun.
 ```bash
 marlin ts-client --out ../web/src/api.ts   # write it; the path is saved in marlin.yml
 marlin ts-client --check                    # exit 1 when the written client is out of date (CI)
+marlin ts-client --react                    # also React hooks over the query cache
 ```
 
 ```ts
@@ -34,8 +35,8 @@ every call the change broke.
 
 One file holds the runtime (requests, errors, retries, forms), a type per record and enum with a
 validator for each record that has constraints, the route table, `createClient` and the `Api`
-type, and `tokens()` and `session()` when the app has marlin-accounts' sign-in routes. Bundlers
-leave out what you don't import.
+type, `tokens()` and `session()` when the app has marlin-accounts' sign-in routes, the query
+cache, and with `--react` the React hooks. Bundlers leave out what you don't import.
 
 Commit it with the frontend. Don't edit it: it says it's generated, and the next run replaces
 it. A record whose name is taken by the client itself, such as `Problem` or `Client`, gets a `_`
@@ -47,9 +48,11 @@ added (`Problem_`).
 | --- | --- |
 | `client.ts` | `createClient` and the `Api` type: a group per controller, a method per route |
 | `schemas.ts` | A type per record and enum, and a validator per record with constraints |
-| `routes.ts` | The route table: method, path, parameters, body, idempotency, result |
+| `routes.ts` | The route table: method, path, parameters, body, idempotency, result, cache tags |
 | `auth.ts` | `tokens()` and `session()`, when the app has marlin-accounts' sign-in routes |
 | `runtime.ts` | Requests, errors, retries and forms, the same in every client |
+| `cache.ts` | The query cache and the TanStack link, the same in every client |
+| `react.ts` | With `--react`: the hooks over the cache |
 | `index.ts` | What you import |
 
 ## Working in a team
@@ -131,6 +134,8 @@ package is an ES module with `"sideEffects": false`, so bundlers drop what isn't
 - Marlin doesn't publish. The registry token belongs to CI, with `npm publish`.
 - `--package` works with `--from` too, to package the API of a running app.
 - `--check` with the same flags exits 1 when the package in the folder is out of date.
+- `--react` adds the hooks as a second entry, `@acme/orders-api/react`, with React as a peer
+  dependency. Apps that don't import it never load React through the client.
 
 The frontend installs it and imports from it like the file:
 
@@ -385,13 +390,121 @@ const api = createClient({ baseUrl, auth: bearer(() => localStorage.getItem("tok
 cookies. `recover(response, problem, request)` can renew credentials after a 401 or 403 and send
 the call again. `received(data, route)` sees what each call returned.
 
-## Caching libraries
+## The query cache
 
-Each method has `key(args)`, a stable cache key for TanStack Query or SWR:
+Screens that show API data need it kept, shared and refreshed after changes. The client has a
+cache for that, keyed and refreshed from what the backend knows. It's opt-in: apps that don't
+import it don't bundle it.
 
 ```ts
-useQuery({ queryKey: api.orders.findOne.key({ id }), queryFn: () => api.orders.findOne({ id }) });
+import { createCache, createClient } from "./api";
+
+export const cache = createCache();
+export const api = createClient({ baseUrl: "https://api.example.com", cache });
 ```
+
+### React
+
+`--react` also writes `react.ts`, with hooks over the cache. The setting is saved in `marlin.yml`
+like the folder.
+
+```bash
+marlin ts-client --react
+```
+
+```tsx
+import { createHooks } from "./api/react";
+
+export const { useQuery, useSuspenseQuery, useInfiniteQuery, useMutation } = createHooks(cache);
+
+function OrderPage({ id }: { id: string }) {
+  const order = useQuery(api.orders.findOne, { id });
+  const rename = useMutation(api.orders.update);
+  if (order.status === "pending") return <Spinner />;
+  if (order.status === "error") return <ErrorNotice error={order.error} />;
+  return <NameField value={order.data!.name} onSave={(name) => rename.mutate({ id, body: { name } })} />;
+}
+```
+
+- **Queries** show what's cached at once and refresh in the background when the data is stale.
+  It's stale immediately by default; set `staleTime`, on the cache or per query, to keep data
+  fresh for longer.
+- Components that ask for the same call and arguments share one request and one entry.
+- Queries refresh when the window gets focus again and when the network comes back. In React
+  Native, call `cache.focus()` from `AppState` and `cache.online()` from NetInfo.
+- Query options: `enabled: false` waits, such as until an id is known. `refetchInterval` polls.
+  `select` picks part of the data. `initialData` and `placeholderData` fill the gap before the
+  first answer.
+- Queries nobody uses are dropped after `gcTime` (5 minutes by default).
+- `useSuspenseQuery` suspends until there's data, for a `<Suspense>` boundary.
+- `useInfiniteQuery` reads a paged route: it gives `items`, `hasNext` and `fetchNext()`.
+- **Mutations** have `status`, `data` and `error`. `mutate` reports errors to `error`, while
+  `mutateAsync` rejects. `onMutate`, `onSuccess`, `onError` and `onSettled` run around the call.
+
+The hooks sit on `useSyncExternalStore`. Without React, `cache.query(call, args)` returns the
+same query: `get()` the state, `subscribe(listener)` to changes, and `refetch()`.
+
+### What refreshes after a change
+
+When a POST, PUT, PATCH or DELETE succeeds, through the hooks or a plain `await api...` call, the
+client refreshes the queries it affects. Queries that are on screen fetch again; the others are
+marked stale and fetch when next used.
+
+- **By path:** a change under `/orders`, such as `PUT /orders/{id}` or `POST /orders/{id}/pay`,
+  refreshes the GET routes under `/orders`.
+- **By tag**, where paths don't say it: `@Changes` on the route that changes data, and `@Reads` on
+  the routes that show it.
+
+  ```java
+  @Post("/checkout")
+  @Changes({"orders", "stock"})
+  public Receipt checkout(@Body Cart cart) { ... }
+
+  @Get("/stock/{sku}")
+  @Reads("stock")
+  public Stock stock(@Param String sku) { ... }
+  ```
+
+  The build warns about a changed tag that no route reads, which is usually a typo.
+- **From the answer:** a PUT or PATCH of one record that returns the record updates that
+  record's query directly, without fetching it again.
+- **By hand:** `cache.invalidate("stock")` (a tag), `cache.invalidate("/orders")` (a path), or
+  `cache.invalidate(api.orders.findOne)` (every query of a call).
+
+Signing in and out with the generated `tokens()` or `session()` clears the cache, so one user
+never sees another's data. For tenants, put the tenant in every key with
+`createCache({ scope: () => tenantId })`, and call `cache.clear()` when it changes.
+
+### Optimistic updates
+
+`cache.set` replaces cached data and returns what was there, to put back if the change fails:
+
+```ts
+const rename = useMutation(api.orders.update, {
+  onMutate: ({ id, body }) => cache.set(api.orders.findOne, { id }, (order) => ({ ...order!, ...body })),
+  onError: (_error, { id }, before) => {
+    if (before) cache.set(api.orders.findOne, { id }, before);
+  },
+});
+```
+
+### Keeping TanStack Query
+
+Teams that use TanStack Query can keep it. Each call gives TanStack options with the key, the
+fetch and the route's path and tags. `tanstack(queryClient)` then refreshes queries after
+changes, by the same rules:
+
+```ts
+import { QueryClient, useQuery } from "@tanstack/react-query";
+import { createClient, tanstack } from "./api";
+
+const queryClient = new QueryClient();
+const api = createClient({ baseUrl, cache: tanstack(queryClient) });
+
+useQuery(api.orders.findOne.options({ id }));
+```
+
+`key(args)` gives just the key, for SWR or anything else.
 
 ## Event streams
 

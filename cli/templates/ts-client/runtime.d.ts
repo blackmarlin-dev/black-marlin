@@ -12,6 +12,30 @@ export interface RouteDef {
     idempotent?: boolean;
     /** Checks the body before it's sent. */
     validate?: (value: unknown) => Validation;
+    /** Cache tags this GET route reads, from `@Reads` (ADR 0043). */
+    reads?: readonly string[];
+    /** Cache tags this route changes, from `@Changes`. */
+    changes?: readonly string[];
+}
+/**
+ * What a cache needs to hear from the client: each change that succeeded, to refresh what it
+ * affects, and when the signed-in user changed, to forget what belonged to the last one.
+ * `createCache()` and `tanstack(queryClient)` are cache links.
+ */
+export interface CacheLink {
+    changed(route: RouteDef, args: Record<string, unknown>, data: unknown): void;
+    reset(): void;
+}
+/** A query's options in TanStack Query's shape, from `call.options(args)`. */
+export interface TanstackOptions<R> {
+    queryKey: readonly unknown[];
+    queryFn: (context: {
+        signal: AbortSignal;
+    }) => Promise<R>;
+    meta: {
+        path: string;
+        reads: readonly string[];
+    };
 }
 /** The fields that failed a check, each with its message, as `ApiError.fields` has them. */
 export type Validation = {
@@ -55,6 +79,8 @@ export interface ClientOptions {
     }) => void;
     /** The fetch to use. Default: the global one. */
     fetch?: typeof fetch;
+    /** A cache to keep current: `createCache()`, or `tanstack(queryClient)` for TanStack Query. */
+    cache?: CacheLink;
 }
 export interface CallOptions {
     signal?: AbortSignal;
@@ -220,6 +246,12 @@ export declare class Client {
      * with it, and reconnects when the connection drops, sending Last-Event-ID.
      */
     events(route: RouteDef, args: Record<string, unknown> | undefined, handlers: EventHandlers, options?: EventOptions): EventSubscription;
+    /**
+     * The signed-in user changed: a cache forgets what it held, which was the last user's. The
+     * generated tokens() and session() call it on signing in and out.
+     */
+    identityChanged(): void;
+    private tellCache;
     /** Every page of a keyset-paged route, following `next` until there's none. */
     pages<T>(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): AsyncGenerator<Slice<T>>;
     /** The address of a route with these arguments, plus `query`, such as for a link to open. */

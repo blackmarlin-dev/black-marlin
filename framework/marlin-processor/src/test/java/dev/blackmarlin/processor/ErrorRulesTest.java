@@ -132,7 +132,7 @@ class ErrorRulesTest {
             + "{\"exception\":\"shop.CardExpired\",\"status\":410,\"title\":null,\"type\":null,\"mapper\":null},"
             + "{\"exception\":\"shop.Gone\",\"status\":404,\"title\":\"Order not found\",\"type\":\"https://acme.dev/e/nf\",\"mapper\":null}]"),
             metadata);
-        assertTrue(metadata.contains("\"stub\":false,\"errors\":[]}"), "a route that declares nothing: " + metadata);
+        assertTrue(metadata.contains("\"stub\":false,\"reads\":[],\"changes\":[],\"errors\":[]}"), "a route that declares nothing: " + metadata);
         assertTrue(!metadata.contains("IOException") && !metadata.contains("\u0000"), metadata);
     }
 

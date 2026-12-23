@@ -15,6 +15,27 @@ export interface RouteDef {
   idempotent?: boolean;
   /** Checks the body before it's sent. */
   validate?: (value: unknown) => Validation;
+  /** Cache tags this GET route reads, from `@Reads` (ADR 0043). */
+  reads?: readonly string[];
+  /** Cache tags this route changes, from `@Changes`. */
+  changes?: readonly string[];
+}
+
+/**
+ * What a cache needs to hear from the client: each change that succeeded, to refresh what it
+ * affects, and when the signed-in user changed, to forget what belonged to the last one.
+ * `createCache()` and `tanstack(queryClient)` are cache links.
+ */
+export interface CacheLink {
+  changed(route: RouteDef, args: Record<string, unknown>, data: unknown): void;
+  reset(): void;
+}
+
+/** A query's options in TanStack Query's shape, from `call.options(args)`. */
+export interface TanstackOptions<R> {
+  queryKey: readonly unknown[];
+  queryFn: (context: { signal: AbortSignal }) => Promise<R>;
+  meta: { path: string; reads: readonly string[] };
 }
 
 /** The fields that failed a check, each with its message, as `ApiError.fields` has them. */
@@ -49,6 +70,8 @@ export interface ClientOptions {
   onStaleApi?: (api: { client: string; server: string }) => void;
   /** The fetch to use. Default: the global one. */
   fetch?: typeof fetch;
+  /** A cache to keep current: `createCache()`, or `tanstack(queryClient)` for TanStack Query. */
+  cache?: CacheLink;
 }
 
 export interface CallOptions {
@@ -280,7 +303,11 @@ export class Client {
       throw new TypeError(`${route.method} ${route.path} is an event stream: call it with handlers, such as ` +
         "api.group.name(args, { onEvent(event) { ... } }).");
     }
-    return pending(this.exchange(route, args, options).catch(async (e) => {
+    const changes = route.method !== "GET" && route.method !== "HEAD";
+    return pending(this.exchange(route, args, options).then((r) => {
+      if (changes) this.tellCache(() => this.options.cache?.changed(route, args ?? {}, r.data));
+      return r;
+    }).catch(async (e) => {
       if (e instanceof ApiError) await this.options.onError?.(e, { method: route.method, path: route.path });
       throw e;
     }));
@@ -360,6 +387,23 @@ export class Client {
       get lastEventId() { return lastEventId; },
       closed,
     };
+  }
+
+  /**
+   * The signed-in user changed: a cache forgets what it held, which was the last user's. The
+   * generated tokens() and session() call it on signing in and out.
+   */
+  identityChanged(): void {
+    this.tellCache(() => this.options.cache?.reset());
+  }
+
+  private tellCache(tell: () => void): void {
+    try {
+      tell();
+    } catch (e) {
+      // A cache's failure isn't the call's.
+      console.error("The client's cache failed to update", e);
+    }
   }
 
   /** Every page of a keyset-paged route, following `next` until there's none. */
@@ -579,6 +623,7 @@ export function tokenAuth(routes: AuthRoutes, options: TokensOptions = {}): Toke
   };
   const forget = async () => {
     await store.removeItem(key);
+    client?.identityChanged();
     options.onSignedOut?.();
   };
   const fresh = (t: Kept) => t.expiresAt - EARLY > Date.now();
@@ -620,8 +665,11 @@ export function tokenAuth(routes: AuthRoutes, options: TokensOptions = {}): Toke
       if (isTokens(data)) {
         const kept: Kept = { accessToken: data.accessToken, refreshToken: data.refreshToken, expiresAt: Date.now() + data.expiresIn * 1000 };
         await store.setItem(key, JSON.stringify(kept));
+        // Signing in, not refreshing or stepping up: cached data was someone else's, or nobody's.
+        if (route !== routes.refresh && route !== routes.stepUp) client?.identityChanged();
       } else if (route === routes.signOut) {
         await store.removeItem(key);
+        client?.identityChanged();
       }
     },
     async recover(response, problem, request) {
@@ -678,9 +726,12 @@ export function sessionAuth(routes: AuthRoutes, options: SessionOptions = {}): S
     received(data, route) {
       if (data !== null && typeof data === "object" && typeof (data as { csrfToken?: unknown }).csrfToken === "string") {
         csrf = (data as { csrfToken: string }).csrfToken;
+        // Signing in, not reading the session again after a reload.
+        if (!signedIn && route !== routes.csrf) client?.identityChanged();
         signedIn = true;
       } else if (route === routes.endSession) {
         csrf = null;
+        if (signedIn) client?.identityChanged();
         signedIn = false;
       }
     },
@@ -690,6 +741,7 @@ export function sessionAuth(routes: AuthRoutes, options: SessionOptions = {}): S
         if (signedIn) {
           csrf = null;
           signedIn = false;
+          client?.identityChanged();
           options.onSignedOut?.();
         }
         return false;
@@ -706,6 +758,7 @@ export function sessionAuth(routes: AuthRoutes, options: SessionOptions = {}): S
     async signOut() {
       if (routes.endSession && client) await client.call(routes.endSession, {}, { recover: false }).result();
       csrf = null;
+      if (signedIn) client?.identityChanged();
       signedIn = false;
       options.onSignedOut?.();
     },

@@ -90,7 +90,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
 10. Server-sent events (ADR 0064) are done: a route method that takes an `EventStream` sends
     events as they happen, `EventChannels` publishes to subscribed streams on every instance, and
     the TypeScript client subscribes and reconnects with `Last-Event-ID`.
-11. The TypeScript client's query cache (ADR 0043).
+11. The TypeScript client's query cache (ADR 0043): phase 1 is done, with `createCache()`,
+    refreshing by path and by `@Reads`/`@Changes` tags, `--react` hooks and TanStack options.
+    Vue, Svelte and Angular bindings, persistence, SSR and offline changes, ETags tied to
+    `@Cached`, and live refreshing over server-sent events follow.
 12. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
     sign-out, new-device emails and trusted devices, with the TypeScript client sending the
     device's details; `marlin add network` for IP, ISP and Tor sightings. Locations and risk
@@ -138,11 +141,9 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
   logs, the audit events and outgoing HTTP calls; they'd also travel with gRPC calls, events and
   jobs.
 - Circuit breakers for HTTP and gRPC clients, beside the instance ejection they do now.
-- A query cache in the TypeScript client (ADR 0043, proposed): what frontends use TanStack Query
-  for, with query keys generated from the routes and invalidation by path or by `@Reads` and
-  `@Changes` tags on the backend, React hooks (then Vue, Svelte and Angular), and options for
-  teams that keep TanStack. It meets the backend cache through ETags and 304s tied to `@Cached`,
-  and later through change notices over server-sent events (built, ADR 0064).
+- The TypeScript client's query cache, after phase 1 (ADR 0043): Vue, Svelte and Angular
+  bindings, persistence, server-side rendering and offline changes; ETags and 304s tied to
+  `@Cached`; and live refreshing over server-sent events (ADR 0064).
 - Contract-first scaffolding and shared API contracts (ADR 0045, in progress): `marlin contract
   prompt` and `lint`, `marlin scaffold --from`, `marlin contract check --requested`, and
   `marlin contracts init` / `publish` are available. Scaffolding creates controllers, records,

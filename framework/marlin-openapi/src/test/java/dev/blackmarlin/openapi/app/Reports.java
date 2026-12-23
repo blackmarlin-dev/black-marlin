@@ -5,6 +5,7 @@ import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Form;
 import dev.blackmarlin.annotations.Post;
 import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.Reads;
 import dev.blackmarlin.annotations.Roles;
 import dev.blackmarlin.annotations.SecondFactor;
 import dev.blackmarlin.annotations.Status;
@@ -49,6 +50,7 @@ public class Reports {
     }
 
     @Get("/latest")
+    @Reads("reports")
     public Summary summary() throws ReportMissing, ArchiveMissing {
         return new Summary("Q4", Period.MONTHLY);
     }
