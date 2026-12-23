@@ -665,6 +665,29 @@ step "marlin add oauth2: sign-in with providers, tested against a stub OIDC prov
     || { echo "error: marlin routes doesn't list the provider callback" >&2; exit 1; }
 )
 
+step "marlin add devices: the devices accounts sign in on, listed and renamed through DevicesController"
+(
+  cd agent-api
+  "$marlin" add devices
+  ls src/main/resources/db/migration/*__marlin_devices.sql >/dev/null \
+    || { echo "error: marlin add devices didn't write the migration" >&2; exit 1; }
+  grep -q "DevicesModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: DevicesModule isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/devices/DevicesModule.java ] \
+    && [ -f src/main/java/com/example/agentapi/devices/controller/DevicesController.java ] \
+    && [ -f src/test/java/com/example/agentapi/devices/controller/DevicesControllerTest.java ] \
+    || { echo "error: marlin add devices didn't follow the layer layout (devices/, devices/controller/)" >&2; exit 1; }
+  grep -q "new-device: notify" src/main/resources/application.yml \
+    || { echo "error: marlin add devices didn't add marlin.devices to application.yml" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "Applied 6 migrations" build/test-results/test/*.xml \
+    || { echo "error: the marlin-devices migration didn't run on the test database" >&2; exit 1; }
+  grep -q 'testcase name="signingInRecordsTheDeviceAndItsOwnerSeesIt' build/test-results/test/*DevicesControllerTest*.xml \
+    || { echo "error: the generated DevicesControllerTest didn't run" >&2; exit 1; }
+  "$marlin" routes | grep -q "/me/devices/sign-out-others" \
+    || { echo "error: marlin routes doesn't list the devices routes" >&2; exit 1; }
+)
+
 step "marlin ts-client with accounts: tokens, a session, second factors and step-up, against the app on Postgres"
 (
   cd agent-api
@@ -673,6 +696,8 @@ step "marlin ts-client with accounts: tokens, a session, second factors and step
     || { echo "error: marlin ts-client didn't find the accounts routes for tokens() and session()" >&2; exit 1; }
   grep -q "export type TokenSignIn = Tokens | SecondFactorRequired;" ../agent-web/api/schemas.ts \
     || { echo "error: the sign-in result isn't typed from its sealed interface" >&2; exit 1; }
+  grep -q 'new Client(options, .*{ devices: true })' ../agent-web/api/client.ts \
+    || { echo "error: marlin ts-client didn't turn the device headers on for an app with devices" >&2; exit 1; }
   cp "$repo/scripts/e2e/ts-client/auth-check.ts" ../agent-web/auth-check.ts
   ../ts-tools/node_modules/.bin/tsc --strict --noUnusedLocals --noUnusedParameters --target es2022 --lib es2022,dom \
     --module commonjs --outDir ../agent-web/dist ../agent-web/auth-check.ts

@@ -1,5 +1,5 @@
 // The e2e's check of the sign-in helpers in a `marlin ts-client` client: tokens and a session
-// against an app with `marlin add accounts`, on Postgres. Usage: node dist/auth-check.js <base url>
+// against an app with `marlin add accounts` and `marlin add devices`, on Postgres. Usage: node dist/auth-check.js <base url>
 declare const process: { argv: string[]; exit(code: number): never };
 import { createClient, memoryStore, session, tokens, type StepUp } from "./api";
 
@@ -65,6 +65,12 @@ async function main() {
   const signIn = await api.accounts.signIn({ body: { email, password } });
   assert("accessToken" in signIn && (await auth.signedIn()), `sign-in keeps the tokens: ${JSON.stringify(Object.keys(signIn))}`);
   assert((await api.accounts.me()).email === email, "me with the kept token");
+
+  // Devices: the client sent its key with the sign-in, so this device is listed, as the current one.
+  const devices = await api.devices.list();
+  assert(devices.length === 1 && devices[0].current, `this device, marked current: ${JSON.stringify(devices)}`);
+  const renamed = await api.devices.rename({ id: devices[0].id!, body: { name: "e2e laptop" } });
+  assert(renamed.name === "e2e laptop", `renamed: ${JSON.stringify(renamed)}`);
 
   // A token the server refuses: five calls at once wait for one refresh, then all go through.
   const kept = JSON.parse((await store.getItem("marlin.tokens"))!);

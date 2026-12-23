@@ -46,6 +46,34 @@ export type Validation = {
     ok: false;
     fields: Record<string, string>;
 };
+/** What a device declares about itself, for an app with devices (ADR 0059). Each field is optional. */
+export interface DeviceInfo {
+    platform?: string;
+    browser?: string;
+    os?: string;
+    osVersion?: string;
+    appVersion?: string;
+    model?: string;
+    manufacturer?: string;
+    screen?: string;
+    timezone?: string;
+    language?: string;
+    biometrics?: boolean;
+    emulator?: boolean;
+    rooted?: boolean;
+}
+/** How the client identifies the device to an app with devices. */
+export interface DeviceOptions {
+    /** Where the device's key is kept: localStorage by default, memory where there's none. In React Native, AsyncStorage. */
+    storage?: {
+        getItem(key: string): string | null | undefined | Promise<string | null | undefined>;
+        setItem(key: string, value: string): unknown;
+    };
+    /** The app's version, such as "2.4.0". */
+    appVersion?: string;
+    /** Details only native code knows, such as from react-native-device-info, over what the client finds itself. */
+    info?: () => DeviceInfo | Promise<DeviceInfo>;
+}
 export interface ClientOptions {
     /** The API's address, such as `https://api.example.com`. */
     baseUrl: string;
@@ -83,6 +111,12 @@ export interface ClientOptions {
     fetch?: typeof fetch;
     /** A cache to keep current: `createCache()`, or `tanstack(queryClient)` for TanStack Query. */
     cache?: CacheLink;
+    /**
+     * How an app with devices (`marlin add devices`) knows this device: a random key kept in
+     * `storage`, sent on every request, and what the device declares about itself, sent once per
+     * page load or app start. `false` sends neither. Clients of apps without devices ignore it.
+     */
+    device?: DeviceOptions | false;
 }
 export interface CallOptions {
     signal?: AbortSignal;
@@ -238,7 +272,14 @@ export declare class Client {
     /** The fingerprint of the API this client was generated for, if it knows it. */
     readonly fingerprint: string | undefined;
     private staleSeen;
-    constructor(options: ClientOptions, api?: string);
+    private readonly devices;
+    private deviceKey;
+    private deviceInfo;
+    constructor(options: ClientOptions, api?: string, features?: {
+        devices?: boolean;
+    });
+    /** Adds the device's key, and on the first request its details, for an app with devices. */
+    private deviceHeaders;
     /** Tells, once, when the server's API isn't the one this client was generated for. */
     private checkApi;
     call(route: RouteDef, args: Record<string, unknown> | undefined, options?: CallOptions): Pending<unknown>;

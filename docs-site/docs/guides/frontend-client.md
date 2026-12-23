@@ -396,6 +396,46 @@ const api = createClient({ baseUrl, auth: bearer(() => localStorage.getItem("tok
 cookies. `recover(response, problem, request)` can renew credentials after a 401 or 403 and send
 the call again. `received(data, route)` sees what each call returned.
 
+### Devices
+
+When the backend has `marlin add devices`, the generated client identifies the device to it
+without any code in the app. It makes a random key the first time, keeps it in `localStorage`
+(in memory where there's none) and sends it as `X-Device-Id` on every request. Once per page
+load it also sends what it can find in the browser: platform, browser, OS, language and timezone.
+The backend's [devices](security.md#devices) routes are typed calls like any others.
+
+```ts
+const api = createClient({ baseUrl, device: { appVersion: "2.4.0" } });
+const devices = await api.devices.list();
+```
+
+React Native has no `localStorage` and the browser's details aren't there, so pass storage and
+the native details, here from `react-native-device-info`:
+
+```ts
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import DeviceInfo from "react-native-device-info";
+import { Platform } from "react-native";
+
+const api = createClient({
+  baseUrl,
+  device: {
+    storage: AsyncStorage,
+    appVersion: DeviceInfo.getVersion(),
+    info: async () => ({
+      platform: Platform.OS,
+      osVersion: DeviceInfo.getSystemVersion(),
+      model: DeviceInfo.getModel(),
+      manufacturer: await DeviceInfo.getManufacturer(),
+      emulator: await DeviceInfo.isEmulator(),
+    }),
+  },
+});
+```
+
+`device: false` sends neither header. The key isn't a secret and proves nothing on its own: it
+tells the account's devices apart, and the server keeps only its hash.
+
 ## The query cache
 
 Screens that show API data need it kept, shared and refreshed after changes. The client has a

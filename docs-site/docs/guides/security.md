@@ -700,6 +700,78 @@ or `sign_in_failed`. Each one is an `oauth2.sign-in` audit event with the reason
 Test sign-ins with `StubOidcProvider` from marlin-testing, which checks PKCE and signs ID tokens
 like a real provider. The generated `OAuth2ControllerTest` shows how.
 
+### Devices
+
+`marlin add devices` (after `marlin add accounts`) adds `marlin-devices`. Every sign-in records
+the device it came from, so users can see where they're signed in and sign a lost phone out, and
+the app can ask for more on a device the account hasn't used.
+
+The generated TypeScript client identifies the device on its own: it makes a random key once,
+keeps it in the browser's storage and sends it as `X-Device-Id` on every request. Its details
+(platform, browser, OS, language, timezone, app version) go once per page load as
+`X-Marlin-Device`. Other clients send a random key of 22 to 128 letters, digits, `-` or `_` per
+device. The server keeps only a hash of the key.
+
+`marlin add devices` writes `DevicesController`, which you can edit like your own code:
+
+| Route | What it does |
+| --- | --- |
+| `GET /me/devices` | The account's devices, most recently used first; the caller's has `current: true` |
+| `PATCH /me/devices/{id}` | Renames one, with `{ "name": "Work laptop" }` |
+| `DELETE /me/devices/{id}` | Signs it out: its refresh tokens and sessions stop working |
+| `POST /me/devices/sign-out-others` | Signs out every other device; needs a recent second factor |
+| `POST /me/devices/current/trust` | "Remember this device"; needs a recent second factor |
+| `DELETE /me/devices/{id}/trust` | Stops trusting one |
+
+Signing in again on a signed-out device brings it back. What happens on a device the account
+hasn't used is `marlin.devices.new-device`:
+
+| Value | Sign-in on a new device |
+| --- | --- |
+| `allow` | Goes ahead |
+| `notify` (default) | Goes ahead, and the owner gets an email when marlin-mail is added |
+| `step-up` | Also asks for a second factor. Accounts without one get an emailed code when MfaController's code sender sends email; otherwise the sign-in is refused with 403 |
+| `block` | Refused with 403 |
+
+An account's first device is never new, so sign-up and the first sign-in go ahead under any
+value. Every new device is a `device.new` audit event. A trusted device skips the second factor
+at sign-in for `marlin.devices.trust-for` (30 days); a route's `@SecondFactor(within = ...)`
+still asks when the last one is older than its window. Trusting needs a sign-in with a second
+factor, so a stolen password can't make a device trusted. To tell owners some other way than
+email, give the builder in `DevicesModule` a notice:
+
+```java
+@Provides
+static Devices devices(Db db, Config config, Sms sms) {
+    return Devices.builder(new DatabaseDeviceStore(db)).fromConfig(config)
+        .notice((account, device, ip) -> sms.send(account, "New sign-in on " + device.name() + " from " + ip))
+        .build();
+}
+```
+
+Devices unseen for `marlin.devices.retention` (90 days) are deleted.
+
+#### The caller's device in business logic
+
+Inject `DeviceContext` to decide on the caller's device anywhere in a request:
+
+```java
+@Post("/payouts")
+public Payout create(@Body NewPayout request) {
+    if (device.isNew() && request.amount().compareTo(LIMIT) > 0) {
+        throw new HttpStatusException(403, "Large payouts can't be made from a new device for a day. Try again tomorrow.");
+    }
+    return payouts.create(request);
+}
+```
+
+`isNew()` is true for `marlin.devices.new-for` (a day) after the account first signed in on it.
+Fields the client declares, such as `platform()` or `isEmulator()`, are for display and soft
+decisions; `isEmulator()` and `isRooted()` return a `Flag` that says whether the value was
+declared or attested, and nothing is attested yet. Without marlin-devices, or outside a request,
+the context knows nothing and every check is false. `NetworkContext` gives the caller's address,
+and `ClientContext` carries both into background work with `snapshot()` and `restore(...)`.
+
 ## Calling from browsers (CORS)
 
 Browsers only let pages on other origins read the API's responses when the API allows it.

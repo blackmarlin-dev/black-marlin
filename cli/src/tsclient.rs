@@ -541,8 +541,24 @@ export * from \"./schemas\";\nexport { ApiError, bearer } from \"./runtime\";\n\
 export { createCache, indexedDbStorage, tanstack } from \"./cache\";\n\
 export type { CacheOptions, DehydratedCache, InfiniteQuery, InfiniteState, Mutable, Mutation, MutationOptions, MutationState, PersistOptions, \
 PersistStorage, Query, QueryCache, QueryOptions, QueryState } from \"./cache\";\n\
-export type { Auth, CacheLink, CallOptions, ClientOptions, DeclaredError, EventHandlers, EventOptions, EventSubscription, Pending, Problem, Result, \
-ServerEvent, Slice, TanstackOptions, Upload, Validation } from \"./runtime\";\n";
+export type { Auth, CacheLink, CallOptions, ClientOptions, DeclaredError, DeviceInfo, DeviceOptions, EventHandlers, EventOptions, EventSubscription, \
+Pending, Problem, Result, ServerEvent, Slice, TanstackOptions, Upload, Validation } from \"./runtime\";\n";
+
+/// What `new Client(options...)` gets after the options: the API's fingerprint, and
+/// `{ devices: true }` when a module provides marlin-devices' `Devices` (ADR 0059), so the client
+/// sends the device's key and details.
+fn client_args(meta: &Value) -> String {
+    let fingerprint = crate::metadata::fingerprint(meta);
+    let devices = meta["modules"].as_array().is_some_and(|modules| {
+        modules.iter().any(|m| m["providers"].as_array().is_some_and(|p| p.iter().any(|t| t == "dev.blackmarlin.devices.Devices")))
+    });
+    match (fingerprint, devices) {
+        (Some(f), true) => format!(", \"{f}\", {{ devices: true }}"),
+        (None, true) => ", undefined, { devices: true }".to_string(),
+        (Some(f), false) => format!(", \"{f}\""),
+        (None, false) => String::new(),
+    }
+}
 
 struct Gen<'a> {
     meta: &'a Value,
@@ -572,7 +588,7 @@ const RESERVED: &[&str] = &[
     "ServerEvent", "SessionOptions", "Slice", "StepUp", "TokenAuth", "TokenStore", "TokensOptions", "Upload", "Validation", "at", "backoff",
     "bearer", "check", "createClient", "encode", "errors", "isSafe", "isTokens", "locked", "memoryStore", "pending", "result",
     "retryAfter", "routes", "session", "sessionAuth", "size", "sleep", "stepUpNeeded", "tokenAuth", "tokens", "uuid",
-    "validators", "abortableSleep", "readEvents",
+    "validators", "abortableSleep", "readEvents", "DEVICE_KEY", "DeviceInfo", "DeviceOptions", "base64url", "browserDevice", "deviceKey",
     // The cache and the React hooks.
     "CacheEntry", "CacheLink", "CacheOptions", "DehydratedCache", "DehydratedQuery", "IDLE", "InfiniteQuery", "InfiniteState", "Mutable",
     "Mutation", "MutationOptions", "MutationState", "PENDING", "PersistOptions", "PersistStorage", "Query", "QueryCache", "QueryOptions",
@@ -1222,7 +1238,7 @@ impl<'a> Gen<'a> {
              return client.call(routes[route], args, o);\n  }};\n",
             t("options: ClientOptions", "options"),
             t(": Api", ""),
-            crate::metadata::fingerprint(self.meta).map(|f| format!(", \"{f}\"")).unwrap_or_default(),
+            client_args(self.meta),
             t("route: keyof typeof routes, group: string, name: string", "route, group, name"),
             t("args?: Record<string, unknown>, o?: CallOptions", "args, o"),
             t("args?: unknown", "args"),
@@ -1615,6 +1631,13 @@ mod tests {
         with["fingerprint"] = json!("0123456789abcdef");
         let text = generate_single(&with, "shop", Bindings::default()).unwrap();
         assert!(text.contains("  const client = new Client(options, \"0123456789abcdef\");\n"), "{text}");
+        // An app with marlin-devices: the client sends the device's key and details (ADR 0059).
+        with["modules"] = json!([{ "name": "DevicesModule", "providers": ["dev.blackmarlin.devices.Devices"] }]);
+        let text = generate_single(&with, "shop", Bindings::default()).unwrap();
+        assert!(text.contains("  const client = new Client(options, \"0123456789abcdef\", { devices: true });\n"), "{text}");
+        with["fingerprint"] = json!(null);
+        let text = generate_single(&with, "shop", Bindings::default()).unwrap();
+        assert!(text.contains("  const client = new Client(options, undefined, { devices: true });\n"), "{text}");
         assert!(text.contains("export function createCache(") && !text.contains("createHooks"), "{text}");
         // Every binding fits in one file: their names don't clash.
         let all = generate_single(&meta(), "shop", Bindings { react: true, vue: true, svelte: true, angular: true }).unwrap();

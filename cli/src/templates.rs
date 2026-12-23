@@ -71,6 +71,9 @@ templates! {
     OAUTH2_MODULE => "oauth2/OAuth2Module.java",
     OAUTH2_CONTROLLER => "oauth2/OAuth2Controller.java",
     OAUTH2_TEST => "oauth2/OAuth2ControllerTest.java",
+    DEVICES_MODULE => "devices/DevicesModule.java",
+    DEVICES_CONTROLLER => "devices/DevicesController.java",
+    DEVICES_TEST => "devices/DevicesControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
     KAFKA_MODULE => "kafka/KafkaModule.java",
     KAFKA_DATABASE_MODULE => "kafka/DatabaseKafkaModule.java",
@@ -145,6 +148,9 @@ pub const SESSIONS_MIGRATION: &str = include_str!("../../framework/marlin-accoun
 
 /// The marlin_external_identities table for DatabaseExternalIdentityStore; the framework's copy, so the two agree.
 pub const OAUTH2_MIGRATION: &str = include_str!("../../framework/marlin-oauth2/src/main/resources/dev/blackmarlin/oauth2/marlin_oauth2.sql");
+
+/// The marlin_devices tables for DatabaseDeviceStore; the framework's copy, so the two agree.
+pub const DEVICES_MIGRATION: &str = include_str!("../../framework/marlin-devices/src/main/resources/dev/blackmarlin/devices/marlin_devices.sql");
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
 pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");

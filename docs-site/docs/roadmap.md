@@ -94,10 +94,11 @@ Before the launch on 1 January 2027, in this order, one at a time:
     and by `@Reads`/`@Changes` tags, TanStack options, React, Vue, Svelte and Angular bindings,
     persistence, server-side rendering, offline changes, ETags with 304s (tied to `@Cached`), and
     live refreshing when anyone changes the data (`live: true`, over server-sent events).
-12. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
-    sign-out, new-device emails and trusted devices, with the TypeScript client sending the
-    device's details; `marlin add network` for IP, ISP and Tor sightings. Locations and risk
-    checks follow after launch.
+12. Devices and network (ADR 0059, phase 1). `marlin add devices` is done: device lists, remote
+    sign-out, new-device emails or step-up, trusted devices, `DeviceContext` for business logic,
+    and the TypeScript client sending the device's key and details. Next: `marlin add network`
+    for IP, ISP and Tor sightings, and the Dev UI sections. Locations and risk checks follow
+    after launch.
 13. The first batteries (ADR 0060): signed webhooks out and verified webhooks in, feature flags,
     and `marlin seed`.
 14. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
