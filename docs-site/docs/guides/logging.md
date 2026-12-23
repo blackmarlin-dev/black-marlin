@@ -166,4 +166,4 @@ summary, or the Postgres container it started for tests.
 ## Production
 
 Logs go to standard output, which suits containers and process managers. Use JSON when a
-collector reads them. Health probes (`/health/*`) log at DEBUG, so they don't fill the log.
+collector reads them. Health probes (`/health/*`) and the Dev UI's own requests (`/_marlin/api/*`) log at DEBUG, so they don't fill the log.

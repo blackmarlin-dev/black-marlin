@@ -158,4 +158,18 @@ class DevUiTest {
             assertTrue(page.trim().endsWith("</html>"));
         }
     }
+
+    @Test
+    void thePageAsksOnlyForTheSectionsTheAppServes() {
+        try (TestApp app = TestApp.start(DevTestModule.class)) {
+            String page = app.client().get("/_marlin").body();
+            int start = page.indexOf("const MARLIN_ROUTES = new Set([");
+            assertTrue(start >= 0, "the page lists the app's Dev UI routes");
+            String routes = page.substring(start, page.indexOf("]);", start));
+            assertTrue(routes.contains("\"GET /_marlin/api/overview\"") && routes.contains("\"GET /_marlin/api/caches\""), routes);
+            // marlin-scheduler and marlin-mail aren't on this app's classpath, so the page skips their sections.
+            assertTrue(!routes.contains("/_marlin/api/jobs") && !routes.contains("/_marlin/api/mail"), routes);
+            assertTrue(!page.contains("/*marlin:routes*/"));
+        }
+    }
 }
