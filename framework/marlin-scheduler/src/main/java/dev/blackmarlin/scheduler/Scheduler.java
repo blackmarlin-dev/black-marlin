@@ -431,8 +431,7 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
             }
         }
         Lock runLock = held;
-        Thread.ofVirtual().name("job-" + job.name()).start(() -> {
-            running.add(Thread.currentThread());
+        Thread run = Thread.ofVirtual().name("job-" + job.name()).unstarted(() -> {
             Instant started = clock.instant();
             long began = System.nanoTime();
             Throwable[] failure = new Throwable[1];
@@ -453,6 +452,9 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
                 entry.busy.set(false);
             }
         });
+        // Tracked before it starts, so onStop waits for it even when it stops in between.
+        running.add(run);
+        run.start();
         return true;
     }
 
