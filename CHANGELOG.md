@@ -33,6 +33,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Removing generated code (ADR 0058):** `marlin remove <kind> <name>` undoes `marlin g`.
+  `marlin remove co OrdersController` deletes the class and its test and takes it out of its
+  module. `marlin remove res customers` deletes the whole package and `AppModule`'s import of it.
+  When other code still uses the class, it lists the lines and removes nothing unless `--force`.
+  Migrations stay. It needs a clean git tree, and afterwards it checks the app still compiles. `c`
+  is now a short form for controller in `marlin g`.
 - **Signed in by default, if you choose (ADR 0034):** `@Authenticated` on the root module is the
   access rule for every route that has none of its own, instead of a build error. Only
   `@Authenticated` can be the default, only on the module nothing imports. `marlin new

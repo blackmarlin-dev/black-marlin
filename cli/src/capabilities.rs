@@ -919,7 +919,7 @@ fn with_dtos(project: &Project, feature: &str, controller_pkg: &str, dtos: &[(&s
 }
 
 /// Whether `source` names the class `name`, not just a longer name containing it.
-fn mentions(source: &str, name: &str) -> bool {
+pub(crate) fn mentions(source: &str, name: &str) -> bool {
     source.match_indices(name).any(|(i, _)| {
         let before = source[..i].chars().next_back();
         let after = source[i + name.len()..].chars().next();
@@ -1468,7 +1468,7 @@ fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::
 }
 
 /// Every .java file under src/main/java and src/test/java.
-fn java_files(project: &Project) -> Vec<std::path::PathBuf> {
+pub(crate) fn java_files(project: &Project) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![project.java_main(), project.java_test()];
     while let Some(dir) = stack.pop() {
@@ -1558,7 +1558,7 @@ fn data_note(name: &str) -> Option<&'static str> {
 }
 
 /// Deletes the folders a deleted file leaves empty, up to the base package or the resources folder.
-fn remove_empty_parents(project: &Project, file: &std::path::Path) {
+pub(crate) fn remove_empty_parents(project: &Project, file: &std::path::Path) {
     let stops = [project.base_dir(), project.test_dir_for(&project.base_dir()), project.resources(), project.root.clone()];
     let mut dir = file.parent();
     while let Some(d) = dir {
@@ -1577,7 +1577,7 @@ fn insert_before(text: &str, marker: &str, line: &str) -> Option<String> {
 }
 
 /// Removes lines tagged `marlin:<name>` and blocks between `marlin:<name>:start` and `:end`.
-fn strip_markers(text: &str, name: &str) -> String {
+pub(crate) fn strip_markers(text: &str, name: &str) -> String {
     let tag = format!("marlin:{name}");
     let (start, end) = (format!("marlin:{name}:start"), format!("marlin:{name}:end"));
     let mut out = Vec::new();

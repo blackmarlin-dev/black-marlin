@@ -133,5 +133,6 @@ Every project created with `marlin new` includes an `AGENTS.md` file describing 
 | `marlin_services` | Inspect registered services |
 | `marlin_ts_client` | Generate the TypeScript frontend client |
 | `marlin_generate` | Scaffold modules, controllers, services, and resources |
+| `marlin_remove_code` | Remove code `marlin g` wrote, with its module entries; refused while other code uses it |
 
 Every CLI inspection command also supports `--json` for scripts and CI pipelines.

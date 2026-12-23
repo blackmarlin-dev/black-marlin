@@ -13,6 +13,7 @@ Guidance for AI coding agents working in this Black Marlin project.
 | Routes, module graph, one module | `marlin routes --json`, `marlin graph --json`, `marlin explain <module> --json` |
 | Health check of the setup | `marlin doctor --json` |
 | Generate code | `marlin g <kind> <name> [-p <path>] [--dry-run]` |
+| Remove generated code | `marlin remove <kind> <name> [--dry-run]` (stops when other code still uses it) |
 
 `marlin mcp` serves the same inspection and generation commands as MCP tools.
 
@@ -143,6 +144,9 @@ Guidance for AI coding agents working in this Black Marlin project.
   `TestApp.builder(AppModule.class).override(Type.class, fake).start()`. With postgres, tests get
   their own database in Docker (marlin-testcontainers) and migrations run on it.
 - Prefer `marlin g ...` over hand-writing new modules, so registration and tests stay consistent.
+  To delete generated code, use `marlin remove <kind> <name>` rather than deleting files: it takes
+  the class out of its module too. When it says other code still uses the class, change that code
+  first; don't pass `--force` to get past it.
 
 ## Layout
 

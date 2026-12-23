@@ -1,6 +1,6 @@
 # 0058. Removing generated code
 
-**Status:** proposed, before launch · **Date:** 2026-12-23
+**Status:** accepted; built · **Date:** 2026-12-23
 
 ## Context
 `marlin g` writes a class, its test and its registration in a module: `controllers`, `providers`,
@@ -95,3 +95,34 @@ but `marlin g c orders` doesn't. Only `co` works there.
   resource, then builds.
 - Docs: the CLI reference's "Add and remove" section, `marlin remove --help`, and the generated
   `AGENTS.md`, which tells agents to use `marlin remove` instead of deleting files by hand.
+
+## As built (2026-12-23)
+- `cli/src/remove_code.rs`. `marlin mcp` serves it as `marlin_remove_code`, which never forces
+  past "still used" and, like `marlin_generate`, doesn't need a clean tree. `marlin remove` takes
+  the code path when the first word is a kind and exactly one name follows that isn't a
+  capability. A kind with no name, or with more than one, is refused with an example. `--path`,
+  `--force`, `--yes` and `--no-check` are refused when removing capabilities.
+- The class is found by file name under `src/main/java`: `<Name><suffix>.java`, the same suffix
+  `marlin g` adds, so `orders` and `OrdersController` both find `OrdersController`. `res` and `m`
+  try the name as given and its plural (`marlin g res customer` writes `CustomersModule`), and only
+  count files with `@Module`.
+- "Written by `marlin g`" for a package means the names `marlin g res` gives its classes. Every
+  other file in the package or its test package is listed and needs `--yes` or a "y" at the
+  prompt. Without a terminal and without `--yes`, nothing is removed.
+- Client settings are found by the markers `marlin g` wrote (`marlin:client-<key>`,
+  `marlin:grpc-client-<key>`), in every `application*.yml` and `.env.example`. That covers clients
+  inside a removed package too.
+- A "still used" refusal prints the lines and exits with status 1 (`stillUses` in `--json`). It
+  isn't an error, since the command did its job. The compile check runs `./gradlew -q
+  testClasses`, so test code that uses the class counts. Compiler errors make the command exit 1.
+  If Gradle fails before compiling, such as an unresolved dependency, the command says the compile
+  couldn't be checked and exits 0.
+- `c` is now a short form for controller in `marlin g`, as it already was in `marlin g test`.
+- Tests: 11 CLI tests generate code with `marlin g` in a scratch project, then remove it:
+  - a controller, and a service still in use (refused, then forced);
+  - a resource in all four layouts, with its migration kept;
+  - files `marlin g` didn't write, and a nested module;
+  - client settings, and a gRPC `.proto` kept while code uses it;
+  - the root module and migrations refused, a shared name needing `--path`, and a dry run.
+  The e2e creates an app with two resources. It checks a refused service removal, then removes a
+  controller and a whole resource, checks that each still compiles, and builds the app.

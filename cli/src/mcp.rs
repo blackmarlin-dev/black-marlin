@@ -111,6 +111,15 @@ fn tools() -> Value {
               "encrypt": { "type": "string", "description": "For a mongo-migration: encrypt the plain values of an @Encrypt field, as collection.field." },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
               "project": project },
+            "required": ["kind", "name"] } },
+        { "name": "marlin_remove_code", "description": "Remove code that marlin g wrote: the class and its test, its entries in every @Module list, a client's settings, or with kind resource (res) or module (m) the whole feature package and its parent's import. Kinds are marlin_generate's, except migrations, which are never removed. When code that stays still uses the class, nothing is removed and the lines are listed (stillUses): change that code first. Files in a package that marlin g didn't write are only deleted with yes. Compiles the app afterwards (compiles). Use dryRun first.",
+          "inputSchema": { "type": "object", "properties": {
+              "kind": { "type": "string" }, "name": { "type": "string", "description": "The class name (OrdersController) or the name given to marlin g (orders)." },
+              "path": { "type": "string", "description": "The package, when several classes share the name." },
+              "dryRun": { "type": "boolean" },
+              "yes": { "type": "boolean", "description": "Also delete files in the package that marlin g didn't write. List them with dryRun first." },
+              "check": { "type": "boolean", "description": "Compile afterwards (default true)." },
+              "project": project },
             "required": ["kind", "name"] } }
     ])
 }
@@ -178,6 +187,23 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 event: args["event"].as_str().map(str::to_string),
                 proto: args["proto"].as_str().map(str::to_string),
                 encrypt: args["encrypt"].as_str().map(str::to_string),
+            })
+        }
+        "marlin_remove_code" => {
+            let (Some(kind), Some(item)) = (args["kind"].as_str(), args["name"].as_str()) else {
+                bail!("kind and name are required");
+            };
+            crate::remove_code::run(&project, &crate::remove_code::Args {
+                kind,
+                name: item,
+                path: args["path"].as_str(),
+                dry_run: args["dryRun"].as_bool().unwrap_or(false),
+                // Never past "still used": an agent changes that code first.
+                force: false,
+                // Agents work in trees with pending edits; their changes are reviewed as a whole.
+                allow_dirty: true,
+                yes: args["yes"].as_bool().unwrap_or(false),
+                check: args["check"].as_bool().unwrap_or(true),
             })
         }
         other => bail!("unknown tool {other}"),

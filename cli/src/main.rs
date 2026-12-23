@@ -24,6 +24,7 @@ mod ops;
 mod output;
 mod proto;
 mod project;
+mod remove_code;
 mod rename_package;
 mod run;
 mod secrets;
@@ -96,12 +97,25 @@ enum Command {
         force: bool,
     },
 
-    /// Remove capabilities added with `marlin add`: one, or several (`marlin remove redis cache`).
+    /// Remove capabilities added with `marlin add` (`marlin remove redis cache`), or code written by
+    /// `marlin g`: a kind and a name (`marlin remove co OrdersController`, `marlin remove res orders`).
     Remove {
-        #[arg(required = true, value_delimiter = ',')]
+        #[arg(required = true, value_delimiter = ',', value_name = "CAPABILITY | KIND NAME")]
         capabilities: Vec<String>,
         #[arg(long)]
         dry_run: bool,
+        /// For code: the package to look in when several classes share the name.
+        #[arg(short = 'p', long)]
+        path: Option<String>,
+        /// For code: remove it even when other code still uses it or the git tree has changes.
+        #[arg(long)]
+        force: bool,
+        /// For code: also delete files in the package that marlin g didn't write, without asking.
+        #[arg(long)]
+        yes: bool,
+        /// For code: don't compile the app afterwards.
+        #[arg(long)]
+        no_check: bool,
     },
 
     /// Run the app with application.yml plus the named profiles, e.g. `marlin start prod,eu`.
@@ -477,8 +491,30 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             })
             .map(Some)
         }
-        Command::Remove { capabilities: names, dry_run } => {
+        Command::Remove { capabilities: names, dry_run, path, force, yes, no_check } => {
             let project = project::Project::find(dir.as_deref())?;
+            if remove_code::is_code(&names) {
+                let args = remove_code::Args {
+                    kind: &names[0],
+                    name: &names[1],
+                    path: path.as_deref(),
+                    dry_run,
+                    force,
+                    allow_dirty: force,
+                    yes,
+                    check: !no_check,
+                };
+                return remove_code::run(&project, &args).map(Some);
+            }
+            if let Some(error) = remove_code::misuse(&names) {
+                anyhow::bail!(error);
+            }
+            if path.is_some() || force || yes || no_check {
+                anyhow::bail!(
+                    "--path, --force, --yes and --no-check are for removing code, such as `marlin remove co OrdersController --force`; \
+                     removing a capability takes --dry-run only."
+                );
+            }
             let names = capability_names(&names, capabilities::check_name)?;
             each_capability(&names, "remove", "removed", |name| capabilities::remove(&project, name, dry_run)).map(Some)
         }
