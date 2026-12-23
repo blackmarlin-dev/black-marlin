@@ -15,8 +15,17 @@ use crate::keys::{Key, Keys};
 use crate::project::Project;
 
 pub fn gradle_command(project: &Project) -> Command {
-    let wrapper = project.root.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
-    let mut cmd = if wrapper.is_file() { Command::new(wrapper) } else { Command::new("gradle") };
+    let script = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
+    // A workspace's apps and libraries share the wrapper at its root (ADR 0056). Run from the
+    // project's folder, Gradle picks the workspace's settings and runs the tasks of that project.
+    let wrapper = std::iter::once(project.root.clone())
+        .chain(project.workspace.clone())
+        .map(|dir| dir.join(script))
+        .find(|w| w.is_file());
+    let mut cmd = match wrapper {
+        Some(w) => Command::new(w),
+        None => Command::new("gradle"),
+    };
     cmd.current_dir(&project.root);
     cmd
 }
@@ -342,13 +351,18 @@ pub fn root_project_name(project: &Project) -> String {
 
 /// The newest modification time under src/ and of the build files. Template folders are left
 /// out: the app reads them on each render in the dev profile, so an edit needs no restart.
+/// In a workspace, the libraries an app uses count too: editing one restarts the app.
 fn newest_source_change(project: &Project) -> SystemTime {
     let mut newest = SystemTime::UNIX_EPOCH;
     let skipped = [project.root.join("src/main/jte"), project.resources().join("templates")];
-    let mut stack = vec![project.root.join("src")];
-    for f in ["build.gradle.kts", "settings.gradle.kts"] {
-        if let Ok(m) = std::fs::metadata(project.root.join(f)).and_then(|m| m.modified()) {
-            newest = newest.max(m);
+    let mut roots = vec![project.root.clone()];
+    roots.extend(used_libraries(project));
+    let mut stack: Vec<PathBuf> = roots.iter().map(|r| r.join("src")).collect();
+    for root in &roots {
+        for f in ["build.gradle.kts", "settings.gradle.kts"] {
+            if let Ok(m) = std::fs::metadata(root.join(f)).and_then(|m| m.modified()) {
+                newest = newest.max(m);
+            }
         }
     }
     while let Some(dir) = stack.pop() {
@@ -365,6 +379,19 @@ fn newest_source_change(project: &Project) -> SystemTime {
         }
     }
     newest
+}
+
+/// The workspace libraries `project`'s build.gradle.kts names with `project(":libs:<name>")`.
+fn used_libraries(project: &Project) -> Vec<PathBuf> {
+    let Some(workspace) = &project.workspace else { return Vec::new() };
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    build
+        .split("project(\":libs:")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(|name| workspace.join("libs").join(name))
+        .filter(|dir| dir.is_dir())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -394,6 +421,20 @@ pub fn start_all(dir: &Path) -> Result<()> {
     if members.is_empty() {
         bail!("{} has no Black Marlin projects in its subfolders.", dir.display());
     }
+    start_members(members, dir)
+}
+
+/// Runs these projects together, as [`start_all`] runs a folder's: a workspace's apps, or the ones
+/// `marlin dev --project apps/a,apps/b` names.
+pub fn start_projects(roots: &[PathBuf], dir: &Path) -> Result<()> {
+    let members = crate::services::members_of(roots)?;
+    if members.is_empty() {
+        bail!("{} has no apps yet. Add one with `marlin g app <name>`.", dir.display());
+    }
+    start_members(members, dir)
+}
+
+fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()> {
     let ports = free_ports(&members.iter().map(|m| m.port).collect::<Vec<_>>());
     let width = members.iter().map(|m| m.service.len()).max().unwrap_or(4);
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();

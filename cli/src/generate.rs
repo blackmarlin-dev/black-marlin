@@ -32,6 +32,7 @@ pub struct GenerateArgs {
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
     /// Mongo migration (mongo-migration), resource (res),
     /// client (cl), event (ev), consumer (cons), grpc, grpc-client, or test: `marlin g test c|s|res <Class>`.
+    /// In a workspace: app or library (lib), a project in apps/ or libs/.
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
@@ -85,6 +86,9 @@ pub struct GenerateArgs {
     /// For a mongo-migration: encrypt the plain values of an @Encrypt field, as `collection.field`.
     #[arg(long, value_name = "COLLECTION.FIELD")]
     pub encrypt: Option<String>,
+
+    #[command(flatten)]
+    pub workspace: crate::workspace::ProjectOptions,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -243,6 +247,14 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
         added = Some(("grpc", crate::capabilities::add(project, "grpc", args.dry_run)?));
     }
     let mut plan = plan(project, kind, args)?;
+    if project.library {
+        // A library's tests start its own module; it has no AppModule.
+        let test = project.java_test();
+        let root = project.root_module();
+        for (_, content) in plan.files.iter_mut().filter(|(p, _)| p.starts_with(&test)) {
+            *content = replace_word(content, "AppModule", &root);
+        }
+    }
     if args.log {
         let main = project.java_main();
         for (_, content) in plan.files.iter_mut().filter(|(p, _)| p.starts_with(&main)) {
@@ -1241,8 +1253,24 @@ fn nearest_module(project: &Project, start: &Path) -> Option<PathBuf> {
         }
         dir = d.parent().map(Path::to_path_buf);
     }
-    let app = base.join("AppModule.java");
+    let app = project.root_module_file();
     app.is_file().then_some(app)
+}
+
+/// `text` with each whole-word `word` replaced.
+fn replace_word(text: &str, word: &str, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(word) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + word.len()..].chars().next();
+        let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..at]);
+        out.push_str(if ident(before) || ident(after) { word } else { with });
+        rest = &rest[at + word.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn next_migration_version(dir: &Path) -> u32 {
@@ -1331,9 +1359,9 @@ fn has_security(project: &Project) -> bool {
 
 /// Whether the root module's `@Authenticated` makes signed-in callers the app's default (ADR 0034).
 pub fn has_auth_default(project: &Project) -> bool {
-    let root = project.java_main().join(project.base_package.replace('.', "/")).join("AppModule.java");
+    let root = project.root_module_file();
     std::fs::read_to_string(root).is_ok_and(|text| {
-        let before = text.split("@Module").next().unwrap_or("");
+        let before = &text[..module_annotation(&text).unwrap_or(text.len())];
         before.lines().any(|l| l.trim() == "@Authenticated")
     })
 }
@@ -1385,10 +1413,37 @@ fn package_line(source: &str) -> Option<String> {
     source.lines().find_map(|l| l.trim().strip_prefix("package ").map(|p| p.trim_end_matches(';').trim().to_string()))
 }
 
+/// Where the file's @Module annotation starts: not a mention in a comment or string, such as a
+/// Javadoc's `{@code @Module(imports = ...)}`, nor a longer name such as `@ModuleInfo`.
+pub(crate) fn module_annotation(source: &str) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => i = source[i..].find('\n').map_or(bytes.len(), |n| i + n),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = source[i + 2..].find("*/").map_or(bytes.len(), |n| i + 2 + n + 2),
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'@' if source[i..].starts_with("@Module")
+                && !bytes.get(i + 7).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') =>
+            {
+                return Some(i);
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 /// Adds `Class.class` to `key` in the file's @Module annotation, plus an import if needed.
 /// Returns `None` when it's already there.
 pub fn register(source: &str, key: &str, simple: &str, fqn: &str, module_pkg: &str) -> Result<Option<String>> {
-    let Some(at) = source.find("@Module") else { bail!("no @Module annotation found") };
+    let Some(at) = module_annotation(source) else { bail!("no @Module annotation found") };
     let after = at + "@Module".len();
     let entry = format!("{simple}.class");
     let mut updated = if source[after..].trim_start().starts_with('(') {
@@ -1413,7 +1468,7 @@ pub fn register(source: &str, key: &str, simple: &str, fqn: &str, module_pkg: &s
 /// The reverse of [`register`]: `source` without `simple.class` in the @Module's `key` list, and
 /// without `import fqn;`. None when the class isn't listed there.
 pub fn unregister(source: &str, key: &str, simple: &str, fqn: &str) -> Option<String> {
-    let at = source.find("@Module")?;
+    let at = module_annotation(source)?;
     let after = at + "@Module".len();
     if !source[after..].trim_start().starts_with('(') {
         return None;
@@ -1761,6 +1816,8 @@ mod tests {
             base_package: "com.acme.shop".into(),
             architecture: crate::arch::Arch::Feature,
             architecture_set: true,
+            workspace: None,
+            library: false,
         };
         let dir = project.java_main().join("com/acme/shop");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1826,8 +1883,23 @@ mod tests {
         assert!(with_logger("package a;\n\npublic class PaymentNotFoundException extends HttpStatusException {\n}\n").is_none());
     }
 
+    #[test]
+    fn register_skips_module_mentions_in_comments() {
+        let source = "package com.acme.auth;\n\nimport dev.blackmarlin.annotations.Module;\n\n\
+            /** Apps import it with {@code @Module(imports = AuthModule.class)}. // @Module */\n\
+            @ModuleInfo(\"@Module(\")\n@Module(providers = AuthService.class)\npublic final class AuthModule {\n}\n";
+        let updated = register(source, "controllers", "TokensController", "com.acme.auth.tokens.TokensController", "com.acme.auth")
+            .unwrap()
+            .unwrap();
+        assert!(updated.contains("{@code @Module(imports = AuthModule.class)}"), "{updated}");
+        assert!(updated.contains("@Module(providers = AuthService.class, controllers = TokensController.class)"), "{updated}");
+        let back = unregister(&updated, "controllers", "TokensController", "com.acme.auth.tokens.TokensController").unwrap();
+        assert!(back.contains("@Module(providers = AuthService.class"), "{back}");
+        assert!(!back.contains("TokensController"), "{back}");
+    }
+
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None, workspace: Default::default() }
     }
 
     #[test]

@@ -37,6 +37,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
   another jar, such as a shared library, and it wires, serves and keeps its access rules like the
   app's own. The processor embeds each imported library's metadata in the app's, so `marlin
   routes`, `marlin contract` and the TypeScript client list library routes too.
+- **Workspaces (ADR 0056, phase 2):** `marlin new acme --workspace` starts one repository and one
+  Gradle build, with apps in `apps/`, libraries in `libs/`, a version catalog and shared build
+  logic. `marlin g app orders` adds an app on its own port. `marlin g library auth --into
+  apps/orders` adds a library and makes the app import its module. Every command works in a
+  project's folder or with `--project apps/orders`. From the root, `marlin dev` runs every app
+  (or `--project apps/a,apps/b`), and `marlin build` and `marlin test` cover the whole workspace.
 - **Removing generated code (ADR 0058):** `marlin remove <kind> <name>` undoes `marlin g`.
   `marlin remove co OrdersController` deletes the class and its test and takes it out of its
   module. `marlin remove res customers` deletes the whole package and `AppModule`'s import of it.

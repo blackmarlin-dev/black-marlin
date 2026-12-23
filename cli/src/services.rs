@@ -67,9 +67,14 @@ pub fn projects_in(dir: &Path) -> Vec<PathBuf> {
 
 /// The projects in `dir`, with their ports and calls.
 pub fn members(dir: &Path) -> Result<Vec<Member>> {
+    members_of(&projects_in(dir))
+}
+
+/// These projects, with their ports and calls: a workspace's apps, or the ones `--project` names.
+pub fn members_of(roots: &[PathBuf]) -> Result<Vec<Member>> {
     let mut members = Vec::new();
-    for root in projects_in(dir) {
-        let project = Project::load(&root)?;
+    for root in roots {
+        let project = Project::load(root)?;
         let values = crate::config_cmd::values(&project, "dev").unwrap_or_default();
         let service = values.get("app.name").filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| project.name.clone());
         let port = values

@@ -1,0 +1,12 @@
+build/
+.gradle/
+.kotlin/
+out/
+.idea/
+*.iml
+.env
+.env.*
+!.env.example
+
+# Private keys for secrets-<profile>.yml (marlin secrets init)
+.marlin/keys/

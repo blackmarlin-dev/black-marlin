@@ -187,6 +187,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 event: args["event"].as_str().map(str::to_string),
                 proto: args["proto"].as_str().map(str::to_string),
                 encrypt: args["encrypt"].as_str().map(str::to_string),
+                workspace: Default::default(),
             })
         }
         "marlin_remove_code" => {

@@ -1,6 +1,6 @@
 # 0056. Workspaces and libraries
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
+**Status:** accepted; phases 1 and 2 built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
 
 ## Context
 Spring Boot teams split a codebase into Maven or Gradle subprojects to enforce boundaries, share
@@ -81,6 +81,59 @@ the other half:
 - Reading from the compile classpath is new for the processor, which tells Gradle it's
   `aggregating`. Apps without libraries never read anything, so they're unaffected. Phase 2's
   workspace e2e checks a real Gradle build with libraries.
+
+### Phase 2 as built (2026-12-23)
+- `marlin new acme --workspace [--apps orders,billing]` writes:
+  - `settings.gradle.kts`, which includes every folder in `apps/` and `libs/` that has a
+    `build.gradle.kts`;
+  - `gradle/libs.versions.toml` with the Marlin and JUnit versions;
+  - `build-logic/`, an included build with three precompiled plugins: `marlin.java` (Java 25,
+    the BOM, the processor, JUnit, `-parameters`), `marlin.app` (plus `application`) and
+    `marlin.library` (plus `java-library`);
+  - the Gradle wrapper, and a root `marlin.yml` with `workspace:` and `base-package:`.
+
+  The root `marlin.yml` doesn't list the projects, as planned; the folders are the list, for
+  Gradle and the CLI alike. `--features`, `--db` and `--auth-default` are refused there, since
+  they belong to apps.
+- `marlin g app orders` runs `marlin new` into `apps/orders`:
+  - its package is the workspace's base package plus the name;
+  - its build file applies `marlin.app` and has no settings, wrapper, git, Dockerfile or CI of
+    its own;
+  - it takes `--package`, `--arch`, `--server` and `--features`;
+  - each new app gets the next port after the ones existing apps use, so `marlin dev` runs them
+    side by side as configured.
+- `marlin g library auth [--into apps/orders]` writes `libs/auth`: `kind: library` in its
+  `marlin.yml`, `AuthModule` exporting `AuthService`, and a test that starts the module.
+  `--into` adds `implementation(project(":libs:auth"))` to the app's dependencies and imports
+  `AuthModule` in its `AppModule`. An app and a library can't share a name, because Gradle
+  project names would clash.
+- Each app and library is an ordinary project to the CLI, so every command works in its folder,
+  or from anywhere with `--project apps/orders`. Gradle runs through the workspace's wrapper from
+  the project's folder, so it runs that project's tasks.
+- From the workspace root:
+  - `marlin dev` runs every app, not one as planned, the way it already ran a folder of services;
+    `--project apps/orders,apps/billing` runs a subset;
+  - `marlin build`, `test`, `lint` and `clean` run for the whole workspace, and Gradle skips
+    what's up to date;
+  - other commands say which projects there are and how to pick one with `--project`.
+- In a library, `marlin g` and `marlin add` register code in the library's module instead of
+  `AppModule`, and generated tests start that module.
+- `marlin new` inside a workspace is refused and points to `marlin g app`. `marlin add docker`,
+  `kubernetes` and the CI targets are refused in workspace apps until phase 3 builds per-app
+  images.
+- The e2e creates a workspace with two apps and a library one of them uses. The library gets a
+  controller, and `marlin build` builds all three with their tests. `marlin routes` for that app
+  lists the library's route, and the other app's routes don't. This confirms phase 1's
+  compile-classpath read in a real Gradle build: the processor finds the library's pointer and
+  metadata copy in the library project's classes folder.
+- Found and fixed along the way:
+  - `marlin g` registered classes at the first `@Module` text in the file, even inside a Javadoc
+    `{@code @Module(...)}`. It now skips comments and strings.
+  - `marlin dev` didn't restart an app when a library it uses changed. It now watches the
+    libraries named in the app's build file.
+  - The build-logic plugins target Java 17 for both Java and Kotlin, which avoids Gradle's
+    mismatched-target warning.
+- The roadmap's `marlin new <name> --services a,b` is now `marlin new <name> --workspace --apps a,b`.
 
 ## Not doing
 - Path aliases or source sharing without a jar: a library is a Gradle project.

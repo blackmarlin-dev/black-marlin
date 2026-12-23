@@ -11,6 +11,7 @@ module.exports = {
         'core/controllers',
         'core/providers',
         'guides/modules',
+        'guides/workspaces',
         'core/middleware',
         'core/validation-and-binding',
         'core/guards',

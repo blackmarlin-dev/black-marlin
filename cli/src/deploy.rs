@@ -98,6 +98,17 @@ pub fn is_target(name: &str) -> bool {
 
 /// Writes the files for `target`.
 pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Result<Output> {
+    if let Some(workspace) = &project.workspace {
+        // A workspace app builds from the workspace's root (its settings, build logic and
+        // libraries), which the single-app Dockerfile and pipelines don't know about yet.
+        bail!(
+            "`marlin add {target}` doesn't support apps in a workspace yet; images and pipelines per app come with \
+             ADR 0056 phase 3. Until then, build {} from {} with `marlin build` and package build/install/{}.",
+            project.name,
+            workspace.display(),
+            project.name
+        );
+    }
     let files = match target {
         "docker" => docker(project, true),
         "kubernetes" | "k8s" => kubernetes(project),

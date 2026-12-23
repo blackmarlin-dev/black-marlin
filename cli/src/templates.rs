@@ -113,6 +113,25 @@ templates! {
     P_AGENTS => "project/AGENTS.md",
     P_GRADLEW => "project/gradlew",
     P_GRADLEW_BAT => "project/gradlew.bat",
+
+    W_SETTINGS => "workspace/settings.gradle.kts",
+    W_MARLIN => "workspace/marlin.yml",
+    W_VERSIONS => "workspace/gradle/libs.versions.toml",
+    W_LOGIC_SETTINGS => "workspace/build-logic/settings.gradle.kts",
+    W_LOGIC_BUILD => "workspace/build-logic/build.gradle.kts",
+    W_LOGIC_JAVA => "workspace/build-logic/src/main/kotlin/marlin.java.gradle.kts",
+    W_LOGIC_APP => "workspace/build-logic/src/main/kotlin/marlin.app.gradle.kts",
+    W_LOGIC_LIBRARY => "workspace/build-logic/src/main/kotlin/marlin.library.gradle.kts",
+    W_GITIGNORE => "workspace/gitignore",
+    W_README => "workspace/README.md",
+    W_AGENTS => "workspace/AGENTS.md",
+    W_APP_BUILD => "workspace/app-build.gradle.kts",
+    W_LIB_BUILD => "workspace/library-build.gradle.kts",
+    W_LIB_MARLIN => "workspace/library-marlin.yml",
+    W_LIB_MODULE => "workspace/LibraryModule.java",
+    W_LIB_SERVICE => "workspace/LibraryService.java",
+    W_LIB_TEST => "workspace/LibraryServiceTest.java",
+    W_LIB_APPLICATION_TEST => "workspace/library-application-test.yml",
 }
 
 /// The marlin-access tables; the framework's copy, so the migration and DatabaseAccessSource agree.

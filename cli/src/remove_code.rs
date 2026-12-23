@@ -249,7 +249,7 @@ fn plan_module(project: &Project, args: &Args, plan: &mut Plan) -> Result<String
     let file = find_one(project, &candidates, args, true, &format!("no module {} under src/main/java", candidates.join(" or ")))?;
     let module = stem(&file);
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
-    if dir == project.base_dir() || module == "AppModule" {
+    if dir == project.base_dir() || module == project.root_module() {
         bail!("{module} is the app's root module, so it can't be removed. Remove the features it imports instead, such as `marlin remove res orders`.");
     }
     let package = project.package_of(&dir);
@@ -566,7 +566,7 @@ mod tests {
     fn g(project: &Project, kind: &str, name: &str, path: Option<&str>) {
         let args = GenerateArgs { kind: kind.into(), name: name.into(), target: None, path: path.map(Into::into), flat: false,
             dry_run: false, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None,
-            encrypt: None };
+            encrypt: None, workspace: Default::default() };
         crate::generate::run(project, &args).unwrap();
     }
 
