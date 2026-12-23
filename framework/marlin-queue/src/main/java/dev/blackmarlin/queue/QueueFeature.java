@@ -46,6 +46,7 @@ public final class QueueFeature implements Feature {
             return;
         }
         Queues queues = found.get();
+        queues.errors(app.errors());
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         List<Transactions> transactions = app.container().all().values().stream()
             .filter(Transactions.class::isInstance).filter(seen::add).map(Transactions.class::cast).toList();

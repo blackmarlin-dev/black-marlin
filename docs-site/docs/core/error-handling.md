@@ -97,7 +97,7 @@ public class OrderNotFound extends RuntimeException {
   error, such as `https://acme.dev/errors/order-not-found`, and defaults to `about:blank`.
 - Subclasses answer the same, unless they have an `@ErrorStatus` of their own.
 - The build fails on a status outside 400–599, on a class that isn't an exception, and on a
-  `type` that isn't a URI. It writes a small `OrderNotFound_ErrorStatus` class beside the
+  `type` that isn't a URI. It writes a small `OrderNotFound_ErrorRules` class beside the
   exception, which the app loads at startup; nothing reads annotations at runtime.
 
 ### A shaped answer: `ErrorMapper`
@@ -142,6 +142,23 @@ From an rpc, the status becomes a gRPC code as in the [gRPC guide](../guides/grp
 detail is the status description. The title, the type and the extra members travel as a
 `google.rpc.ErrorInfo` detail: `reason` is the title, `domain` is the type, and the members are
 the `metadata`, as text.
+
+### Jobs and events: `@NotRetryable`
+
+A queue job or a Kafka consumer that throws is tried again, up to its attempts. When a retry
+can't succeed, say so on the exception, and it fails at once: the job goes to the failed list,
+the event to the dead-letter topic.
+
+```java
+@NotRetryable
+public class CustomerGone extends RuntimeException { ... }
+```
+
+- Subclasses count too.
+- On an exception that also answers over HTTP, `@ErrorStatus(value = 410, retry = false)` says
+  the same without a second annotation.
+- `PermanentFailure` from `marlin-queue` is still there, for a job that has no exception of its
+  own to throw.
 
 ## The last resort: `onError`
 

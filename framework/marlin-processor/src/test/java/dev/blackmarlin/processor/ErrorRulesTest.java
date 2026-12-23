@@ -6,8 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** Your own exceptions' answers (ADR 0051): @ErrorStatus registrations, ErrorMapper wiring, and the mistakes. */
-class ErrorStatusesTest {
+/** What your own exceptions mean (ADR 0051): @ErrorStatus and @NotRetryable registrations, ErrorMapper wiring, and the mistakes. */
+class ErrorRulesTest {
 
     private static final String IMPORTS = """
         package shop;
@@ -34,12 +34,32 @@ class ErrorStatusesTest {
             "Orders", "public class Orders {\n@ErrorStatus(value = 409, type = \"https://acme.dev/errors/taken\")\n"
                 + "static class Taken extends Exception {}\n}");
         c.assertSucceeded();
-        String status = c.generatedSource("shop.OrderNotFound_ErrorStatus");
+        String status = c.generatedSource("shop.OrderNotFound_ErrorRules");
         assertTrue(status.contains("errors.status(OrderNotFound.class, 404, \"\", \"Order not found\");"), status);
-        String nested = c.generatedSource("shop.Orders_Taken_ErrorStatus");
+        String nested = c.generatedSource("shop.Orders_Taken_ErrorRules");
         assertTrue(nested.contains("errors.status(Orders.Taken.class, 409, \"https://acme.dev/errors/taken\", \"\");"), nested);
-        String services = c.resource("META-INF/services/dev.blackmarlin.core.errors.ErrorStatuses");
-        assertTrue(services.contains("shop.OrderNotFound_ErrorStatus\nshop.Orders_Taken_ErrorStatus"), services);
+        String services = c.resource("META-INF/services/dev.blackmarlin.core.errors.ErrorRules");
+        assertTrue(services.contains("shop.OrderNotFound_ErrorRules\nshop.Orders_Taken_ErrorRules"), services);
+    }
+
+    @Test
+    void aNotRetryableClassIsRegistered() {
+        Compilation c = compile("OrderGone", "@NotRetryable\npublic class OrderGone extends RuntimeException {}",
+            "Declined", "@ErrorStatus(value = 402, retry = false)\npublic class Declined extends RuntimeException {}");
+        c.assertSucceeded();
+        String gone = c.generatedSource("shop.OrderGone_ErrorRules");
+        assertTrue(gone.contains("errors.notRetryable(OrderGone.class);"), gone);
+        assertTrue(!gone.contains("errors.status("), gone);
+        String declined = c.generatedSource("shop.Declined_ErrorRules");
+        assertTrue(declined.contains("errors.status(Declined.class, 402, \"\", \"\");\n        errors.notRetryable(Declined.class);"),
+            declined);
+    }
+
+    @Test
+    void notRetryableGoesOnAnException() {
+        compile("Order", "@NotRetryable\npublic class Order {}")
+            .assertError("@NotRetryable goes on an exception class, but Order isn't one. Make it extend RuntimeException (or"
+                + " Exception), or remove @NotRetryable.");
     }
 
     @Test
@@ -64,7 +84,7 @@ class ErrorStatusesTest {
     @Test
     void anErrorStatusInsideAPrivateClassFailsTheBuild() {
         compile("Orders", "public class Orders {\n@ErrorStatus(409)\nprivate static class Taken extends RuntimeException {}\n}")
-            .assertError("Taken is private, so the generated Taken_ErrorStatus beside it can't name it. Make Taken"
+            .assertError("Taken is private, so the generated Taken_ErrorRules beside it can't name it. Make Taken"
                 + " package-private or public.");
     }
 

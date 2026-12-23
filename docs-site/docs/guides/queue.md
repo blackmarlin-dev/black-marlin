@@ -125,6 +125,17 @@ Customer customer = customers.find(invoice.customerId())
     .orElseThrow(() -> new PermanentFailure("Customer " + invoice.customerId() + " was deleted."));
 ```
 
+Your own exceptions can say the same once, for every job and Kafka consumer. Put
+`@NotRetryable` on the class, and a job that throws it, or a subclass of it, fails at once:
+
+```java
+@NotRetryable
+public class MailboxGone extends RuntimeException { ... }
+```
+
+`@ErrorStatus(value = 404, retry = false)` says it too, for an exception that also answers over
+HTTP.
+
 A payload that no longer reads as the worker's type, after a field was renamed for example, fails
 at once without retries. It stays in the failed list until you fix the type and retry it.
 

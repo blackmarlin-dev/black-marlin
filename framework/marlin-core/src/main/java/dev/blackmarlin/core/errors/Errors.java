@@ -5,10 +5,11 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * What the app's exceptions answer (ADR 0051): the {@code @ErrorStatus} classes and the
- * {@link ErrorMapper}s, which routes and rpcs consult before their own defaults. For an
- * exception, the nearest class up its hierarchy that has either wins; for one class, its mapper
- * wins over its status.
+ * What the app's exceptions mean (ADR 0051): the {@code @ErrorStatus} classes and the
+ * {@link ErrorMapper}s, which routes and rpcs consult before their own defaults, and the
+ * {@code @NotRetryable} classes, which consumers and workers don't try again. For an answer, the
+ * nearest class up the exception's hierarchy that has a status or mapper wins; for one class, its
+ * mapper wins over its status.
  */
 public final class Errors {
 
@@ -21,6 +22,7 @@ public final class Errors {
     }
 
     private final Map<Class<?>, Status> statuses = new ConcurrentHashMap<>();
+    private final java.util.Set<Class<?>> notRetryable = ConcurrentHashMap.newKeySet();
     private final Map<Class<?>, Mapper> mappers = new ConcurrentHashMap<>();
     /** The class each thrown class answers as, or this map itself for none. */
     private final Map<Class<?>, Object> resolved = new ConcurrentHashMap<>();
@@ -37,6 +39,35 @@ public final class Errors {
         ErrorAnswer.status(status);
         statuses.put(type, new Status(status, uri.isEmpty() ? null : uri, title.isEmpty() ? null : title));
         resolved.clear();
+    }
+
+    /**
+     * Registers a class that consumers and workers don't retry ({@code @NotRetryable}, or
+     * {@code @ErrorStatus(retry = false)}); generated code and features call this.
+     *
+     * @param type the exception class; its subclasses aren't retried either
+     */
+    public void notRetryable(Class<? extends Throwable> type) {
+        notRetryable.add(type);
+    }
+
+    /**
+     * Whether a consumer or worker that threw {@code error} should try again: false when its class
+     * or a superclass is registered as not retryable.
+     *
+     * @param error what the consumer or worker threw
+     * @return whether to use the remaining attempts
+     */
+    public boolean retryable(Throwable error) {
+        if (notRetryable.isEmpty()) {
+            return true;
+        }
+        for (Class<?> c = error.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            if (notRetryable.contains(c)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

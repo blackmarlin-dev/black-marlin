@@ -61,8 +61,8 @@ Before the launch on 1 January 2027, in this order, one at a time:
    `@UseGuards`, `@UseInterceptors`, `@RateLimit` and `@QueryBudget` work on gRPC services,
    `@UseInterceptors` on Kafka consumers, and global interceptors name the kinds of call they run
    on. ADR 0051 has begun: `@ErrorStatus` and `ErrorMapper` give your own exceptions their
-   answers over HTTP and gRPC. Retries for events and jobs, and the declared statuses in OpenAPI
-   and the TypeScript client, are next.
+   answers over HTTP and gRPC, and `@NotRetryable` fails a job or dead-letters an event at once.
+   The declared statuses in OpenAPI and the TypeScript client are next.
 3. Response compression, off by default (ADR 0052).
 4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053).
 5. Locks and leader election for app code (ADR 0054).

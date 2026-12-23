@@ -90,6 +90,17 @@ class ErrorsTest {
     }
 
     @Test
+    void notRetryableCoversSubclassesAndNothingElse() {
+        Errors errors = new Errors();
+        assertTrue(errors.retryable(new OrderNotFound("x")));
+        errors.notRetryable(OrderNotFound.class);
+        assertTrue(!errors.retryable(new OrderNotFound("x")));
+        assertTrue(!errors.retryable(new OrderGone()), "subclasses aren't retried either");
+        assertTrue(errors.retryable(new OrderProblem("x")), "superclasses still are");
+        assertTrue(errors.retryable(new IllegalStateException()));
+    }
+
+    @Test
     void anAnswerIsAnErrorWithItsOwnMembers() {
         IllegalArgumentException status = assertThrows(IllegalArgumentException.class, () -> ErrorAnswer.status(302));
         assertEquals("An error answers a status from 400 to 599, not 302. Use a 4xx status for the caller's mistakes and a 5xx"

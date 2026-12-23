@@ -68,6 +68,8 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
     private final Map<String, Running> running = new ConcurrentHashMap<>();
     private final Map<String, Instant> lastClaimWarning = new ConcurrentHashMap<>();
     private final List<Workers.Definition<?>> workers = new CopyOnWriteArrayList<>();
+    /** Which failures aren't retried: PermanentFailure, and the app's @NotRetryable classes once attached. */
+    private volatile dev.blackmarlin.core.errors.Errors errors = withPermanentFailure(new dev.blackmarlin.core.errors.Errors());
     private final List<Thread> slots = new ArrayList<>();
     private volatile Transactions transactions;
     private volatile boolean stopping;
@@ -259,6 +261,22 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
     // ---------------------------------------------------------------- workers
 
     /**
+     * Uses the app's error rules (ADR 0051): a job whose worker throws a {@code @NotRetryable}
+     * exception fails at once, as one that throws {@link PermanentFailure} does. marlin-queue's
+     * feature calls this when the app starts.
+     *
+     * @param errors the app's error rules
+     */
+    public void errors(dev.blackmarlin.core.errors.Errors errors) {
+        this.errors = withPermanentFailure(errors);
+    }
+
+    private static dev.blackmarlin.core.errors.Errors withPermanentFailure(dev.blackmarlin.core.errors.Errors errors) {
+        errors.notRetryable(PermanentFailure.class);
+        return errors;
+    }
+
+    /**
      * Takes the app's worker methods, and the transactions that adding a job waits for. Called by
      * marlin-queue's feature before the app starts.
      */
@@ -410,7 +428,7 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (Throwable failure) {
-                boolean retried = !(failure instanceof PermanentFailure) && job.attempt() < job.maxAttempts();
+                boolean retried = errors.retryable(failure) && job.attempt() < job.maxAttempts();
                 if (!stopping) {
                     ran(job.queue(), retried ? "retried" : "failed", started);
                 }
@@ -441,11 +459,12 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
             return;
         }
         String error = describe(failure);
-        if (failure instanceof PermanentFailure) {
+        if (!errors.retryable(failure)) {
             record(job, "fail it", () -> store.fail(job.queue(), job.id(), owner, now, error));
             LOG.log(System.Logger.Level.ERROR, "Job " + job.id() + " of queue " + job.queue() + " failed for good on attempt "
-                + job.attempt() + ", without retries: " + failure.getMessage() + " It stays in the failed list until it's retried"
-                + " or removed.");
+                + job.attempt() + ", without retries" + (failure instanceof PermanentFailure ? ""
+                    : " (" + failure.getClass().getSimpleName() + " isn't retryable)") + ": " + failure.getMessage()
+                + " It stays in the failed list until it's retried or removed.");
             return;
         }
         if (job.attempt() < job.maxAttempts()) {

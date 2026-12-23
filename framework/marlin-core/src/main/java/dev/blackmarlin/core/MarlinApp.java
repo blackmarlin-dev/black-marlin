@@ -78,7 +78,7 @@ public final class MarlinApp {
     private Integer port;
     private String globalPrefix = "";
     private ErrorHandler errorHandler;
-    private final dev.blackmarlin.core.errors.Errors errors = loadErrorStatuses();
+    private final dev.blackmarlin.core.errors.Errors errors = loadErrorRules();
     private String styleName = "none";
     private String basePackage = "";
     private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
@@ -328,9 +328,10 @@ public final class MarlinApp {
     }
 
     /**
-     * What the app's exceptions answer: the {@code @ErrorStatus} classes on the classpath and the
-     * {@link dev.blackmarlin.core.errors.ErrorMapper} providers, which generated wiring registers.
-     * Routes and rpcs consult it before their defaults (ADR 0051).
+     * What the app's exceptions mean: the {@code @ErrorStatus} and {@code @NotRetryable} classes on
+     * the classpath and the {@link dev.blackmarlin.core.errors.ErrorMapper} providers, which
+     * generated wiring registers. Routes and rpcs consult it before their defaults; Kafka
+     * consumers and queue workers ask it whether to retry (ADR 0051).
      *
      * @return the error answers
      */
@@ -338,10 +339,10 @@ public final class MarlinApp {
         return errors;
     }
 
-    private static dev.blackmarlin.core.errors.Errors loadErrorStatuses() {
+    private static dev.blackmarlin.core.errors.Errors loadErrorRules() {
         dev.blackmarlin.core.errors.Errors errors = new dev.blackmarlin.core.errors.Errors();
-        for (dev.blackmarlin.core.errors.ErrorStatuses statuses : ServiceLoader.load(dev.blackmarlin.core.errors.ErrorStatuses.class)) {
-            statuses.register(errors);
+        for (dev.blackmarlin.core.errors.ErrorRules rules : ServiceLoader.load(dev.blackmarlin.core.errors.ErrorRules.class)) {
+            rules.register(errors);
         }
         return errors;
     }
