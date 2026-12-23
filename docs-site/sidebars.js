@@ -49,6 +49,7 @@ module.exports = {
         'guides/mail',
         'guides/templates',
         'guides/files',
+        'guides/server-sent-events',
         'guides/http-client',
         'guides/service-discovery',
         'guides/logging',

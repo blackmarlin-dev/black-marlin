@@ -9,6 +9,7 @@ import dev.blackmarlin.annotations.Roles;
 import dev.blackmarlin.annotations.SecondFactor;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.http.Download;
+import dev.blackmarlin.core.http.EventStream;
 import dev.blackmarlin.core.http.Upload;
 import dev.blackmarlin.core.http.View;
 
@@ -57,6 +58,11 @@ public class Reports {
     @SecondFactor(within = "PT10M")
     public Summary payouts() throws ReportMissing {
         return new Summary("payouts", Period.DAILY);
+    }
+
+    @Get("/progress")
+    public void progress(EventStream stream) {
+        stream.send("started", "Q4");
     }
 
     @Get("/dashboard")

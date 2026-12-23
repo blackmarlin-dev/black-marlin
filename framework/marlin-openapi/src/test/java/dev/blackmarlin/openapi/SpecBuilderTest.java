@@ -21,7 +21,7 @@ class SpecBuilderTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void aDownloadIsABinaryBodyWithPartialAndNotModifiedResponses() {
+    void aDownloadIsABinaryBodyWithPartialAndNotModifiedResponsesAndAStreamIsEvents() {
         Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
 
         Map<String, Object> file = responses(spec, "/reports/latest.pdf");
@@ -37,6 +37,11 @@ class SpecBuilderTest {
 
         Map<String, Object> page = (Map<String, Object>) responses(spec, "/reports/dashboard").get("200");
         assertEquals(Map.of("text/html", Map.of("schema", Map.of("type", "string"))), page.get("content"));
+
+        Map<String, Object> progress = responses(spec, "/reports/progress");
+        Map<String, Object> events = (Map<String, Object>) progress.get("200");
+        assertEquals(Map.of("text/event-stream", Map.of("schema", Map.of("type", "string"))), events.get("content"));
+        assertEquals(true, progress.containsKey("503"));
     }
 
     @Test

@@ -5,6 +5,18 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Server-sent events (ADR 0064):** a route method that takes an `EventStream` keeps the response
+  open and sends events as they happen: `stream.send("order.paid", order)`, with ids, retry hints
+  and `lastEventId()` for clients that reconnect. Its other arguments are checked first, so a bad
+  request is still a 400; the build refuses stream routes that aren't GET or return a value.
+  `EventChannels.publish(channel, event)` reaches every subscribed stream on every instance,
+  through Redis when the app has it. Heartbeats notice clients that left, a slow client's queue
+  is bounded, and streams close (and new ones get 503) when the app stops. The TypeScript client
+  subscribes with `api.orders.live(args, { onEvent })` over fetch, with the client's credentials,
+  and reconnects with `Last-Event-ID`; `TestClient.events(path)` reads streams in tests. Both
+  engines serve them.
+- **JDK engine shutdown:** stopping no longer waits out the whole grace period when a client
+  closes a keep-alive connection just as the app starts stopping.
 - **MongoDB (marlin-mongo):** `@Document` records are the collection's schema: the build writes a
   codec and a `$jsonSchema` validator for each, without reflection. `@Repository` interfaces get
   generated implementations with derived finders (`findByEmail`), paging, typed filters, checked

@@ -122,6 +122,47 @@ async function main() {
   }
   assert(items.join() === "1,2,3" && cursors.join() === ",c2", `pages: ${items} ${cursors}`);
 
+  // Server-sent events: each event as it's sent. The server ends the first connection after two;
+  // the client reconnects with Last-Event-ID, after the server's retry hint, and gets the third.
+  const seen: string[] = [];
+  let opened = 0;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      live.close();
+      reject(new Error(`events timed out: ${seen.join()}`));
+    }, 10_000);
+    const live = api.payments.live({ count: 3 }, {
+      onOpen: () => {
+        opened++;
+      },
+      onEvent: (event) => {
+        seen.push(`${event.name}:${event.id}:${JSON.stringify(event.data)}`);
+        if (event.id === "3") {
+          clearTimeout(timer);
+          live.close();
+          resolve();
+        }
+      },
+      onError: (error, retrying) => {
+        if (!retrying) {
+          clearTimeout(timer);
+          reject(error);
+        }
+      },
+    });
+  });
+  assert(opened === 2 && seen.join() === 'tick:1:{"n":1},tick:2:{"n":2},tick:3:{"n":3}', `events: ${opened} opens, ${seen.join()}`);
+  // A bad argument is a 400 before any stream opens, and the client doesn't reconnect.
+  const refused = await new Promise<ApiError>((resolve) => {
+    api.payments.live({ count: 0 }, {
+      onEvent: () => {},
+      onError: (error, retrying) => {
+        if (!retrying) resolve(error);
+      },
+    });
+  });
+  assert(refused.status === 400 && refused.fields.count === "must be at least 1", `events refused: ${refused.status}`);
+
   console.log("ts-client OK: " + sent + " requests");
 }
 

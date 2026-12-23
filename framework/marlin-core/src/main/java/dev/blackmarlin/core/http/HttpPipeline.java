@@ -92,6 +92,18 @@ public final class HttpPipeline implements RequestDispatcher {
     }
 
     private volatile dev.blackmarlin.core.metrics.Metrics metrics;
+    private volatile EventChannels eventChannels = new EventChannels();
+
+    /**
+     * Sets where routes' event streams subscribe (ADR 0064); MarlinApp sets the app's.
+     *
+     * @param channels the app's channels
+     * @return this pipeline
+     */
+    public HttpPipeline eventChannels(EventChannels channels) {
+        this.eventChannels = java.util.Objects.requireNonNull(channels, "channels");
+        return this;
+    }
 
     /**
      * Sets the metrics requests can record to, under {@link dev.blackmarlin.core.metrics.Metrics#ATTRIBUTE};
@@ -138,6 +150,7 @@ public final class HttpPipeline implements RequestDispatcher {
             ctx.views = views;
             ctx.readWatch = readWatch;
             ctx.compression = compression;
+            ctx.eventChannels = eventChannels;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
                 ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);
@@ -184,6 +197,7 @@ public final class HttpPipeline implements RequestDispatcher {
             ctx.views = views;
             ctx.readWatch = readWatch;
             ctx.compression = compression;
+            ctx.eventChannels = eventChannels;
             ctx.attribute(dev.blackmarlin.core.audit.Audit.ATTRIBUTE, audit);
             if (metrics != null) {
                 ctx.attribute(dev.blackmarlin.core.metrics.Metrics.ATTRIBUTE, metrics);

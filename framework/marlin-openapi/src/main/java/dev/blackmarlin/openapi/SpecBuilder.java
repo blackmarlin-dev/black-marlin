@@ -91,7 +91,13 @@ final class SpecBuilder {
             }
             Map<String, Object> responses = new LinkedHashMap<>();
             String status = String.valueOf(((Number) route.get("status")).intValue());
-            if ("dev.blackmarlin.core.http.Download".equals(route.get("returns"))) {
+            if (Boolean.TRUE.equals(route.get("events"))) {
+                // Server-sent events (ADR 0064): one event per message, kept open until either side closes it.
+                responses.put(status, Map.of("description", "A stream of server-sent events. Each event has an optional"
+                    + " name and id and JSON or text data; reconnect with Last-Event-ID to resume.",
+                    "content", Map.of("text/event-stream", Map.of("schema", Map.of("type", "string")))));
+                responses.put("503", Map.of("description", "The app is shutting down; reconnect after Retry-After"));
+            } else if ("dev.blackmarlin.core.http.Download".equals(route.get("returns"))) {
                 Map<String, Object> binary = Map.of("application/octet-stream",
                     Map.of("schema", Map.of("type", "string", "format", "binary")));
                 responses.put(status, Map.of("description", "The file", "content", binary));

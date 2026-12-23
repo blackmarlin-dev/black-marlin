@@ -385,7 +385,8 @@ fn package_version(given: Option<&str>, meta: &Value, project: Option<&Project>)
 
 const INDEX: &str = "\nexport { createClient } from \"./client\";\nexport type { Api } from \"./client\";\n\
 export * from \"./schemas\";\nexport { ApiError, bearer } from \"./runtime\";\n\
-export type { Auth, CallOptions, ClientOptions, DeclaredError, Pending, Problem, Result, Slice, Upload, Validation } from \"./runtime\";\n";
+export type { Auth, CallOptions, ClientOptions, DeclaredError, EventHandlers, EventOptions, EventSubscription, Pending, Problem, Result, \
+ServerEvent, Slice, Upload, Validation } from \"./runtime\";\n";
 
 struct Gen<'a> {
     meta: &'a Value,
@@ -411,11 +412,11 @@ enum Mode {
 /// a `_` added, so it can't hide or clash with them in one file or behind `export *`.
 const RESERVED: &[&str] = &[
     "Api", "ApiError", "At", "Auth", "AuthRoutes", "Call", "CallOptions", "Check", "Client", "ClientOptions", "DeclaredError", "EARLY", "EMAIL",
-    "Kept", "OptionalCall", "PagedCall", "PathOf", "Pending", "Problem", "RETRIED", "Result", "RouteDef", "Routes", "SessionAuth",
-    "SessionOptions", "Slice", "StepUp", "TokenAuth", "TokenStore", "TokensOptions", "Upload", "Validation", "at", "backoff",
+    "EventHandlers", "EventOptions", "EventSubscription", "EventsCall", "Kept", "OptionalCall", "PagedCall", "PathOf", "Pending", "Problem", "RETRIED", "Result", "RouteDef", "Routes", "SessionAuth",
+    "ServerEvent", "SessionOptions", "Slice", "StepUp", "TokenAuth", "TokenStore", "TokensOptions", "Upload", "Validation", "at", "backoff",
     "bearer", "check", "createClient", "encode", "errors", "isSafe", "isTokens", "locked", "memoryStore", "pending", "result",
     "retryAfter", "routes", "session", "sessionAuth", "size", "sleep", "stepUpNeeded", "tokenAuth", "tokens", "uuid",
-    "validators",
+    "validators", "abortableSleep", "readEvents",
 ];
 
 /// A route as the client calls it.
@@ -899,13 +900,14 @@ impl<'a> Gen<'a> {
             let returns_java = r["returns"].as_str().unwrap_or("void");
             let raw = split_type(returns_java).0;
             let returns = match raw.as_str() {
+                _ if r["events"] == true => "events",
                 _ if r["status"] == 204 || r["returns"].is_null() => "void",
                 "java.util.Optional" => "optional",
                 "dev.blackmarlin.core.http.Download" | "java.io.InputStream" => "blob",
                 "dev.blackmarlin.core.http.View" => "text",
                 _ => "json",
             };
-            let result = if returns == "void" { "void".to_string() } else { self.ts(returns_java) };
+            let result = if matches!(returns, "void" | "events") { "void".to_string() } else { self.ts(returns_java) };
             let pages = (raw == "dev.blackmarlin.data.Slice" && args.iter().any(|a| a.0 == "cursor"))
                 .then(|| split_type(returns_java).1.first().map(|t| self.ts(t)).unwrap_or_else(|| "unknown".into()));
             let doc = format!("{method} {path}");
@@ -922,7 +924,7 @@ impl<'a> Gen<'a> {
                 idempotent: !r["idempotent"].is_null(),
                 pages,
                 doc,
-                returns_java: if returns == "void" { String::new() } else { returns_java.to_string() },
+                returns_java: if matches!(returns, "void" | "events") { String::new() } else { returns_java.to_string() },
                 body_fields: r["body"].as_str().and_then(|b| self.schemas.get(b))
                     .map(|fields| fields.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect())
                     .unwrap_or_default(),
@@ -998,11 +1000,13 @@ impl<'a> Gen<'a> {
 
     fn client(&self, routes: &[Route], mode: Mode) -> String {
         let mut out = String::new();
+        let streams = routes.iter().any(|r| r.returns == "events");
         if mode == Mode::Ts {
-            out.push_str(
-                "\nimport { Client, type CallOptions, type ClientOptions, type Pending, type Slice } from \"./runtime\";\n\
-                 import { routes } from \"./routes\";\nimport * as S from \"./schemas\";\n",
-            );
+            out.push_str(&format!(
+                "\nimport {{ Client, type CallOptions, type ClientOptions, {}type Pending, type Slice }} from \"./runtime\";\n\
+                 import {{ routes }} from \"./routes\";\nimport * as S from \"./schemas\";\n",
+                if streams { "type EventHandlers, type EventOptions, type EventSubscription, " } else { "" }
+            ));
         }
         let mut groups: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
         for r in routes {
@@ -1048,10 +1052,25 @@ impl<'a> Gen<'a> {
             t("method: string", "method"),
             t("p: string, args?: Record<string, unknown>, o?: CallOptions", "p, args, o"),
         ));
+        if streams {
+            // Server-sent events (ADR 0064): opened with handlers, reconnecting until closed.
+            out.push_str(&format!(
+                "  const events = ({}) =>\n    \
+                 Object.assign(({}) => client.events(routes[route], args, handlers, o), {{\n      \
+                 url: ({}) => client.href(routes[route], args, query),\n    }});\n",
+                t("route: keyof typeof routes", "route"),
+                t("args: Record<string, unknown> | undefined, handlers: EventHandlers, o?: EventOptions", "args, handlers, o"),
+                t("args?: Record<string, unknown>, query?: Record<string, string>", "args, query"),
+            ));
+        }
         out.push_str("  return {\n");
         for (group, list) in &groups {
             out.push_str(&format!("    {}: {{\n", key(group)));
             for r in list {
+                if r.returns == "events" {
+                    out.push_str(&format!("      {}: events(\"{}\"),\n", key(&r.name), r.key));
+                    continue;
+                }
                 out.push_str(&format!("      {}: call(\"{}\", \"{group}\", \"{}\"),\n", key(&r.name), r.key, r.name));
             }
             out.push_str("    },\n");
@@ -1076,12 +1095,20 @@ impl<'a> Gen<'a> {
                       url(args?: Partial<A>, query?: Record<string, string>): string;\n}\n\
                       export interface PagedCall<A, R, T> extends OptionalCall<A, R> {\n  \
                       /** Every page, following `next` until there's none. */\n  pages(args?: Omit<A, \"cursor\">, options?: CallOptions): AsyncGenerator<Slice<T>>;\n}\n");
+        if routes.iter().any(|r| r.returns == "events") {
+            out.push_str("\n/** An event stream: open it with handlers; it reconnects, resuming after the last event, until closed. */\n\
+                          export interface EventsCall<A> {\n  \
+                          (args: A, handlers: EventHandlers, options?: EventOptions): EventSubscription;\n  \
+                          /** The stream's address with these arguments, plus `query`: for an EventSource. */\n  \
+                          url(args?: Partial<A>, query?: Record<string, string>): string;\n}\n");
+        }
         out.push_str("\nexport interface Api {\n");
         for (group, list) in groups {
             out.push_str(&format!("  {}: {{\n", key(group)));
             for r in list {
                 let (args, optional) = self.args_type(r);
                 let ty = match &r.pages {
+                    _ if r.returns == "events" => format!("EventsCall<{args}>"),
                     Some(item) => format!("PagedCall<{args}, {}, {item}>", r.result),
                     None if optional => format!("OptionalCall<{args}, {}>", r.result),
                     None => format!("Call<{args}, {}>", r.result),
@@ -1102,7 +1129,8 @@ impl<'a> Gen<'a> {
 
         // The route table as types, for the path calls.
         out.push_str("\n/** Each route by method and path: its arguments and result. */\nexport interface Routes {\n");
-        for r in routes {
+        // Event streams aren't in it: api.get(path) answers once, and a stream doesn't.
+        for r in routes.iter().filter(|r| r.returns != "events") {
             let (args, optional) = self.args_type(r);
             out.push_str(&format!(
                 "  \"{} {}\": {{ args: [args{}: {args}, options?: CallOptions]; result: {} }};\n",
@@ -1189,6 +1217,9 @@ mod tests {
                 { "method": "GET", "path": "/orders/{id}/receipt", "handler": "shop.OrdersController#receipt", "module": "shop.OrdersModule",
                   "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
                   "body": null, "returns": "dev.blackmarlin.core.http.Download", "status": 200, "idempotent": null },
+                { "method": "GET", "path": "/orders/{id}/live", "handler": "shop.OrdersController#live", "module": "shop.OrdersModule",
+                  "params": [{ "name": "id", "in": "path", "type": "java.util.UUID", "required": true }],
+                  "body": null, "returns": null, "status": 200, "events": true, "idempotent": null },
                 { "method": "DELETE", "path": "/admin/cache", "handler": "admin.DeleteController#clear", "module": "admin.AdminModule",
                   "params": [], "body": null, "returns": null, "status": 204, "idempotent": null },
                 { "method": "POST", "path": "/orders/{id}/pay", "handler": "shop.OrdersController#pay", "module": "shop.OrdersModule",
@@ -1300,6 +1331,12 @@ mod tests {
         assert!(client.contains("  deleteRoutes: {\n    /** DELETE /admin/cache */\n    clear: OptionalCall<{}, void>;"), "{client}");
         assert!(client.contains("  \"GET /orders/{id}\": { args: [args: { id: string }, options?: CallOptions]; result: S.Order | null };"), "{client}");
         assert!(client.contains("      list: call(\"orders_list\", \"orders\", \"list\"),"), "{client}");
+        // An event stream (ADR 0064) opens with handlers and isn't a path call.
+        assert!(routes.contains("orders_live: { method: \"GET\", path: \"/orders/{id}/live\", params: { id: \"path\" }, returns: \"events\" },"), "{routes}");
+        assert!(client.contains("    /** GET /orders/{id}/live */\n    live: EventsCall<{ id: string }>;"), "{client}");
+        assert!(client.contains("      live: events(\"orders_live\"),"), "{client}");
+        assert!(client.contains("type EventHandlers, type EventOptions, type EventSubscription, type Pending"), "{client}");
+        assert!(!client.contains("\"GET /orders/{id}/live\""), "{client}");
         assert_eq!(file(&files, "runtime.ts"), RUNTIME);
     }
 
