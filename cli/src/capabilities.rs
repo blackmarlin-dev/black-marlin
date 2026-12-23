@@ -171,6 +171,19 @@ const CAPABILITIES: &[Capability] = &[
                in the test profile, and the Dev UI lists them with their next runs and a Run now button.",
     },
     Capability {
+        name: "locks",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-locks\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Inject Locks where work must run on one instance at a time: locks.tryRun(\"rebuild-index\", Duration.ofMinutes(5), \
+               () -> ...) runs it here unless another instance is, and try (Lock lock = locks.acquire(\"order:\" + id, \
+               Duration.ofSeconds(30), Duration.ofSeconds(10))) waits for it (409 when it doesn't come). A held lock is \
+               renewed until closed; pass lock.token() to what you write so a late write from an old holder can be refused.",
+    },
+    Capability {
         name: "queue",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-queue\")"],
@@ -558,8 +571,12 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     if name == "oauth2" {
         writes.extend(oauth2_files(project)?);
     }
-    if name == "scheduler" || name == "queue" {
-        let backing = if name == "queue" { &QUEUE_BACKING } else { &SCHEDULER_BACKING };
+    if name == "scheduler" || name == "queue" || name == "locks" {
+        let backing = match name {
+            "queue" => &QUEUE_BACKING,
+            "locks" => &LOCKS_BACKING,
+            _ => &SCHEDULER_BACKING,
+        };
         let (files, note) = backed_module(project, build, backing)?;
         writes.extend(files);
         lock_note = note;
@@ -964,6 +981,10 @@ struct Backing {
     db_template: &'static str,
     /// Written when the app has neither; without it, nothing is written.
     memory_template: Option<&'static str>,
+    /// The MongoDB variant, for an app on MongoDB without Postgres; it imports MongoModule.
+    mongo: Option<(&'static str, &'static str)>,
+    /// Prefer the database (Postgres, then MongoDB) over Redis, as locks do.
+    database_first: bool,
     /// The migration's name suffix and SQL, for the Postgres variant.
     migration: (&'static str, &'static str),
     redis_note: &'static str,
@@ -977,6 +998,8 @@ const SCHEDULER_BACKING: Backing = Backing {
     redis_template: crate::templates::SCHEDULER_REDIS_MODULE,
     db_template: crate::templates::SCHEDULER_DATABASE_MODULE,
     memory_template: None,
+    mongo: None,
+    database_first: false,
     migration: ("marlin_scheduler", crate::templates::SCHEDULER_MIGRATION),
     redis_note: "scheduler/SchedulerModule provides a RedisJobLock, so each run happens on one instance.",
     db_note: "scheduler/SchedulerModule provides a DatabaseJobLock (table marlin_job_runs), so each run happens on one instance.",
@@ -990,6 +1013,8 @@ const QUEUE_BACKING: Backing = Backing {
     redis_template: crate::templates::QUEUE_REDIS_MODULE,
     db_template: crate::templates::QUEUE_DATABASE_MODULE,
     memory_template: Some(crate::templates::QUEUE_MEMORY_MODULE),
+    mongo: None,
+    database_first: false,
     migration: ("marlin_queue", crate::templates::QUEUE_MIGRATION),
     redis_note: "queue/QueueModule provides Queues with jobs in Redis. Import QueueModule in the modules that add jobs.",
     db_note: "queue/QueueModule provides Queues with jobs in Postgres (table marlin_queue_jobs): a job added in a transaction \
@@ -999,8 +1024,26 @@ const QUEUE_BACKING: Backing = Backing {
         Import QueueModule in the modules that add jobs.",
 };
 
-/// The module for `backing` with Redis when the build has it, else Postgres and its migration,
-/// else the in-memory variant if there is one; registered in AppModule's imports. Nothing when
+const LOCKS_BACKING: Backing = Backing {
+    package: "locks",
+    class: "LocksModule",
+    redis_template: crate::templates::LOCKS_REDIS_MODULE,
+    db_template: crate::templates::LOCKS_DATABASE_MODULE,
+    memory_template: Some(crate::templates::LOCKS_MEMORY_MODULE),
+    mongo: Some((crate::templates::LOCKS_MONGO_MODULE, "locks/LocksModule provides Locks in MongoDB (collection marlin_locks). \
+        Import LocksModule where services need them.")),
+    database_first: true,
+    migration: ("marlin_locks", crate::templates::LOCKS_MIGRATION),
+    redis_note: "locks/LocksModule provides Locks in Redis. Import LocksModule where services need them.",
+    db_note: "locks/LocksModule provides Locks in Postgres (table marlin_locks). Import LocksModule where services need them.",
+    none_note: "locks/LocksModule keeps locks in this instance's memory, so they don't stop other instances. Run \
+        `marlin add postgres`, `marlin add mongo` or `marlin add redis`, delete locks/LocksModule.java, then \
+        `marlin add locks` again for locks across instances. Import LocksModule where services need them.",
+};
+
+/// The module for `backing` with Redis when the build has it, else Postgres and its migration
+/// (Postgres, then MongoDB, then Redis when `database_first`), else the in-memory variant if
+/// there is one; registered in AppModule's imports. Nothing when
 /// the module exists, so reruns keep edits.
 fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(Writes, Option<String>)> {
     let base = project.java_main().join(project.base_package.replace('.', "/"));
@@ -1010,7 +1053,20 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
     }
     let mut writes = Vec::new();
     let values = [("basePkg", project.base_package.as_str())];
-    let note = if build.contains("// marlin:redis") {
+    let redis = build.contains("// marlin:redis");
+    let postgres = build.contains("// marlin:postgres");
+    let mongo = build.contains("// marlin:mongo");
+    // Locks prefer the database: Postgres, then MongoDB, then Redis. The others prefer Redis.
+    let on_mongo = backing.database_first && mongo && !postgres;
+    let note = if let (Some((template, note)), true) = (backing.mongo, on_mongo) {
+        // The module imports MongoModule, so a missing one only needs writing, not registering.
+        let mongo_module = base.join("mongo/MongoModule.java");
+        if !on_disk(&mongo_module) {
+            writes.push((mongo_module, crate::templates::fill(crate::templates::MONGO_MODULE, &values)));
+        }
+        writes.push((file, crate::templates::fill(template, &values)));
+        note
+    } else if redis && !(backing.database_first && postgres) {
         let (module, import) = match module_providing(project, "Redis.builder(") {
             Some((pkg, class)) => (class.clone(), format!("import {pkg}.{class};\n")),
             None => {
@@ -1022,7 +1078,7 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
             .replace("{{redisModuleImport}}\n", &import)
             .replace("{{redisModule}}", &module)));
         backing.redis_note
-    } else if build.contains("// marlin:postgres") {
+    } else if postgres {
         let (suffix, sql) = backing.migration;
         let migrations = project.resources().join("db/migration");
         let has_migration = std::fs::read_dir(&migrations)
@@ -1472,6 +1528,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "oauth2" => &["marlin_oauth2"],
         "queue" => &["marlin_queue"],
         "scheduler" => &["marlin_scheduler"],
+        "locks" => &["marlin_locks"],
         "kafka" => &["marlin_outbox"],
         _ => &[],
     };
@@ -1798,6 +1855,52 @@ mod tests {
         let (both, _) = super::kafka_files(&project, "x // marlin:postgres\ny // marlin:mongo\n").unwrap();
         let module = &both.iter().find(|(p, _)| p.ends_with("kafka/KafkaModule.java")).unwrap().1;
         assert!(module.contains("DatabaseOutbox"), "with both, the outbox stays in Postgres: {module}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn locks_prefer_postgres_then_mongodb_then_redis_then_memory() {
+        let root = std::env::temp_dir().join(format!("marlin-locks-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = crate::project::Project {
+            root: root.clone(),
+            name: "shop".into(),
+            base_package: "com.acme.shop".into(),
+            architecture: crate::arch::Arch::Feature,
+            architecture_set: true,
+        };
+        std::fs::create_dir_all(project.java_main().join("com/acme/shop")).unwrap();
+        std::fs::create_dir_all(project.resources().join("db/migration")).unwrap();
+        std::fs::write(project.resources().join("db/migration/V1__users.sql"), "create table users (id uuid);\n").unwrap();
+        let module = |writes: &super::Writes| writes.iter().find(|(p, _)| p.ends_with("locks/LocksModule.java")).unwrap().1.clone();
+
+        let (pg, note) = super::backed_module(&project, "x // marlin:postgres\ny // marlin:redis\nz // marlin:mongo\n",
+            &super::LOCKS_BACKING).unwrap();
+        let text = module(&pg);
+        assert!(text.contains("new DatabaseLocks(db)") && text.contains("import com.acme.shop.database.DatabaseModule;\n"), "{text}");
+        assert!(!text.contains("{{"), "{text}");
+        let (_, sql) = pg.iter().find(|(p, _)| p.ends_with("V2__marlin_locks.sql")).expect("the migration");
+        assert!(sql.contains("create table marlin_locks"));
+        assert!(note.unwrap().contains("Postgres"));
+
+        let (mongo, note) = super::backed_module(&project, "y // marlin:redis\nz // marlin:mongo\n", &super::LOCKS_BACKING).unwrap();
+        let text = module(&mongo);
+        assert!(text.contains("new MongoLocks(mongo)") && text.contains("import com.acme.shop.mongo.MongoModule;\n"), "{text}");
+        assert!(mongo.iter().any(|(p, _)| p.ends_with("mongo/MongoModule.java")), "a missing MongoModule is written");
+        assert!(!mongo.iter().any(|(p, _)| p.to_string_lossy().contains("marlin_locks.sql")), "no SQL migration on MongoDB");
+        assert!(note.unwrap().contains("MongoDB"));
+
+        let (redis, _) = super::backed_module(&project, "y // marlin:redis\n", &super::LOCKS_BACKING).unwrap();
+        let text = module(&redis);
+        assert!(text.contains("new RedisLocks(redis") && !text.contains("{{"), "{text}");
+
+        let (memory, note) = super::backed_module(&project, "", &super::LOCKS_BACKING).unwrap();
+        assert!(module(&memory).contains("new MemoryLocks()"));
+        assert!(note.unwrap().contains("don't stop other instances"));
+
+        let (queue, _) = super::backed_module(&project, "x // marlin:postgres\ny // marlin:redis\n", &super::QUEUE_BACKING).unwrap();
+        assert!(queue.iter().any(|(p, t)| p.ends_with("queue/QueueModule.java") && t.contains("Redis")),
+            "the queue still prefers Redis");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

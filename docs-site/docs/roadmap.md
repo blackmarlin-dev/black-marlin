@@ -72,7 +72,9 @@ Before the launch on 1 January 2027, in this order, one at a time:
 4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053), is
    done: `PasswordHasher` and `Encryptor` are in marlin-security, with the keys under
    `marlin.encryption`, and `@Encrypt` works on Postgres columns and MongoDB fields alike.
-5. Locks and leader election for app code (ADR 0054).
+5. Locks and leader election for app code (ADR 0054). Phase 1 is done: marlin-locks, with
+   `locks.tryRun`, `locks.acquire`, fencing tokens and `marlin add locks` on Postgres, MongoDB,
+   Redis or memory. Next: `@Leader` methods, the Dev UI view, and the scheduler's lock on top.
 6. The app-wide access default (ADR 0034).
 7. Workspaces and libraries (ADR 0056).
 8. The TypeScript client's query cache (ADR 0043).
@@ -108,9 +110,9 @@ After the launch: MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
   whose auditors ask for it: `@Encrypted` routes (or the whole app) take and answer JWE with a
   key per message, server keys published and rotated, messages bound to the session and device,
   and replays refused. The TypeScript client handles it; mobile apps use standard JOSE libraries.
-- Distributed locks for app code (now ADR 0054): a `Locks` API over Postgres, MongoDB or Redis,
-  with leases and fencing tokens, and leader election on top. Today the scheduler (`JobLock`), the Kafka outbox, MongoDB
-  migrations and change stream listeners have their own locks or leases.
+- Leader election for app code (ADR 0054 phase 2; the `Locks` API is built): `@Leader` methods,
+  and the scheduler's `JobLock` on `Locks`. The Kafka outbox, MongoDB migrations and change stream
+  listeners keep their own locks or leases until they're next changed.
 - Tracing across services: W3C trace context with trace and span IDs, exported over OpenTelemetry,
   through HTTP, gRPC, Kafka events and queue jobs. Request IDs (`X-Request-Id`) already reach the
   logs, the audit events and outgoing HTTP calls; they'd also travel with gRPC calls, events and
