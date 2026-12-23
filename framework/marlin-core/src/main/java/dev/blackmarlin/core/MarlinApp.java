@@ -86,6 +86,7 @@ public final class MarlinApp {
     private final Map<String, java.util.function.Consumer<RunningApp>> afterListen = new java.util.LinkedHashMap<>();
     private final Map<String, Runnable> onShutdown = new java.util.LinkedHashMap<>();
     private final dev.blackmarlin.core.http.EventChannels eventChannels = new dev.blackmarlin.core.http.EventChannels();
+    private final dev.blackmarlin.core.http.LiveChanges liveChanges = new dev.blackmarlin.core.http.LiveChanges();
     private volatile State state = State.STARTING;
     private volatile List<dev.blackmarlin.core.access.Authenticator> authenticators = List.of();
     private volatile dev.blackmarlin.core.access.AccessSource accessSource = dev.blackmarlin.core.access.AccessSource.TOKEN;
@@ -124,6 +125,8 @@ public final class MarlinApp {
         container.register(dev.blackmarlin.core.metrics.Metrics.class, metrics);
         // Server-sent events to subscribed streams on every instance (ADR 0064); a Broadcast subscriber.
         container.register(dev.blackmarlin.core.http.EventChannels.class, eventChannels);
+        // Tells clients' caches what changed (ADR 0043), when marlin.client.changes.enabled; a Broadcast subscriber.
+        container.register(dev.blackmarlin.core.http.LiveChanges.class, liveChanges);
         // Reloads config while the app runs; a Lifecycle (watches ./config), a HealthCheck and a Broadcast subscriber.
         container.register(dev.blackmarlin.core.config.ConfigReloader.class,
             new dev.blackmarlin.core.config.ConfigReloader(config, container));
@@ -592,6 +595,12 @@ public final class MarlinApp {
             config.getBoolean("marlin.health.details", devOrTest));
         healthRoutes.register(this);
         ClientContract.register(this, config, classLoader());
+        if (liveChanges.start(config.getBoolean(dev.blackmarlin.core.http.LiveChanges.ENABLED, false), classLoader(), this::routes,
+            () -> authenticators, () -> accessSource, () -> dev.blackmarlin.core.spi.DataScope.combine(distinct(dev.blackmarlin.core.spi.DataScope.class)))) {
+            // Under the global prefix, where the TypeScript client's baseUrl points.
+            internalRoute(HttpMethod.GET, Route.normalize(globalPrefix, dev.blackmarlin.core.http.LiveChanges.PATH), liveChanges::serve,
+                "marlin-core#live-changes");
+        }
         for (Map.Entry<String, StartupTask> task : beforeListen.entrySet()) {
             try {
                 task.getValue().run();
@@ -691,6 +700,7 @@ public final class MarlinApp {
         pipeline.errors(errors);
         pipeline.views(renderers.isEmpty() ? null : renderers.getFirst(), distinct(dev.blackmarlin.core.spi.ViewGlobals.class));
         pipeline.eventChannels(eventChannels);
+        pipeline.liveChanges(liveChanges);
         requestObservers.forEach(pipeline::observe);
         registerMetrics(pipeline);
         this.pipeline = pipeline;

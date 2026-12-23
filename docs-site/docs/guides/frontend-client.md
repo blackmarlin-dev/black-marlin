@@ -557,6 +557,43 @@ Signing in and out with the generated `tokens()` or `session()` clears the cache
 never sees another's data. For tenants, put the tenant in every key with
 `createCache({ scope: () => tenantId })`, and call `cache.clear()` when it changes.
 
+### Changes made elsewhere
+
+The rules above refresh what this tab changed. With `live`, the cache also hears what other users,
+other tabs, jobs and message handlers change, and refreshes the queries it affects, so a screen
+stays current without a reload:
+
+```ts
+export const cache = createCache({ live: true });
+```
+
+```yaml
+# The backend's application.yml
+marlin:
+  client:
+    changes:
+      enabled: true
+```
+
+- The backend sends each change's path and tags on a [server-sent event](server-sent-events.md)
+  stream at `/_marlin/changes`, never the data. The cache refetches what it shows, with the
+  user's own access.
+- A POST, PUT, PATCH or DELETE that succeeds is sent with its path and its `@Changes` tags, by the
+  rules above. So is the name of a cache that `@CacheEvict` evicts, as a tag: name the tag after
+  the cache, as in `@Cached("stock")` and `@Reads("stock")`, and evictions refresh it too.
+- From code outside a route, such as a job, inject `LiveChanges` and call
+  `liveChanges.publish("stock")`.
+- Each user hears only the tags and paths of GET routes their roles and permissions let them
+  call, and only their own tenant's changes. A change made inside `tenants.acrossTenants(...)`
+  goes to every tenant.
+- With several instances, changes travel between them on the app's broadcast (Redis, with
+  `marlin add redis`). If the broadcast misses messages, the streams close; clients reconnect and
+  refresh everything they show, as they do after any reconnect.
+- Signing in and out reconnects the stream as the new user. `cache.close()` stops it, such as at
+  the end of a test. Leave `live` off in a server render's cache.
+- When the backend has it off, the cache warns once in the console and refreshes as it did
+  without `live`.
+
 ### Optimistic updates
 
 `cache.set` replaces cached data and returns what was there, to put back if the change fails:

@@ -297,9 +297,10 @@ cp "$repo/scripts/e2e/ts-client/cache-check.ts" "$repo/scripts/e2e/ts-client/rea
   ../web/frameworks-check.ts
 ./gradlew --quiet installDist
 port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-# The client contract is on, with a token, so the frontend side can read it like staging.
+# The client contract is on, with a token, so the frontend side can read it like staging; live
+# changes are on for the cache's check.
 build/install/tsshop/bin/tsshop --marlin.server.port="$port" --marlin.client.contract.enabled=true \
-  --marlin.client.contract.token=e2e-contract > app.log 2>&1 &
+  --marlin.client.contract.token=e2e-contract --marlin.client.changes.enabled=true > app.log 2>&1 &
 app_pid=$!
 trap 'kill "$app_pid" 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do

@@ -130,6 +130,9 @@ live.close();
   cookie-based sessions.
 - It needs a `fetch` that can stream response bodies, as browsers, Node and Bun have.
 
+The client's query cache uses a stream of its own to refresh screens when anyone changes their
+data: see [Changes made elsewhere](frontend-client.md#changes-made-elsewhere).
+
 ## In tests
 
 `TestClient.events(path)` opens a stream, and `next()` waits up to 5 seconds for each event:

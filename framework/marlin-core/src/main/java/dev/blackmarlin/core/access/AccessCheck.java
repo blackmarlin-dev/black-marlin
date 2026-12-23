@@ -68,25 +68,59 @@ public final class AccessCheck implements Middleware {
             + " authenticator app (with marlin-accounts: POST /auth/step-up), then call it again.");
     }
 
-    private Principal signedIn(Context ctx) throws Exception {
+    /**
+     * Whether this rule lets {@code caller} in, without a request: their roles, permissions and
+     * groups. The second factor's age isn't checked, nor guards that need a request.
+     *
+     * @param caller the signed-in caller, or null for nobody
+     * @return whether the route would let them call it
+     * @throws Exception when the access source fails
+     */
+    public boolean allows(Principal caller) throws Exception {
+        if (caller == null) {
+            return false;
+        }
+        for (AccessRule.Requirement requirement : rule.requirements()) {
+            if (!requirement.satisfiedBy(caller, source.get())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The caller of a request, signed in by the first of {@code authenticators} that knows them and
+     * resolved by {@code source}, or empty for nobody. Remembered on the request, as routes do.
+     *
+     * @throws Exception when an authenticator or the access source fails
+     */
+    public static Optional<Principal> caller(Context ctx, List<Authenticator> authenticators, AccessSource source) throws Exception {
         Optional<Principal> known = Principal.current(ctx);
         if (known.isPresent()) {
-            return known.get();
+            return known;
         }
-        List<Authenticator> all = authenticators.get();
-        for (Authenticator authenticator : all) {
+        for (Authenticator authenticator : authenticators) {
             Optional<Principal> found = authenticator.authenticate(ctx);
             if (found.isPresent()) {
-                Principal resolved = source.get().resolve(found.get());
+                Principal resolved = source.resolve(found.get());
                 if (resolved == null || !resolved.subject().equals(found.get().subject())) {
-                    throw new IllegalStateException(source.get().getClass().getName() + ".resolve must return the caller"
+                    throw new IllegalStateException(source.getClass().getName() + ".resolve must return the caller"
                         + " with the same subject (" + found.get().subject() + "), with the roles and permissions it grants.");
                 }
                 ctx.attribute(Principal.ATTRIBUTE, resolved);
                 ctx.attribute(Context.SUBJECT, resolved.subject());
-                return resolved;
+                return Optional.of(resolved);
             }
         }
+        return Optional.empty();
+    }
+
+    private Principal signedIn(Context ctx) throws Exception {
+        Optional<Principal> found = caller(ctx, authenticators.get(), source.get());
+        if (found.isPresent()) {
+            return found.get();
+        }
+        List<Authenticator> all = authenticators.get();
         String challenges = all.stream().map(Authenticator::challenge).filter(Objects::nonNull).distinct()
             .collect(Collectors.joining(", "));
         if (!challenges.isEmpty()) {

@@ -577,7 +577,7 @@ const RESERVED: &[&str] = &[
     "CacheEntry", "CacheLink", "CacheOptions", "DehydratedCache", "DehydratedQuery", "IDLE", "InfiniteQuery", "InfiniteState", "Mutable",
     "Mutation", "MutationOptions", "MutationState", "PENDING", "PersistOptions", "PersistStorage", "Query", "QueryCache", "QueryOptions",
     "QueryState", "Queryable", "QueuedChange", "SavedCache", "TanstackClient", "TanstackOptions", "affects", "cacheStable", "cacheUnref",
-    "createCache", "indexedDbStorage", "plainRoute", "tanstack",
+    "LIVE_CHANGES", "createCache", "indexedDbStorage", "plainRoute", "tanstack",
     // The framework bindings.
     "Hooks", "InfiniteResult", "MutationResult", "QueryResult", "SuspenseResult", "createHooks", "useEffect", "useMemo", "useSyncExternalStore",
     "Composables", "InfiniteRefs", "MutationRefs", "QueryRefs", "createComposables", "vue",

@@ -1,6 +1,6 @@
 # 0043. A query cache in the TypeScript client, with keys and invalidation from the backend
 
-**Status:** accepted; phases 1 to 3 built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
+**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md), [0040](0040-typescript-client-for-teams.md)
 
 ## Context
 The generated client (`marlin ts-client`) calls the API with typed functions, retries, timeouts,
@@ -200,6 +200,43 @@ them.
     engines, including that a 304 doesn't write the value;
   - marlin-cache checks a cached route end to end and both stores' versions (Redis in Docker);
   - the e2e checks a 200, a 304, a change and an optimistic `set` through the client.
+
+## Phase 4 as built
+- **The stream:** `LiveChanges` in core serves `GET /_marlin/changes` (under the global prefix)
+  as server-sent events when `marlin.client.changes.enabled` is true. Off by default, so apps
+  that don't use it have no route.
+  - After a POST, PUT, PATCH or DELETE succeeds (2xx), its path up to the first parameter and its
+    `@Changes` tags are sent as a `changes` event, `{ "path": "/orders", "tags": ["stock"] }`.
+    Never the data or the arguments.
+  - Paths and tags come from `marlin-metadata.json`, the same values the client is generated
+    from, matched to routes by handler.
+  - `liveChanges.publish(tags...)` sends tags from code outside routes. marlin-cache sends a
+    cache's name when `@CacheEvict` runs, after the transaction commits.
+  - Changes travel between instances on the app's `Broadcast`. A gap closes every stream, so
+    clients reconnect and refresh everything.
+- **Who hears what:** a stream remembers its caller and tenant when it opens.
+  - Tags are filtered to those of GET routes the caller may call by their `@Roles`,
+    `@Permission` and group rules (`AccessCheck.allows`). A path is sent only when one of those
+    routes sits under it. A change with nothing left isn't sent.
+  - Rules that need a request (`@Rule`, guards) aren't run; they can't be without one, and only
+    names are sent.
+  - The tenant is the app's `DataScope`. A change reaches streams of the same scope, and a change
+    made `across-tenants` reaches every stream.
+  - The caller and their access are taken once, at connect. Signing in or out reconnects.
+- **Client:** `createCache({ live: true })` opens the stream when it's attached to a client.
+  - A change marks the queries it affects stale, by tag, or by path for the queries under it, and
+    refetches those in use. A fetch already running is dropped, since it may hold data from
+    before the change.
+  - After a reconnect, everything is invalidated, since changes may have been missed.
+  - `reset()` (signing in and out) reopens the stream with the new credentials; `close()` stops
+    it.
+  - A 404 means the server has it off: a single console warning names the setting, and the cache
+    works as before.
+- Tests:
+  - marlin-cache: a succeeded change and a failed one, an eviction, filtering by role and by
+    tenant, and the route being absent when off;
+  - the processor lets providers inject `LiveChanges`;
+  - the e2e has a second client's checkout (by tag) and PUT (by path) refresh a live cache.
 
 ## Not doing
 - A general state manager: the cache holds server data, not UI state.

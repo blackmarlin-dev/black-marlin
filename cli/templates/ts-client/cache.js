@@ -106,6 +106,8 @@ function cacheStable(value) {
  * order.subscribe(() => render(order.get()));
  * ```
  */
+/** The server's stream of changes (ADR 0043), under the client's baseUrl. */
+const LIVE_CHANGES = { method: "GET", path: "/_marlin/changes", params: {}, returns: "events" };
 export function createCache(options = {}) {
     const entries = new Map();
     const staleTime = options.staleTime ?? 0;
@@ -125,6 +127,9 @@ export function createCache(options = {}) {
     // Cleared before it was loaded, as by signing in: the saved data is dropped when it arrives.
     let discard = false;
     let saveTimer = null;
+    let live = null;
+    let liveClosed = false;
+    let liveWarned = false;
     let markRestored = () => { };
     const restored = new Promise((resolve) => {
         markRestored = resolve;
@@ -264,6 +269,48 @@ export function createCache(options = {}) {
             if (watching.some(wanted) && isStale(entry, Math.min(...watching.map((o) => o.staleTime ?? staleTime))))
                 load(entry);
         }
+    };
+    // A change someone made: the queries that read its tags, or sit under its path, refetch.
+    const liveChange = (path, tags) => {
+        for (const entry of entries.values()) {
+            const reads = entry.route.reads ?? [];
+            const under = path !== null && (path === "" || entry.route.path === path || entry.route.path.startsWith(path + "/"));
+            if (!under && !tags.some((tag) => reads.includes(tag)))
+                continue;
+            // A fetch that started before the change may answer with the data from before it.
+            entry.controller?.abort();
+            entry.controller = null;
+            entry.inflight = null;
+            markStale(entry);
+        }
+    };
+    const openLive = () => {
+        if (!options.live || !client || live || liveClosed)
+            return;
+        let opened = false;
+        live = client.events(LIVE_CHANGES, undefined, {
+            onOpen: () => {
+                // Changes made while the stream was down weren't heard.
+                if (opened)
+                    cache.invalidate();
+                opened = true;
+            },
+            onEvent: (event) => {
+                if (event.name !== "changes")
+                    return;
+                const change = (event.data ?? {});
+                const tags = Array.isArray(change.tags) ? change.tags.filter((t) => typeof t === "string") : [];
+                liveChange(typeof change.path === "string" ? change.path : null, tags);
+            },
+            onError: (error, retrying) => {
+                if (retrying || liveWarned)
+                    return;
+                liveWarned = true;
+                console.warn(error.status === 404
+                    ? "Live changes are off on the server: set marlin.client.changes.enabled: true, or remove live from createCache()."
+                    : `Live changes stopped (${error.status}): ${error.message}. Queries refresh on focus and after this tab's changes.`);
+            },
+        });
     };
     const listen = () => {
         if (listening || options.listen === false)
@@ -612,12 +659,22 @@ export function createCache(options = {}) {
             for (const change of queue.splice(0))
                 change.reject?.(signedOut());
             cache.clear();
+            // The stream heard what the last user could see: listen again as the new one.
+            live?.close();
+            live = null;
+            openLive();
+        },
+        close: () => {
+            liveClosed = true;
+            live?.close();
+            live = null;
         },
         attach: (attached) => {
             if (client)
                 return;
             client = attached;
             listen();
+            openLive();
             if (!persist) {
                 flush();
                 return;

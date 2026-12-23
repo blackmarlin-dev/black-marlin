@@ -1,5 +1,6 @@
 // The e2e's check of the client's query cache (ADR 0043): queries against the tsshop app through
-// createCache, refreshed by path, by @Reads/@Changes tags and by records a PUT returns.
+// createCache, refreshed by path, by @Reads/@Changes tags, by records a PUT returns and by other
+// clients' changes over the live stream.
 // Usage: node dist/cache-check.js http://127.0.0.1:<port>
 declare const process: { argv: string[]; exit(code: number): never };
 import "fake-indexeddb/auto";
@@ -296,6 +297,26 @@ async function main() {
   await until("the server's data again", () => order.get().data?.name === "Changed elsewhere" && !order.get().fetching);
   assert(answered.join() === "200,304,200,200", `after set: ${answered}`);
   stopOrder();
+
+  // Live changes (phase 4): changes made by another client refresh what this one shows.
+  const liveTab = createCache({ listen: false, live: true });
+  const liveApi = createClient({ baseUrl, cache: liveTab });
+  const liveStock = liveTab.query(liveApi.stock.level, {});
+  const liveOrder = liveTab.query(liveApi.orders.findOne, { id });
+  const stopLive = [liveStock.subscribe(() => {}), liveOrder.subscribe(() => {})];
+  await until("the live tab's data", () => liveStock.get().status === "success" && liveOrder.get().status === "success");
+  // By tag: another client's checkout (@Changes("stock")). Until the stream is open, a change isn't heard.
+  let level = liveStock.get().data!.left;
+  for (let i = 0; i < 40 && liveStock.get().data?.left !== level - 1; i++) {
+    level = (await api.stock.checkout()).left + 1;
+    await sleep(50);
+  }
+  await until("the stock seen live", () => liveStock.get().data?.left === level - 1);
+  // By path: another client's PUT /orders/{id}.
+  await api.orders.update({ id, body: { name: "Seen live" } });
+  await until("the order seen live", () => liveOrder.get().data?.name === "Seen live");
+  stopLive.forEach((stop) => stop());
+  liveTab.close();
 
   console.log("cache OK: " + sent + " requests");
 }

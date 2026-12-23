@@ -70,6 +70,25 @@ class CacheTagsTest {
     }
 
     @Test
+    void providersCanTellClientsWhatChanged() {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.AppModule", IMPORTS + "@Module(providers = Restock.class, controllers = Orders.class) public final class AppModule {}");
+        sources.put("shop.Orders", IMPORTS + "@Public @Controller(\"/stock\")\npublic class Orders {\n"
+            + "    @Get @Reads(\"stock\") public String level() { return \"\"; }\n}");
+        sources.put("shop.Restock", IMPORTS + """
+            public class Restock {
+                private final dev.blackmarlin.core.http.LiveChanges live;
+                public Restock(dev.blackmarlin.core.http.LiveChanges live) { this.live = live; }
+                public void arrived() { live.publish("stock"); }
+            }
+            """);
+        Compilation c = Compilation.compile(sources);
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains("dev.blackmarlin.core.http.LiveChanges"), wiring);
+    }
+
+    @Test
     void tagsGoOnRoutesOrControllers() {
         Map<String, String> sources = new LinkedHashMap<>();
         sources.put("shop.AppModule", IMPORTS + "@Module(providers = Stock.class) public final class AppModule {}");
