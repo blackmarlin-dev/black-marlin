@@ -77,7 +77,7 @@ public final class DeviceContext {
         return Optional.ofNullable(current().platform());
     }
 
-    /** The account's first sign-in from this device. */
+    /** The account first signed in on this device within {@code marlin.devices.new-for} (default a day); never its first device. */
     public boolean isNew() {
         return current().isNew();
     }

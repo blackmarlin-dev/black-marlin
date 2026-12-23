@@ -29,7 +29,8 @@ public final class Cors implements Middleware {
     private static final Pattern ORIGIN = Pattern.compile("(https?)://(\\*\\.)?([a-z0-9-]+(\\.[a-z0-9-]+)*)(:\\d{1,5})?");
     private static final List<String> DEFAULT_METHODS = List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE");
     private static final List<String> DEFAULT_HEADERS =
-        List.of("Content-Type", "Authorization", "Idempotency-Key", "X-CSRF-Token", "X-Request-Id");
+        // X-Device-Id and X-Marlin-Device: the TypeScript client's device headers (ADR 0059).
+        List.of("Content-Type", "Authorization", "Idempotency-Key", "X-CSRF-Token", "X-Request-Id", "X-Device-Id", "X-Marlin-Device");
     /** The API fingerprint, which the TypeScript client reads to tell it's out of date: always exposed. */
     private static final String MARLIN_API = "Marlin-Api";
     private static final List<String> DEFAULT_EXPOSED = List.of("X-Request-Id", "Location", "Retry-After",
@@ -184,7 +185,7 @@ public final class Cors implements Middleware {
 
         /**
          * Request headers allowed from other origins. Default Content-Type, Authorization,
-         * Idempotency-Key, X-CSRF-Token and X-Request-Id.
+         * Idempotency-Key, X-CSRF-Token, X-Request-Id, X-Device-Id and X-Marlin-Device.
          */
         public Builder allowHeaders(String... values) {
             headers.clear();

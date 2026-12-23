@@ -78,15 +78,41 @@ export class Client {
     /** The fingerprint of the API this client was generated for, if it knows it. */
     fingerprint;
     staleSeen = false;
-    constructor(options, api) {
+    // For an app with devices (ADR 0059): the device's key, and its details until they're sent.
+    devices;
+    deviceKey = null;
+    deviceInfo = null;
+    constructor(options, api, features = {}) {
         if (!options || !options.baseUrl) {
             throw new TypeError("createClient needs a baseUrl, such as createClient({ baseUrl: \"https://api.example.com\" }).");
         }
         this.options = options;
         this.base = options.baseUrl.replace(/\/+$/, "");
         this.fingerprint = api;
+        this.devices = features.devices === true && options.device !== false;
         options.auth?.attach?.(this);
         options.cache?.attach?.(this);
+    }
+    /** Adds the device's key, and on the first request its details, for an app with devices. */
+    async deviceHeaders(h) {
+        const device = this.options.device || {};
+        this.deviceKey ??= deviceKey(device.storage);
+        h.set("X-Device-Id", await this.deviceKey);
+        if (!this.deviceInfo) {
+            this.deviceInfo = (async () => {
+                const info = { ...browserDevice(), ...(device.appVersion ? { appVersion: device.appVersion } : {}) };
+                try {
+                    Object.assign(info, await device.info?.());
+                }
+                catch {
+                    // The app's own details failed: send what the client found.
+                }
+                return base64url(new TextEncoder().encode(JSON.stringify(info)));
+            })();
+            const details = await this.deviceInfo;
+            if (details)
+                h.set("X-Marlin-Device", details);
+        }
     }
     /** Tells, once, when the server's API isn't the one this client was generated for. */
     checkApi(response) {
@@ -265,6 +291,8 @@ export class Client {
             if (!h.has("Accept"))
                 h.set("Accept", "application/json, application/problem+json");
             await auth?.apply(h, route.method);
+            if (this.devices)
+                await this.deviceHeaders(h);
             const timeout = options.timeout ?? this.options.timeout ?? 30_000;
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), timeout);
@@ -701,6 +729,64 @@ async function readEvents(body, signal, onEvent, onRetry) {
     finally {
         signal.removeEventListener("abort", cancel);
     }
+}
+const DEVICE_KEY = "marlin-device-key";
+/** The device's random key: read from storage, or made once and kept there. */
+async function deviceKey(storage) {
+    const store = storage ?? globalThis.localStorage;
+    try {
+        const kept = await store?.getItem(DEVICE_KEY);
+        if (kept && /^[A-Za-z0-9_-]{22,128}$/.test(kept))
+            return kept;
+    }
+    catch {
+        // Storage that can't be read, such as in a private window: a key for this page.
+    }
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const key = base64url(bytes);
+    try {
+        await store?.setItem(DEVICE_KEY, key);
+    }
+    catch {
+        // Kept for this page only.
+    }
+    return key;
+}
+/** What a browser says about itself: the browser, the OS, the timezone, the language and the screen. */
+function browserDevice() {
+    const g = globalThis;
+    const ua = g.navigator?.userAgent ?? "";
+    const data = g.navigator?.userAgentData;
+    const info = {};
+    if (g.document)
+        info.platform = "web";
+    const brand = data?.brands?.map((b) => b.brand).find((b) => !/Not.?A.?Brand|Chromium/i.test(b));
+    const browser = brand ?? (/Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome"
+        : /Safari\//.test(ua) ? "Safari" : undefined);
+    const os = data?.platform || (/Windows/.test(ua) ? "Windows" : /iPhone|iPad/.test(ua) ? "iOS" : /Mac OS X/.test(ua) ? "macOS"
+        : /Android/.test(ua) ? "Android" : /Linux/.test(ua) ? "Linux" : undefined);
+    if (browser)
+        info.browser = browser;
+    if (os)
+        info.os = os;
+    try {
+        info.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    }
+    catch {
+        // No Intl time zones in this runtime.
+    }
+    if (g.navigator?.language)
+        info.language = g.navigator.language;
+    if (g.screen?.width && g.screen.height)
+        info.screen = `${g.screen.width}x${g.screen.height}`;
+    return info;
+}
+function base64url(bytes) {
+    let text = "";
+    for (const b of bytes)
+        text += String.fromCharCode(b);
+    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 function uuid() {
     const c = globalThis.crypto;

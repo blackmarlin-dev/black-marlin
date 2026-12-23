@@ -1,6 +1,6 @@
 # 0059. Devices, network, locations and risk
 
-**Status:** proposed; phase 1 before launch · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
+**Status:** accepted; phase 1 devices built, network next · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
 
 ## Context
 Apps that handle money or personal data all end up building the same things:
@@ -220,6 +220,32 @@ When an app has `devices`, the generated client does this without the frontend w
    `@RiskCheck`, `risk.assess` and `marlin_risk_events`.
 3. Attestation (App Attest, Play Integrity), `NetworkIntelligence` adapters for paid VPN and
    proxy sources, and native Swift and Kotlin SDKs.
+
+## Phase 1 as built: devices
+- **The key is hashed with SHA-256, not a keyed hash.** The key is 128 random bits from the
+  client, so a plain hash can't be reversed by guessing, and no app secret is needed to look a
+  device up. It's the same hashing as API keys (`ApiKeys.hash`).
+- **Headers.** `X-Device-Id` carries the key (22 to 128 of `A-Z a-z 0-9 - _`); anything else
+  counts as no key. `X-Marlin-Device` carries the details as base64url JSON, sent once per page
+  load rather than once per session, because a page load is the point the client can tell. The
+  React Native option is `device.info`, not `deviceInfo`, beside `device.storage`.
+- **Sign-in.** marlin-accounts gained a `SignInDevices` hook, which marlin-devices fills through
+  its `Feature`. Before a sign-in it answers: as usual, skip the second factor (a trusted
+  device), ask for one (`step-up`), or refuse (`block`). After it, the device is recorded and
+  linked to the refresh family or session, which is how signing a device out ends them
+  (`Accounts.endSignIn`, `Sessions.end`).
+- **An account's first device is never new,** so sign-up isn't stepped up, blocked or emailed.
+- **Step-up without a second factor.** Accounts that have none are asked for an emailed code
+  when the app's code sender sends email; the challenge records that only email counts. Without
+  one, the sign-in is refused with a 403 naming the fix, rather than letting the new device in.
+- **Trusting needs a second factor** in the current sign-in (`amr` has `mfa`), so a stolen
+  password can't make a device trusted.
+- **`isNew()`** stays true for `marlin.devices.new-for` (a day) after the first sign-in on a
+  device, so checks later in that session still see it.
+- **Old devices** are deleted on sign-in, at most once a day, after `marlin.devices.retention`
+  (90 days) unseen; there's no separate job.
+- `signOutEverywhere` became `signOutOthers`, which keeps the current device. The connection
+  type isn't collected yet.
 
 ## Not doing
 - Machine-learned scoring. Weights and thresholds are configuration a team can read and audit.

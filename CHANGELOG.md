@@ -5,6 +5,17 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Devices (ADR 0059, phase 1):** `marlin add devices` (after `accounts`) records the device
+  behind every sign-in and writes a `DevicesController`: `GET /me/devices`, renaming, signing one
+  device or all the others out (their refresh tokens and sessions stop working), and "remember
+  this device", which skips the second factor at sign-in for `marlin.devices.trust-for`.
+  `marlin.devices.new-device` decides what a sign-in on a new device does: `allow`, `notify`
+  (the default; an email with marlin-mail), `step-up` (a second factor, or an emailed code for
+  accounts without one) or `block`. Inject `DeviceContext`, `NetworkContext` or `ClientContext`
+  to decide on the caller's device and address in business logic. The generated TypeScript
+  client sends a random device key as `X-Device-Id` and the browser's details as
+  `X-Marlin-Device`; React Native passes `device: { storage, info }`. CORS allows both headers
+  by default.
 - **Live changes (ADR 0043, phase 4):** `createCache({ live: true })` refreshes what's on screen
   when anyone changes it, not only this tab. With `marlin.client.changes.enabled: true`, the
   backend sends each successful change's path and `@Changes` tags, and each `@CacheEvict`'s

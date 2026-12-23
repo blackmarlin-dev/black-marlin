@@ -107,6 +107,20 @@ const CAPABILITIES: &[Capability] = &[
                with the password and links the provider. OAuth2ControllerTest signs in through StubOidcProvider.",
     },
     Capability {
+        name: "devices",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-devices\")"],
+        build_block: "",
+        config: "marlin:\n  devices:\n    # Signing in on a device the account hasn't used: allow, notify (email the owner when\n    # marlin-mail is added), step-up (also ask for a second factor or an emailed code) or block.\n    # An account's first device is never new.\n    new-device: notify\n    # How long \"Remember this device\" skips the second factor.\n    trust-for: P30D\n    # How long after its first sign-in DeviceContext says a device is new.\n    new-for: P1D\n    # Devices unseen this long are deleted.\n    retention: P90D\n",
+        test_config: "",
+        env: "",
+        note: "devices/DevicesModule and DevicesController (in the layout's controller folder) serve GET /me/devices (the account's devices, \
+               the caller's marked current), PATCH and DELETE /me/devices/{id} to rename and sign out, POST /me/devices/sign-out-others \
+               and POST /me/devices/current/trust (\"Remember this device\", after a second factor). Sign-in records the device and \
+               applies marlin.devices.new-device. Inject DeviceContext to use the caller's device in business logic. The TypeScript \
+               client sends the device's key once you regenerate it (`marlin client`); other clients send a random X-Device-Id per device.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -442,6 +456,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "oauth2" && !build.contains("// marlin:accounts") {
         bail!("oauth2 signs users in to marlin-accounts accounts. Run `marlin add accounts` first, then `marlin add oauth2`.");
     }
+    if name == "devices" && !build.contains("// marlin:accounts") {
+        bail!("devices are the ones marlin-accounts accounts sign in on. Run `marlin add accounts` first, then `marlin add devices`.");
+    }
     if name == "accounts" && !build.contains("// marlin:security") {
         bail!("accounts sign callers in with tokens that marlin-security checks. Run `marlin add security` first, then `marlin add accounts`.");
     }
@@ -572,6 +589,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "oauth2" {
         writes.extend(oauth2_files(project)?);
+    }
+    if name == "devices" {
+        writes.extend(devices_files(project)?);
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -842,6 +862,55 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     }
     Ok(writes)
 }
+
+/// The migration with the marlin-devices tables, `devices/DevicesModule`, DevicesController and its
+/// test. DevicesModule is registered in AppModule's imports; marlin-devices connects itself to
+/// Accounts and Sessions. Files that exist are kept, so reruns keep edits.
+fn devices_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_devices.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_devices.sql")), crate::templates::DEVICES_MIGRATION.to_string()));
+    }
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let values = [("basePkg", project.base_package.as_str())];
+    let module_fqn = match existing_class(project, "DevicesModule") {
+        Some(existing) => class_fqn(&existing, "DevicesModule"),
+        None => {
+            let (dir, pkg) = placed(project, "devices", Role::Controller);
+            let module_pkg = format!("{}.devices", project.base_package);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let mut source = crate::templates::fill(crate::templates::DEVICES_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            if pkg != module_pkg {
+                source = crate::generate::add_import(&source, &format!("{pkg}.DevicesController"));
+            }
+            if existing_class(project, "DevicesController").is_none() {
+                writes.push((dir.join("DevicesController.java"),
+                    crate::templates::fill(crate::templates::DEVICES_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+            }
+            if existing_test(project, "DevicesControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("DevicesControllerTest.java"),
+                    crate::templates::fill(crate::templates::DEVICES_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("devices/DevicesModule.java"), source));
+            format!("{module_pkg}.DevicesModule")
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "DevicesModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
 
 fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let mut writes = Vec::new();
@@ -1528,6 +1597,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "access" => &["marlin_access"],
         "accounts" => &["marlin_accounts", "marlin_sessions"],
         "oauth2" => &["marlin_oauth2"],
+        "devices" => &["marlin_devices"],
         "queue" => &["marlin_queue"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
@@ -1659,6 +1729,37 @@ mod tests {
             }
             let app = read(&project, &format!("{main}/AppModule.java"));
             assert!(app.contains("import com.acme.shop.oauth2.OAuth2Module;") && app.contains("AccountsModule.class"), "{app}");
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn devices_need_accounts_then_follow_the_layout() {
+        let project = app_in("devices-early", Some("layer"), ACCOUNTS_DEPS);
+        let Err(error) = super::add(&project, "devices", false) else { panic!("devices need accounts") };
+        let error = error.to_string();
+        assert!(error.contains("Run `marlin add accounts` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        for (arch, folder) in [("layer", "/controller"), ("feature", "")] {
+            let project = app_in(&format!("devices-{arch}"), Some(arch), ACCOUNTS_DEPS);
+            super::add(&project, "accounts", false).unwrap();
+            super::add(&project, "devices", false).unwrap();
+            let main = "src/main/java/com/acme/shop";
+            let pkg = format!("com.acme.shop.devices{}", folder.replace('/', "."));
+            let controller = read(&project, &format!("{main}/devices{folder}/DevicesController.java"));
+            assert!(controller.starts_with(&format!("package {pkg};")), "{arch}: {controller}");
+            let test = read(&project, &format!("src/test/java/com/acme/shop/devices{folder}/DevicesControllerTest.java"));
+            assert!(test.contains("import com.acme.shop.AppModule;"), "{test}");
+            let module = read(&project, &format!("{main}/devices/DevicesModule.java"));
+            assert!(module.contains("import com.acme.shop.database.DatabaseModule;"), "{module}");
+            assert_eq!(module.contains(&format!("import {pkg}.DevicesController;")), !folder.is_empty(), "{module}");
+            let app = read(&project, &format!("{main}/AppModule.java"));
+            assert!(app.contains("import com.acme.shop.devices.DevicesModule;"), "{app}");
+            let migrations: Vec<String> = std::fs::read_dir(project.resources().join("db/migration")).unwrap()
+                .flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            assert!(migrations.iter().any(|m| m == "V3__marlin_devices.sql"), "{migrations:?}");
+            assert!(read(&project, "build.gradle.kts").contains("dev.blackmarlin:marlin-devices"));
             std::fs::remove_dir_all(&project.root).unwrap();
         }
     }
