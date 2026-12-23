@@ -84,10 +84,9 @@ them.
     read it.
 - **The cache is its own file**, `cache.ts`. The client tells an optional `cache` link (in
   `ClientOptions`) about each change that succeeded, and calls `reset()` when the signed-in user
-  changes. Bundlers leave the cache out unless the app imports `createCache`. Measured with
-  esbuild, minified, on the e2e's tsshop app:
-  - a client without the cache: 14.0 KB (5.4 KB gzipped), with no cache code in it;
-  - with the cache and the React hooks: 21.0 KB (7.9 KB gzipped).
+  changes. Bundlers leave the cache out unless the app imports `createCache`: an esbuild bundle
+  of a client that doesn't use it has no cache code in it. Sizes will be measured in
+  `benchmarks/` with the performance work (ADR 0046) and quoted from there.
 - **Keys** are the call's key (`[group, name, args]`, args with sorted keys) plus the cache's
   `scope()`, such as the tenant. Rather than putting the user in the key, the generated
   `tokens()` and `session()` clear the cache on signing in and out. Refreshing tokens and
