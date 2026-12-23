@@ -85,11 +85,18 @@ Before the launch on 1 January 2027, in this order, one at a time:
    and serve like the app's own, and `marlin new --workspace`, `marlin g app` and `marlin g library`
    build several apps and their libraries as one Gradle build. Next: publishing libraries, the
    guide, and Docker images per app.
-9. The TypeScript client's query cache (ADR 0043).
-10. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
+9. `@Global` modules (ADR 0057): a module whose exports every module can inject, imported once by
+   the root module, and marked as global in `marlin explain` and the Dev UI.
+10. The TypeScript client's query cache (ADR 0043).
+11. Devices and risk (ADR 0059): `marlin add devices` for device lists, remote sign-out,
+    new-device emails and trusted devices, then risk signals and per-action thresholds.
+12. The first batteries (ADR 0060): signed webhooks out and verified webhooks in, feature flags,
+    and `marlin seed`.
+13. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.
 
-After the launch: MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
+After the launch: audit logs on data (ADR 0061) first, then the next batteries (ADR 0060), MySQL
+and Oracle (ADR 0048) and durable workflows (ADR 0055).
 
 ## Later
 
