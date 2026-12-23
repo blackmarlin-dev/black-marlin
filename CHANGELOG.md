@@ -37,6 +37,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
   another jar, such as a shared library, and it wires, serves and keeps its access rules like the
   app's own. The processor embeds each imported library's metadata in the app's, so `marlin
   routes`, `marlin contract` and the TypeScript client list library routes too.
+- **Marlin's port, 6275 (ADR 0062):** new apps listen on 6275 instead of the usually-taken 8080,
+  workspace apps take 6276, 6277 and so on, and in dev a taken port of 6275-6299 moves to the
+  next free one. Outside dev the port never moves. Existing apps keep their port.
 - **Quieter dev logs:** the Dev UI asks only for the sections the app has, so modules that aren't
   installed no longer show 404s in the log, and its own requests log at DEBUG. The outbox relay
   shows the stack trace of the first failure when the database is unreachable, then one line a

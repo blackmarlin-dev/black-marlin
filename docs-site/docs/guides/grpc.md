@@ -354,8 +354,8 @@ In `dev`, the reflection service (`grpc.reflection.v1`) answers with the app's s
 `.proto` schemas:
 
 ```bash
-grpcurl -plaintext localhost:8080 list
-grpcurl -plaintext -d '{"name": "Ada"}' localhost:8080 shop.Greeter/SayHello
+grpcurl -plaintext localhost:6275 list
+grpcurl -plaintext -d '{"name": "Ada"}' localhost:6275 shop.Greeter/SayHello
 ```
 
 Reflection stays off in other profiles unless you set `marlin.grpc.reflection: true`.

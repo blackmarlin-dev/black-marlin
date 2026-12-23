@@ -65,7 +65,7 @@ marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN -
 The app serves what the client is made from at `/_marlin/client.json`: the routes, records,
 enums and unions, without config keys, modules or access rules.
 
-- In the `dev` profile it's on, with no token, so `--from http://localhost:8080` works against a
+- In the `dev` profile it's on, with no token, so `--from http://localhost:6275` works against a
   backend developer's machine.
 - Elsewhere it's off. Staging turns it on with a token, since it lists every route:
 

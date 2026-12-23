@@ -20,6 +20,16 @@ public final class Marlin {
 
     public static final String VERSION = "0.1.0-SNAPSHOT";
 
+    /**
+     * The port an app listens on when {@code marlin.server.port} isn't set: 6275, "MARL" on a phone
+     * keypad, in IANA's unassigned 6270-6299 block, so it rarely meets another program the way 8080
+     * does. In dev, {@code marlin dev} moves to the next free port up to {@link #LAST_PORT}.
+     */
+    public static final int DEFAULT_PORT = 6275;
+
+    /** The last port of Marlin's range, 6275-6299: workspace apps and {@code marlin dev} pick from it. */
+    public static final int LAST_PORT = 6299;
+
     private Marlin() {
     }
 

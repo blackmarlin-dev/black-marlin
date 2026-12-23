@@ -251,7 +251,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         ""
     };
     let text = format!(
-        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n{}\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:8080/hello, /docs and /_marlin.\n{}",
+        "Created {name} in {}\n  Package:   {package}{package_note}\n  Style:     modules (NestJS style)\n  Layout:    {}\n  Server:    {}\n  Logs:      {}\n  Features:  {}\n  Deploy:    {}\n{}\nNext:\n  cd {}\n{commit_hint}  cp .env.example .env\n  marlin dev\n\nThen open http://localhost:6275/hello, /docs and /_marlin.\n{}",
         dir.display(),
         arch.summary(),
         if server == "helidon" { "helidon (Helidon WebServer)" } else { "jdk (the JDK's built-in server; switch to helidon for production traffic)" },

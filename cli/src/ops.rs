@@ -90,7 +90,7 @@ fn base_url(url: &str) -> Result<String> {
         bail!("--url {url} isn't http:// or https://. Pass the app's address, such as https://orders.example.com.");
     }
     if url.chars().any(|c| c.is_whitespace() || c == '"') {
-        bail!("--url has spaces or quotes. Pass the app's address, such as http://localhost:8080.");
+        bail!("--url has spaces or quotes. Pass the app's address, such as http://localhost:6275.");
     }
     Ok(url)
 }

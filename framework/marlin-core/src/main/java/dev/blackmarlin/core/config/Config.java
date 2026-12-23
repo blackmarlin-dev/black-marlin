@@ -103,7 +103,7 @@ public final class Config {
 
         put(values, sources, Map.of(
             "marlin.server.host", "0.0.0.0",
-            "marlin.server.port", "8080",
+            "marlin.server.port", String.valueOf(dev.blackmarlin.core.Marlin.DEFAULT_PORT),
             "marlin.server.shutdown-grace", "PT10S",
             "marlin.server.drain-delay", "PT0S"), "default");
 

@@ -1,7 +1,7 @@
 # marlin start prod  /  MARLIN_PROFILE=prod java -jar app.jar
 marlin:
   server:
-    port: ${PORT:8080}
+    port: ${PORT:6275}
     # Behind a load balancer or reverse proxy, list its addresses or ranges so X-Forwarded-For is
     # believed: rate limits and ctx.clientAddress() then see the real client, not the proxy.
     # trusted-proxies: [10.0.0.0/8]

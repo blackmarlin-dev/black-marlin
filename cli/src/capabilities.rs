@@ -96,13 +96,13 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-oauth2\")"],
         build_block: "",
-        config: "marlin:\n  oauth2:\n    # This API's public address. Register <base-url>/auth/oauth2/<provider>/callback as the\n    # redirect URI at each provider.\n    base-url: ${OAUTH2_BASE_URL:http://localhost:8080}\n    # Where browsers land after signing in: a path on this site or a full address.\n    redirect-to: ${OAUTH2_REDIRECT_TO:/}\n    # Other addresses a sign-in may ask to land on (return_to), comma-separated, such as\n    # https://app.example.com/ or com.example.app:/oauth for a mobile app.\n    allowed-redirects: ${OAUTH2_ALLOWED_REDIRECTS:}\n    providers:\n      # A provider is on when its client-id is set. Also: microsoft (tenant: common), gitlab,\n      # and any OIDC provider by issuer-uri.\n      google:\n        client-id: ${GOOGLE_CLIENT_ID:}\n        client-secret: ${GOOGLE_CLIENT_SECRET:}\n      github:\n        client-id: ${GITHUB_CLIENT_ID:}\n        client-secret: ${GITHUB_CLIENT_SECRET:}\n",
+        config: "marlin:\n  oauth2:\n    # This API's public address. Register <base-url>/auth/oauth2/<provider>/callback as the\n    # redirect URI at each provider.\n    base-url: ${OAUTH2_BASE_URL:http://localhost:{{port}}}\n    # Where browsers land after signing in: a path on this site or a full address.\n    redirect-to: ${OAUTH2_REDIRECT_TO:/}\n    # Other addresses a sign-in may ask to land on (return_to), comma-separated, such as\n    # https://app.example.com/ or com.example.app:/oauth for a mobile app.\n    allowed-redirects: ${OAUTH2_ALLOWED_REDIRECTS:}\n    providers:\n      # A provider is on when its client-id is set. Also: microsoft (tenant: common), gitlab,\n      # and any OIDC provider by issuer-uri.\n      google:\n        client-id: ${GOOGLE_CLIENT_ID:}\n        client-secret: ${GOOGLE_CLIENT_SECRET:}\n      github:\n        client-id: ${GITHUB_CLIENT_ID:}\n        client-secret: ${GITHUB_CLIENT_SECRET:}\n",
         test_config: "",
-        env: "# This API's public address; providers send users back to <it>/auth/oauth2/<provider>/callback.\nOAUTH2_BASE_URL=http://localhost:8080\n# Where browsers land after signing in, and other allowed return addresses.\nOAUTH2_REDIRECT_TO=/\nOAUTH2_ALLOWED_REDIRECTS=\n# From each provider's developer console; a provider is on when its client id is set.\nGOOGLE_CLIENT_ID=\nGOOGLE_CLIENT_SECRET=\nGITHUB_CLIENT_ID=\nGITHUB_CLIENT_SECRET=\n",
+        env: "# This API's public address; providers send users back to <it>/auth/oauth2/<provider>/callback.\nOAUTH2_BASE_URL=http://localhost:{{port}}\n# Where browsers land after signing in, and other allowed return addresses.\nOAUTH2_REDIRECT_TO=/\nOAUTH2_ALLOWED_REDIRECTS=\n# From each provider's developer console; a provider is on when its client id is set.\nGOOGLE_CLIENT_ID=\nGOOGLE_CLIENT_SECRET=\nGITHUB_CLIENT_ID=\nGITHUB_CLIENT_SECRET=\n",
         note: "oauth2/OAuth2Module and OAuth2Controller (in the layout's controller folder) serve GET /auth/oauth2/{provider} (link a sign-in button to it), the provider's callback, \
                POST /auth/oauth2/token for apps that ask for ?mode=code, and /auth/me/identities to link and unlink providers. \
                Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or GitHub's) in .env, and register \
-               http://localhost:8080/auth/oauth2/google/callback as the redirect URI. The first sign-in creates an account \
+               http://localhost:{{port}}/auth/oauth2/google/callback as the redirect URI. The first sign-in creates an account \
                without a password; an existing account with that email is never linked by email alone: the user signs in \
                with the password and links the provider. OAuth2ControllerTest signs in through StubOidcProvider.",
     },
@@ -467,7 +467,8 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.push((build_file, updated));
     }
 
-    let fill = |s: &str| s.replace("{{name}}", &crate::names::snake(&project.name));
+    let port = crate::run::app_port(project, Some("dev"));
+    let fill = |s: &str| s.replace("{{name}}", &crate::names::snake(&project.name)).replace("{{port}}", &port);
     for (path, block) in [
         (project.resources().join("application.yml"), cap.config),
         (project.resources().join("application-dev.yml"), dev_config(name)),
@@ -527,7 +528,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     for line in &kept {
         text.push_str(&format!("Kept {line} (already in build.gradle.kts)\n"));
     }
-    text.push_str(&format!("Next: {}\n", cap.note));
+    text.push_str(&format!("Next: {}\n", fill(cap.note)));
     if let Some(note) = &lock_note {
         text.push_str(&format!("{note}\n"));
     }
@@ -547,7 +548,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if changed.iter().any(|c| c == "build.gradle.kts") {
         text.push_str("New dependencies: if your editor marks their imports red, reload its Java project (VS Code: \"Java: Reload Projects\"; IntelliJ: \"Sync Gradle Changes\").\n");
     }
-    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": cap.note }), text))
+    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": fill(cap.note) }), text))
 }
 
 /// The files `add` writes for `name` besides the build and config files, with its notes about the

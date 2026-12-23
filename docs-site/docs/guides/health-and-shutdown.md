@@ -95,9 +95,9 @@ A Kubernetes setup:
 
 ```yaml
 livenessProbe:
-  httpGet: { path: /health/live, port: 8080 }
+  httpGet: { path: /health/live, port: 6275 }
 readinessProbe:
-  httpGet: { path: /health/ready, port: 8080 }
+  httpGet: { path: /health/ready, port: 6275 }
   periodSeconds: 5
 terminationGracePeriodSeconds: 30   # more than drain-delay plus shutdown-grace
 ```

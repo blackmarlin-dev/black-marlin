@@ -62,9 +62,9 @@ marlin defaults set package-prefix com.acme   # marlin new payment-service -> co
 To rename the base package of an existing project later, see [Renaming the base package](guides/cli.md#renaming-the-base-package).
 
 Once `marlin dev` is running, open:
-- `http://localhost:8080/hello?name=Marlin` — sample endpoint
-- `http://localhost:8080/docs` — interactive Swagger UI (OpenAPI)
-- `http://localhost:8080/_marlin` — the Black Marlin Dev UI
+- `http://localhost:6275/hello?name=Marlin` — sample endpoint
+- `http://localhost:6275/docs` — interactive Swagger UI (OpenAPI)
+- `http://localhost:6275/_marlin` — the Black Marlin Dev UI
 
 ## Project structure
 

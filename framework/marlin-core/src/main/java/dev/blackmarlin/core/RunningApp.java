@@ -42,7 +42,7 @@ public final class RunningApp {
         return server.port();
     }
 
-    /** Base URL for local calls, for example {@code http://localhost:8080}. */
+    /** Base URL for local calls, for example {@code http://localhost:6275}. */
     public String url() {
         String h = host.equals("0.0.0.0") || host.equals("::") ? "localhost" : host;
         return "http://" + h + ":" + port();

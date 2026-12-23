@@ -82,12 +82,23 @@ These apply to both engines:
 | --- | --- | --- |
 | `marlin.server.engine` | highest priority on the classpath | `helidon` or `jdk` |
 | `marlin.server.host` | `0.0.0.0` | Interface to listen on |
-| `marlin.server.port` | `8080` | Port; `0` picks a free one |
+| `marlin.server.port` | `6275` | Port; `0` picks a free one. In the dev profile, a taken port of 6275-6299 moves to the next free one ([ports](#ports)) |
 | `marlin.server.max-body-size` | `10MB` | Largest request body; larger ones get 413 ([Files](files.md#request-body-size)) |
 | `marlin.server.shutdown-grace` | `10s` | Time for requests in progress to finish on shutdown |
 | `marlin.server.drain-delay` | `0s` | Time readiness reports DOWN before the server stops accepting requests |
 
 Shutdown works the same way on both engines: see [health and shutdown](health-and-shutdown.md).
+
+## Ports
+
+Black Marlin apps listen on **6275** unless `marlin.server.port` says otherwise. It spells "MARL" on a phone keypad, and it's in a block IANA hasn't assigned (6270-6299), so it rarely meets another program the way 8080 does. Marlin uses 6275-6299:
+
+- `marlin new` writes `port: 6275`, and `PORT` (default 6275) in the prod profile.
+- In a [workspace](workspaces.md), each new app takes the next free port: 6276, 6277, and so on.
+- In the dev profile, when another program holds the app's port and it's one of 6275-6299, the app takes the next free one and says so: `Port 6275 is taken, so this dev app listens on 6276.` `marlin dev` with several apps does the same for each.
+- In every other profile the port never moves: if it's taken, startup fails and says to stop the other program or change `marlin.server.port`. Load balancers, health probes and containers expect a fixed port.
+
+Apps created before 6275 became the default keep the port their `application.yml` sets. `marlin add docker` and `marlin add kubernetes` use the port of your prod profile.
 
 ## Limits
 

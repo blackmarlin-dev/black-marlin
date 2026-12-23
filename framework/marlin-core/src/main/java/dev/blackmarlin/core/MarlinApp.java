@@ -675,7 +675,7 @@ public final class MarlinApp {
         warnAboutTheJdkEngineInProduction(engine);
 
         String bindHost = host != null ? host : config.getString("marlin.server.host", "0.0.0.0");
-        int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", 8080);
+        int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", Marlin.DEFAULT_PORT);
         Duration grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
         Duration drainDelay = config.getDuration("marlin.server.drain-delay", Duration.ZERO);
         dev.blackmarlin.core.spi.ServerLimits limits = dev.blackmarlin.core.spi.ServerLimits.from(config);
@@ -691,11 +691,30 @@ public final class MarlinApp {
         registerMetrics(pipeline);
         this.pipeline = pipeline;
         RunningServer server;
-        try {
-            server = engine.start(new ServerOptions(bindHost, bindPort, grace, protocols, limits), pipeline);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot listen on " + bindHost + ":" + bindPort
-                + ". Is another process using the port? Change marlin.server.port or set MARLIN_SERVER_PORT.", e);
+        // In dev, a port of Marlin's range that another program holds moves to the next free one in
+        // the range. Elsewhere the port never moves: load balancers and probes expect it.
+        boolean mayMove = config.hasProfile("dev") && bindPort >= Marlin.DEFAULT_PORT && bindPort < Marlin.LAST_PORT;
+        int tried = bindPort;
+        while (true) {
+            try {
+                server = engine.start(new ServerOptions(bindHost, tried, grace, protocols, limits), pipeline);
+                break;
+            } catch (java.net.BindException e) {
+                if (mayMove && tried < Marlin.LAST_PORT) {
+                    tried++;
+                    continue;
+                }
+                throw new UncheckedIOException("Cannot listen on " + bindHost + ":" + tried + (tried != bindPort
+                    ? ": every port from " + bindPort + " to " + Marlin.LAST_PORT + " is taken" : ": another process is using it")
+                    + ". Stop that process, or change marlin.server.port (MARLIN_SERVER_PORT).", e);
+            } catch (IOException e) {
+                throw new UncheckedIOException("Cannot listen on " + bindHost + ":" + tried + ": " + e.getMessage()
+                    + ". Change marlin.server.host or marlin.server.port (MARLIN_SERVER_PORT).", e);
+            }
+        }
+        if (tried != bindPort) {
+            LOG.log(System.Logger.Level.WARNING, "Port " + bindPort + " is taken, so this dev app listens on " + tried
+                + ". Set marlin.server.port to choose one.");
         }
 
         List<Lifecycle> lifecycles = distinct(Lifecycle.class);

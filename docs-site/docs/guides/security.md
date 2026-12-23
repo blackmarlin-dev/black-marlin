@@ -537,7 +537,7 @@ instead of tokens or a session:
 The client asks for a code and posts it, within 5 minutes:
 
 ```bash
-curl -X POST localhost:8080/auth/sign-in/second-factor -H 'Content-Type: application/json' \
+curl -X POST localhost:6275/auth/sign-in/second-factor -H 'Content-Type: application/json' \
   -d '{"challenge": "MXxkOGU0...", "method": "totp", "code": "492039"}'
 ```
 
@@ -635,7 +635,7 @@ client id and secret from the provider's developer console:
 ```yaml
 marlin:
   oauth2:
-    base-url: ${OAUTH2_BASE_URL:http://localhost:8080}   # this API's public address
+    base-url: ${OAUTH2_BASE_URL:http://localhost:6275}   # this API's public address
     redirect-to: https://app.acme.dev/signed-in           # where browsers land afterwards
     allowed-redirects: https://app.acme.dev/,com.acme.app:/oauth
     providers:

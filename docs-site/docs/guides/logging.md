@@ -9,9 +9,9 @@ New projects include `marlin-logging`, which prints one line per event in aligne
 ```text
   ◆ Black Marlin 0.1.0  ·  shop-api  ·  ready in 182 ms
 
-    listening  http://127.0.0.1:8080
-    docs       http://127.0.0.1:8080/docs
-    dev ui     http://127.0.0.1:8080/_marlin
+    listening  http://127.0.0.1:6275
+    docs       http://127.0.0.1:6275/docs
+    dev ui     http://127.0.0.1:6275/_marlin
     profile    dev
     routes     9 routes · modules style · helidon engine on virtual threads
 

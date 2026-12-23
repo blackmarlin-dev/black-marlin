@@ -286,7 +286,14 @@ fn create_app(root: &Path, name: &str, options: &ProjectOptions) -> Result<Outpu
     };
     // Each app gets a port of its own, so `marlin dev` runs them side by side as configured.
     let taken: Vec<u16> = crate::services::members_of(&projects(root, "apps"))?.iter().map(|m| m.port).collect();
-    let port = (8080..u16::MAX).find(|p| !taken.contains(p)).unwrap_or(8080);
+    let Some(port) = (crate::run::DEFAULT_PORT..=crate::run::LAST_PORT).find(|p| !taken.contains(p)) else {
+        bail!(
+            "every port of Marlin's range ({}-{}) is taken by an app in this workspace. Give this app another with \
+             marlin.server.port in its application.yml after creating it.",
+            crate::run::DEFAULT_PORT,
+            crate::run::LAST_PORT
+        );
+    };
     let args = NewArgs {
         name: Some(segment.clone()),
         package: Some(package),
@@ -308,13 +315,14 @@ fn create_app(root: &Path, name: &str, options: &ProjectOptions) -> Result<Outpu
         inside: Some(root.to_path_buf()),
     };
     let created = crate::new_project::run(args)?;
-    if port != 8080 {
+    if port != crate::run::DEFAULT_PORT {
+        let default = crate::run::DEFAULT_PORT;
         let application = root.join("apps").join(&segment).join("src/main/resources/application.yml");
         let text = std::fs::read_to_string(&application)?;
-        std::fs::write(&application, text.replacen("    port: 8080", &format!("    port: {port}"), 1))?;
+        std::fs::write(&application, text.replacen(&format!("    port: {default}"), &format!("    port: {port}"), 1))?;
         let readme = root.join("apps").join(&segment).join("README.md");
         let text = std::fs::read_to_string(&readme)?;
-        std::fs::write(&readme, text.replace("localhost:8080", &format!("localhost:{port}")))?;
+        std::fs::write(&readme, text.replace(&format!("localhost:{default}"), &format!("localhost:{port}")))?;
     }
     Ok(Output::new(created.json, created.text.replacen("\n", &format!("\n  Port:      {port}\n"), 1)))
 }
@@ -505,7 +513,7 @@ mod tests {
         assert!(orders.join("src/main/java/com/acme/orders/AppModule.java").is_file());
         // Each app gets a port of its own: billing came after orders.
         let billing = std::fs::read_to_string(root.join("apps/billing/src/main/resources/application.yml")).unwrap();
-        assert!(billing.contains("port: 8081"), "{billing}");
+        assert!(billing.contains("port: 6276"), "{billing}");
 
         let project = Project::find(Some(&orders.join("src"))).unwrap();
         assert_eq!(project.workspace.as_deref(), Some(root.as_path()));

@@ -103,8 +103,13 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
         }
     }
     let launcher = launcher_path(project);
+    // In dev, a taken port of Marlin's range moves to the next free one, here as in the app, so
+    // the addresses marlin prints and opens are the ones the app listens on.
+    let moved = moved_dev_port(project, profile);
+    let args: Vec<String> = moved.iter().map(|p| format!("--marlin.server.port={p}")).collect();
+    let port = moved.map(|p| p.to_string()).unwrap_or_else(|| app_port(project, profile));
     if !watch {
-        let Spawned::Running(mut child) = build_and_spawn(project, &launcher, profile, None)? else {
+        let Spawned::Running(mut child) = spawn(project, &launcher, profile, None, &args, None)? else {
             bail!("the build failed");
         };
         let status = child.wait()?;
@@ -115,7 +120,7 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
     }
     let keys = Keys::listen();
     let mut snapshot = newest_source_change(project);
-    let mut child = match build_and_spawn(project, &launcher, profile, keys.as_ref())? {
+    let mut child = match spawn(project, &launcher, profile, keys.as_ref(), &args, None)? {
         Spawned::Running(c) => Some(c),
         Spawned::BuildFailed => {
             build_failed(keys.is_some());
@@ -154,12 +159,12 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
                 None
             }
             Some(Key::OpenDevUi) => {
-                open_page(project, profile, "marlin-dev", "dev-ui", "/_marlin", "Dev UI");
+                open_page(project, &port, "marlin-dev", "dev-ui", "/_marlin", "Dev UI");
                 None
             }
             Some(Key::OpenDocs) => {
                 let path = config_value(project, profile, "marlin.openapi.ui-path").unwrap_or_else(|| "/docs".into());
-                open_page(project, profile, "marlin-openapi", "openapi", &path, "API docs");
+                open_page(project, &port, "marlin-openapi", "openapi", &path, "API docs");
                 None
             }
             None => {
@@ -185,7 +190,7 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
             if let Some(mut c) = child.take() {
                 stop_gracefully(&mut c);
             }
-            child = match build_and_spawn(project, &launcher, profile, keys.as_ref())? {
+            child = match spawn(project, &launcher, profile, keys.as_ref(), &args, None)? {
                 Spawned::Running(c) => Some(c),
                 Spawned::BuildFailed => {
                     build_failed(keys.is_some());
@@ -211,13 +216,13 @@ enum Spawned {
 }
 
 /// Opens a page of the running app, or says which capability serves it.
-fn open_page(project: &Project, profile: Option<&str>, module: &str, capability: &str, path: &str, what: &str) {
+fn open_page(project: &Project, port: &str, module: &str, capability: &str, path: &str, what: &str) {
     let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
     if !build.contains(module) {
         eprintln!("\nThis app has no {what}: run `marlin add {capability}`.");
         return;
     }
-    let url = format!("http://localhost:{}{path}", app_port(project, profile));
+    let url = format!("http://localhost:{port}{path}");
     if crate::keys::open(&url) {
         eprintln!("\nOpened {url}");
     } else {
@@ -225,11 +230,42 @@ fn open_page(project: &Project, profile: Option<&str>, module: &str, capability:
     }
 }
 
-/// The port the app listens on in `profile`: marlin.server.port, or 8080.
-fn app_port(project: &Project, profile: Option<&str>) -> String {
+/// With the dev profile, when another program holds the app's port and it's in Marlin's range,
+/// the next free port of the range; None when the port stays.
+fn moved_dev_port(project: &Project, profile: Option<&str>) -> Option<u16> {
+    if !profile.is_some_and(|p| p.split(',').any(|x| x == "dev")) {
+        return None;
+    }
+    let wanted: u16 = app_port(project, profile).parse().ok()?;
+    if !(DEFAULT_PORT..=LAST_PORT).contains(&wanted) || is_free(wanted) {
+        return None;
+    }
+    let free = (wanted + 1..=LAST_PORT).find(|p| is_free(*p))?;
+    eprintln!("Port {wanted} is taken, so the app listens on {free}. Set marlin.server.port to choose one.");
+    Some(free)
+}
+
+/// The port the app listens on in `profile`: marlin.server.port, the default of a
+/// `${PORT:6275}` placeholder, or Marlin's default port.
+pub(crate) fn app_port(project: &Project, profile: Option<&str>) -> String {
     config_value(project, profile, "marlin.server.port")
-        .filter(|p| !p.is_empty() && p != "0" && p.chars().all(|c| c.is_ascii_digit()))
-        .unwrap_or_else(|| "8080".into())
+        .and_then(|p| port_number(&p))
+        .unwrap_or_else(|| DEFAULT_PORT.to_string())
+}
+
+/// Marlin's port (6275, "MARL" on a phone keypad) and the last of its range: new apps start at
+/// the first, and workspace apps take the next free ones. The framework has the same numbers.
+pub const DEFAULT_PORT: u16 = 6275;
+pub const LAST_PORT: u16 = 6299;
+
+/// `6275`, or the default of `${PORT:6275}`; None for anything else, such as 0.
+pub(crate) fn port_number(value: &str) -> Option<String> {
+    let value = value.trim();
+    let digits = match value.strip_prefix("${").and_then(|v| v.strip_suffix('}')) {
+        Some(inner) => inner.split_once(':')?.1.trim(),
+        None => value,
+    };
+    (!digits.is_empty() && digits != "0" && digits.chars().all(|c| c.is_ascii_digit())).then(|| digits.to_string())
 }
 
 fn config_value(project: &Project, profile: Option<&str>, key: &str) -> Option<String> {
@@ -258,19 +294,9 @@ fn stop_gracefully(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Builds the app and starts it. With `keys`, q during the build cancels it and quits; other keys
-/// typed meanwhile are dropped, since the build is already starting the app afresh.
-fn build_and_spawn(
-    project: &Project,
-    launcher: &Path,
-    profile: Option<&str>,
-    keys: Option<&Keys>,
-) -> Result<Spawned> {
-    spawn(project, launcher, profile, keys, &[], None)
-}
-
-/// Like [`build_and_spawn`], with arguments for the app and, with `prefix`, each line of the
-/// build's and the app's output shown after it.
+/// Builds the app and starts it with `args`. With `keys`, q during the build cancels it and quits;
+/// other keys typed meanwhile are dropped, since the build is already starting the app afresh.
+/// With `prefix`, each line of the build's and the app's output is shown after it.
 fn spawn(
     project: &Project,
     launcher: &Path,
@@ -586,5 +612,17 @@ fn forward(child: &mut Child, prefix: &Prefix) {
                 eprintln!("{p} {line}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_port_is_a_number_or_a_placeholders_default() {
+        assert_eq!(super::port_number("6275").as_deref(), Some("6275"));
+        assert_eq!(super::port_number("${PORT:8080}").as_deref(), Some("8080"), "older apps keep their port");
+        assert_eq!(super::port_number("0"), None);
+        assert_eq!(super::port_number("${PORT}"), None);
+        assert_eq!(super::port_number("${PORT:abc}"), None);
     }
 }

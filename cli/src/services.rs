@@ -17,7 +17,7 @@ pub struct Member {
     pub project: Project,
     /// The name other services call it by: app.name, else the project's name.
     pub service: String,
-    /// marlin.server.port in the dev profile, or 8080.
+    /// marlin.server.port in the dev profile, or Marlin's default port.
     pub port: u16,
     pub calls: Vec<Call>,
 }
@@ -81,7 +81,7 @@ pub fn members_of(roots: &[PathBuf]) -> Result<Vec<Member>> {
             .get("marlin.server.port")
             .and_then(|p| p.parse::<u16>().ok())
             .filter(|p| *p != 0)
-            .unwrap_or(8080);
+            .unwrap_or(crate::run::DEFAULT_PORT);
         members.push(Member { project, service, port, calls: Vec::new() });
     }
     let ports: BTreeMap<u16, String> = members.iter().map(|m| (m.port, m.service.clone())).collect();
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(folder(&dir.join("orders/src")), Some(dir.canonicalize().unwrap()), "from inside a service");
         let members = members(&dir).unwrap();
         assert_eq!(members.iter().map(|m| (m.service.as_str(), m.port)).collect::<Vec<_>>(),
-            vec![("orders", 8081), ("payments", 8082), ("stock", 8080)]);
+            vec![("orders", 8081), ("payments", 8082), ("stock", 6275)], "no port set: Marlin's default");
         let targets: Vec<_> = members[0].calls.iter().map(|c| (c.client.as_str(), c.target.clone())).collect();
         assert_eq!(targets, vec![
             ("billing", Target::Service("payments".into())),

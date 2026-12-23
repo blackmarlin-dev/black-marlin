@@ -130,7 +130,7 @@ pub fn run(project: Option<&Project>, o: Options) -> Result<Output> {
         text.push_str(&format!("\nPublish it from CI: npm publish {target}. Then in the frontend: npm i {name}"));
     }
     text.push_str(&format!(
-        "\nUse it: import {{ createClient }} from \"{from}\"; const api = createClient({{ baseUrl: \"http://localhost:8080\" }});"
+        "\nUse it: import {{ createClient }} from \"{from}\"; const api = createClient({{ baseUrl: \"http://localhost:6275\" }});"
     ));
     Ok(Output::new(json!({ "out": target, "written": stale, "routes": routes }), text))
 }
