@@ -123,6 +123,8 @@ public final class Accounts {
     private final String decoyHash;
     // Null when second factors aren't set up.
     private final Mfa mfa;
+    // The caller's devices (ADR 0059), connected by marlin-devices; null without it.
+    private volatile SignInDevices devices;
 
     private Accounts(Builder b) {
         this.accounts = b.accounts;
@@ -153,6 +155,19 @@ public final class Accounts {
                 + " .secondFactors(new DatabaseSecondFactorStore(db), codes).");
         }
         return mfa;
+    }
+
+    /**
+     * Connects the caller's devices to sign-in (ADR 0059): new devices can be refused or asked for
+     * a second factor, and trusted ones skip it. marlin-devices calls it as the app starts.
+     */
+    public void devices(SignInDevices devices) {
+        this.devices = devices;
+    }
+
+    /** Ends one sign-in by its refresh-token family, such as when its device is signed out. Unknown families are ignored. */
+    public void endSignIn(String family) {
+        refreshTokens.revokeFamily(family);
     }
 
     public static Builder builder(AccountStore accounts, RefreshTokenStore refreshTokens) {
@@ -189,7 +204,7 @@ public final class Accounts {
         if (required.isPresent()) {
             return required.get();
         }
-        return issue(account, ENCODER.encodeToString(random(16)), List.of("pwd"), clock.instant());
+        return signedIn(account, List.of("pwd"));
     }
 
     /**
@@ -216,7 +231,7 @@ public final class Accounts {
     public Tokens completeSignIn(String challenge, String method, String code) {
         Challenged challenged = fromChallenge(challenge, "token");
         Confirmed confirmed = confirm(challenged, method, code, "sign-in");
-        return issue(confirmed.account(), ENCODER.encodeToString(random(16)), confirmed.amr(), clock.instant());
+        return signedIn(confirmed.account(), confirmed.amr());
     }
 
     /** Finishes a session sign-in, as {@link #completeSignIn(String, String, String)} does for tokens. */
@@ -228,7 +243,8 @@ public final class Accounts {
 
     /** Sends a sign-in code for the challenge by {@code email} or {@code sms}; returns when it expires. 429 when asked again too soon. */
     public Instant sendSignInCode(String challenge, String method) {
-        return mfa().send(fromChallenge(challenge, null).account(), method);
+        Challenged challenged = fromChallenge(challenge, null);
+        return mfa().send(challenged.account(), method, challenged.emailOnly());
     }
 
     /**
@@ -236,14 +252,14 @@ public final class Accounts {
      * {@code @SecondFactor(within = ...)}, and returns new tokens whose {@code auth_time} is now.
      */
     public Tokens stepUp(String accountId, String method, String code) {
-        Confirmed confirmed = confirm(find(accountId), method, code, "step-up");
-        return issue(confirmed.account(), ENCODER.encodeToString(random(16)), confirmed.amr(), clock.instant());
+        Confirmed confirmed = confirm(find(accountId), method, code, "step-up", false);
+        return signedIn(confirmed.account(), confirmed.amr());
     }
 
     /** {@link #stepUp(String, String, String)} for a browser: starts a new session, as signing in does. */
     public SessionStarted stepUp(Context ctx, String accountId, String method, String code) {
         requireSessions();
-        Confirmed confirmed = confirm(find(accountId), method, code, "step-up");
+        Confirmed confirmed = confirm(find(accountId), method, code, "step-up", false);
         return startSession(ctx, confirmed.account(), confirmed.amr());
     }
 
@@ -289,7 +305,7 @@ public final class Accounts {
         if (required.isPresent()) {
             return required.get();
         }
-        return issue(checked, ENCODER.encodeToString(random(16)), List.of("fed"), clock.instant());
+        return signedIn(checked, List.of("fed"));
     }
 
     /** {@link #signInVia(Account, String)} for a browser: a session, or the challenge. */
@@ -331,18 +347,18 @@ public final class Accounts {
      * counts toward the lockout. A right one clears the wrong-password count.
      */
     private Confirmed confirm(Challenged challenged, String method, String code, String action) {
-        Confirmed confirmed = confirm(challenged.account(), method, code, action);
+        Confirmed confirmed = confirm(challenged.account(), method, code, action, challenged.emailOnly());
         // The first factor was a provider's sign-in rather than the password.
         return challenged.federated() ? new Confirmed(confirmed.account(), confirmed.amr().stream()
             .map(m -> m.equals("pwd") ? "fed" : m).toList()) : confirmed;
     }
 
-    private Confirmed confirm(Account account, String method, String code, String action) {
+    private Confirmed confirm(Account account, String method, String code, String action, boolean emailOnly) {
         refuseIfLocked(account, action);
         if (account.disabled()) {
             throw HttpStatusException.unauthorized("This account is disabled.");
         }
-        Optional<List<String>> amr = mfa().verify(account, method, code);
+        Optional<List<String>> amr = mfa().verify(account, method, code, emailOnly);
         if (amr.isEmpty()) {
             recordFailure(account, action, "wrong-code", method);
             throw HttpStatusException.unauthorized("Wrong or expired code. Try the current code, or another method.");
@@ -356,26 +372,48 @@ public final class Accounts {
     }
 
     private Optional<SecondFactorRequired> secondFactorFor(Account account, String kind) {
-        if (mfa == null) {
+        Optional<SecondFactors> factors = mfa == null ? Optional.empty() : mfa.active(account.id());
+        SignInDevices d = devices;
+        SignInDevices.Ask ask = d == null ? SignInDevices.Ask.AS_USUAL : d.check(account, factors.isPresent());
+        if (ask == SignInDevices.Ask.SKIP_SECOND_FACTOR) {
+            // authenticate() kept the wrong-password count for the factor that's now skipped.
+            if (factors.isPresent() && (account.failedSignIns() > 0 || account.lockedUntil() != null)) {
+                accounts.update(account.withFailures(0, null));
+            }
             return Optional.empty();
         }
-        return mfa.active(account.id()).map(f -> new SecondFactorRequired(challenge(account, kind), mfa.methods(f),
-            CHALLENGE_TTL.toSeconds()));
+        if (factors.isPresent()) {
+            return Optional.of(new SecondFactorRequired(challenge(account, kind, false), mfa.methods(factors.get()),
+                CHALLENGE_TTL.toSeconds()));
+        }
+        if (ask == SignInDevices.Ask.SECOND_FACTOR) {
+            // A new device, and no factor set up: a code by email stands in for one.
+            if (mfa == null || !mfa.sendsEmail()) {
+                Audit.denied("account.sign-in", account.id(), Map.of("method", kind, "reason", "new-device-without-second-factor"));
+                throw new HttpStatusException(403, "Signing in on a new device needs a second factor, and this account has"
+                    + " none. Sign in on a device you've used before and set one up, or ask an administrator.");
+            }
+            return Optional.of(new SecondFactorRequired(challenge(account, kind, true), List.of("email"), CHALLENGE_TTL.toSeconds()));
+        }
+        return Optional.empty();
     }
 
     /**
      * A challenge names the account, the kind of sign-in and when it expires, signed with a key
      * derived from auth.jwt-secret. It isn't a JWT, so it can never pass as an access token.
      */
-    private String challenge(Account account, String kind) {
+    private String challenge(Account account, String kind, boolean emailOnly) {
         String payload = "1|" + account.id() + "|" + kind + "|" + clock.instant().plus(CHALLENGE_TTL).getEpochSecond() + "|"
-            + ENCODER.encodeToString(random(12));
+            + ENCODER.encodeToString(random(12)) + "|" + (emailOnly ? "email" : "");
         String encoded = ENCODER.encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return encoded + "." + ENCODER.encodeToString(challengeMac(encoded));
     }
 
-    /** A challenge's account, and whether its first factor was a provider's sign-in (kind {@code token-fed}). */
-    private record Challenged(Account account, boolean federated) {
+    /**
+     * A challenge's account, whether its first factor was a provider's sign-in (kind {@code token-fed}),
+     * and whether an emailed code stands in for a second factor the account doesn't have.
+     */
+    private record Challenged(Account account, boolean federated, boolean emailOnly) {
     }
 
     /** The account a challenge names, for {@code kind} ("token", "session", or null for either). 401 when it's invalid or expired. */
@@ -390,16 +428,17 @@ public final class Accounts {
         String[] parts;
         try {
             mac = Base64.getUrlDecoder().decode(challenge.substring(challenge.indexOf('.') + 1));
-            parts = new String(Base64.getUrlDecoder().decode(encoded), java.nio.charset.StandardCharsets.UTF_8).split("\\|");
+            parts = new String(Base64.getUrlDecoder().decode(encoded), java.nio.charset.StandardCharsets.UTF_8).split("\\|", -1);
         } catch (IllegalArgumentException e) {
             throw invalid;
         }
-        if (!java.security.MessageDigest.isEqual(mac, challengeMac(encoded)) || parts.length != 5 || !parts[0].equals("1")
+        if (!java.security.MessageDigest.isEqual(mac, challengeMac(encoded)) || parts.length != 6 || !parts[0].equals("1")
                 || (kind != null && !parts[2].equals(kind) && !parts[2].equals(kind + "-fed"))
                 || clock.instant().getEpochSecond() >= Long.parseLong(parts[3])) {
             throw invalid;
         }
-        return new Challenged(accounts.findById(parts[1]).orElseThrow(() -> invalid), parts[2].endsWith("-fed"));
+        return new Challenged(accounts.findById(parts[1]).orElseThrow(() -> invalid), parts[2].endsWith("-fed"),
+            parts[5].equals("email"));
     }
 
     private byte[] challengeMac(String encoded) {
@@ -422,7 +461,22 @@ public final class Accounts {
 
     private SessionStarted startSession(Context ctx, Account account, List<String> amr) {
         Sessions.Started started = sessions.start(ctx, principal(account, amr, clock.instant()));
+        SignInDevices d = devices;
+        if (d != null) {
+            d.signedIn(account, null, sessions.current(ctx).map(dev.blackmarlin.security.Session::idHash).orElse(null), amr);
+        }
         return new SessionStarted(started.csrfToken(), started.expiresAt());
+    }
+
+    /** Issues tokens for a new sign-in, its own refresh-token family, and tells the devices. */
+    private Tokens signedIn(Account account, List<String> amr) {
+        String family = ENCODER.encodeToString(random(16));
+        Tokens tokens = issue(account, family, amr, clock.instant());
+        SignInDevices d = devices;
+        if (d != null) {
+            d.signedIn(account, family, null, amr);
+        }
+        return tokens;
     }
 
     private void refuseIfLocked(Account account, String method) {

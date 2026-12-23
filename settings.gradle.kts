@@ -29,6 +29,7 @@ include(
     "framework:marlin-security",
     "framework:marlin-access",
     "framework:marlin-accounts",
+    "framework:marlin-devices",
     "framework:marlin-oauth2",
     "framework:marlin-redis",
     "framework:marlin-cache",

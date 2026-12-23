@@ -253,6 +253,10 @@ public final class MarlinProcessor extends AbstractProcessor {
         "dev.blackmarlin.core.http.EventChannels",
         // Tells clients' caches what changed, such as from a job (ADR 0043).
         "dev.blackmarlin.core.http.LiveChanges",
+        // The caller's device and network (ADR 0059), empty until marlin-devices and marlin-network fill them in.
+        "dev.blackmarlin.core.client.DeviceContext",
+        "dev.blackmarlin.core.client.NetworkContext",
+        "dev.blackmarlin.core.client.ClientContext",
         // Created on first use from the container, like the app's jobs; generated subclasses of @Cached classes take it.
         TransactionalSubclass.CACHES);
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();
