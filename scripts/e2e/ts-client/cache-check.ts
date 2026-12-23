@@ -2,7 +2,8 @@
 // createCache, refreshed by path, by @Reads/@Changes tags and by records a PUT returns.
 // Usage: node dist/cache-check.js http://127.0.0.1:<port>
 declare const process: { argv: string[]; exit(code: number): never };
-import { createCache, createClient, tanstack, type Query, type QueryState } from "./api";
+import "fake-indexeddb/auto";
+import { createCache, createClient, indexedDbStorage, tanstack, type PersistStorage, type Query, type QueryState } from "./api";
 import { Client, type RouteDef } from "./api/runtime";
 
 const baseUrl = process.argv[2];
@@ -154,6 +155,124 @@ async function main() {
   assert(JSON.stringify(options.queryKey) === JSON.stringify(["orders", "findOne", { id }]) && options.meta.path === "/orders/{id}",
     `tanstack options: ${JSON.stringify(options)}`);
   assert((await options.queryFn({ signal: new AbortController().signal })).name === "Red shoes", "queryFn");
+
+  // Changes through the cache: the context from onMutate reaches onError.
+  let context: unknown;
+  const failing404 = cache.mutation(api.orders.update, { onMutate: () => "before", onError: (_e, _a, c) => { context = c; } });
+  await failing404.mutateAsync({ id: "00000000-0000-0000-0000-000000000000", body: { name: "Nobody" } }).catch(() => {});
+  assert(failing404.get().status === "error" && context === "before", `mutation error: ${failing404.get().status} ${context}`);
+
+  // Saved across reloads (phase 2): data comes back at once from localStorage-like storage.
+  const memory = new Map<string, string>();
+  const storage: PersistStorage = {
+    getItem: (k) => memory.get(k) ?? null,
+    setItem: (k, v) => { memory.set(k, v); },
+    removeItem: (k) => { memory.delete(k); },
+  };
+  const saving = createCache({ listen: false, persist: { storage } });
+  const savingApi = createClient({ baseUrl, cache: saving });
+  await saving.fetch(savingApi.orders.findOne, { id });
+  await until("the cache saved", () => memory.has("marlin-cache"));
+  before = sent;
+  const reloaded = createCache({ listen: false, staleTime: 60_000, persist: { storage } });
+  const reloadedApi = createClient({ baseUrl, cache: reloaded, onRequest: () => { sent++; } });
+  assert(reloaded.get(reloadedApi.orders.findOne, { id })?.name === "Red shoes", "restored at once");
+  assert((await reloaded.fetch(reloadedApi.orders.findOne, { id })).name === "Red shoes" && sent === before, "fresh restored data isn't fetched");
+  // A restored query a change affects is updated like any other.
+  await reloadedApi.orders.update({ id, body: { name: "Saved shoes" } });
+  assert(reloaded.get(reloadedApi.orders.findOne, { id })?.name === "Saved shoes", "the PUT's answer updates restored data");
+  // Signing in or out clears what was saved, at once.
+  await until("the change saved", () => memory.get("marlin-cache")?.includes("Saved shoes") === true);
+  reloaded.reset();
+  assert(!memory.has("marlin-cache"), "signing out removes the saved data");
+  // Data saved for another version of the API isn't loaded.
+  await saving.fetch(savingApi.orders.findOne, { id }, { staleTime: 0 });
+  await until("saved again", () => memory.has("marlin-cache"));
+  const old = JSON.parse(memory.get("marlin-cache")!);
+  assert(typeof old.api === "string" && old.api.length > 0, `the API's fingerprint is saved: ${old.api}`);
+  memory.set("marlin-cache", JSON.stringify({ ...old, api: "an-older-api" }));
+  const upgraded = createCache({ listen: false, persist: { storage } });
+  const upgradedApi = createClient({ baseUrl, cache: upgraded });
+  assert(upgraded.get(upgradedApi.orders.findOne, { id }) === undefined && !memory.has("marlin-cache"), "another API's data is dropped");
+
+  // Storage that answers later, like AsyncStorage and IndexedDB: `restored` says when it's in.
+  for (const [name, later] of [["async", {
+    getItem: async (k: string) => memory.get(k) ?? null,
+    setItem: async (k: string, v: string) => { memory.set(k, v); },
+    removeItem: async (k: string) => { memory.delete(k); },
+  }], ["indexedDB", indexedDbStorage("cache-check")]] as [string, PersistStorage][]) {
+    const first = createCache({ listen: false, persist: { storage: later } });
+    const firstApi = createClient({ baseUrl, cache: first });
+    await first.restored;
+    await first.fetch(firstApi.orders.findOne, { id });
+    for (let i = 0; i < 100 && !(await later.getItem("marlin-cache")); i++) await sleep(25);
+    const second = createCache({ listen: false, persist: { storage: later } });
+    const secondApi = createClient({ baseUrl, cache: second });
+    await second.restored;
+    assert(second.get(secondApi.orders.findOne, { id })?.name === "Saved shoes", `${name} storage restored`);
+    second.reset();
+  }
+
+  // Server-side rendering: the server's data goes with the page, and the browser starts from it.
+  const server = createCache({ listen: false });
+  const serverApi = createClient({ baseUrl, cache: server });
+  await server.prefetch(serverApi.orders.findOne, { id });
+  const page = JSON.stringify(server.dehydrate());
+  const browser = createCache({ listen: false, staleTime: 60_000 });
+  const browserApi = createClient({ baseUrl, cache: browser, onRequest: () => { sent++; } });
+  browser.hydrate(JSON.parse(page));
+  before = sent;
+  const shown = browser.query(browserApi.orders.findOne, { id });
+  assert(shown.get().data?.name === "Saved shoes", `hydrated: ${JSON.stringify(shown.get())}`);
+  const stopShown = shown.subscribe(() => {});
+  await sleep(50);
+  assert(sent === before, "fresh hydrated data isn't fetched");
+  browser.invalidate("/orders");
+  await until("hydrated data refetched when it's invalid", () => sent === before + 1 && !shown.get().fetching);
+  stopShown();
+
+  // Offline: changes that may queue wait, then go in order when the network is back.
+  const queueing = createCache({ listen: false, offline: "queue" });
+  const queueApi = createClient({ baseUrl, cache: queueing });
+  queueing.online(false);
+  const rename = queueing.mutation(queueApi.orders.update);
+  const statuses: string[] = [];
+  rename.subscribe(() => statuses.push(rename.get().status));
+  const renamed = rename.mutateAsync({ id, body: { name: "Sent later" } });
+  const checkout = queueing.mutation(queueApi.stock.checkout).mutateAsync(undefined);
+  await sleep(50);
+  assert(rename.get().status === "paused" && queueing.queued().length === 2, `queued: ${rename.get().status} ${queueing.queued().length}`);
+  assert((await api.orders.findOne({ id }))!.name === "Saved shoes", "nothing is sent while offline");
+  const leftBefore = (await api.stock.level()).left;
+  queueing.online();
+  assert((await renamed).name === "Sent later" && (await checkout).left === leftBefore - 1, "sent when the network is back");
+  assert(statuses.join() === "pending,paused,success" && queueing.queued().length === 0, `statuses: ${statuses}`);
+  // A change that doesn't queue is sent at once.
+  const now = queueing.mutation(queueApi.stock.checkout, { offline: "fail" });
+  queueing.online(false);
+  assert((await now.mutateAsync(undefined)).left === leftBefore - 2, "offline: \"fail\" sends at once");
+  // Signing out drops what's queued: it was the last user's.
+  const dropped = rename.mutateAsync({ id, body: { name: "Never sent" } });
+  queueing.reset();
+  const why = await dropped.then(() => "sent", (e: Error) => e.message);
+  assert(why.includes("signed-in user changed"), `dropped: ${why}`);
+  queueing.online();
+
+  // Queued changes are saved, and a reload sends them.
+  memory.clear();
+  const tab = createCache({ listen: false, offline: "queue", persist: { storage } });
+  const tabApi = createClient({ baseUrl, cache: tab });
+  tab.online(false);
+  tab.mutation(tabApi.orders.update).mutate({ id, body: { name: "After reload" } });
+  await until("the queued change saved", () => memory.get("marlin-cache")?.includes("After reload") === true);
+  const next = createCache({ listen: false, persist: { storage } });
+  createClient({ baseUrl, cache: next });
+  let after = "";
+  for (let i = 0; i < 100 && after !== "After reload"; i++) {
+    after = (await api.orders.findOne({ id }))!.name!;
+    if (after !== "After reload") await sleep(25);
+  }
+  assert(after === "After reload" && next.queued().length === 0, `a reload sends saved changes: ${after}`);
 
   console.log("cache OK: " + sent + " requests");
 }

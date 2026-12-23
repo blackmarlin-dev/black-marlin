@@ -1,6 +1,6 @@
 // React hooks over the query cache of a client written by `marlin ts-client --react` (ADR 0043).
 // It's the same in every generated client; don't edit it.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 /**
  * The hooks, bound to a cache. Make them once, beside the client:
  *
@@ -44,45 +44,13 @@ export function createHooks(cache) {
         return useMemo(() => ({ ...state, fetchNext: query.fetchNext, refetch: query.refetch }), [state, query]);
     }
     function useMutation(call, options = {}) {
-        const [state, setState] = useState({ status: "idle", data: undefined, error: undefined });
-        const latest = useRef(options);
+        // One mutation per call; the options are passed on in the effect below.
+        const mutation = useMemo(() => cache.mutation(call, options), [call]);
         useEffect(() => {
-            latest.current = options;
+            mutation.setOptions(options);
         });
-        const mounted = useRef(true);
-        useEffect(() => {
-            mounted.current = true;
-            return () => {
-                mounted.current = false;
-            };
-        }, []);
-        const mutateAsync = useCallback(async (args) => {
-            const o = latest.current;
-            if (mounted.current)
-                setState({ status: "pending", data: undefined, error: undefined });
-            let context;
-            try {
-                context = await o.onMutate?.(args);
-                const data = await call(args);
-                if (mounted.current)
-                    setState({ status: "success", data, error: undefined });
-                await o.onSuccess?.(data, args, context);
-                await o.onSettled?.(data, undefined, args, context);
-                return data;
-            }
-            catch (error) {
-                if (mounted.current)
-                    setState({ status: "error", data: undefined, error });
-                await o.onError?.(error, args, context);
-                await o.onSettled?.(undefined, error, args, context);
-                throw error;
-            }
-        }, [call]);
-        const mutate = useCallback((args) => {
-            mutateAsync(args).catch(() => { });
-        }, [mutateAsync]);
-        const reset = useCallback(() => setState({ status: "idle", data: undefined, error: undefined }), []);
-        return useMemo(() => ({ ...state, mutate, mutateAsync, reset }), [state, mutate, mutateAsync, reset]);
+        const state = useSyncExternalStore(mutation.subscribe, mutation.get, mutation.get);
+        return useMemo(() => ({ ...state, mutate: mutation.mutate, mutateAsync: mutation.mutateAsync, reset: mutation.reset }), [state, mutation]);
     }
     return { useQuery, useSuspenseQuery, useInfiniteQuery, useMutation };
 }

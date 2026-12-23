@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Query cache, phase 2 (ADR 0043):** `marlin ts-client --vue`, `--svelte` and `--angular`
+  write composables, stores and signals over the cache, beside `--react`; packages get each as
+  its own entry. `createCache({ persist: { storage: localStorage } })` keeps the data across
+  reloads (AsyncStorage and `indexedDbStorage()` work too), dropping it when the API changes or
+  the user signs out. `dehydrate()` and `hydrate()` carry a server render's data to the browser.
+  With `offline: "queue"`, changes made offline wait as `"paused"` and are sent in order when the
+  network is back, surviving a reload with `persist`. `cache.mutation(call)` runs changes
+  without a framework. A change started just before signing out is never sent for the next user.
 - **Query cache in the TypeScript client (ADR 0043, phase 1):** `createCache()` keeps API data,
   shares requests, refreshes stale data in the background and on focus or reconnect, and pages
   through `Slice` routes. After a POST, PUT, PATCH or DELETE it refreshes the queries it affects:

@@ -191,9 +191,18 @@ enum Command {
         #[arg(long = "version", requires = "package")]
         package_version: Option<String>,
         /// Also write React hooks over the query cache: useQuery, useMutation, useInfiniteQuery
-        /// (react.ts). Saved in marlin.yml when run in the backend project.
+        /// (react.ts). Saved in marlin.yml when run in the backend project, like the flags below.
         #[arg(long)]
         react: bool,
+        /// Also write Vue composables over the query cache (vue.ts).
+        #[arg(long)]
+        vue: bool,
+        /// Also write Svelte stores over the query cache (svelte.ts).
+        #[arg(long)]
+        svelte: bool,
+        /// Also write Angular signals over the query cache (angular.ts).
+        #[arg(long)]
+        angular: bool,
     },
 
     /// The services in this folder (or beside this project): each one's dev port and what it calls.
@@ -576,7 +585,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 },
             }
         }
-        Command::TsClient { out, check, from, token_env, package, package_version, react } => {
+        Command::TsClient { out, check, from, token_env, package, package_version, react, vue, svelte, angular } => {
             let project = match from {
                 Some(_) => project::Project::find(dir.as_deref()).ok(),
                 None => Some(project::Project::find(dir.as_deref())?),
@@ -588,7 +597,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 token_env: token_env.as_deref(),
                 package: package.as_deref(),
                 version: package_version.as_deref(),
-                react,
+                bindings: tsclient::Bindings { react, vue, svelte, angular },
             };
             tsclient::run(project.as_ref(), options).map(Some)
         }

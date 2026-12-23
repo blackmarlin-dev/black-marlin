@@ -59,6 +59,72 @@ export interface InfiniteQuery<T> extends Query<Slice<T>[]> {
     /** Fetches the next page and appends it. */
     fetchNext(): Promise<void>;
 }
+/** A change the cache can run: any generated call, or a function that calls several. */
+export type Mutable<A, R> = ((args: A, options?: CallOptions) => Promise<R>) & {
+    readonly route?: RouteDef;
+};
+export interface MutationOptions<A, R, C = unknown> {
+    /** Runs before the call, such as an optimistic `cache.set`; what it returns is the context. */
+    onMutate?(args: A): C | Promise<C>;
+    onSuccess?(data: R, args: A, context: C | undefined): void | Promise<void>;
+    /** Runs when the call fails, such as to put back what `onMutate` replaced. */
+    onError?(error: unknown, args: A, context: C | undefined): void | Promise<void>;
+    onSettled?(data: R | undefined, error: unknown, args: A, context: C | undefined): void | Promise<void>;
+    /**
+     * While offline: "queue" keeps the change and sends it when the network is back, in order;
+     * "fail" sends it at once, so it fails if the network is gone. Default: the cache's `offline` ("fail").
+     */
+    offline?: "queue" | "fail";
+}
+/** Where a change is. */
+export interface MutationState<R> {
+    /** "paused" while it waits, offline, to be sent. */
+    status: "idle" | "pending" | "paused" | "success" | "error";
+    data: R | undefined;
+    error: unknown;
+}
+/** A change and the means to watch it, as framework bindings use it. */
+export interface Mutation<A, R, C = unknown> {
+    /** The state now: the same object until it changes. */
+    get(): MutationState<R>;
+    subscribe(listener: () => void): () => void;
+    /** Runs the change. Errors go to the state and `onError`, not to the caller. */
+    mutate(args: A): void;
+    /** Runs the change and resolves to its answer, or rejects with its error. */
+    mutateAsync(args: A): Promise<R>;
+    /** Back to "idle". */
+    reset(): void;
+    setOptions(options: MutationOptions<A, R, C>): void;
+}
+/**
+ * Where saved data is kept: `localStorage`, `sessionStorage`, React Native's AsyncStorage, or
+ * `indexedDbStorage()` for more than localStorage holds.
+ */
+export interface PersistStorage {
+    getItem(key: string): string | null | undefined | Promise<string | null | undefined>;
+    setItem(key: string, value: string): unknown;
+    removeItem(key: string): unknown;
+}
+export interface PersistOptions {
+    storage: PersistStorage;
+    /** The storage key. Default "marlin-cache". */
+    key?: string;
+    /** Milliseconds saved data is kept; older data isn't loaded. Default 86400000 (a day). */
+    maxAge?: number;
+}
+/** A query's data as it's saved and sent from a server render. */
+export interface DehydratedQuery {
+    id: string;
+    key: readonly unknown[];
+    route: RouteDef;
+    args: Record<string, unknown>;
+    data: unknown;
+    updatedAt: number;
+}
+/** The cache's data, for server-side rendering: `cache.dehydrate()` on the server, `cache.hydrate(state)` in the browser. */
+export interface DehydratedCache {
+    queries: DehydratedQuery[];
+}
 export interface CacheOptions {
     /** Milliseconds data stays fresh. Default 0: shown from the cache, then refreshed. */
     staleTime?: number;
@@ -74,6 +140,14 @@ export interface CacheOptions {
      * window. In React Native, call `cache.focus()` from AppState and `cache.online()` from NetInfo.
      */
     listen?: boolean;
+    /**
+     * Keep the cache's data, and changes waiting to be sent, across reloads:
+     * `persist: { storage: localStorage }`. The client clears it when the signed-in user changes,
+     * and it isn't loaded once the API has changed. Needs the cache passed to createClient.
+     */
+    persist?: PersistOptions;
+    /** What changes do while offline, unless they say: "queue" or "fail" (default). See MutationOptions. */
+    offline?: "queue" | "fail";
 }
 /** The query cache: pass it to createClient({ cache }) so changes refresh what they affect. */
 export interface QueryCache extends CacheLink {
@@ -103,12 +177,28 @@ export interface QueryCache extends CacheLink {
      * path and what's under it, such as "/orders"; or every query of a call.
      */
     invalidate(target?: string | Queryable<never, unknown>): void;
-    /** Forgets everything, as signing out does; queries in use fetch again. */
+    /** Forgets every query, and the saved data; queries in use fetch again. */
     clear(): void;
     /** Refetches the stale queries in use that refetch on focus. */
     focus(): void;
-    /** Refetches the stale queries in use that refetch on reconnect. */
-    online(): void;
+    /**
+     * The network is back: refetches the stale queries in use that refetch on reconnect, and sends
+     * the queued changes. `online(false)`: it's gone, so changes that may queue wait.
+     */
+    online(online?: boolean): void;
+    /** A change: `const save = cache.mutation(api.orders.update); await save.mutateAsync({ id, body })`. */
+    mutation<A, R, C = unknown>(call: Mutable<A, R>, options?: MutationOptions<A, R, C>): Mutation<A, R, C>;
+    /** The changes waiting for the network, oldest first, such as to show "2 changes not sent". */
+    queued(): {
+        route: RouteDef | undefined;
+        args: unknown;
+    }[];
+    /** The fetched data, to send with a server-rendered page. */
+    dehydrate(): DehydratedCache;
+    /** Takes in a server render's data, without replacing anything newer. */
+    hydrate(state: DehydratedCache): void;
+    /** Resolves once saved data is loaded: at once without `persist`, or when the client is created with `localStorage`. */
+    readonly restored: Promise<void>;
     /** What's cached, for debugging. */
     entries(): {
         key: readonly unknown[];
@@ -141,8 +231,13 @@ export interface TanstackClient {
  */
 export declare function tanstack(queryClient: TanstackClient): CacheLink;
 /**
- * A query cache. Give it to the client, then query through it, or through the React hooks that
- * `marlin ts-client --react` writes:
+ * Storage in IndexedDB, for more data than localStorage holds:
+ * `createCache({ persist: { storage: indexedDbStorage() } })`.
+ */
+export declare function indexedDbStorage(database?: string): PersistStorage;
+/**
+ * A query cache. Give it to the client, then query through it, or through the framework bindings
+ * that `marlin ts-client --react` (or --vue, --svelte, --angular) writes:
  *
  * ```ts
  * const cache = createCache();

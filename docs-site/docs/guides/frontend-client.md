@@ -13,7 +13,7 @@ Node 18+, Deno and Bun.
 ```bash
 marlin ts-client --out ../web/src/api.ts   # write it; the path is saved in marlin.yml
 marlin ts-client --check                    # exit 1 when the written client is out of date (CI)
-marlin ts-client --react                    # also React hooks over the query cache
+marlin ts-client --react                    # also React hooks over the query cache (or --vue, --svelte, --angular)
 ```
 
 ```ts
@@ -36,7 +36,8 @@ every call the change broke.
 One file holds the runtime (requests, errors, retries, forms), a type per record and enum with a
 validator for each record that has constraints, the route table, `createClient` and the `Api`
 type, `tokens()` and `session()` when the app has marlin-accounts' sign-in routes, the query
-cache, and with `--react` the React hooks. Bundlers leave out what you don't import.
+cache, and with `--react`, `--vue`, `--svelte` or `--angular` that framework's bindings over it.
+Bundlers leave out what you don't import.
 
 Commit it with the frontend. Don't edit it: it says it's generated, and the next run replaces
 it. A record whose name is taken by the client itself, such as `Problem` or `Client`, gets a `_`
@@ -52,7 +53,10 @@ added (`Problem_`).
 | `auth.ts` | `tokens()` and `session()`, when the app has marlin-accounts' sign-in routes |
 | `runtime.ts` | Requests, errors, retries and forms, the same in every client |
 | `cache.ts` | The query cache and the TanStack link, the same in every client |
-| `react.ts` | With `--react`: the hooks over the cache |
+| `react.ts` | With `--react`: hooks over the cache |
+| `vue.ts` | With `--vue`: composables over the cache |
+| `svelte.ts` | With `--svelte`: stores over the cache |
+| `angular.ts` | With `--angular`: signals over the cache |
 | `index.ts` | What you import |
 
 ## Working in a team
@@ -135,7 +139,9 @@ package is an ES module with `"sideEffects": false`, so bundlers drop what isn't
 - `--package` works with `--from` too, to package the API of a running app.
 - `--check` with the same flags exits 1 when the package in the folder is out of date.
 - `--react` adds the hooks as a second entry, `@acme/orders-api/react`, with React as a peer
-  dependency. Apps that don't import it never load React through the client.
+  dependency. Apps that don't import it never load React through the client. `--vue` and
+  `--angular` work the same way, with Vue 3.3+ or Angular 17+ as the peer. `--svelte` adds
+  `@acme/orders-api/svelte`, which needs nothing from Svelte.
 
 The frontend installs it and imports from it like the file:
 
@@ -406,7 +412,8 @@ export const api = createClient({ baseUrl: "https://api.example.com", cache });
 ### React
 
 `--react` also writes `react.ts`, with hooks over the cache. The setting is saved in `marlin.yml`
-like the folder.
+like the folder. `--vue`, `--svelte` and `--angular`, below, work the same way, and a project
+can have more than one.
 
 ```bash
 marlin ts-client --react
@@ -441,8 +448,83 @@ function OrderPage({ id }: { id: string }) {
 - **Mutations** have `status`, `data` and `error`. `mutate` reports errors to `error`, while
   `mutateAsync` rejects. `onMutate`, `onSuccess`, `onError` and `onSettled` run around the call.
 
-The hooks sit on `useSyncExternalStore`. Without React, `cache.query(call, args)` returns the
-same query: `get()` the state, `subscribe(listener)` to changes, and `refetch()`.
+The hooks sit on `useSyncExternalStore`. Without a framework, `cache.query(call, args)` returns
+the same query: `get()` the state, `subscribe(listener)` to changes, and `refetch()`.
+`cache.mutation(call)` does the same for a change.
+
+### Vue
+
+`--vue` writes `vue.ts`. The composables return refs, and follow arguments given as a getter or a
+ref. They stop watching when the component's scope ends.
+
+```ts
+import { createComposables } from "./api/vue";
+
+export const { useQuery, useInfiniteQuery, useMutation } = createComposables(cache);
+```
+
+```vue
+<script setup lang="ts">
+const props = defineProps<{ id: string }>();
+const { data: order, status } = useQuery(api.orders.findOne, () => ({ id: props.id }));
+const rename = useMutation(api.orders.update);
+</script>
+
+<template>
+  <p v-if="status === 'pending'">Loading…</p>
+  <NameField v-else :value="order!.name" @save="(name) => rename.mutate({ id: props.id, body: { name } })" />
+</template>
+```
+
+### Svelte
+
+`--svelte` writes `svelte.ts`, with stores that follow Svelte's store contract, so it needs
+nothing from Svelte itself. Read them with `$`:
+
+```svelte
+<script>
+  import { createStores } from "./api/svelte";
+  const { query, mutation } = createStores(cache);
+
+  let { id } = $props();
+  const order = $derived(query(api.orders.findOne, { id }));
+  const rename = mutation(api.orders.update);
+</script>
+
+{#if $order.status === "pending"}
+  <p>Loading…</p>
+{:else}
+  <NameField value={$order.data.name} onsave={(name) => rename.mutate({ id, body: { name } })} />
+{/if}
+```
+
+`$derived` makes the store again when `id` changes. Make `createStores(cache)` once, beside the
+client, rather than in each component.
+
+### Angular
+
+`--angular` writes `angular.ts`, with signals. Call them in a constructor or a field initializer,
+or pass `{ injector }` elsewhere. Arguments given as a function follow the signals they read, and
+the query stops when the component is destroyed.
+
+```ts
+import { createSignals } from "./api/angular";
+
+export const { injectQuery, injectInfiniteQuery, injectMutation } = createSignals(cache);
+
+@Component({
+  selector: "order-page",
+  template: `
+    @if (order.status() === "pending") { <p>Loading…</p> }
+    @else { <name-field [value]="order.data()!.name" (save)="rename.mutate({ id: id(), body: { name: $event } })" /> }
+  `,
+})
+export class OrderPage {
+  id = input.required<string>();
+  order = injectQuery(api.orders.findOne, () => ({ id: this.id() }));
+  rename = injectMutation(api.orders.update);
+}
+```
 
 ### What refreshes after a change
 
@@ -487,6 +569,68 @@ const rename = useMutation(api.orders.update, {
   },
 });
 ```
+
+### Keeping data across reloads
+
+With `persist`, the cache saves its data, so a reload or an app restart shows the last data at
+once while it refreshes:
+
+```ts
+export const cache = createCache({ persist: { storage: localStorage } });
+```
+
+- `storage` is anything with `getItem`, `setItem` and `removeItem`: `localStorage`,
+  `sessionStorage`, React Native's AsyncStorage, or `indexedDbStorage()` from the client, for more
+  than localStorage holds.
+- `localStorage` answers at once, so the first render already has the data. Storage that answers
+  later fills the cache when it does; `await cache.restored` before the first render to wait.
+- Saved data is dropped when it's older than `maxAge` (a day by default), and when the API has
+  changed since it was saved, so the app never reads data in an old shape.
+- Signing in and out with `tokens()` or `session()` removes the saved data at once.
+- It saves at most once a second, and needs the cache passed to `createClient`.
+
+The saved data is the user's API data, in plain text in the browser's storage. Leave `persist`
+off for data that shouldn't stay on a shared device.
+
+### Server-side rendering
+
+On the server, make a cache per request, fetch what the page needs, and send its data with the
+page. In the browser, start the cache from it:
+
+```ts
+// On the server, per request
+const cache = createCache();
+const api = createClient({ baseUrl, cache });
+await cache.prefetch(api.orders.findOne, { id });
+const state = cache.dehydrate(); // put it in the page as JSON
+
+// In the browser
+cache.hydrate(state);
+```
+
+The browser's queries show the server's data at once and refresh when it's stale, as with any
+cached data. `hydrate` never replaces data the browser already has that's newer. A cache with a
+`scope` needs the same scope on both sides.
+
+### Changes made offline
+
+With `offline: "queue"`, a change made while offline waits, with the status `"paused"`, and is
+sent when the network comes back, in the order they were made:
+
+```ts
+export const cache = createCache({ offline: "queue", persist: { storage: localStorage } });
+const rename = useMutation(api.orders.update); // rename.status is "paused" while it waits
+cache.queued(); // what's waiting, such as to show "2 changes not sent"
+```
+
+- Set it on the cache, or per mutation with `{ offline: "queue" }` or `{ offline: "fail" }`.
+  Without it, a change is sent at once and fails if the network is gone.
+- Browsers say when they go offline and come back. In React Native, call `cache.online(false)`
+  and `cache.online()` from NetInfo.
+- With `persist`, queued changes are saved too, and a reload sends them.
+- Signing in or out drops what's queued, with an error for each change: it was the last user's.
+- A queued change the server refuses fails like any other. One that can't reach the server
+  because the network went away again waits for the next time.
 
 ### Keeping TanStack Query
 

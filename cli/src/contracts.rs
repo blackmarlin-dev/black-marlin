@@ -147,7 +147,7 @@ pub fn publish(project: &Project, repository: Option<&str>, version: Option<&str
             bail!("this publish breaks the API:\n  {}\nPass `--breaking \"<reason>\" --version <version>` after reviewing the change.", changes.join("\n  "));
         }
     }
-    let client = crate::tsclient::generate_single(&meta, &project.name, false)?;
+    let client = crate::tsclient::generate_single(&meta, &project.name, crate::tsclient::Bindings::default())?;
     let openapi_text = serde_json::to_string_pretty(&openapi)? + "\n";
     let metadata_text = serde_json::to_string_pretty(&meta)? + "\n";
     let client_path = clients.join("api.ts");
