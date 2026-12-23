@@ -47,7 +47,7 @@ import javax.tools.StandardLocation;
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
     "dev.blackmarlin.annotations.ContractStub",
     "dev.blackmarlin.annotations.Config",
-    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.Transactional",
+    "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.NoCompression", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.QueryBudget",
     "dev.blackmarlin.annotations.RoleCatalog", "dev.blackmarlin.annotations.PermissionCatalog",
     "dev.blackmarlin.annotations.RoleGroup.Members", "dev.blackmarlin.annotations.RoleGroup.Stored",
@@ -728,6 +728,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                     && !rpcMethod(element)) {
                     error(element, "@RateLimit goes on a route method, an rpc method or a @Controller. Add @Get, @Post, @Put, @Patch"
                         + " or @Delete to " + element.getSimpleName() + ", or remove @RateLimit.");
+                }
+            }
+        }
+        TypeElement noCompression = processingEnv.getElementUtils().getTypeElement(A + "NoCompression");
+        if (noCompression != null) {
+            for (Element element : round.getElementsAnnotatedWith(noCompression)) {
+                if (element instanceof TypeElement) {
+                    if (annotation(element, A + "Controller") == null) {
+                        error(element, "@NoCompression on a class goes on a @Controller, where it covers each route. Add @Controller to "
+                            + element.getSimpleName() + ", or put @NoCompression on its route methods.");
+                    }
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
+                    error(element, "@NoCompression goes on a route method or a @Controller. Add @Get, @Post, @Put, @Patch or @Delete to "
+                        + element.getSimpleName() + ", or remove @NoCompression.");
                 }
             }
         }
@@ -1920,6 +1934,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String ruleCheck = access.rules().isEmpty() ? null
                     : ruleCheck(controller, method, access, locals, provided, external, taken);
                 StringBuilder lambda = new StringBuilder();
+                if (annotation(method, A + "NoCompression") != null || annotation(controller, A + "NoCompression") != null) {
+                    lambda.append("            ").append(ctxVar).append(".noCompression();\n");
+                }
                 String call;
                 if (paramChecks || ruleCheck != null) {
                     if (paramChecks) {

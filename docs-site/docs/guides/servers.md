@@ -141,3 +141,35 @@ Two limits depend on the engine:
 The JDK server is for tests and small tools. In the `prod` profile, an app on it logs a warning at
 startup that names `marlin-server-helidon`; set `marlin.server.jdk-in-production: true` to silence
 it for a tool that knowingly runs that way.
+
+## Compression
+
+Responses go out uncompressed unless you turn compression on. Turn it on when no proxy or CDN in
+front of the app compresses already; otherwise both pay for the same work.
+
+```yaml
+marlin:
+  server:
+    compression:
+      enabled: true
+      min-size: 1KB     # smaller bodies go out as they are
+      types: [application/json, application/problem+json, text/html, text/plain, text/css, text/javascript, application/javascript, image/svg+xml]
+```
+
+`min-size` and `types` show their defaults. A response is gzipped when the client's
+`Accept-Encoding` allows gzip, its body is at least `min-size`, its type is listed, and the
+gzipped body is smaller. Then it gets `Content-Encoding: gzip`, and a strong `ETag` becomes weak
+(`W/"…"`), since the bytes differ. Every response that could be compressed gets
+`Vary: Accept-Encoding`, so a cache keeps the two versions apart.
+
+These always go out as they are:
+- **Files and other streamed bodies** ([Files](files.md)), including `Range` answers.
+- **Responses that set a cookie.** A secret beside text the caller sent, compressed together,
+  can be guessed from response sizes (the BREACH attack), and cookies are where secrets
+  usually sit.
+- **Routes marked `@NoCompression`**, on the method or the `@Controller`, for a page that holds a
+  secret such as a CSRF token beside the caller's input. In a handler, `ctx.noCompression()` does
+  the same for one response.
+
+Both engines compress the same way, and `tests/engines` checks they do. Only gzip is offered:
+the JDK has no Brotli or zstd.

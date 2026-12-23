@@ -64,7 +64,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
    answers over HTTP and gRPC, `@NotRetryable` fails a job or dead-letters an event at once, and
    the statuses a route declares show in OpenAPI, `marlin routes`, the Dev UI and the TypeScript
    client.
-3. Response compression, off by default (ADR 0052).
+3. Response compression, off by default (ADR 0052). Responses are done:
+   `marlin.server.compression.enabled` gzips them on both engines, never for streams or answers
+   that set a cookie, and `@NoCompression` opts a route out. Compressed request bodies and
+   marlin-client are next.
 4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053).
 5. Locks and leader election for app code (ADR 0054).
 6. The app-wide access default (ADR 0034).

@@ -33,6 +33,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   resources and migrations, and `@ContractStub` service stubs that answer the contract's examples
   in dev), `marlin contract check --requested`, and `marlin contracts init` / `publish` for a
   shared contracts repository. `marlin ts-client --from <repo>#<service>` reads a published client.
+- **Response compression (ADR 0052):** `marlin.server.compression.enabled: true` gzips responses
+  the client accepts gzip for, at least `min-size` (1KB) and of a listed type, on both engines,
+  with `Vary: Accept-Encoding` and a weak ETag. Streams and answers that set a cookie are never
+  compressed, and `@NoCompression` (or `ctx.noCompression()`) opts a route out. Off by default.
 - **Your own exceptions' answers (ADR 0051):** `@ErrorStatus(value = 404, title = "Order not
   found")` on an exception class gives its status, so domain code needn't extend
   `HttpStatusException`; an `ErrorMapper<E>` provider shapes the problem when a status isn't enough

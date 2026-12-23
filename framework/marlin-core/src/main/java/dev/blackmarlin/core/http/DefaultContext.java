@@ -63,6 +63,12 @@ final class DefaultContext implements Context {
     /** Ends bodies that stop arriving; set by the pipeline. */
     ReadWatch readWatch = ReadWatch.NONE;
 
+    /** Gzips the buffered body when it should; set by the pipeline. */
+    Compression compression = Compression.OFF;
+
+    /** Set by {@link #noCompression()}. */
+    private boolean noCompression;
+
     /** The body stream handed out, released from the read watch when the request ends. */
     private LimitedInputStream body;
 
@@ -123,6 +129,9 @@ final class DefaultContext implements Context {
         if (streamWriter != null && !noBody) {
             exchange.respond(status, headers, streamLength, streamWriter);
         } else {
+            if (!noBody) {
+                body = compression.apply(status, headers, body, exchange.header("Accept-Encoding"), !cookies.isEmpty(), noCompression);
+            }
             exchange.respond(status, headers, body);
         }
     }
@@ -372,6 +381,12 @@ final class DefaultContext implements Context {
     @Override
     public int statusCode() {
         return status;
+    }
+
+    @Override
+    public Context noCompression() {
+        noCompression = true;
+        return this;
     }
 
     @Override
