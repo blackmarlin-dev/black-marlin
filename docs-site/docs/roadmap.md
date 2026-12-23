@@ -97,7 +97,7 @@ Before the launch on 1 January 2027, in this order, one at a time:
 13. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.
 
-After the launch: audit logs on data (ADR 0061) first, locations and risk checks (ADR 0059), then the next batteries (ADR 0060), MySQL
+After the launch: audit logs on data (ADR 0061) first, locations and risk checks (ADR 0059), then the next batteries (ADR 0060) with Firebase sign-in, App Check and push (`marlin add firebase`, ADR 0063), MySQL
 and Oracle (ADR 0048) and durable workflows (ADR 0055).
 
 ## Later

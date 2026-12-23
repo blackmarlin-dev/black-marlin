@@ -77,13 +77,16 @@ way, and the CLI should be the reason developers stay in a Marlin project.
      events land;
    - email, through marlin-mail;
    - SMS, through the existing `CodeSender`;
-   - push, through FCM and APNs adapters.
-6. **Audit logs on data (ADR 0061):** who changed what and when, basic or advanced.
-7. **Import and export:** CSV and Excel imports into `@Table` records, with a preview, a
+   - push, through FCM (ADR 0063's marlin-firebase) and an APNs adapter.
+6. **Firebase (ADR 0063, marlin-firebase):** `marlin add firebase` for Firebase ID tokens as the
+   app's sign-in, App Check on routes, and push through Firebase Cloud Messaging, on Firebase's
+   REST APIs without the Admin SDK.
+7. **Audit logs on data (ADR 0061):** who changed what and when, basic or advanced.
+8. **Import and export:** CSV and Excel imports into `@Table` records, with a preview, a
    validation report per row and large files run on the queue; streaming CSV export routes.
-8. **An admin screen from entities:** list, search and edit `@Table` records behind roles,
+9. **An admin screen from entities:** list, search and edit `@Table` records behind roles,
    generated as code the app owns.
-9. **Payments:** Stripe and Paystack checkout and subscriptions, built on incoming webhooks.
+10. **Payments:** Stripe and Paystack checkout and subscriptions, built on incoming webhooks.
 
 The CLI grows alongside the batteries:
 - `marlin try POST /orders` calls a route on the running app as a dev test user, with the body
@@ -93,7 +96,7 @@ The CLI grows alongside the batteries:
 
 ## Phases
 1. Webhooks, feature flags and `marlin seed`.
-2. Organisations and invitations, notifications, `marlin try`.
+2. Organisations and invitations, notifications, Firebase (ADR 0063), `marlin try`.
 3. Import and export, `marlin upgrade`.
 4. The admin screen and payments.
 
