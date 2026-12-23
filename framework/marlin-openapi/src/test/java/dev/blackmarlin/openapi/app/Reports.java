@@ -48,14 +48,14 @@ public class Reports {
     }
 
     @Get("/latest")
-    public Summary summary() {
+    public Summary summary() throws ReportMissing, ArchiveMissing {
         return new Summary("Q4", Period.MONTHLY);
     }
 
     @Get("/payouts")
     @Roles("FINANCE")
     @SecondFactor(within = "PT10M")
-    public Summary payouts() {
+    public Summary payouts() throws ReportMissing {
         return new Summary("payouts", Period.DAILY);
     }
 

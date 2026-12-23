@@ -67,6 +67,18 @@ class DevUiTest {
     }
 
     @Test
+    void routesShowWhatTheirExceptionsAnswer() {
+        try (TestApp app = TestApp.start(DevTestModule.class)) {
+            Map<String, Object> route = list(app.client().get("/_marlin/api/routes").json()).stream()
+                .filter(r -> "/orders/{id}".equals(r.get("path"))).findFirst().orElseThrow();
+            Map<String, Object> error = list(route.get("errors")).getFirst();
+            assertEquals("dev.blackmarlin.dev.app.OrderNotFound", error.get("exception"));
+            assertEquals(404, ((Number) error.get("status")).intValue());
+            assertEquals("Order not found", error.get("title"));
+        }
+    }
+
+    @Test
     void logsAreKeptNewestFirstAndFilteredByLevelAndRequest() {
         try (TestApp app = TestApp.start(DevTestModule.class)) {
             TestClient client = app.client();

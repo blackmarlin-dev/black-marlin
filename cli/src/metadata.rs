@@ -461,6 +461,7 @@ pub fn routes(project: &Project) -> Result<Output> {
             guards.join(", "),
             route_interceptors(&r).join(", "),
             route_body(&r),
+            route_errors(&r).join(", "),
         ]);
         let mut entry = r.clone();
         entry["path"] = json!(path);
@@ -477,6 +478,7 @@ pub fn routes(project: &Project) -> Result<Output> {
             String::new(),
             String::new(),
             rpc_body(r),
+            String::new(),
         ]);
     }
     if rows.is_empty() {
@@ -491,6 +493,9 @@ pub fn routes(project: &Project) -> Result<Output> {
     }
     if rows.iter().any(|r| !r[6].is_empty()) {
         columns.push((6, "BODY"));
+    }
+    if rows.iter().any(|r| !r[7].is_empty()) {
+        columns.push((7, "ERRORS"));
     }
     let widths: Vec<usize> = columns
         .iter()
@@ -532,6 +537,23 @@ fn access_summary(route: &Value) -> String {
 
 /// What wraps a route's handler, outermost first: the rate limit, `Idempotent`, then the
 /// interceptors.
+/// What the exceptions a route declares in `throws` answer (ADR 0051): `404 OrderNotFound`, or
+/// `PaymentDeclined (PaymentErrors)` when a mapper shapes the answer. Empty in older metadata.
+fn route_errors(route: &Value) -> Vec<String> {
+    route["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let exception = simple(e["exception"].as_str().unwrap_or_default());
+            match e["status"].as_i64() {
+                Some(status) => format!("{status} {exception}"),
+                None => format!("{exception} ({})", simple(e["mapper"].as_str().unwrap_or("a mapper"))),
+            }
+        })
+        .collect()
+}
+
 fn route_interceptors(route: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(budget) = route["queryBudget"].as_i64() {
@@ -826,6 +848,16 @@ mod tests {
         assert_eq!(access_summary(&json!({})), "-");
         assert!(route_interceptors(&json!({ "idempotent": null, "interceptors": [] })).is_empty());
         assert!(route_interceptors(&json!({ "rateLimit": null, "idempotent": null })).is_empty());
+    }
+
+    #[test]
+    fn a_route_lists_what_its_exceptions_answer() {
+        let route = json!({ "errors": [
+            { "exception": "shop.OrderNotFound", "status": 404, "title": "Order not found", "type": null, "mapper": null },
+            { "exception": "shop.PaymentDeclined", "status": null, "title": null, "type": null, "mapper": "shop.PaymentErrors" }
+        ]});
+        assert_eq!(route_errors(&route), ["404 OrderNotFound", "PaymentDeclined (PaymentErrors)"]);
+        assert!(route_errors(&json!({ "guards": [] })).is_empty(), "metadata from before ADR 0051");
     }
 
     #[test]

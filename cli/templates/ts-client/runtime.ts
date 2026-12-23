@@ -103,6 +103,16 @@ export interface Problem {
 }
 
 /**
+ * An error a route declares, from the generated `errors`: its status, and its problem type or
+ * title when it has one.
+ */
+export interface DeclaredError {
+  readonly status: number;
+  readonly type?: string;
+  readonly title?: string;
+}
+
+/**
  * A call that failed: the server answered an error (`status` and its problem document), the
  * body failed its checks before sending (400, with `fields`), or the server couldn't be reached
  * (status 0, with `cause`).
@@ -135,9 +145,17 @@ export class ApiError extends Error {
     this.fields = fields;
   }
 
-  /** Whether `error` is an ApiError, and with `status` when one is given. */
-  static is(error: unknown, status?: number): error is ApiError {
-    return error instanceof ApiError && (status === undefined || error.status === status);
+  /**
+   * Whether `error` is an ApiError: with `status` when one is given, or matching a declared error,
+   * such as `ApiError.is(error, errors.OrderNotFound)`, by status and its type or title.
+   */
+  static is(error: unknown, status?: number | DeclaredError): error is ApiError {
+    if (!(error instanceof ApiError)) return false;
+    if (status === undefined) return true;
+    if (typeof status === "number") return error.status === status;
+    return error.status === status.status
+      && (status.type === undefined || error.type === status.type)
+      && (status.title === undefined || error.title === status.title);
   }
 }
 

@@ -221,6 +221,27 @@ res.response?.headers.get("Location");      // the response, when the server ans
 `fields` maps each invalid field to its message, with nested fields named the way the server names them, such as `lines[0].quantity`.
 When the server can't be reached or doesn't answer in time, `status` is 0 and `cause` says why.
 
+### Errors a route declares
+
+When a controller method lists an exception with an `@ErrorStatus` in its `throws`
+([Your own exceptions](../core/error-handling.md#your-own-exceptions)), the client exports it in
+`errors`, and the call's comment names it. `ApiError.is` matches one by its status, and by its
+type or title when it has one:
+
+```ts
+import { ApiError, errors } from "./api";
+
+try {
+  await api.orders.find({ id });
+} catch (e) {
+  if (ApiError.is(e, errors.OrderNotFound)) showMissing();   // 404 "Order not found"
+  else throw e;
+}
+```
+
+An exception that an `ErrorMapper` answers isn't in `errors`, since the mapper decides its
+status when it runs. Match it by status instead.
+
 ## Validation
 
 Each request body is checked before it's sent, against the same constraints the server checks,

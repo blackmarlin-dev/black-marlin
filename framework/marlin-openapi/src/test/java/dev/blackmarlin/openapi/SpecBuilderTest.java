@@ -86,4 +86,21 @@ class SpecBuilderTest {
             .get("/reports/payouts")).get("get");
         assertEquals("PT10M", get.get("x-second-factor"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void declaredExceptionsAreResponses() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
+
+        Map<String, Object> latest = responses(spec, "/reports/latest");
+        Map<String, Object> missing = (Map<String, Object>) latest.get("404");
+        assertEquals("Report not found (ReportMissing); Not Found (ArchiveMissing)", missing.get("description"));
+        assertEquals(Map.of("application/problem+json", Map.of("schema", Map.of("$ref", "#/components/schemas/Problem"))),
+            missing.get("content"));
+
+        Map<String, Object> payouts = responses(spec, "/reports/payouts");
+        assertEquals(true, payouts.containsKey("404"));
+        assertEquals(true, payouts.containsKey("403"), "beside the access answers");
+        assertFalse(responses(spec, "/reports/dashboard").containsKey("404"));
+    }
 }

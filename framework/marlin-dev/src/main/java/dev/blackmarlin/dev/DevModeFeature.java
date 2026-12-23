@@ -51,8 +51,15 @@ public final class DevModeFeature implements Feature {
         app.onRequestCompleted(recent::add);
         app.internalRoute(HttpMethod.GET, "/_marlin/api/queries", ctx -> ctx.json(Map.of(
             "keep", RecentRequests.KEEP, "requests", recent.list())), "marlin-dev#queries");
+        ClassLoader loader = Thread.currentThread().getContextClassLoader() != null
+            ? Thread.currentThread().getContextClassLoader() : DevModeFeature.class.getClassLoader();
+        Map<String, Object> routeErrors = DevOverview.routeErrors(loader);
         app.internalRoute(HttpMethod.GET, "/_marlin/api/routes", ctx -> {
-            List<Map<String, Object>> routes = app.routes().stream().map(DevModeFeature::describe).toList();
+            List<Map<String, Object>> routes = app.routes().stream().map(route -> {
+                Map<String, Object> described = describe(route);
+                described.put("errors", routeErrors.getOrDefault(route.source(), List.of()));
+                return described;
+            }).toList();
             ctx.json(routes);
         }, "marlin-dev#routes");
         app.internalRoute(HttpMethod.GET, "/_marlin/api/config", ctx -> {
@@ -81,9 +88,7 @@ public final class DevModeFeature implements Feature {
         app.internalRoute(HttpMethod.GET, "/_marlin/api/overview", ctx -> ctx.json(DevOverview.overview(app)),
             "marlin-dev#overview");
         app.internalRoute(HttpMethod.GET, "/_marlin/api/health", ctx -> ctx.json(app.health()), "marlin-dev#health");
-        List<Map<String, Object>> modules = DevOverview.modules(
-            Thread.currentThread().getContextClassLoader() != null ? Thread.currentThread().getContextClassLoader()
-                : DevModeFeature.class.getClassLoader());
+        List<Map<String, Object>> modules = DevOverview.modules(loader);
         app.internalRoute(HttpMethod.GET, "/_marlin/api/modules", ctx -> ctx.json(modules), "marlin-dev#modules");
     }
 

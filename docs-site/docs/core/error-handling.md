@@ -143,6 +143,31 @@ detail is the status description. The title, the type and the extra members trav
 `google.rpc.ErrorInfo` detail: `reason` is the title, `domain` is the type, and the members are
 the `metadata`, as text.
 
+### Where the answers show
+
+Add the exception to the controller method's `throws`, checked or not, and the build records
+what it answers for that route:
+
+```java
+@Get("/{id}")
+public Order find(@Param UUID id) throws OrderNotFound {
+    return orders.find(id).orElseThrow(() -> new OrderNotFound(id));
+}
+```
+
+- **OpenAPI** lists the status as a response, with the title and the exception's name.
+- **`marlin routes`** adds an ERRORS column: `404 OrderNotFound`, or `PaymentDeclined (PaymentErrors)`
+  when a mapper answers it. `marlin routes --json` has each route's `errors`.
+- **The Dev UI's Routes section** shows the same under each handler.
+- **The TypeScript client** exports `errors`, so `ApiError.is(e, errors.OrderNotFound)` matches
+  it ([frontend client](../guides/frontend-client.md#errors-a-route-declares)).
+- **`marlin contract check --requested`** warns when the contract lists a 4xx the route won't give
+  ([API contracts](../guides/api-contracts.md#check-backend-progress-against-the-contract)).
+
+A mapper decides its status when it runs, so its exceptions are listed with the mapper's name but
+not as a response or in the client's `errors`. Exceptions with neither a status nor a mapper
+answer 500 and aren't listed.
+
 ### Jobs and events: `@NotRetryable`
 
 A queue job or a Kafka consumer that throws is tried again, up to its attempts. When a retry

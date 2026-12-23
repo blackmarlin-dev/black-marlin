@@ -67,17 +67,40 @@ final class DevOverview {
     @SuppressWarnings("unchecked")
     static List<Map<String, Object>> modules(ClassLoader loader) {
         List<Map<String, Object>> modules = new ArrayList<>();
+        for (Object m : listed(loader, "modules")) {
+            if (m instanceof Map<?, ?> module) {
+                modules.add((Map<String, Object>) module);
+            }
+        }
+        modules.sort(Comparator.comparing(m -> String.valueOf(m.get("name"))));
+        return modules;
+    }
+
+    /**
+     * The exceptions each route declares and what they answer (ADR 0051), by the route's handler,
+     * such as {@code shop.Orders#find}. Routes that declare none aren't listed.
+     */
+    static Map<String, Object> routeErrors(ClassLoader loader) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Object r : listed(loader, "routes")) {
+            if (r instanceof Map<?, ?> route && route.get("handler") instanceof String handler
+                && route.get("errors") instanceof List<?> errors && !errors.isEmpty()) {
+                out.put(handler, errors);
+            }
+        }
+        return out;
+    }
+
+    /** The {@code key} list of every {@code marlin-metadata.json} on the classpath, joined. */
+    private static List<Object> listed(ClassLoader loader, String key) {
+        List<Object> out = new ArrayList<>();
         try {
             Enumeration<URL> files = loader.getResources(METADATA);
             while (files.hasMoreElements()) {
                 try (InputStream in = files.nextElement().openStream()) {
                     Object parsed = Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-                    if (parsed instanceof Map<?, ?> map && map.get("modules") instanceof List<?> list) {
-                        for (Object m : list) {
-                            if (m instanceof Map<?, ?> module) {
-                                modules.add((Map<String, Object>) module);
-                            }
-                        }
+                    if (parsed instanceof Map<?, ?> map && map.get(key) instanceof List<?> list) {
+                        out.addAll(list);
                     }
                 }
             }
@@ -85,8 +108,7 @@ final class DevOverview {
             throw new UncheckedIOException("Couldn't read " + METADATA + ": " + e.getMessage()
                 + ". Rebuild the app so the processor writes it again.", e);
         }
-        modules.sort(Comparator.comparing(m -> String.valueOf(m.get("name"))));
-        return modules;
+        return out;
     }
 
     private static List<MetricFamily.Series> series(Map<String, MetricFamily> families, String name) {

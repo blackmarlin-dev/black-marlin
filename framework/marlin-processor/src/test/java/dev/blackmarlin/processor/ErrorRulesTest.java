@@ -110,6 +110,33 @@ class ErrorRulesTest {
     }
 
     @Test
+    void routesListWhatTheExceptionsTheyDeclareAnswer() {
+        Compilation c = compile("OrderNotFound", "@ErrorStatus(value = 404, title = \"Order not found\", type = \"https://acme.dev/e/nf\")\n"
+                + "public class OrderNotFound extends RuntimeException {}",
+            "PaymentDeclined", DECLINED,
+            "CardExpired", "@ErrorStatus(410)\npublic class CardExpired extends PaymentDeclined {}",
+            "Gone", "public class Gone extends OrderNotFound {}",
+            "PaymentErrors", "public class PaymentErrors implements ErrorMapper<PaymentDeclined> {\n"
+                + "public ErrorAnswer map(PaymentDeclined e) { return ErrorAnswer.status(402); }\n}",
+            "Orders", "@Public @Controller(\"/orders\")\npublic class Orders {\n"
+                + "@Get(\"/{id}\") public String find(@Param String id) throws OrderNotFound, PaymentDeclined, CardExpired, Gone,"
+                + " java.io.IOException { return id; }\n"
+                + "@Get public String all() { return \"\"; }\n}",
+            "OrdersModule", "@Module(controllers = Orders.class)\npublic final class OrdersModule {}",
+            "PaymentsModule", "@Module(providers = PaymentErrors.class)\npublic final class PaymentsModule {}");
+        c.assertSucceeded();
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"errors\":[{\"exception\":\"shop.OrderNotFound\",\"status\":404,\"title\":\"Order not found\","
+            + "\"type\":\"https://acme.dev/e/nf\",\"mapper\":null},"
+            + "{\"exception\":\"shop.PaymentDeclined\",\"status\":null,\"title\":null,\"type\":null,\"mapper\":\"shop.PaymentErrors\"},"
+            + "{\"exception\":\"shop.CardExpired\",\"status\":410,\"title\":null,\"type\":null,\"mapper\":null},"
+            + "{\"exception\":\"shop.Gone\",\"status\":404,\"title\":\"Order not found\",\"type\":\"https://acme.dev/e/nf\",\"mapper\":null}]"),
+            metadata);
+        assertTrue(metadata.contains("\"stub\":false,\"errors\":[]}"), "a route that declares nothing: " + metadata);
+        assertTrue(!metadata.contains("IOException") && !metadata.contains("\u0000"), metadata);
+    }
+
+    @Test
     void twoMappersForOneExceptionFailTheBuild() {
         String mapper = "public class %s implements ErrorMapper<PaymentDeclined> {\n"
             + "public ErrorAnswer map(PaymentDeclined e) { return ErrorAnswer.status(402); }\n}";

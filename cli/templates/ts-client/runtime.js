@@ -42,9 +42,20 @@ export class ApiError extends Error {
         }
         this.fields = fields;
     }
-    /** Whether `error` is an ApiError, and with `status` when one is given. */
+    /**
+     * Whether `error` is an ApiError: with `status` when one is given, or matching a declared error,
+     * such as `ApiError.is(error, errors.OrderNotFound)`, by status and its type or title.
+     */
     static is(error, status) {
-        return error instanceof ApiError && (status === undefined || error.status === status);
+        if (!(error instanceof ApiError))
+            return false;
+        if (status === undefined)
+            return true;
+        if (typeof status === "number")
+            return error.status === status;
+        return error.status === status.status
+            && (status.type === undefined || error.type === status.type)
+            && (status.title === undefined || error.title === status.title);
     }
 }
 function pending(exchange) {

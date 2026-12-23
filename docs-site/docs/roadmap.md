@@ -60,9 +60,10 @@ Before the launch on 1 January 2027, in this order, one at a time:
    exceptions mapped once for HTTP, gRPC, events and jobs (ADR 0051). ADR 0050 is done:
    `@UseGuards`, `@UseInterceptors`, `@RateLimit` and `@QueryBudget` work on gRPC services,
    `@UseInterceptors` on Kafka consumers, and global interceptors name the kinds of call they run
-   on. ADR 0051 has begun: `@ErrorStatus` and `ErrorMapper` give your own exceptions their
-   answers over HTTP and gRPC, and `@NotRetryable` fails a job or dead-letters an event at once.
-   The declared statuses in OpenAPI and the TypeScript client are next.
+   on. ADR 0051 is done: `@ErrorStatus` and `ErrorMapper` give your own exceptions their
+   answers over HTTP and gRPC, `@NotRetryable` fails a job or dead-letters an event at once, and
+   the statuses a route declares show in OpenAPI, `marlin routes`, the Dev UI and the TypeScript
+   client.
 3. Response compression, off by default (ADR 0052).
 4. Password hashing and encryption for every app, and encrypted MongoDB fields (ADR 0053).
 5. Locks and leader election for app code (ADR 0054).

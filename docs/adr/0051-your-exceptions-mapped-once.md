@@ -1,6 +1,6 @@
 # 0051. Your own exceptions, mapped once for HTTP, gRPC, events and jobs
 
-**Status:** accepted; phases 1–2 built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
+**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
 
 ## Context
 Marlin already turns its own exceptions into answers:
@@ -110,6 +110,26 @@ consumer can't say "this will never succeed, skip the retries", which jobs can.
 - Kafka: the consumer loop asks the same rules, and a not-retryable failure goes to `<topic>.dlt`
   on its first attempt (`marlin-attempts: 1`), with a log line.
 - Build errors: `@NotRetryable` on a class that isn't an exception, or inside a private class.
+
+### Phase 3 as built (2026-12-23)
+- Each route in `marlin-metadata.json` has `errors`: for each exception its method declares in
+  `throws`, `{exception, status, title, type, mapper}`. The nearest `@ErrorStatus` or mapper up
+  the hierarchy answers, the mapper winning on one class, as at runtime. Mappers can be listed by
+  any module, so the entries are finished when the metadata is written. A mapper's status is
+  code, so its entries carry the mapper's name and a null status. Exceptions with neither aren't
+  listed. Older metadata has no `errors`; the CLI reads that as none.
+- OpenAPI: each status becomes a response (the title and the exception's name, a problem body),
+  joined to an existing response for that status; `x-marlin-errors` has the full list.
+- `marlin routes`: an ERRORS column, and the entries in `--json`. `cli/src/metadata.rs` reads
+  them; the OpenAPI builder in `marlin-openapi` changed with it.
+- TypeScript client: an `errors` constant of the declared statuses (with type and title when
+  set), the declared errors in each call's comment, and `ApiError.is(error, DeclaredError)` in
+  the runtime.
+- Dev UI: `/_marlin/api/routes` adds each route's `errors`; the Routes section shows them under
+  the handler.
+- `marlin contract check --requested` warns for a requested 4xx that no declared exception, and
+  nothing Marlin answers on its own, gives. **Added to the decision**, which said only that the
+  contract check would see the statuses.
 
 ## Not doing
 - Filters scoped to one controller (`@UseFilters` in NestJS). An exception means the same thing
