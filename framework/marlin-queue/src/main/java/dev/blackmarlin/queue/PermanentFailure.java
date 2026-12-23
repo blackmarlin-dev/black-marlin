@@ -3,7 +3,8 @@ package dev.blackmarlin.queue;
 /**
  * Thrown by a worker when running the job again can't succeed, such as an email to an address
  * that doesn't exist. The job fails at once, without its remaining attempts, and stays in the
- * failed list, where it can still be retried by hand.
+ * failed list, where it can still be retried by hand. Your own exceptions can say the same with
+ * {@code @NotRetryable}.
  *
  * <pre>{@code
  * @Worker("invoices")

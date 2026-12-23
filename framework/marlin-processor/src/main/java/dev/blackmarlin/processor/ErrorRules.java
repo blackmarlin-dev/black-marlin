@@ -25,52 +25,64 @@ import javax.tools.FileObject;
 import javax.tools.StandardLocation;
 
 /**
- * Your own exceptions' answers (ADR 0051): for each {@code @ErrorStatus} class, a small
- * {@code <Exception>_ErrorStatus} beside it that registers the status, listed in
- * {@code META-INF/services/dev.blackmarlin.core.errors.ErrorStatuses}. For each
- * {@code ErrorMapper} provider, the exception it maps, read from its declaration.
+ * What your own exceptions mean (ADR 0051): for each {@code @ErrorStatus} or
+ * {@code @NotRetryable} class, a small {@code <Exception>_ErrorRules} beside it that registers
+ * its status and whether it's retried, listed in
+ * {@code META-INF/services/dev.blackmarlin.core.errors.ErrorRules}. For each {@code ErrorMapper}
+ * provider, the exception it maps, read from its declaration.
  */
-final class ErrorStatuses {
+final class ErrorRules {
 
     static final String ANNOTATION = "dev.blackmarlin.annotations.ErrorStatus";
+    static final String NOT_RETRYABLE = "dev.blackmarlin.annotations.NotRetryable";
     static final String MAPPER = "dev.blackmarlin.core.errors.ErrorMapper";
-    private static final String SPI = "dev.blackmarlin.core.errors.ErrorStatuses";
+    private static final String SPI = "dev.blackmarlin.core.errors.ErrorRules";
 
     private final ProcessingEnvironment env;
     private final Set<String> generated = new TreeSet<>();
 
-    ErrorStatuses(ProcessingEnvironment env) {
+    ErrorRules(ProcessingEnvironment env) {
         this.env = env;
     }
 
-    /** Checks the round's {@code @ErrorStatus} classes and writes a registration for each. */
+    /** Checks the round's {@code @ErrorStatus} and {@code @NotRetryable} classes and writes a registration for each. */
     void collect(RoundEnvironment round, BiConsumer<Element, String> error) {
-        TypeElement annotation = env.getElementUtils().getTypeElement(ANNOTATION);
-        if (annotation == null) {
-            return;
+        Set<Element> marked = new java.util.LinkedHashSet<>();
+        for (String name : java.util.List.of(ANNOTATION, NOT_RETRYABLE)) {
+            TypeElement annotation = env.getElementUtils().getTypeElement(name);
+            if (annotation != null) {
+                marked.addAll(round.getElementsAnnotatedWith(annotation));
+            }
         }
         TypeElement throwable = env.getElementUtils().getTypeElement("java.lang.Throwable");
-        for (Element element : round.getElementsAnnotatedWith(annotation)) {
+        for (Element element : marked) {
+            AnnotationMirror mirror = ScheduledJobs.annotation(element, ANNOTATION);
+            String used = mirror != null ? "@ErrorStatus" : "@NotRetryable";
             if (!(element instanceof TypeElement type) || type.getKind() != ElementKind.CLASS
                 || !env.getTypeUtils().isAssignable(type.asType(), throwable.asType())) {
-                error.accept(element, "@ErrorStatus goes on an exception class, but " + element.getSimpleName() + " isn't one."
-                    + " Make it extend RuntimeException (or Exception), or remove @ErrorStatus.");
+                error.accept(element, used + " goes on an exception class, but " + element.getSimpleName() + " isn't one."
+                    + " Make it extend RuntimeException (or Exception), or remove " + used + ".");
                 continue;
             }
-            AnnotationMirror mirror = ScheduledJobs.annotation(type, ANNOTATION);
-            int status = (Integer) value(mirror, "value");
-            String title = (String) value(mirror, "title");
-            String uri = (String) value(mirror, "type");
             String simple = type.getSimpleName().toString();
-            if (status < 400 || status > 599) {
-                error.accept(type, "@ErrorStatus(" + status + ") on " + simple + " isn't an error status. Use one from 400 to 599:"
-                    + " 4xx when the caller can fix it, such as 404 or 409, and 5xx when the app can't do it now.");
-                continue;
-            }
-            if (!uri.isEmpty() && !isUri(uri)) {
-                error.accept(type, "@ErrorStatus(type = \"" + uri + "\") on " + simple + " isn't a URI. Use one such as"
-                    + " https://acme.dev/errors/order-not-found, or leave type out.");
-                continue;
+            String statusCall = null;
+            boolean retry = ScheduledJobs.annotation(type, NOT_RETRYABLE) == null;
+            if (mirror != null) {
+                int status = (Integer) value(mirror, "value");
+                String title = (String) value(mirror, "title");
+                String uri = (String) value(mirror, "type");
+                if (status < 400 || status > 599) {
+                    error.accept(type, "@ErrorStatus(" + status + ") on " + simple + " isn't an error status. Use one from 400 to"
+                        + " 599: 4xx when the caller can fix it, such as 404 or 409, and 5xx when the app can't do it now.");
+                    continue;
+                }
+                if (!uri.isEmpty() && !isUri(uri)) {
+                    error.accept(type, "@ErrorStatus(type = \"" + uri + "\") on " + simple + " isn't a URI. Use one such as"
+                        + " https://acme.dev/errors/order-not-found, or leave type out.");
+                    continue;
+                }
+                statusCall = status + ", " + MarlinProcessor.q(uri) + ", " + MarlinProcessor.q(title);
+                retry &= (Boolean) value(mirror, "retry");
             }
             TypeElement hidden = null;
             for (Element e = type; e instanceof TypeElement t; e = e.getEnclosingElement()) {
@@ -80,11 +92,11 @@ final class ErrorStatuses {
             }
             if (hidden != null) {
                 error.accept(type, simple + (hidden == type ? " is private" : " is inside private " + hidden.getSimpleName())
-                    + ", so the generated " + simple + "_ErrorStatus beside it can't name it. Make " + hidden.getSimpleName()
+                    + ", so the generated " + simple + "_ErrorRules beside it can't name it. Make " + hidden.getSimpleName()
                     + " package-private or public.");
                 continue;
             }
-            write(type, status, title, uri, error);
+            write(type, statusCall, retry, error);
         }
     }
 
@@ -137,27 +149,29 @@ final class ErrorStatuses {
                 }
             }
         } catch (IOException e) {
-            env.getMessager().printMessage(Diagnostic.Kind.ERROR, "Couldn't register the @ErrorStatus classes: " + e.getMessage());
+            env.getMessager().printMessage(Diagnostic.Kind.ERROR, "Couldn't register the @ErrorStatus and @NotRetryable classes: "
+                + e.getMessage());
         }
     }
 
-    private void write(TypeElement type, int status, String title, String uri, BiConsumer<Element, String> error) {
+    private void write(TypeElement type, String statusCall, boolean retry, BiConsumer<Element, String> error) {
         String pkg = packageOf(type);
         String qualified = type.getQualifiedName().toString();
         String nested = pkg.isEmpty() ? qualified : qualified.substring(pkg.length() + 1);
-        String simpleName = nested.replace('.', '_') + "_ErrorStatus";
+        String simpleName = nested.replace('.', '_') + "_ErrorRules";
         String name = (pkg.isEmpty() ? "" : pkg + ".") + simpleName;
         if (!generated.add(name)) {
             return;
         }
         String source = (pkg.isEmpty() ? "" : "package " + pkg + ";\n\n")
-            + "/** What {@link " + nested + "} answers, from its {@code @ErrorStatus}. */\n"
+            + "/** What {@link " + nested + "} means, from its " + (statusCall != null ? "{@code @ErrorStatus}" : "")
+            + (statusCall != null && !retry ? " and " : "") + (!retry ? "{@code @NotRetryable}" : "") + ". */\n"
             + "@javax.annotation.processing.Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n"
             + "public final class " + simpleName + " implements " + SPI + " {\n\n"
             + "    @Override\n"
             + "    public void register(dev.blackmarlin.core.errors.Errors errors) {\n"
-            + "        errors.status(" + nested + ".class, " + status + ", " + MarlinProcessor.q(uri) + ", " + MarlinProcessor.q(title)
-            + ");\n"
+            + (statusCall == null ? "" : "        errors.status(" + nested + ".class, " + statusCall + ");\n")
+            + (retry ? "" : "        errors.notRetryable(" + nested + ".class);\n")
             + "    }\n"
             + "}\n";
         try {

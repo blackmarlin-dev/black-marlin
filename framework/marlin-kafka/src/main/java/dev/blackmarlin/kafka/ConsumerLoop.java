@@ -221,6 +221,12 @@ final class ConsumerLoop<T> {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
+            if (!kafka.retryable(e)) {
+                LOG.log(System.Logger.Level.ERROR, definition.source() + " failed on " + context.id() + " with "
+                    + e.getClass().getSimpleName() + ", which isn't retryable; sending it to " + topic + Kafka.DEAD_LETTER_SUFFIX
+                    + " without retries: " + e, e);
+                return deadLetter(record, partition, e.toString(), attempt);
+            }
             if (attempt >= definition.attempts()) {
                 LOG.log(System.Logger.Level.ERROR, definition.source() + " failed on " + context.id() + " " + attempt
                     + " time(s); sending it to " + topic + Kafka.DEAD_LETTER_SUFFIX + ": " + e, e);

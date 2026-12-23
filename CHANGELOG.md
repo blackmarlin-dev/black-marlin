@@ -38,6 +38,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `HttpStatusException`; an `ErrorMapper<E>` provider shapes the problem when a status isn't enough
   (`ErrorAnswer.status(402).title(...).with("retryAfter", 30)`). Both answer over gRPC too, with
   the extra members as `google.rpc.ErrorInfo`. The build checks the statuses and the mappers.
+  `@NotRetryable` (or `@ErrorStatus(retry = false)`) on an exception fails a queue job at once and
+  sends a Kafka event to its dead-letter topic on the first attempt.
 - **Guards and interceptors on gRPC services (ADR 0050):** `@UseGuards`, `@UseInterceptors`,
   `@RateLimit` and `@QueryBudget` work on a `@GrpcService` class or rpc method (they used to fail
   the build). A guard's no answers `PERMISSION_DENIED`; an interceptor can replace a unary reply

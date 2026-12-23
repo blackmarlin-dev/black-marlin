@@ -225,6 +225,15 @@ module, and writes a test.
   - `marlin-consumer`.
 - **Bad payloads.** An event that can't be read, or that breaks its validation annotations, goes to
   the dead-letter topic at once, without retries.
+- **Failures a retry can't fix.** Put `@NotRetryable` on your own exception, and an event whose
+  consumer throws it goes to the dead-letter topic on the first attempt. Subclasses count too:
+
+  ```java
+  @NotRetryable
+  public class CustomerGone extends RuntimeException { ... }
+  ```
+
+  Queue jobs follow the same rule; see [Your own exceptions](../core/error-handling.md#your-own-exceptions).
 
 ### Interceptors
 

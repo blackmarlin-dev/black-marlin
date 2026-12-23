@@ -59,7 +59,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
     "dev.blackmarlin.grpc.GrpcService",
-    "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.annotations.ErrorStatus"})
+    "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.annotations.ErrorStatus",
+    "dev.blackmarlin.annotations.NotRetryable"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
 public final class MarlinProcessor extends AbstractProcessor {
@@ -289,7 +290,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, List<String>> configOwners = new HashMap<>();
     private TransactionalSubclass transactional;
     private CacheChecks cacheChecks;
-    private ErrorStatuses errorStatuses;
+    private ErrorRules errorRules;
     /** Each mapped exception's ErrorMapper, so two for one exception fail the build. */
     private final Map<String, String> errorMappers = new HashMap<>();
 
@@ -332,11 +333,11 @@ public final class MarlinProcessor extends AbstractProcessor {
             + " calling proceed() to skip the event.";
     }
 
-    private ErrorStatuses errorStatuses() {
-        if (errorStatuses == null) {
-            errorStatuses = new ErrorStatuses(processingEnv);
+    private ErrorRules errorRules() {
+        if (errorRules == null) {
+            errorRules = new ErrorRules(processingEnv);
         }
-        return errorStatuses;
+        return errorRules;
     }
 
     /** A public instance method of a {@code @GrpcService} class, which is an rpc (the class check reports any that isn't). */
@@ -744,7 +745,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             cacheChecks = new CacheChecks(processingEnv);
         }
         cacheChecks.collect(round, this::error);
-        errorStatuses().collect(round, this::error);
+        errorRules().collect(round, this::error);
         if (round.processingOver()) {
             // Checked last so every module has been seen. Apps without modules create repositories themselves.
             seenRepositories.forEach((name, element) -> {
@@ -818,7 +819,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (round.processingOver() && !finished) {
             finished = true;
             writeResources();
-            errorStatuses().writeServices();
+            errorRules().writeServices();
             SchemaCheck.writeQueries(processingEnv, repositories == null ? List.of() : repositories.queries());
             if (mongoRepositories != null) {
                 mongoRepositories.writeCatalog();
@@ -1992,7 +1993,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             } else {
                 return null;
             }
-            String exception = errorStatuses().mapped(type, node.origin(), MarlinProcessor.this::error);
+            String exception = errorRules().mapped(type, node.origin(), MarlinProcessor.this::error);
             if (exception == null) {
                 return null;
             }

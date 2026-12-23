@@ -106,6 +106,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     private List<Consumers.Definition<?>> definitions = List.of();
     private List<Transactions> transactions = List.of();
     private DataScope scope;
+    private volatile dev.blackmarlin.core.errors.Errors errors = new dev.blackmarlin.core.errors.Errors();
     private final List<ConsumerLoop<?>> loops = new CopyOnWriteArrayList<>();
     private volatile boolean stopping;
     private final Semaphore wake = new Semaphore(0);
@@ -599,6 +600,22 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
 
     DataScope scope() {
         return scope;
+    }
+
+    /**
+     * Uses the app's error rules (ADR 0051): a consumer that throws a {@code @NotRetryable}
+     * exception sends the event to the dead-letter topic at once. marlin-kafka's feature calls
+     * this when the app starts.
+     *
+     * @param errors the app's error rules
+     */
+    public void errors(dev.blackmarlin.core.errors.Errors errors) {
+        this.errors = errors;
+    }
+
+    /** Whether a consumer that threw {@code error} gets its remaining attempts. */
+    boolean retryable(Throwable error) {
+        return errors.retryable(error);
     }
 
     /** The wait before retry {@code attempt} (2 for the first retry): doubling from {@code retry-backoff}. */

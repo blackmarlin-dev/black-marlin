@@ -33,4 +33,10 @@ public @interface ErrorStatus {
 
     /** The problem's {@code type}, a URI naming the kind of error; empty for {@code about:blank}. */
     String type() default "";
+
+    /**
+     * Whether Kafka consumers and queue workers try again after this exception. False sends an
+     * event to the dead-letter topic, or fails a job, at once, as {@link NotRetryable} does.
+     */
+    boolean retry() default true;
 }

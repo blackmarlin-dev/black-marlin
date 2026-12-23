@@ -1,6 +1,6 @@
 # 0051. Your own exceptions, mapped once for HTTP, gRPC, events and jobs
 
-**Status:** accepted; phase 1 built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
+**Status:** accepted; phases 1–2 built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
 
 ## Context
 Marlin already turns its own exceptions into answers:
@@ -78,11 +78,11 @@ consumer can't say "this will never succeed, skip the retries", which jobs can.
 
 ### Phase 1 as built (2026-12-23)
 - `@ErrorStatus(value, title, type)` in marlin-annotations; `ErrorMapper<E>`, `ErrorAnswer`,
-  `Errors` and the `ErrorStatuses` SPI in `dev.blackmarlin.core.errors`; `app.errors()`.
+  `Errors` and the `ErrorRules` SPI in `dev.blackmarlin.core.errors`; `app.errors()`.
 - **Changed from the decision:** the statuses aren't a table in the module wiring, since an
   exception can live in a jar with no module. For each `@ErrorStatus` class the build writes an
-  `<Exception>_ErrorStatus` class beside it (so package-private exceptions work too), listed in
-  `META-INF/services/dev.blackmarlin.core.errors.ErrorStatuses`, as Kafka event types are. The app
+  `<Exception>_ErrorRules` class beside it (so package-private exceptions work too), listed in
+  `META-INF/services/dev.blackmarlin.core.errors.ErrorRules`, as Kafka event types are. The app
   loads them when it's created. Mappers are registered by the module wiring, as decided.
 - Resolution: the nearest class up the exception's hierarchy that has a mapper or a status
   answers; on one class, the mapper wins. A mapper that throws or returns null is logged and
@@ -96,6 +96,20 @@ consumer can't say "this will never succeed, skip the retries", which jobs can.
   one exception. `ErrorAnswer` refuses a status outside 400–599 and members named like the
   problem's own.
 - Also fixed: the exception-handling guide showed `.errorHandler(...)`; the method is `onError`.
+
+### Phase 2 as built (2026-12-23)
+- `@NotRetryable` (class retention, on types) and `@ErrorStatus(retry = false)`. The generated
+  `<Exception>_ErrorRules` class registers `errors.notRetryable(X.class)`, so an exception with
+  only `@NotRetryable` gets one too. The SPI was renamed from `ErrorStatuses` to `ErrorRules`
+  for this, before anything outside the repo used it.
+- `Errors.retryable(Throwable)` walks the thrown class's superclasses; a subclass of a
+  not-retryable exception isn't retryable either.
+- Queue: `Queues.errors(app.errors())` at startup, and `PermanentFailure` is registered as not
+  retryable in those rules, so it works as before and is now one such exception. A job that
+  throws one fails at once; the log says which class wasn't retryable.
+- Kafka: the consumer loop asks the same rules, and a not-retryable failure goes to `<topic>.dlt`
+  on its first attempt (`marlin-attempts: 1`), with a log line.
+- Build errors: `@NotRetryable` on a class that isn't an exception, or inside a private class.
 
 ## Not doing
 - Filters scoped to one controller (`@UseFilters` in NestJS). An exception means the same thing

@@ -142,6 +142,37 @@ class QueuesTest {
         assertTrue(failed.error().contains("550 No such mailbox"), failed.error());
     }
 
+    /** An app's own exception that can't succeed on a retry. */
+    static final class MailboxGone extends RuntimeException {
+        MailboxGone(String message) {
+            super(message);
+        }
+    }
+
+    @Test
+    void aNotRetryableExceptionFailsTheJobWithoutRetries() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        Queues queues = Queues.builder().fromConfig(config("--marlin.queues.emails.backoff=none")).build();
+        started.add(queues);
+        dev.blackmarlin.core.errors.Errors errors = new dev.blackmarlin.core.errors.Errors();
+        errors.notRetryable(MailboxGone.class);
+        queues.errors(errors);
+        queues.attach(List.of(worker("emails", Email.class, (email, job) -> {
+            runs.incrementAndGet();
+            throw new MailboxGone("No mailbox for " + email.to());
+        })), null);
+        queues.onStart();
+        queues.of("emails", Email.class).job(new Email("nobody@example.com")).attempts(5).add();
+
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (queues.counts("emails").get(State.FAILED) == 0 && System.nanoTime() < until) {
+            Thread.sleep(10);
+        }
+        assertEquals(1L, queues.counts("emails").get(State.FAILED));
+        assertEquals(1, runs.get(), "no retries");
+        assertTrue(!errors.retryable(new PermanentFailure("x")), "the app's rules learn PermanentFailure too");
+    }
+
     @Test
     void aModuleCanBringItsOwnWorkerBeforeOrAfterTheStart() throws Exception {
         List<String> sent = new CopyOnWriteArrayList<>();

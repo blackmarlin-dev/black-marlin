@@ -110,6 +110,15 @@ class KafkaAppTest {
     }
 
     @Test
+    void aNotRetryableFailureGoesToTheDeadLetterTopicAtOnce() throws Exception {
+        UUID id = UUID.randomUUID();
+        events.publish(new OrderPlaced(id, "gone", 1));
+        ConsumerRecord<String, byte[]> letter = deadLetter(id.toString());
+        assertEquals("1", header(letter, Kafka.ATTEMPTS_HEADER), "no retries for a @NotRetryable exception");
+        assertTrue(header(letter, Kafka.ERROR_HEADER).contains("customer gone was deleted"), header(letter, Kafka.ERROR_HEADER));
+    }
+
+    @Test
     void anInvalidEventGoesToTheDeadLetterTopicAtOnce() throws Exception {
         UUID id = UUID.randomUUID();
         // Published by something other than Events, which would have refused it.
