@@ -262,12 +262,22 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
     @Override
     public void onStop() {
         stopped = true;
+        ScheduledExecutorService stopping;
         synchronized (this) {
+            stopping = timer;
             if (timer != null) {
                 timer.shutdownNow();
             }
         }
         long deadline = System.nanoTime() + grace.toNanos();
+        // A tick already firing may still start a run; wait for it, so the runs below are all of them.
+        if (stopping != null) {
+            try {
+                stopping.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         for (Thread thread : List.copyOf(running)) {
             try {
                 long left = deadline - System.nanoTime();
@@ -431,6 +441,14 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
             }
         }
         Lock runLock = held;
+        if (stopped && !manual) {
+            // The app began stopping while this run was claimed: don't start it.
+            if (runLock != null) {
+                runLock.close();
+            }
+            entry.busy.set(false);
+            return false;
+        }
         Thread run = Thread.ofVirtual().name("job-" + job.name()).unstarted(() -> {
             Instant started = clock.instant();
             long began = System.nanoTime();
@@ -445,11 +463,12 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
                 });
                 record(entry, tick, started, System.nanoTime() - began, failure[0], log.count(), manual);
             } finally {
-                running.remove(Thread.currentThread());
                 if (runLock != null) {
                     runLock.close();
                 }
                 entry.busy.set(false);
+                // Last, so onStop, which waits for the runs in this set, returns after the lock is released.
+                running.remove(Thread.currentThread());
             }
         });
         // Tracked before it starts, so onStop waits for it even when it stops in between.
