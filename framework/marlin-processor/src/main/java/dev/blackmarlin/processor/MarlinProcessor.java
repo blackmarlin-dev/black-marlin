@@ -340,6 +340,12 @@ public final class MarlinProcessor extends AbstractProcessor {
     /** The modules this compilation wires, and the modules they import (ADR 0056). */
     private final Set<String> ownModules = new TreeSet<>();
     private final Set<String> importedModules = new LinkedHashSet<>();
+    /** The @Global modules this compilation's modules reach through imports (ADR 0057), with what each exports. */
+    private final Map<String, List<String>> globalExports = new LinkedHashMap<>();
+    /** For each global module, every module it imports, directly or not: those start before it. */
+    private final Map<String, Set<String>> globalImports = new HashMap<>();
+    /** @Global modules compiled now that no module imports, with what each exports, for the "needs" message. */
+    private final Map<String, List<String>> unimportedGlobals = new LinkedHashMap<>();
     private LeaderMethods leaderMethods;
     /** Checked @Leader methods; null for one with errors, so each is reported once. */
     private final Map<Element, LeaderMethods.Method> leaderChecks = new HashMap<>();
@@ -491,6 +497,78 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+    }
+
+    private boolean isGlobal(TypeElement module) {
+        return annotation(module, A + "Global") != null;
+    }
+
+    /**
+     * The @Global modules (ADR 0057): checks that only the root module (or another global one)
+     * imports them, and records the globals this compilation reaches, so every module sees their
+     * exports.
+     */
+    private void findGlobals(RoundEnvironment round, Set<? extends Element> annotated) {
+        TypeElement globalAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Global");
+        if (globalAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(globalAnnotation)) {
+                if (annotation(element, A + "Module") == null) {
+                    error(element, "@Global goes on a @Module class: it makes the module's exports injectable in every module. Add"
+                        + " @Module(...) to " + element.getSimpleName() + ", or remove @Global.");
+                }
+            }
+        }
+        List<TypeElement> modules = annotated.stream().filter(e -> e.getKind() == ElementKind.CLASS)
+            .map(TypeElement.class::cast).toList();
+        Set<String> imported = new HashSet<>();
+        for (TypeElement module : modules) {
+            classes(annotation(module, A + "Module"), "imports").forEach(t -> imported.add(t.getQualifiedName().toString()));
+        }
+        String root = modules.stream().filter(m -> !imported.contains(m.getQualifiedName().toString()) && !isGlobal(m))
+            .map(m -> m.getSimpleName().toString()).findFirst().orElse("the root module");
+        for (TypeElement module : modules) {
+            if (!imported.contains(module.getQualifiedName().toString()) || isGlobal(module)) {
+                continue;
+            }
+            for (TypeElement global : classes(annotation(module, A + "Module"), "imports")) {
+                if (isGlobal(global)) {
+                    error(module, module.getSimpleName() + " imports " + global.getSimpleName() + ", which is @Global: its exports can"
+                        + " be injected in every module once the root module imports it. Remove " + global.getSimpleName() + " from "
+                        + module.getSimpleName() + "'s imports, and import it in " + root + ".");
+                }
+            }
+        }
+        java.util.ArrayDeque<TypeElement> queue = new java.util.ArrayDeque<>(modules);
+        Set<String> seen = new HashSet<>();
+        while (!queue.isEmpty()) {
+            TypeElement at = queue.poll();
+            AnnotationMirror mirror = annotation(at, A + "Module");
+            if (mirror == null || !seen.add(at.getQualifiedName().toString())) {
+                continue;
+            }
+            List<String> exports = classes(mirror, "exports").stream().map(t -> t.getQualifiedName().toString()).toList();
+            if (isGlobal(at) && modules.contains(at) && !imported.contains(at.getQualifiedName().toString())) {
+                unimportedGlobals.put(at.getQualifiedName().toString(), exports);
+            } else if (isGlobal(at)) {
+                globalExports.put(at.getQualifiedName().toString(), exports);
+                globalImports.put(at.getQualifiedName().toString(), importClosure(at));
+            }
+            queue.addAll(classes(mirror, "imports"));
+        }
+    }
+
+    /** Every module {@code module} imports, directly or through other modules. */
+    private Set<String> importClosure(TypeElement module) {
+        Set<String> out = new LinkedHashSet<>();
+        java.util.ArrayDeque<TypeElement> queue = new java.util.ArrayDeque<>(classes(annotation(module, A + "Module"), "imports"));
+        while (!queue.isEmpty()) {
+            TypeElement at = queue.poll();
+            AnnotationMirror mirror = annotation(at, A + "Module");
+            if (mirror != null && out.add(at.getQualifiedName().toString())) {
+                queue.addAll(classes(mirror, "imports"));
+            }
+        }
+        return out;
     }
 
     /** The checked @Leader methods of {@code type}, reporting each method's errors once. */
@@ -771,6 +849,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         TypeElement moduleAnnotation = processingEnv.getElementUtils().getTypeElement(A + "Module");
         if (moduleAnnotation != null) {
             findAppDefault(round.getElementsAnnotatedWith(moduleAnnotation));
+            findGlobals(round, round.getElementsAnnotatedWith(moduleAnnotation));
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
                 sawModule = true;
                 if (element.getKind() != ElementKind.CLASS || !(element instanceof TypeElement type)) {
@@ -1231,6 +1310,21 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
 
             String self = module.getQualifiedName().toString();
+            // Global modules' exports (ADR 0057), except to the modules a global imports: those start before it.
+            Map<String, String> fromGlobal = new LinkedHashMap<>();
+            Map<String, String> beforeGlobal = new LinkedHashMap<>();
+            for (Map.Entry<String, List<String>> global : globalExports.entrySet()) {
+                if (global.getKey().equals(self)) {
+                    continue;
+                }
+                boolean before = globalImports.getOrDefault(global.getKey(), Set.of()).contains(self);
+                for (String type : global.getValue()) {
+                    if (!external.contains(type)) {
+                        (before ? beforeGlobal : fromGlobal).putIfAbsent(type, global.getKey());
+                    }
+                }
+            }
+            external.addAll(fromGlobal.keySet());
             for (TypeElement record : configs) {
                 if (!ConfigRecordGenerator.applies(record)) {
                     fail(module, record.getSimpleName() + " is listed in " + module.getSimpleName() + "'s config, but only @Config records"
@@ -1313,6 +1407,17 @@ public final class MarlinProcessor extends AbstractProcessor {
                         fail(node.origin(), simple(node.type()) + " uses @Transactional, so it needs a Transactions provider"
                             + " such as Db or Mongo, but " + module.getSimpleName() + " doesn't provide one and none of its imports"
                             + " export one. Import the module that provides it (marlin add postgres or marlin add mongo writes one).");
+                    } else if (beforeGlobal.containsKey(dep)) {
+                        String global = simple(beforeGlobal.get(dep));
+                        fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", which " + global + " exports as a"
+                            + " @Global module, but " + global + " imports " + module.getSimpleName() + ", directly or through other"
+                            + " modules, so " + module.getSimpleName() + " starts first. Move " + simple(dep) + " into a module both"
+                            + " import, or remove the import that leads from " + global + " to " + module.getSimpleName() + ".");
+                    } else if (unimportedGlobals.entrySet().stream().anyMatch(g -> g.getValue().contains(dep))) {
+                        String global = simple(unimportedGlobals.entrySet().stream().filter(g -> g.getValue().contains(dep))
+                            .findFirst().orElseThrow().getKey());
+                        fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", which " + global + " exports. "
+                            + global + " is @Global, but no module imports it: import it once, in the root module.");
                     } else {
                         fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", but " + module.getSimpleName()
                             + " doesn't provide it and none of its imports export it. Add " + simple(dep)
@@ -1468,7 +1573,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return;
             }
 
-            writeWiring(imports, ordered, provided, routeCode, jobCode);
+            // Re-exported global types count as used, so importers find them wired.
+            Map<String, String> globalsByType = new LinkedHashMap<>(fromGlobal);
+            Set<String> reexported = new HashSet<>();
+            exports.forEach(t -> reexported.add(t.getQualifiedName().toString()));
+            writeWiring(imports, ordered, provided, routeCode, jobCode, globalsByType, reexported);
             wirings.add(pkg.isEmpty() ? wiringName : pkg + "." + wiringName);
             for (TypeElement provider : providers) {
                 collectService(provider);
@@ -1483,6 +1592,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"controllers\":" + qList(List.copyOf(controllerNodes.keySet()))
                 + ",\"exports\":" + qList(exports.stream().map(t -> t.getQualifiedName().toString()).toList())
                 + ",\"config\":" + qList(configs.stream().map(t -> t.getQualifiedName().toString()).toList())
+                + (isGlobal(module) ? ",\"global\":true" : "")
                 + "}");
         }
 
@@ -2598,7 +2708,27 @@ public final class MarlinProcessor extends AbstractProcessor {
         }
 
         private void writeWiring(List<TypeElement> imports, List<Node> ordered, Map<String, Node> provided, List<String> routeCode,
-                                 List<String> jobCode) {
+                                 List<String> jobCode, Map<String, String> globalsByType, Set<String> reexported) {
+            StringBuilder body = new StringBuilder();
+            for (Node node : ordered) {
+                body.append("        var ").append(node.var()).append(" = ").append(containerVar).append(".provide(")
+                    .append(node.type()).append(".class, () -> ").append(expand(node.factory(), provided)).append(");\n");
+            }
+            if (!jobCode.isEmpty()) {
+                body.append("\n");
+                jobCode.forEach(line -> body.append(line).append("\n"));
+            }
+            if (!routeCode.isEmpty()) {
+                body.append("\n");
+                body.append(String.join("\n", routeCode));
+            }
+            // The @Global modules whose exports this module's code asks the container for (ADR 0057).
+            Set<String> globals = new LinkedHashSet<>();
+            globalsByType.forEach((type, global) -> {
+                if (reexported.contains(type) || body.indexOf(type + ".class") >= 0) {
+                    globals.add(global);
+                }
+            });
             StringBuilder s = new StringBuilder();
             if (!pkg.isEmpty()) {
                 s.append("package ").append(pkg).append(";\n\n");
@@ -2632,19 +2762,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                 importWirings.add("new " + (importedPkg.isEmpty() ? "" : importedPkg + ".") + imported.getSimpleName() + "_Wiring()");
             }
             s.append(String.join(", ", importWirings)).append(");\n    }\n\n");
+            if (!globals.isEmpty()) {
+                s.append("    /** @Global modules whose exports this module uses; they're wired first. */\n");
+                s.append("    @Override\n    public List<ModuleWiring> globals() {\n        return List.of(");
+                s.append(String.join(", ", globals.stream().map(g -> "new " + g + "_Wiring()").toList()));
+                s.append(");\n    }\n\n");
+            }
             s.append("    @Override\n    public void wire(Container ").append(containerVar).append(", MarlinApp ").append(appVar).append(") {\n");
-            for (Node node : ordered) {
-                s.append("        var ").append(node.var()).append(" = ").append(containerVar).append(".provide(")
-                    .append(node.type()).append(".class, () -> ").append(expand(node.factory(), provided)).append(");\n");
-            }
-            if (!jobCode.isEmpty()) {
-                s.append("\n");
-                jobCode.forEach(line -> s.append(line).append("\n"));
-            }
-            if (!routeCode.isEmpty()) {
-                s.append("\n");
-                s.append(String.join("\n", routeCode));
-            }
+            s.append(body);
             s.append("    }\n}\n");
 
             try {

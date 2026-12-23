@@ -16,6 +16,14 @@ public interface ModuleWiring {
     /** Wiring of the modules this one imports. They are wired first. */
     List<ModuleWiring> imports();
 
+    /**
+     * Wiring of the {@code @Global} modules whose exports this one uses without importing them
+     * (ADR 0057). They are wired before this module, like its imports.
+     */
+    default List<ModuleWiring> globals() {
+        return List.of();
+    }
+
     /** Creates the module's providers and controllers and registers its routes. */
     void wire(Container container, MarlinApp app);
 }

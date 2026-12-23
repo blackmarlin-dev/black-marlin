@@ -651,7 +651,10 @@ pub fn graph(project: &Project, format: &str) -> Result<Output> {
             for module in &modules {
                 let name = module["name"].as_str().unwrap_or_default();
                 let imports = strings(&module["imports"]);
-                if imports.is_empty() {
+                // @Global modules (ADR 0057) are labelled, since nothing but the root imports them.
+                if module["global"].as_bool() == Some(true) {
+                    s.push_str(&format!("  {name}[\"{name} (global)\"]\n"));
+                } else if imports.is_empty() {
                     s.push_str(&format!("  {name}\n"));
                 }
                 for import in imports {
@@ -663,7 +666,8 @@ pub fn graph(project: &Project, format: &str) -> Result<Output> {
         "text" | "json" => {
             let mut s = String::new();
             for module in &modules {
-                s.push_str(&format!("{}\n", module["name"].as_str().unwrap_or_default()));
+                let global = if module["global"].as_bool() == Some(true) { " (global)" } else { "" };
+                s.push_str(&format!("{}{global}\n", module["name"].as_str().unwrap_or_default()));
                 for (label, key) in [("imports", "imports"), ("providers", "providers"), ("controllers", "controllers"), ("exports", "exports"), ("config", "config")] {
                     let items: Vec<String> = strings(&module[key]).iter().map(|i| simple(i).to_string()).collect();
                     if !items.is_empty() {
@@ -714,6 +718,9 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
         if items.is_empty() { "none".into() } else { items.join(", ") }
     };
     let mut text = format!("{name} ({type_name})\n");
+    if module["global"].as_bool() == Some(true) {
+        text.push_str("  Global:           its exports can be injected in every module; only the root imports it\n");
+    }
     text.push_str(&format!("  Owns providers:   {}\n", list("providers")));
     text.push_str(&format!("  Controllers:      {}\n", list("controllers")));
     text.push_str(&format!("  Exports:          {}\n", list("exports")));
@@ -804,6 +811,28 @@ pub fn metadata_path(project: &Project) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn global_modules_are_marked_in_explain_and_graph() {
+        let root = std::env::temp_dir().join(format!("marlin-global-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let meta = root.join(super::CANDIDATES[0]);
+        std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: shop\n").unwrap();
+        std::fs::write(&meta, serde_json::json!({ "modules": [
+            { "name": "AppModule", "type": "shop.AppModule", "imports": ["shop.CommonModule"] },
+            { "name": "CommonModule", "type": "shop.CommonModule", "exports": ["shop.Stamp"], "global": true },
+        ], "routes": [] }).to_string()).unwrap();
+        let project = crate::project::Project::load(&root).unwrap();
+        let explained = super::explain(&project, "common").unwrap().text;
+        assert!(explained.contains("Global:           its exports can be injected in every module"), "{explained}");
+        assert!(!super::explain(&project, "app").unwrap().text.contains("Global:"));
+        let text = super::graph(&project, "text").unwrap().text;
+        assert!(text.contains("CommonModule (global)\n") && text.contains("AppModule\n"), "{text}");
+        let mermaid = super::graph(&project, "mermaid").unwrap().text;
+        assert!(mermaid.contains("  CommonModule[\"CommonModule (global)\"]\n") && mermaid.contains("AppModule --> CommonModule"), "{mermaid}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_librarys_routes_modules_and_config_are_listed_with_the_apps() {

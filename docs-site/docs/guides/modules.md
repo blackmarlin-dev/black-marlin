@@ -72,6 +72,33 @@ Any feature module that adds `imports = DatabaseModule.class` receives the **sam
 
 For more on `@Injectable`, constructor injection, interface binding, and `@Provides` methods, see [Providers](../core/providers.md).
 
+## Global modules
+
+Some providers are needed in nearly every module, such as an audit writer, a clock or a tenant resolver. Instead of importing their module everywhere, mark it `@Global` and import it once, in the root module:
+
+```java
+@Global
+@Module(providers = {SystemClock.class, AuditWriter.class}, exports = {Clock.class, AuditWriter.class})
+public final class CommonModule {}
+
+@Module(imports = {CommonModule.class, OrdersModule.class, BillingModule.class})
+public final class AppModule {}
+```
+
+Any provider in `OrdersModule` or `BillingModule` can now inject `Clock` and `AuditWriter` without importing `CommonModule`. The build keeps global modules within limits:
+
+| Rule | If it's broken |
+| --- | --- |
+| Only exports are global | Providers `CommonModule` doesn't export stay private to it, as in any module |
+| The root module imports it | Another module that imports it fails the build; only another `@Global` module may |
+| Someone imports it | If no module imports it, nothing sees its exports, and the build says to import it in the root |
+| No cycles through it | A module that `CommonModule` imports, directly or not, can't use its exports, since it starts first |
+| `@Global` goes on a `@Module` | On any other class, the build fails |
+
+At startup, a global module is wired before the modules that use it, whatever the order of the root's imports. A test that starts one feature module, such as `@MarlinTest(OrdersModule.class)`, gets the global modules it uses too.
+
+Use `@Global` sparingly. A global module hides where a dependency comes from, so keep it for providers that are truly everywhere. `marlin explain CommonModule` and `marlin graph` show which modules are global, and so does the Dev UI's Modules section.
+
 ## Module-scoped configuration
 
 You can attach typed `@Config` records directly to a module:

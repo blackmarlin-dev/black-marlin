@@ -9,8 +9,8 @@ import java.util.Set;
 
 /**
  * The NestJS style: starts an app from a root {@code @Module}. Generated wiring is found with
- * {@link ServiceLoader}; imported modules are wired before the modules that import them, and each
- * module is wired once.
+ * {@link ServiceLoader}; imported modules, and the {@code @Global} modules whose exports a module
+ * uses, are wired before it, and each module is wired once.
  */
 public final class ModulesStyle implements Style {
 
@@ -33,6 +33,9 @@ public final class ModulesStyle implements Style {
     private static void wire(ModuleWiring wiring, MarlinApp app, Set<Class<?>> done) {
         if (!done.add(wiring.moduleType())) {
             return;
+        }
+        for (ModuleWiring global : wiring.globals()) {
+            wire(global, app, done);
         }
         for (ModuleWiring imported : wiring.imports()) {
             wire(imported, app, done);

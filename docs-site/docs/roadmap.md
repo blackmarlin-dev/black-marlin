@@ -85,8 +85,8 @@ Before the launch on 1 January 2027, in this order, one at a time:
    the app's own; `marlin new --workspace`, `marlin g app` and `marlin g library` build several
    apps and their libraries as one Gradle build; libraries publish to a Maven repository with
    `marlin add publish`; and each app ships as its own image from one workspace pipeline.
-9. `@Global` modules (ADR 0057): a module whose exports every module can inject, imported once by
-   the root module, and marked as global in `marlin explain` and the Dev UI.
+9. `@Global` modules (ADR 0057) are done: a module whose exports every module can inject,
+   imported once by the root module, and marked as global in `marlin explain` and the Dev UI.
 10. The TypeScript client's query cache (ADR 0043).
 11. Devices and network (ADR 0059, phase 1): `marlin add devices` for device lists, remote
     sign-out, new-device emails and trusted devices, with the TypeScript client sending the
