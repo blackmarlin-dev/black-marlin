@@ -126,6 +126,7 @@ final class DevUiPage {
                 #typed-config .record .prefix { color: var(--muted); font-weight: 400; margin-left: 8px; }
                 #typed-config .about { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
                 #typed-config .unset { color: var(--muted); font-style: italic; }
+                #modules .global { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--blue); border-radius: 4px; color: var(--blue); font-size: 12px; font-weight: 400; }
                 #typed-config .live { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--blue); border-radius: 4px; color: var(--blue); font-size: 12px; font-family: system-ui, sans-serif; }
                 #config-restart { color: var(--amber); }
                 #config-status.error { color: var(--red); white-space: pre-wrap; }
@@ -1501,7 +1502,7 @@ final class DevUiPage {
                   document.getElementById("modules-table").hidden = !list.length;
                   say(document.getElementById("modules-status"), list.length ? "" : "No modules recorded. Rebuild the app so the processor writes META-INF/marlin/marlin-metadata.json.", false);
                   document.getElementById("module-rows").replaceChildren(...list.map(m => el("tr", {},
-                    el("td", { className: "name" }, el("div", { className: "job-name" }, m.name), el("code", { className: "source" }, m.type.slice(0, Math.max(0, m.type.lastIndexOf("."))))),
+                    el("td", { className: "name" }, el("div", { className: "job-name" }, m.name, m.global ? el("span", { className: "global", title: "@Global: its exports can be injected in every module. Only the root module imports it." }, "global") : null), el("code", { className: "source" }, m.type.slice(0, Math.max(0, m.type.lastIndexOf("."))))),
                     el("td", {}, names(m.imports || [])), el("td", {}, names(m.providers || [])), el("td", {}, names(m.controllers || [])), el("td", {}, names(m.exports || [])))));
                 }).catch(e => {
                   document.getElementById("modules").hidden = false;

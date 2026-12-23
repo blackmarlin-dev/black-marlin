@@ -50,6 +50,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   apps/orders` adds a library and makes the app import its module. Every command works in a
   project's folder or with `--project apps/orders`. From the root, `marlin dev` runs every app
   (or `--project apps/a,apps/b`), and `marlin build` and `marlin test` cover the whole workspace.
+- **Global modules (ADR 0057):** `@Global` on a module makes its exports injectable in every
+  module, with one import in the root module. Only the root (or another global module) may import
+  it, it starts before the modules that use it, and a cycle through it fails the build. `marlin
+  explain`, `marlin graph` and the Dev UI mark global modules.
 - **Publishing libraries and images per app (ADR 0056, phase 3):** `marlin g library auth
   --publish` or `marlin add publish` makes a workspace library publishable to a Maven repository
   (`MARLIN_REPO_URL`, or `build/repo` to check), with sources and pinned versions; another
