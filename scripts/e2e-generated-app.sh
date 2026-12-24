@@ -1009,6 +1009,88 @@ JAVA
     || { echo "error: marlin routes doesn't list the webhooks routes" >&2; exit 1; }
 )
 
+step "marlin add flags: a flag in application.yml turns a @Flag route on for one role; an admin adds a flag at runtime"
+(
+  cd agent-api
+  "$marlin" add flags
+  ls src/main/resources/db/migration/*__marlin_flags.sql >/dev/null \
+    || { echo "error: marlin add flags didn't write the migration" >&2; exit 1; }
+  grep -q "FlagsModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: FlagsModule isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/flags/controller/FlagsController.java ] \
+    && [ -f src/test/java/com/example/agentapi/flags/controller/FlagsControllerTest.java ] \
+    || { echo "error: marlin add flags didn't follow the layer layout (flags/controller/)" >&2; exit 1; }
+  python3 - <<'PY'
+p = "src/main/resources/application.yml"
+s = open(p).read()
+s = s.replace("  flags:\n", "  flags:\n    beta-search:\n      roles: [beta]\n", 1)
+open(p, "w").write(s)
+PY
+  grep -q "beta-search:" src/main/resources/application.yml \
+    || { echo "error: couldn't add a flag to application.yml" >&2; exit 1; }
+  mkdir -p src/main/java/com/example/agentapi/search src/test/java/com/example/agentapi/search
+  cat > src/main/java/com/example/agentapi/search/SearchController.java <<'JAVA'
+package com.example.agentapi.search;
+
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.flags.Flag;
+
+@Public
+@Controller("/search")
+public class SearchController {
+
+    public record Results(String engine) {
+    }
+
+    @Get("/v2")
+    @Flag("beta-search")
+    public Results v2() {
+        return new Results("v2");
+    }
+}
+JAVA
+  cat > src/test/java/com/example/agentapi/search/SearchControllerTest.java <<'JAVA'
+package com.example.agentapi.search;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class SearchControllerTest {
+
+    @Test
+    void theFlaggedRouteIsThereOnlyForTheBetaRole(TestClient client) {
+        assertEquals(404, client.get("/search/v2").status());
+        var beta = client.as(TestUser.of("ada").roles("beta"));
+        assertEquals("v2", beta.get("/search/v2").json(SearchController.Results.class).engine());
+        assertEquals(true, beta.get("/flags").json(Map.class).get("beta-search"));
+        assertEquals(false, client.get("/flags").json(Map.class).get("beta-search"));
+    }
+}
+JAVA
+  sed -i.bak 's/@Module(imports = DatabaseModule.class, controllers = FlagsController.class,/@Module(imports = DatabaseModule.class, controllers = {FlagsController.class, com.example.agentapi.search.SearchController.class},/' \
+    src/main/java/com/example/agentapi/flags/FlagsModule.java && rm src/main/java/com/example/agentapi/flags/FlagsModule.java.bak
+  grep -q "com.example.agentapi.search.SearchController.class" src/main/java/com/example/agentapi/flags/FlagsModule.java \
+    || { echo "error: couldn't list SearchController in FlagsModule" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="anAdminTurnsAFlagOnAndClientsSeeIt' build/test-results/test/*FlagsControllerTest*.xml \
+    || { echo "error: the generated FlagsControllerTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="theFlaggedRouteIsThereOnlyForTheBetaRole' build/test-results/test/*SearchControllerTest*.xml \
+    || { echo "error: SearchControllerTest didn't run" >&2; exit 1; }
+  grep -rq 'new dev.blackmarlin.flags.FlagInterceptor(app, "beta-search")' build/generated \
+    || { echo "error: the @Flag interceptor isn't in the generated wiring" >&2; exit 1; }
+  "$marlin" routes | grep -q "/flags/rules" \
+    || { echo "error: marlin routes doesn't list the flags routes" >&2; exit 1; }
+)
+
 step "marlin add locks: once-only work, fencing tokens and a @Leader in Postgres"
 (
   cd agent-api

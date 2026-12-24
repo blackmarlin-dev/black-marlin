@@ -1,0 +1,12 @@
+marlin:
+  flags:
+    new-checkout:
+      roles: [beta]
+      percentage: 50
+    dark-mode: true
+    pricing-v2:
+      everyone: true
+      enabled: false
+    internal-tool:
+      everyone: true
+      client: false
