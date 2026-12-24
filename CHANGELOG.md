@@ -42,6 +42,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   and address in `marlin_network_sightings`, written at most every five minutes off the
   request's thread. Devices' last-seen times now move with every request, not only when
   `DeviceContext` is read.
+- **Dev UI: Webhooks and Flags (ADR 0060):** apps with `webhooks` get a section listing the
+  endpoints and the latest deliveries (state, answer, attempts, error), never a secret. Apps with
+  `flags` get a section listing every flag and who it's on for, with a button that turns a
+  database flag on or off.
 - **Dev UI: Devices and Networks (ADR 0059):** apps with `devices` or `network` get a section
   listing the latest devices or sightings of every account, with the settings and sources
   (new-device rule, IP files and their age, the Tor list, a `NetworkIntelligence`).

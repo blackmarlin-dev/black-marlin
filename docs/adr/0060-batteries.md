@@ -127,7 +127,9 @@ ADR 0061 (audit logs) is built on its own, first after launch.
   - Repeats are found in the app's `IdempotencyStore`: by the sender's delivery id where it
     sends one, otherwise by a hash of the signature. A handled repeat gets 200 without running
     the handler; a failed handler is forgotten, so a retry runs it again.
-- **Not yet.** The Dev UI section for webhooks and flags comes with the flags step.
+- **Dev UI.** In dev, a Webhooks section lists the endpoints (on, off with the reason, failures
+  in a row) and the latest deliveries with their state, answer, attempts and error. Secrets are
+  never sent to the page.
 
 ## Phase 1 as built: flags
 - **Module and installation.** marlin-flags. `marlin add flags` needs `postgres` and `security`

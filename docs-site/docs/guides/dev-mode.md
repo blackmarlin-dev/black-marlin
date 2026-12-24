@@ -93,6 +93,15 @@ and device, and how often it was seen. Its note says which IP files are loaded a
 are, whether the Tor list has been downloaded, and whether a `NetworkIntelligence` is provided.
 Both are read-only, and neither shows a device's key or its hash.
 
+Apps with [webhooks](webhooks.md) get a **Webhooks** section: each endpoint with its events, and
+whether it's on or was turned off (and why), with its failures in a row; then the latest
+deliveries, each with its event, state, the endpoint's answer, attempts, error and when it was
+last tried. Its note shows the attempts, backoff, timeout, when an endpoint is turned off and how
+long deliveries are kept. Secrets are never shown. Apps with [feature flags](feature-flags.md) get
+a **Flags** section: every flag, who it's on for, and whether it's set in configuration or the
+database. Database flags have a button that turns them on or off for everyone; configuration
+flags change only in `application.yml`.
+
 ## Entities and repositories
 
 Apps with [marlin-data](data.md) get a **Data** section. Everything in it comes from what the

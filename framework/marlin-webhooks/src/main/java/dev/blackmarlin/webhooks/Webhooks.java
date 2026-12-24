@@ -382,6 +382,50 @@ public final class Webhooks {
         return pending;
     }
 
+    /** What the Dev UI's Webhooks section shows: every tenant's latest endpoints and deliveries, never a secret. */
+    Map<String, Object> devStatus(int limit) {
+        Map<String, String> urls = new java.util.HashMap<>();
+        List<Map<String, Object>> endpoints = new ArrayList<>();
+        for (StoredEndpoint e : store.recentEndpoints(limit)) {
+            urls.put(e.id(), e.url());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", e.id());
+            m.put("tenant", e.tenant());
+            m.put("url", e.url());
+            m.put("events", e.events());
+            m.put("description", e.description());
+            m.put("enabled", e.enabled());
+            m.put("disabledReason", e.disabledReason());
+            m.put("failures", e.failures());
+            m.put("createdAt", e.createdAt().toString());
+            endpoints.add(m);
+        }
+        List<Map<String, Object>> deliveries = new ArrayList<>();
+        for (WebhookDelivery d : store.recentDeliveries(limit)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", d.id());
+            m.put("endpointId", d.endpointId());
+            m.put("url", urls.computeIfAbsent(d.endpointId(), id -> store.endpoint(id).map(StoredEndpoint::url).orElse(null)));
+            m.put("event", d.event());
+            m.put("status", d.status().name());
+            m.put("attempts", d.attempts());
+            m.put("responseStatus", d.responseStatus());
+            m.put("error", d.error());
+            m.put("createdAt", d.createdAt().toString());
+            m.put("lastAttemptAt", d.lastAttemptAt() == null ? null : d.lastAttemptAt().toString());
+            deliveries.add(m);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("attempts", attempts);
+        body.put("backoff", backoff);
+        body.put("timeout", timeout.toString());
+        body.put("disableAfter", disableAfter);
+        body.put("retention", retention.toString());
+        body.put("endpoints", endpoints);
+        body.put("deliveries", deliveries);
+        return body;
+    }
+
     /** The store, for the Dev UI and tests. */
     public WebhookStore store() {
         return store;
