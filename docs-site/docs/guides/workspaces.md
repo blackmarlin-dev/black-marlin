@@ -91,6 +91,7 @@ At the workspace's root:
 | `marlin add postgres redis --project all` | Adds the capabilities to every app; `--project orders,billing` adds them to some. `marlin remove` takes the same |
 | `marlin add docker` | A Dockerfile for every app and [one `compose.yaml`](#docker-images-and-kubernetes) for the workspace |
 | `marlin build` | Builds and tests every project, and installs each app in `apps/<name>/build/install` |
+| `marlin build --project orders` | Builds and tests `orders` and the libraries it uses, nothing else; `--project orders,billing` for several. `test`, `lint` and `clean` take the same |
 | `marlin test`, `marlin lint`, `marlin clean` | The same for the whole workspace |
 
 Other commands need a project. Run at the root, they list the workspace's projects and say how to pick one.

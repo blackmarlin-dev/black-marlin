@@ -59,7 +59,8 @@ struct Cli {
     json: bool,
 
     /// Project folder. Default: the nearest folder upwards with a marlin.yml. In a workspace,
-    /// `marlin add`, `marlin remove` and `marlin dev` also take several (`orders,payment`) or `all` apps.
+    /// `marlin add`, `remove`, `dev`, `build`, `test`, `lint` and `clean` also take several
+    /// (`orders,payment`) or `all` apps.
     #[arg(long, global = true, value_name = "DIR")]
     project: Option<PathBuf>,
 
@@ -641,6 +642,12 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             services::run(&start, graph).map(Some)
         }
         Command::Build { native } => {
+            if let Some((root, dirs)) = some_projects(&dir, &cwd)? {
+                if native {
+                    anyhow::bail!("--native builds one app's executable: run it in the app's folder, or with --project apps/<app>.");
+                }
+                return workspace::gradle_some(&root, &dirs, &["build", "installDist"]).map(|_| None);
+            }
             if let Some(root) = workspace::at(&start_dir(&dir)?).filter(|_| !native) {
                 return workspace::gradle(&root, &["build", "installDist"]).map(|_| None);
             }
@@ -648,6 +655,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             run::build(&project, native).map(|_| None)
         }
         Command::Test { coverage } => {
+            if let Some((root, dirs)) = some_projects(&dir, &cwd)? {
+                return workspace::gradle_some(&root, &dirs, if coverage { &["test", "jacocoTestReport"][..] } else { &["test"][..] }).map(|_| None);
+            }
             if let Some(root) = workspace::at(&start_dir(&dir)?) {
                 return workspace::gradle(&root, if coverage { &["test", "jacocoTestReport"][..] } else { &["test"][..] }).map(|_| None);
             }
@@ -655,6 +665,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             run::gradle(&project, if coverage { &["test", "jacocoTestReport"][..] } else { &["test"][..] }).map(|_| None)
         }
         Command::Lint => {
+            if let Some((root, dirs)) = some_projects(&dir, &cwd)? {
+                return workspace::gradle_some(&root, &dirs, &["check"]).map(|_| None);
+            }
             if let Some(root) = workspace::at(&start_dir(&dir)?) {
                 return workspace::gradle(&root, &["check"]).map(|_| None);
             }
@@ -666,6 +679,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             run::format(&project).map(|_| None)
         }
         Command::Clean => {
+            if let Some((root, dirs)) = some_projects(&dir, &cwd)? {
+                return workspace::gradle_some(&root, &dirs, &["clean"]).map(|_| None);
+            }
             if let Some(root) = workspace::at(&start_dir(&dir)?) {
                 return workspace::gradle(&root, &["clean"]).map(|_| None);
             }
@@ -800,6 +816,15 @@ fn capability_names(given: &[String], check: impl Fn(&str) -> anyhow::Result<()>
         anyhow::bail!("name a capability, such as `marlin add redis`, or several: `marlin add redis queue cache`.");
     }
     Ok(names)
+}
+
+/// `--project orders,payment` or `all` in a workspace: its root and the projects named.
+fn some_projects(dir: &Option<PathBuf>, cwd: &std::path::Path) -> anyhow::Result<Option<(PathBuf, Vec<PathBuf>)>> {
+    let Some(dirs) = dir.as_deref().map(|d| workspace::listed(d, cwd)).transpose()?.flatten() else { return Ok(None) };
+    let Some(root) = workspace::containing(cwd) else {
+        anyhow::bail!("several projects (`--project a,b`) build together only in a workspace; run the command in each project's folder.");
+    };
+    Ok(Some((root, dirs)))
 }
 
 /// `marlin add` in one app or library.

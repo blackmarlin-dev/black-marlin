@@ -4,7 +4,7 @@ title: The marlin CLI
 
 # The marlin CLI
 
-Every command takes `--json` for machine-readable output and `--project <dir>`, such as `--project apps/orders` in a [workspace](workspaces.md). In a workspace, `--project orders` finds `apps/orders`, and `marlin add`, `marlin remove` and `marlin dev` also take several (`--project orders,billing`) or every app (`--project all`).
+Every command takes `--json` for machine-readable output and `--project <dir>`, such as `--project apps/orders` in a [workspace](workspaces.md). In a workspace, `--project orders` finds `apps/orders`, and `marlin add`, `remove`, `dev`, `build`, `test`, `lint` and `clean` also take several (`--project orders,billing`) or every app (`--project all`).
 
 In a terminal, output is in colour, using the same colours as the code on this site: Dracula on a
 dark background, GitHub on a light one. Completed steps start with ✓, warnings with ! and errors
