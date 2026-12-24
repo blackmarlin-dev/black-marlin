@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Building some apps of a workspace:** `marlin build --project orders` builds and tests one app
+  and the libraries it uses; `--project orders,billing` builds several, as `marlin test`, `lint`
+  and `clean` do.
 - **One compose.yaml per workspace:** `marlin add docker` at a workspace's root writes one
   `compose.yaml` that runs every app with a Dockerfile (in the `apps` profile, each on its own
   port and finding the others by name) and one container per service they use: one Postgres

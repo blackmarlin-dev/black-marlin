@@ -63,7 +63,7 @@ impl Project {
         };
         if given.as_os_str() == crate::workspace::ALL {
             bail!(
-                "--project all works with marlin add, marlin remove and marlin dev; this command runs in one project. {}",
+                "--project all works with marlin add, remove, dev, build, test, lint and clean; this command runs in one project. {}",
                 crate::workspace::members_sentence(&root)
             );
         }

@@ -572,6 +572,8 @@ JAVA
   "$marlin" remove docker --project billing >/dev/null
   [ ! -e apps/billing/Dockerfile ] && ! grep -q "build: apps/billing" compose.yaml && grep -q "app: \[orders\]" .github/workflows/ci.yml \
     || { echo "error: marlin remove docker --project billing should take billing out of compose.yaml and the pipeline" >&2; exit 1; }
+  "$marlin" test --project orders,billing >/dev/null \
+    || { echo "error: marlin test --project orders,billing should test those two apps" >&2; exit 1; }
   # Published, the library's jar carries its metadata where javac finds it: next to the module class.
   (cd libs/auth && "$marlin" add publish >/dev/null)
   ./gradlew -q :libs:auth:publish

@@ -149,6 +149,29 @@ pub fn label(root: &Path, dir: &Path) -> String {
     dir.strip_prefix(&root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| dir.display().to_string())
 }
 
+/// Runs Gradle tasks for some of the workspace's projects (`:apps:orders:build`), through its
+/// wrapper; Gradle builds the libraries they use as well. Libraries have no installDist.
+pub fn gradle_some(root: &Path, dirs: &[PathBuf], tasks: &[&str]) -> Result<()> {
+    let qualified = qualified_tasks(root, dirs, tasks);
+    let tasks: Vec<&str> = qualified.iter().map(String::as_str).collect();
+    gradle(root, &tasks)
+}
+
+/// `:apps:orders:build` and so on, for each project and task.
+fn qualified_tasks(root: &Path, dirs: &[PathBuf], tasks: &[&str]) -> Vec<String> {
+    let mut qualified = Vec::new();
+    for dir in dirs {
+        let label = label(root, dir);
+        for task in tasks {
+            if *task == "installDist" && label.starts_with("libs/") {
+                continue;
+            }
+            qualified.push(format!(":{}:{task}", label.replace('/', ":")));
+        }
+    }
+    qualified
+}
+
 /// Runs Gradle tasks for every project in the workspace, through its wrapper.
 pub fn gradle(root: &Path, tasks: &[&str]) -> Result<()> {
     let script = root.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
@@ -993,6 +1016,8 @@ mod tests {
         assert_eq!(resolve(Path::new("all"), &root), PathBuf::from("all"));
         assert_eq!(resolve(Path::new("nope"), &root), PathBuf::from("nope"));
         assert!(at(&root.join("nope")).is_none(), "a missing folder isn't the workspace's root");
+        let tasks = qualified_tasks(&root, &[root.join("apps/orders"), root.join("libs/shared")], &["build", "installDist"]);
+        assert_eq!(tasks, vec![":apps:orders:build", ":apps:orders:installDist", ":libs:shared:build"]);
 
         generate_library(&root, "shared", &ProjectOptions::default(), false).unwrap();
         let library = Project::load(&root.join("libs/shared")).unwrap();
