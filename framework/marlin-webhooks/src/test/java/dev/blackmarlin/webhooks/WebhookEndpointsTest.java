@@ -66,4 +66,29 @@ class WebhookEndpointsTest {
             assertEquals(0, app.get(Db.class).queryOne("select count(*) from marlin_webhook_deliveries", row -> row.getInt(1)).orElseThrow());
         }
     }
+
+    @Test
+    void theDevUiSeesEndpointsAndDeliveriesButNeverASecretOnlyInDev() throws Exception {
+        try (Receiver receiver = new Receiver();
+             TestApp app = TestApp.builder(WebhooksTestModule.class).property("marlin.dev.enabled", "true").start()) {
+            TestClient admin = app.client().as(TestUser.of("ops").roles("admin"));
+            String secret = (String) admin.post("/webhooks/endpoints", Map.of("url", receiver.url("/hooks"), "events", List.of("*")))
+                .json(Map.class).get("secret");
+            app.client().post("/orders/o-1/pay", Map.of());
+            assertTrue(app.get(Queues.class).awaitIdle(Duration.ofSeconds(10)));
+
+            var status = app.client().get("/_marlin/api/webhooks");
+            assertEquals(200, status.status(), status.body());
+            assertFalse(status.body().contains(secret.substring(6)), "no secret");
+            Map<?, ?> body = status.json(Map.class);
+            assertEquals(8, ((Number) body.get("attempts")).intValue());
+            Map<?, ?> delivery = (Map<?, ?>) ((List<?>) body.get("deliveries")).getFirst();
+            assertEquals("SUCCEEDED", delivery.get("status"));
+            assertEquals(receiver.url("/hooks"), delivery.get("url"));
+            assertEquals(1, ((List<?>) body.get("endpoints")).size());
+        }
+        try (TestApp app = TestApp.builder(WebhooksTestModule.class).start()) {
+            assertEquals(404, app.client().get("/_marlin/api/webhooks").status());
+        }
+    }
 }
