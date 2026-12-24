@@ -1,0 +1,22 @@
+marlin:
+  webhooks:
+    # Retries at once, so tests don't wait for the backoff.
+    backoff: none
+    # Test secrets for the incoming routes in IncomingController.
+    incoming:
+      standard:
+        secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw
+      stripe:
+        secret: whsec_test_new
+        previous-secret: whsec_test_old
+      github:
+        secret: github-test-secret
+      paystack:
+        secret: sk_test_paystack
+      partner:
+        scheme: hmac
+        secret: partner-test-secret
+        header: X-Partner-Signature
+        encoding: base64
+        prefix: "sha256="
+        id-header: X-Partner-Delivery

@@ -56,6 +56,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.data.Stored", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker", "dev.blackmarlin.locks.Leader",
+    "dev.blackmarlin.webhooks.VerifyWebhook",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
@@ -70,6 +71,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String A = "dev.blackmarlin.annotations.";
     private static final String CONTEXT = "dev.blackmarlin.core.http.Context";
     private static final String GUARD = "dev.blackmarlin.core.http.Guard";
+    private static final String VERIFY_WEBHOOK = "dev.blackmarlin.webhooks.VerifyWebhook";
     private static final String CURRENT_USER = "dev.blackmarlin.core.access.CurrentUser";
     private static final String ACCESS_RULE = "dev.blackmarlin.core.access.AccessRule";
     private static final String ACCESS_CHECK = "dev.blackmarlin.core.access.AccessCheck";
@@ -904,6 +906,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (!route) {
                     error(element, "@Idempotent goes on a route method. Add @Post, @Put, @Patch or @Delete to "
                         + element.getSimpleName() + ", or remove @Idempotent.");
+                }
+            }
+        }
+        TypeElement verifyWebhook = processingEnv.getElementUtils().getTypeElement(VERIFY_WEBHOOK);
+        if (verifyWebhook != null) {
+            for (Element element : round.getElementsAnnotatedWith(verifyWebhook)) {
+                if (element instanceof TypeElement) {
+                    if (annotation(element, A + "Controller") == null) {
+                        error(element, "@VerifyWebhook on a class goes on a @Controller, where it checks each route. Add @Controller to "
+                            + element.getSimpleName() + ", or put @VerifyWebhook on its route methods.");
+                    }
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
+                    error(element, "@VerifyWebhook goes on a route method or a @Controller. Add @Post to " + element.getSimpleName()
+                        + ", or remove @VerifyWebhook.");
                 }
             }
         }
@@ -2202,6 +2218,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                     interceptorExprs.add("new dev.blackmarlin.core.http.QueryBudgetInterceptor(" + budgetValue + ", "
                         + q(httpMethod + " " + path) + ")");
                 }
+                String webhookExpr = verifyWebhook(controller, method, access.isPublic());
+                if (webhookExpr != null) {
+                    interceptorExprs.add(webhookExpr);
+                }
                 AnnotationMirror rateLimit = annotation(method, A + "RateLimit");
                 if (rateLimit == null) {
                     rateLimit = annotation(controller, A + "RateLimit");
@@ -2810,6 +2830,35 @@ public final class MarlinProcessor extends AbstractProcessor {
         private String rateLimitBy(AnnotationMirror rateLimit) {
             Object by = value(rateLimit, "by").getValue();
             return by instanceof javax.lang.model.element.VariableElement v ? v.getSimpleName().toString() : by.toString();
+        }
+
+        /**
+         * The interceptor {@code @VerifyWebhook} adds (ADR 0060), from the method or else the
+         * controller, or null when neither has one or after reporting a misuse.
+         */
+        private String verifyWebhook(TypeElement controller, ExecutableElement method, boolean isPublic) {
+            AnnotationMirror verify = annotation(method, VERIFY_WEBHOOK);
+            String where = "";
+            if (verify == null) {
+                verify = annotation(controller, VERIFY_WEBHOOK);
+                where = " (from " + controller.getSimpleName() + ")";
+            }
+            if (verify == null) {
+                return null;
+            }
+            String name = string(verify, "value");
+            if (!name.matches("[a-z0-9][a-z0-9_-]*")) {
+                fail(method, "@VerifyWebhook(" + q(name) + ")" + where + " names its settings under marlin.webhooks.incoming: use"
+                    + " lower-case letters, digits, '-' and '_', such as @VerifyWebhook(\"stripe\").");
+                return null;
+            }
+            if (!isPublic) {
+                fail(method, "@VerifyWebhook(" + q(name) + ")" + where + " is on " + controller.getSimpleName() + "."
+                    + method.getSimpleName() + ", which callers must sign in to, but webhook senders don't sign in: it would"
+                    + " answer 401 before the signature is checked. Add @Public to the route; the signature proves the sender.");
+                return null;
+            }
+            return "new dev.blackmarlin.webhooks.VerifyWebhookInterceptor(" + appVar + ", " + q(name) + ")";
         }
 
         /** The interceptor {@code @Idempotent} adds, or null after reporting a misuse. */

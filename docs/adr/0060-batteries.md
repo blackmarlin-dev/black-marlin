@@ -1,6 +1,6 @@
 # 0060. Batteries
 
-**Status:** proposed; phase 1 before launch · **Date:** 2026-12-24 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0033](0033-typescript-client.md)
+**Status:** accepted; phase 1 being built (webhooks done) · **Date:** 2026-12-24 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0033](0033-typescript-client.md)
 
 ## Context
 Marlin covers the plumbing: HTTP, data, security, queues, events, mail, files, locks. Above that
@@ -101,6 +101,33 @@ The CLI grows alongside the batteries:
 4. The admin screen and payments.
 
 ADR 0061 (audit logs) is built on its own, first after launch.
+
+## Phase 1 as built: webhooks
+- **Module and installation.** marlin-webhooks needs marlin-queue. `marlin add webhooks` needs
+  `postgres` and `queue`, and writes:
+  - the `marlin_webhooks` migration;
+  - `webhooks/WebhooksModule`, which imports the modules that provide `Db` and `Queues`;
+  - `WebhookEndpointsController`, under `@Roles("admin")`, and its test.
+- **Delivery.** `Webhooks` registers its own worker on the `webhooks` queue, as marlin-mail does.
+  - The body is `{"type", "timestamp", "data"}`, signed for each of the endpoint's current
+    secrets (two during a rotation's overlap).
+  - Redirects aren't followed. 2xx succeeds. 410 turns the endpoint off at once.
+  - Defaults: 8 attempts with `exponential 30s`. After 5 deliveries in a row fail every
+    attempt, the endpoint is turned off.
+- **Addresses.** Customers choose the URLs, so outside the dev and test profiles endpoints need
+  https and an address that isn't loopback, private, link-local, carrier-grade NAT or unique
+  local. The address is checked when the endpoint is added and again before each delivery.
+  - DNS can still change between the check and the connection; an egress proxy closes that gap
+    where it matters.
+- **Tenancy.** The builder takes the current tenant as a `Supplier<String>`, so marlin-webhooks
+  doesn't depend on marlin-data's `Tenants`.
+- **Receiving.**
+  - `@VerifyWebhook` is read by the processor by name and becomes an interceptor that runs
+    before the route's other interceptors. The build refuses it on a route that isn't `@Public`.
+  - Repeats are found in the app's `IdempotencyStore`: by the sender's delivery id where it
+    sends one, otherwise by a hash of the signature. A handled repeat gets 200 without running
+    the handler; a failed handler is forgotten, so a retry runs it again.
+- **Not yet.** The Dev UI section for webhooks and flags comes with the flags step.
 
 ## Not doing
 - A plugin marketplace or third-party plugin loading at runtime. A battery is a module the
