@@ -59,7 +59,7 @@ struct Cli {
     json: bool,
 
     /// Project folder. Default: the nearest folder upwards with a marlin.yml. In a workspace,
-    /// `marlin add` and `marlin dev` also take several (`orders,payment`) or `all` apps.
+    /// `marlin add`, `marlin remove` and `marlin dev` also take several (`orders,payment`) or `all` apps.
     #[arg(long, global = true, value_name = "DIR")]
     project: Option<PathBuf>,
 
@@ -494,7 +494,8 @@ fn start_dir(dir: &Option<PathBuf>) -> anyhow::Result<PathBuf> {
 }
 
 fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
-    let dir = cli.project.clone();
+    let cwd = std::env::current_dir()?;
+    let dir = cli.project.as_deref().map(|d| workspace::resolve(d, &cwd));
     match cli.command {
         Command::New(args) => new_project::run(args).map(Some),
         Command::Generate(args) => {
@@ -513,7 +514,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let cwd = std::env::current_dir()?;
             if let Some(dirs) = dir.as_deref().map(|d| workspace::listed(d, &cwd)).transpose()?.flatten() {
                 let names = capability_names(&names, check)?;
-                return add_to_projects(&dirs, &cwd, &names, force, dry_run).map(Some);
+                return each_project(&dirs, &cwd, "add", &names, |project| add_to_project(project, &names, force, dry_run)).map(Some);
             }
             // At a workspace's root: one pipeline for it, or files in each app or library.
             if let Some(root) = workspace::at(&start_dir(&dir)?) {
@@ -537,6 +538,41 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             add_to_project(&project, &names, force, dry_run).map(Some)
         }
         Command::Remove { capabilities: names, dry_run, path, force, yes, no_check } => {
+            let code_only = "--path, --force, --yes and --no-check are for removing code, such as `marlin remove co OrdersController --force`; \
+                             removing a capability takes --dry-run only.";
+            let check = |name: &str| if deploy::is_target(name) { Ok(()) } else { capabilities::check_name(name) };
+            // --project orders,payment or all, and the workspace's root: capabilities and deployment files only.
+            let cwd = std::env::current_dir()?;
+            let listed = dir.as_deref().map(|d| workspace::listed(d, &cwd)).transpose()?.flatten();
+            let root = if listed.is_none() { workspace::at(&start_dir(&dir)?) } else { None };
+            if listed.is_some() || root.is_some() {
+                if remove_code::is_code(&names) {
+                    anyhow::bail!("removing code works in one project: run it in the app's or library's folder, or here with --project apps/<app>.");
+                }
+                if path.is_some() || force || yes || no_check {
+                    anyhow::bail!(code_only);
+                }
+            }
+            if let Some(dirs) = listed {
+                let names = capability_names(&names, check)?;
+                return each_project(&dirs, &cwd, "remove", &names, |project| remove_from_project(project, &names, dry_run)).map(Some);
+            }
+            if let Some(root) = root {
+                let given: Vec<&str> = names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).collect();
+                let names = capability_names(&names, |name| {
+                    if deploy::is_target(name) {
+                        return Ok(());
+                    }
+                    capabilities::check_name(name)?;
+                    anyhow::bail!(
+                        "`marlin remove {name}` removes from apps and libraries, not from the workspace. Run it in an app's folder, \
+                         or here: `marlin remove {list} --project all` for every app, or `--project orders,payment` for some. At the \
+                         workspace's root on its own, marlin remove takes docker, kubernetes, github-actions, gitlab-ci and publish.",
+                        list = given.join(" ")
+                    )
+                })?;
+                return each_capability(&names, "remove", "removed", |name| deploy::remove_from_workspace(&root, name, dry_run)).map(Some);
+            }
             let project = project::Project::find(dir.as_deref())?;
             if remove_code::is_code(&names) {
                 let args = remove_code::Args {
@@ -555,17 +591,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 anyhow::bail!(error);
             }
             if path.is_some() || force || yes || no_check {
-                anyhow::bail!(
-                    "--path, --force, --yes and --no-check are for removing code, such as `marlin remove co OrdersController --force`; \
-                     removing a capability takes --dry-run only."
-                );
+                anyhow::bail!(code_only);
             }
-            let names = capability_names(&names, |name| if name == "publish" { Ok(()) } else { capabilities::check_name(name) })?;
-            each_capability(&names, "remove", "removed", |name| match name {
-                "publish" => workspace::unpublish(&project, dry_run),
-                _ => capabilities::remove(&project, name, dry_run),
-            })
-            .map(Some)
+            let names = capability_names(&names, check)?;
+            remove_from_project(&project, &names, dry_run).map(Some)
         }
         Command::Start { profile, watch } => {
             let project = project::Project::find(dir.as_deref())?;
@@ -784,15 +813,30 @@ fn add_to_project(project: &project::Project, names: &[String], force: bool, dry
     })
 }
 
-/// `marlin add ... --project a,b`: the capabilities in each project in turn, under its name. A
-/// failure says which projects are done and the command that finishes the rest.
-fn add_to_projects(dirs: &[PathBuf], cwd: &std::path::Path, names: &[String], force: bool, dry_run: bool) -> anyhow::Result<Output> {
+/// `marlin remove` in one app or library: capabilities, deployment files and publishing.
+fn remove_from_project(project: &project::Project, names: &[String], dry_run: bool) -> anyhow::Result<Output> {
+    each_capability(names, "remove", "removed", |name| match name {
+        "publish" => workspace::unpublish(project, dry_run),
+        target if deploy::is_target(target) => deploy::remove(project, target, dry_run),
+        _ => capabilities::remove(project, name, dry_run),
+    })
+}
+
+/// `marlin add|remove ... --project a,b`: `step` in each project in turn, under its name. A failure
+/// says which projects are done and the command that finishes the rest.
+fn each_project(
+    dirs: &[PathBuf],
+    cwd: &std::path::Path,
+    verb: &str,
+    names: &[String],
+    step: impl Fn(&project::Project) -> anyhow::Result<Output>,
+) -> anyhow::Result<Output> {
     let root = workspace::containing(cwd).unwrap_or_else(|| cwd.to_path_buf());
     let labels: Vec<String> = dirs.iter().map(|d| workspace::label(&root, d)).collect();
     let mut texts = Vec::new();
     let mut results = Vec::new();
     for (i, dir) in dirs.iter().enumerate() {
-        let outcome = project::Project::load(dir).and_then(|p| add_to_project(&p, names, force, dry_run));
+        let outcome = project::Project::load(dir).and_then(|p| step(&p));
         match outcome {
             Ok(out) => {
                 let body: Vec<String> = out.text.lines().map(|l| if l.is_empty() { String::new() } else { format!("  {l}") }).collect();
@@ -801,11 +845,11 @@ fn add_to_projects(dirs: &[PathBuf], cwd: &std::path::Path, names: &[String], fo
             }
             Err(error) => {
                 let done = if i == 0 { String::new() } else { format!("Done in {}. ", labels[..i].join(", ")) };
-                // One way on: the whole command again, as adding what's already there changes nothing.
+                // One way on: the whole command again, as what's already done is skipped.
                 let error = format!("{error:#}");
                 let error = error.lines().filter(|l| !l.starts_with("Fix that, then run")).collect::<Vec<_>>().join("\n");
                 anyhow::bail!(
-                    "{done}{}: {error}\nFix that, then run `marlin add {} --project {}` for the rest; what's already added stays as it is.",
+                    "{done}{}: {error}\nFix that, then run `marlin {verb} {} --project {}` for the rest; what's already done stays as it is.",
                     labels[i],
                     names.join(" "),
                     labels[i..].join(",")

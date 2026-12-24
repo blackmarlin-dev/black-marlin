@@ -8,8 +8,10 @@
 //! - github-actions, gitlab-ci: a pipeline that builds and tests, then publishes the image.
 //! - publish (a workspace's libraries): see `workspace::publish`.
 //!
-//! In a workspace (ADR 0056), Docker and Kubernetes files go in each app's folder, and one
-//! pipeline at the root builds everything and publishes an image for each app with a Dockerfile.
+//! In a workspace (ADR 0056), Dockerfiles and Kubernetes files go in each app's folder; one
+//! compose.yaml at the root runs every app and one container per service (one Postgres with a
+//! database per app), and one pipeline at the root builds everything and publishes an image for
+//! each app with a Dockerfile.
 //!
 //! Every file ends with a `marlin:generated <hash>` line. Running the command again replaces a
 //! file only while that hash still matches, so files you've edited are kept unless `--force`.
@@ -102,6 +104,10 @@ pub fn is_target(name: &str) -> bool {
 
 /// Writes the files for `target`.
 pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Result<Output> {
+    add_in(project, target, force, dry_run, true)
+}
+
+fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace_compose_too: bool) -> Result<Output> {
     if target == "publish" {
         return crate::workspace::publish(project, dry_run);
     }
@@ -138,11 +144,21 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
     }
     // A new Dockerfile joins the workspace's pipeline, which publishes an image per app.
     let mut pipeline = Report::default();
+    let mut compose_report = Report::default();
+    let mut compose_deleted = Vec::new();
     if let (Some(root), "docker") = (&project.workspace, target) {
         refresh_pipelines(root, force, dry_run, &mut pipeline)?;
+        if workspace_compose_too {
+            refresh_workspace_compose(root, force, dry_run, &mut compose_report, &mut compose_deleted)?;
+        }
     }
     let found = services(project);
     let next = match target {
+        "docker" if project.workspace.is_some() => format!(
+            "marlin build && docker build -t {} .   The workspace's compose.yaml runs this app with the others and the \
+             services they use: docker compose up -d at its root for `marlin dev`.",
+            image(project)
+        ),
         "docker" if found.is_empty() => format!(
             "marlin build && docker build -t {} .   The app uses no services, so there's no compose.yaml; \
              rerun `marlin add docker` after `marlin add postgres`, `marlin add redis` or `marlin add kafka`.",
@@ -172,6 +188,7 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
     for f in &pipeline.kept {
         text.push_str(&format!("Kept the workspace's {f}: it has your edits. Add {} to its list of apps yourself.\n", name(project)));
     }
+    text.push_str(&workspace_compose_text(&compose_report, &compose_deleted, dry_run));
     text.push_str(&format!("Next: {next}\n"));
     Ok(Output::new(
         json!({ "target": target, "dryRun": dry_run, "written": report.written, "unchanged": report.unchanged,
@@ -222,12 +239,63 @@ pub fn add_to_workspace(root: &Path, target: &str, force: bool, dry_run: bool) -
     for dir in members {
         let label = format!("{group}/{}", dir.file_name().unwrap_or_default().to_string_lossy());
         let project = Project::load(&dir)?;
-        let out = add(&project, target, force, dry_run).map_err(|e| anyhow::anyhow!("{label}: {e:#}"))?;
+        let out = add_in(&project, target, force, dry_run, false).map_err(|e| anyhow::anyhow!("{label}: {e:#}"))?;
         let body: Vec<String> = out.text.lines().map(|l| format!("  {l}")).collect();
         texts.push(format!("{label}:\n{}", body.join("\n")));
         results.push(json!({ "project": label, "result": out.json }));
     }
+    if target == "docker" {
+        let mut report = Report::default();
+        let mut deleted = Vec::new();
+        refresh_workspace_compose(root, force, dry_run, &mut report, &mut deleted)?;
+        let mut body = workspace_compose_text(&report, &deleted, dry_run);
+        if root.join("compose.yaml").exists() || (dry_run && !report.written.is_empty()) {
+            body.push_str(&workspace_compose_next(root));
+        }
+        let lines: Vec<String> = body.lines().map(|l| format!("  {l}")).collect();
+        texts.push(format!("The workspace:\n{}", lines.join("\n")));
+        results.push(json!({ "project": ".", "result": { "written": report.written, "unchanged": report.unchanged,
+                                                         "kept": report.kept, "deleted": deleted } }));
+    }
     Ok(Output::new(serde_json::Value::Array(results), texts.join("\n\n") + "\n"))
+}
+
+/// What happened to the workspace's compose.yaml (and the apps' old ones), one line each.
+fn workspace_compose_text(report: &Report, deleted: &[String], dry_run: bool) -> String {
+    let mut text = String::new();
+    for f in &report.written {
+        text.push_str(&format!("{} the workspace's {f}\n", if dry_run { "Would write" } else { "Wrote" }));
+    }
+    for f in &report.unchanged {
+        text.push_str(&format!("Up to date: the workspace's {f}\n"));
+    }
+    for f in deleted {
+        let why = if f.contains('/') { ": the workspace's compose.yaml runs every app now" } else { ": nothing is left to run" };
+        text.push_str(&format!("{} {f}{why}\n", if dry_run { "Would delete" } else { "Deleted" }));
+    }
+    for f in &report.kept {
+        let advice = if f.contains('/') {
+            "the workspace's compose.yaml runs every app now, so delete it once you've moved your changes there"
+        } else {
+            "rerun with --force to rewrite it"
+        };
+        text.push_str(&format!("Kept {f}: it has your edits; {advice}.\n"));
+    }
+    text
+}
+
+fn workspace_compose_next(root: &Path) -> String {
+    let services: Vec<&str> = SERVICES
+        .iter()
+        .filter(|s| compose_apps(root).iter().any(|a| uses(&a.found, s.name)))
+        .map(|s| s.name)
+        .collect();
+    let mut next = String::from("Next: ");
+    if !services.is_empty() {
+        next.push_str(&format!("docker compose up -d starts {} for `marlin dev`; ", services.join(", ")));
+    }
+    next.push_str("marlin build && docker compose --profile apps up --build runs the apps too.\n");
+    next
 }
 
 /// The apps in a workspace with a Dockerfile, whose images the workspace's pipeline publishes.
@@ -266,7 +334,17 @@ pub fn refresh(project: &Project) -> Result<String> {
     let mut report = Report::default();
     let mut deleted = Vec::new();
     let compose_file = project.root.join("compose.yaml");
-    if compose_file.exists() {
+    let mut workspace_text = String::new();
+    if let Some(root) = &project.workspace {
+        if root.join("compose.yaml").exists() {
+            let (mut r, mut d) = (Report::default(), Vec::new());
+            refresh_workspace_compose(root, false, false, &mut r, &mut d)?;
+            // An app's old compose.yaml you've edited is mentioned by `marlin add docker`, not here.
+            r.unchanged.clear();
+            r.kept.retain(|f| !f.contains('/'));
+            workspace_text = workspace_compose_text(&r, &d, false);
+        }
+    } else if compose_file.exists() {
         let found = services(project);
         if found.is_empty() {
             let text = std::fs::read_to_string(&compose_file).unwrap_or_default();
@@ -312,6 +390,7 @@ pub fn refresh(project: &Project) -> Result<String> {
     for f in &report.kept {
         text.push_str(&format!("Kept {f}: it has your edits, so take out what the app no longer uses yourself.\n"));
     }
+    text.push_str(&workspace_text);
     Ok(text)
 }
 
@@ -357,7 +436,8 @@ pub fn hint_after_capability(project: &Project, capability: &str) -> Option<Stri
     }
     let mut stale = Vec::new();
     for (file, command) in [("compose.yaml", "marlin add docker"), ("k8s/overlays/dev/kustomization.yaml", "marlin add kubernetes")] {
-        let has_file = project.root.join(file).exists() || (file == "compose.yaml" && project.root.join("Dockerfile").exists());
+        let in_workspace = file == "compose.yaml" && project.workspace.as_ref().is_some_and(|w| w.join(file).exists());
+        let has_file = in_workspace || project.root.join(file).exists() || (file == "compose.yaml" && project.root.join("Dockerfile").exists());
         if has_file {
             stale.push(command);
         }
@@ -397,7 +477,8 @@ fn docker(project: &Project, with_compose: bool) -> Vec<(PathBuf, String)> {
         (project.root.join(".dockerignore"), DOCKERIGNORE.replace("{{name}}", &n)),
     ];
     let found = services(project);
-    if with_compose && !found.is_empty() {
+    // A workspace app runs from the workspace's compose.yaml instead.
+    if with_compose && project.workspace.is_none() && !found.is_empty() {
         files.push((project.root.join("compose.yaml"), compose(project, &found)));
     }
     files
@@ -470,13 +551,23 @@ fn compose(project: &Project, found: &[&Service]) -> String {
         s.push_str(&format!("      {}:\n        condition: service_healthy\n", service.name));
     }
     s.push_str("    restart: unless-stopped\n");
+    s.push_str(&infrastructure(found, Some(&db)));
+    s
+}
+
+/// The services' own containers, and their volumes, for compose.yaml. With `db`, Postgres starts
+/// with that database; without, the workspace's `databases` job makes one per app.
+fn infrastructure(found: &[&Service], db: Option<&str>) -> String {
+    let mut s = String::new();
     if uses(found, "postgres") {
         s.push_str(&format!(
-            "\n  postgres:\n    image: {POSTGRES_IMAGE}\n    environment:\n      POSTGRES_DB: {db}\n      \
+            "\n  postgres:\n    image: {POSTGRES_IMAGE}\n    environment:\n{db_line}      \
              POSTGRES_USER: ${{DB_USER:-postgres}}\n      POSTGRES_PASSWORD: ${{DB_PASSWORD:-postgres}}\n    ports:\n      \
              - \"${{POSTGRES_PORT:-5432}}:5432\"\n    volumes:\n      - postgres-data:/var/lib/postgresql/data\n    \
-             healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U $${{POSTGRES_USER}} -d $${{POSTGRES_DB}}\"]\n      \
-             interval: 2s\n      timeout: 5s\n      retries: 30\n"
+             healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U $${{POSTGRES_USER}}{db_check}\"]\n      \
+             interval: 2s\n      timeout: 5s\n      retries: 30\n",
+            db_line = db.map(|d| format!("      POSTGRES_DB: {d}\n")).unwrap_or_default(),
+            db_check = if db.is_some() { " -d $${POSTGRES_DB}" } else { "" },
         ));
     }
     if uses(found, "mongo") {
@@ -527,6 +618,359 @@ fn compose(project: &Project, found: &[&Service]) -> String {
         s.push_str("  mongo-data:\n");
     }
     s
+}
+
+// ---------------------------------------------------------------------------------------------
+// The workspace's compose.yaml
+
+/// Names the services take in the workspace's compose.yaml; an app with one of them is `<name>-app`.
+const INFRASTRUCTURE: [&str; 6] = ["postgres", "mongo", "redis", "consul", "kafka", "databases"];
+
+/// A workspace app, as the workspace's compose.yaml sees it.
+struct ComposeApp {
+    /// Its folder, which is also its Gradle project and build/install/<folder>.
+    folder: String,
+    /// Its key in compose.yaml, which other containers reach it by.
+    key: String,
+    /// The name other apps' clients find it by (`service: <name>`), as `marlin dev` tells them.
+    service: String,
+    /// The port it listens on in its container (the prod profile's).
+    port: String,
+    /// The port it gets on your machine: its own, as in `marlin dev`, so the apps don't collide.
+    host_port: String,
+    db: String,
+    found: Vec<&'static Service>,
+    /// Whether it has a Dockerfile, so compose.yaml can build and run it.
+    imaged: bool,
+}
+
+fn compose_apps(root: &Path) -> Vec<ComposeApp> {
+    let mut apps = Vec::new();
+    for dir in crate::workspace::projects(root, "apps") {
+        let Ok(project) = Project::load(&dir) else { continue };
+        let folder = name(&project);
+        let values = crate::config_cmd::values(&project, "prod").unwrap_or_default();
+        let service = values.get("app.name").filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| project.name.clone());
+        let key = if INFRASTRUCTURE.contains(&folder.as_str()) { format!("{folder}-app") } else { folder.clone() };
+        apps.push(ComposeApp {
+            key,
+            service,
+            port: prod_port(&project),
+            host_port: crate::run::app_port(&project, None),
+            db: db_name(&project),
+            found: services(&project),
+            imaged: dir.join("Dockerfile").is_file(),
+            folder,
+        });
+    }
+    apps
+}
+
+/// The workspace's compose.yaml: one container for each service any app uses (one Postgres with a
+/// database per app), and each app with a Dockerfile. None when there is nothing to run.
+fn workspace_compose(root: &Path) -> Option<String> {
+    let apps = compose_apps(root);
+    let found: Vec<&Service> = SERVICES.iter().filter(|s| apps.iter().any(|a| uses(&a.found, s.name))).collect();
+    let imaged: Vec<&ComposeApp> = apps.iter().filter(|a| a.imaged).collect();
+    if found.is_empty() && imaged.is_empty() {
+        return None;
+    }
+    let env_name = |key: &str| format!("{}_PORT", key.to_uppercase().replace('-', "_"));
+    let mut ports: Vec<String> = imaged.iter().map(|a| env_name(&a.key)).collect();
+    ports.extend(found.iter().map(|s| format!("{}_PORT", s.name.to_uppercase())));
+    let ports = match ports.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => ports.join(""),
+    };
+    let databases: Vec<&str> = apps.iter().filter(|a| uses(&a.found, "postgres")).map(|a| a.db.as_str()).collect();
+
+    let mut s = String::new();
+    s.push_str("# The workspace's apps and the services they use, from each app's build.gradle.kts. `marlin add\n");
+    s.push_str("# docker` rewrites this file after `marlin add` or `marlin remove` in an app, unless you've edited it.\n#\n");
+    if !found.is_empty() {
+        s.push_str("#   docker compose up -d                                       # the services, for `marlin dev`\n");
+    }
+    if !imaged.is_empty() {
+        s.push_str("#   marlin build && docker compose --profile apps up --build   # the apps too, as in production\n");
+    }
+    s.push_str("#\n");
+    if !databases.is_empty() {
+        s.push_str("# One Postgres holds a database for each app that uses it; the other services are shared too.\n");
+    }
+    s.push_str("# Values come from .env when it has them; the ports on your machine can be moved with\n");
+    s.push_str(&format!("# {ports} there.\n"));
+    s.push_str(&format!("name: {}\n\nservices:\n", crate::workspace::workspace_name(root)));
+    for (i, app) in imaged.iter().enumerate() {
+        if i > 0 {
+            s.push('\n');
+        }
+        let port = &app.port;
+        s.push_str(&format!("  {}:\n    profiles: [apps]\n    build: apps/{}\n    image: {}:latest\n", app.key, app.folder, app.folder));
+        s.push_str(&format!("    ports:\n      - \"${{{}:-{}}}:{port}\"\n", env_name(&app.key), app.host_port));
+        s.push_str(&format!("    env_file:\n      - path: apps/{}/.env\n        required: false\n", app.folder));
+        s.push_str("    environment:\n      MARLIN_PROFILE: prod\n");
+        if uses(&app.found, "postgres") {
+            s.push_str(&format!("      DB_URL: jdbc:postgresql://postgres:5432/{}\n", app.db));
+            s.push_str("      DB_USER: ${DB_USER:-postgres}\n      DB_PASSWORD: ${DB_PASSWORD:-postgres}\n");
+        }
+        if uses(&app.found, "mongo") {
+            s.push_str(&format!("      MONGO_URL: mongodb://mongo:27017/?replicaSet=rs0\n      MONGO_DATABASE: {}\n", app.db));
+        }
+        if uses(&app.found, "redis") {
+            s.push_str("      REDIS_URL: redis://redis:6379\n");
+        }
+        if uses(&app.found, "consul") {
+            s.push_str("      CONSUL_URL: http://consul:8500\n");
+        }
+        if uses(&app.found, "kafka") {
+            s.push_str("      KAFKA_BOOTSTRAP_SERVERS: kafka:29092\n");
+        }
+        // The other apps by the names their clients use, as `marlin dev` passes them.
+        let mut args: Vec<String> = imaged
+            .iter()
+            .filter(|other| other.key != app.key)
+            .map(|other| format!("--marlin.discovery.services.{}=http://{}:{}", other.service, other.key, other.port))
+            .collect();
+        if uses(&app.found, "kafka") {
+            args.push("--marlin.kafka.create-topics=true".to_string());
+        }
+        if !args.is_empty() {
+            if uses(&app.found, "kafka") {
+                s.push_str("    # The other apps by name, and topics made here: the prod profile expects them to exist.\n");
+            } else {
+                s.push_str("    # The other apps, by the names their clients use.\n");
+            }
+            s.push_str("    command:\n");
+            for arg in &args {
+                s.push_str(&format!("      - \"{arg}\"\n"));
+            }
+        }
+        if !app.found.is_empty() {
+            s.push_str("    depends_on:\n");
+            for service in &app.found {
+                let (key, condition) =
+                    if service.name == "postgres" { ("databases", "service_completed_successfully") } else { (service.name, "service_healthy") };
+                s.push_str(&format!("      {key}:\n        condition: {condition}\n"));
+            }
+        }
+        s.push_str("    restart: unless-stopped\n");
+    }
+    s.push_str(&infrastructure(&found, None));
+    if !databases.is_empty() {
+        // Before the volumes, which infrastructure() ends with.
+        let job = format!(
+            "\n  # Makes each app's database when it's missing, then exits. It runs with every `up`, so an app\n  \
+             # added later gets its database too.\n  databases:\n    image: {POSTGRES_IMAGE}\n    environment:\n      \
+             PGHOST: postgres\n      PGUSER: ${{DB_USER:-postgres}}\n      PGPASSWORD: ${{DB_PASSWORD:-postgres}}\n    \
+             command:\n      - sh\n      - -c\n      - |\n        for db in {}; do\n          \
+             psql -tAc \"SELECT 1 FROM pg_database WHERE datname = '$$db'\" | grep -q 1 || psql -c \"CREATE DATABASE \\\"$$db\\\"\"\n        \
+             done\n    depends_on:\n      postgres:\n        condition: service_healthy\n",
+            databases.join(" ")
+        );
+        match s.find("\nvolumes:\n") {
+            Some(at) => s.insert_str(at, &job),
+            None => s.push_str(&job),
+        }
+    }
+    Some(s)
+}
+
+/// Writes the workspace's compose.yaml for what its apps use now, or deletes it (while unedited)
+/// when nothing is left. An app's own compose.yaml from before goes too, while unedited: the
+/// workspace's runs everything. Adds what it did to `report` and `deleted`.
+fn refresh_workspace_compose(root: &Path, force: bool, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
+    let path = root.join("compose.yaml");
+    match workspace_compose(root) {
+        Some(content) => write_generated(root, &path, &content, force, dry_run, report)?,
+        None => remove_generated(root, &path, dry_run, report, deleted)?,
+    }
+    for dir in crate::workspace::projects(root, "apps") {
+        remove_generated(root, &dir.join("compose.yaml"), dry_run, report, deleted)?;
+    }
+    Ok(())
+}
+
+/// Deletes a generated file you haven't edited; one you have goes into `report.kept`.
+fn remove_generated(root: &Path, path: &Path, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
+    let relative = path.strip_prefix(root).unwrap_or(path).display().to_string().replace('\\', "/");
+    if unedited(&text) == Some(true) {
+        if !dry_run {
+            std::fs::remove_file(path)?;
+        }
+        deleted.push(relative);
+    } else {
+        report.kept.push(relative);
+    }
+    Ok(())
+}
+
+/// Removes empty folders from `dir` upwards, stopping at `root`.
+fn prune_empty(root: &Path, dir: &Path) {
+    let mut current = Some(dir);
+    while let Some(d) = current {
+        if d == root || !d.starts_with(root) || std::fs::remove_dir(d).is_err() {
+            break;
+        }
+        current = d.parent();
+    }
+}
+
+/// The files `marlin add <target>` writes in an app, as they're found on disk now.
+fn target_files(project: &Project, target: &str) -> Vec<PathBuf> {
+    let root = &project.root;
+    match target {
+        "docker" => vec![root.join("Dockerfile"), root.join(".dockerignore"), root.join("compose.yaml")],
+        "github-actions" => vec![root.join(".github/workflows/ci.yml")],
+        "gitlab-ci" => vec![root.join(".gitlab-ci.yml")],
+        _ => {
+            let mut files = Vec::new();
+            let mut stack = vec![root.join("k8s")];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                for e in entries.flatten() {
+                    let path = e.path();
+                    if path.is_dir() { stack.push(path) } else { files.push(path) }
+                }
+            }
+            files.sort();
+            files
+        }
+    }
+}
+
+/// `marlin remove docker | kubernetes | github-actions | gitlab-ci`: deletes the files `marlin add`
+/// wrote, except those you've edited and Kubernetes' secrets.env, which hold your own values.
+pub fn remove(project: &Project, target: &str, dry_run: bool) -> Result<Output> {
+    remove_in(project, target, dry_run, true)
+}
+
+fn remove_in(project: &Project, target: &str, dry_run: bool, workspace_compose_too: bool) -> Result<Output> {
+    if target == "publish" {
+        return crate::workspace::unpublish(project, dry_run);
+    }
+    if let Some(workspace) = &project.workspace {
+        if project.library {
+            bail!("{} is a library and has no deployment files: apps that use it are what's deployed.", project.name);
+        }
+        if matches!(target, "github-actions" | "gitlab-ci") {
+            bail!(
+                "a workspace has one pipeline for all its apps. Run `marlin remove {target}` at the workspace's root ({}).",
+                workspace.display()
+            );
+        }
+    }
+    let target = if target == "k8s" { "kubernetes" } else { target };
+    let mut report = Report::default();
+    let mut deleted = Vec::new();
+    for path in target_files(project, target) {
+        if path.file_name().is_some_and(|f| f == "secrets.env") {
+            report.kept.push(project.relative(&path));
+            continue;
+        }
+        remove_generated(&project.root, &path, dry_run, &mut report, &mut deleted)?;
+    }
+    if !dry_run {
+        for dir in [project.root.join("k8s/overlays/dev"), project.root.join("k8s/overlays/prod"), project.root.join("k8s/base"), project.root.join(".github/workflows")] {
+            prune_empty(&project.root, &dir);
+        }
+    }
+    // The workspace's pipelines stop publishing this app's image, and its compose.yaml stops running it.
+    let mut workspace = Report::default();
+    let mut workspace_deleted = Vec::new();
+    if let (Some(root), "docker") = (&project.workspace, target) {
+        refresh_pipelines(root, false, dry_run, &mut workspace)?;
+        if workspace_compose_too {
+            refresh_workspace_compose(root, false, dry_run, &mut workspace, &mut workspace_deleted)?;
+            workspace.kept.retain(|f| !f.contains('/'));
+        }
+    }
+    let verb = if dry_run { "Would delete" } else { "Deleted" };
+    let mut text = String::new();
+    for f in &deleted {
+        text.push_str(&format!("{verb} {f}\n"));
+    }
+    for f in &report.kept {
+        if f.ends_with("secrets.env") {
+            text.push_str(&format!("Kept {f}: it holds your values. Delete it yourself once you don't need them.\n"));
+        } else {
+            text.push_str(&format!("Kept {f}: it has your edits. Delete it yourself if you don't need it.\n"));
+        }
+    }
+    for f in &workspace.written {
+        text.push_str(&format!("Updated the workspace's {f}\n"));
+    }
+    for f in &workspace_deleted {
+        text.push_str(&format!("{verb} the workspace's {f}\n"));
+    }
+    for f in &workspace.kept {
+        text.push_str(&format!("Kept the workspace's {f}: it has your edits, so take {} out of it yourself.\n", name(project)));
+    }
+    if text.is_empty() {
+        text.push_str(&format!("No {target} files here; nothing to remove.\n"));
+    }
+    Ok(Output::new(
+        json!({ "target": target, "dryRun": dry_run, "deleted": deleted, "kept": report.kept,
+                "workspace": { "written": workspace.written, "deleted": workspace_deleted, "kept": workspace.kept } }),
+        text,
+    ))
+}
+
+/// `marlin remove <target>` at a workspace's root: its pipeline, or the Docker or Kubernetes files of
+/// every app (and the workspace's compose.yaml), or publishing in every library.
+pub fn remove_from_workspace(root: &Path, target: &str, dry_run: bool) -> Result<Output> {
+    let target = if target == "k8s" { "kubernetes" } else { target };
+    if matches!(target, "github-actions" | "gitlab-ci") {
+        let file = if target == "github-actions" { root.join(".github/workflows/ci.yml") } else { root.join(".gitlab-ci.yml") };
+        let mut report = Report::default();
+        let mut deleted = Vec::new();
+        remove_generated(root, &file, dry_run, &mut report, &mut deleted)?;
+        if !dry_run {
+            prune_empty(root, &root.join(".github/workflows"));
+        }
+        let verb = if dry_run { "Would delete" } else { "Deleted" };
+        let mut text: String = deleted.iter().map(|f| format!("{verb} {f}\n")).collect();
+        for f in &report.kept {
+            text.push_str(&format!("Kept {f}: it has your edits. Delete it yourself if you don't need it.\n"));
+        }
+        if text.is_empty() {
+            text.push_str(&format!("No {target} pipeline here; nothing to remove.\n"));
+        }
+        return Ok(Output::new(json!({ "target": target, "dryRun": dry_run, "deleted": deleted, "kept": report.kept }), text));
+    }
+    let group = if target == "publish" { "libs" } else { "apps" };
+    let mut texts = Vec::new();
+    let mut results = Vec::new();
+    for dir in crate::workspace::projects(root, group) {
+        let label = format!("{group}/{}", dir.file_name().unwrap_or_default().to_string_lossy());
+        let project = Project::load(&dir)?;
+        let out = match target {
+            "publish" => crate::workspace::unpublish(&project, dry_run),
+            _ => remove_in(&project, target, dry_run, false),
+        }
+        .map_err(|e| anyhow::anyhow!("{label}: {e:#}"))?;
+        let body: Vec<String> = out.text.lines().map(|l| format!("  {l}")).collect();
+        texts.push(format!("{label}:\n{}", body.join("\n")));
+        results.push(json!({ "project": label, "result": out.json }));
+    }
+    if target == "docker" {
+        let mut report = Report::default();
+        let mut deleted = Vec::new();
+        remove_generated(root, &root.join("compose.yaml"), dry_run, &mut report, &mut deleted)?;
+        refresh_pipelines(root, false, dry_run, &mut report)?;
+        let verb = if dry_run { "Would delete" } else { "Deleted" };
+        let mut lines: Vec<String> = deleted.iter().map(|f| format!("  {verb} {f}")).collect();
+        lines.extend(report.written.iter().map(|f| format!("  Updated {f}: it publishes no images now")));
+        lines.extend(report.kept.iter().map(|f| format!("  Kept {f}: it has your edits. Delete it yourself if you don't need it.")));
+        if !lines.is_empty() {
+            texts.push(format!("The workspace:\n{}", lines.join("\n")));
+        }
+        results.push(json!({ "project": ".", "result": { "deleted": deleted, "kept": report.kept, "written": report.written } }));
+    }
+    if texts.is_empty() {
+        texts.push(format!("The workspace has no {group} with {target} files; nothing to remove."));
+    }
+    Ok(Output::new(serde_json::Value::Array(results), texts.join("\n\n") + "\n"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1254,7 +1698,7 @@ pub(crate) fn hash(text: &str) -> String {
 const MARK: &str = "marlin:generated ";
 
 /// `content` with the line that records it was generated. Every file this writes takes `#` comments.
-fn stamped(content: &str) -> String {
+pub(crate) fn stamped(content: &str) -> String {
     format!("{}\n# {MARK}{} (rerun `marlin add` to update; edit and it's kept)\n", content.trim_end(), hash(content.trim_end()))
 }
 

@@ -161,6 +161,27 @@ the other half:
   after the app's folder, which is its Gradle project name. `marlin g app` now writes a Dockerfile,
   as `marlin new` does. In a library the commands refuse, since libraries aren't deployed. At the
   root, `marlin add docker` and `marlin add kubernetes` run for every app.
+- **One compose.yaml per workspace (2026-12-24).** Per-app compose files each started their own
+  Postgres, Redis and Kafka on the same ports, so two of them couldn't run together. Dockerfiles
+  and Kubernetes files stay per app, since each app is deployed on its own, but compose is for one
+  machine. So the workspace gets one root `compose.yaml`, written by `marlin add docker` (at the
+  root or in an app) and rewritten after `marlin remove`:
+  - one container per service any app uses. Postgres has a database per app, made by a
+    `databases` job that runs with every `up`, because Postgres' init scripts run only on an
+    empty volume and would miss an app added later;
+  - each app with a Dockerfile, in the `apps` profile, so `docker compose up -d` starts only the
+    services for `marlin dev`. The app listens on its prod port inside its container and gets its
+    own port on the host. It finds the others through `marlin.discovery.services.<name>`, passed
+    as arguments, as `marlin dev` does.
+  Apps' own compose files that marlin wrote are deleted while unedited.
+- **Removing deployment files (2026-12-24).** `marlin remove docker | kubernetes |
+  github-actions | gitlab-ci` deletes the stamped files that are unedited, and keeps edited ones
+  and `secrets.env`. At the root it covers every app (and the root `compose.yaml` or pipeline);
+  `--project a,b` and `--project all` work for `marlin remove` as for `marlin add`.
+- **Connections stay in apps (2026-12-24).** `marlin add postgres | mongo | redis | kafka |
+  consul` refuses in a library and points to `--project all`. In a library they'd write an
+  `application.yml` that every app's classpath would also carry, and their modules wouldn't reach
+  the apps. gRPC stays allowed, for libraries of shared contracts.
 - **One pipeline per workspace.** `marlin add github-actions` or `gitlab-ci` at the root writes a
   pipeline that builds and tests everything (`./gradlew build installDist`), then builds and
   pushes an image per app with a Dockerfile, as a matrix: `ghcr.io/<repository>/<app>` or

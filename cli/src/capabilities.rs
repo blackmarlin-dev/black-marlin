@@ -476,10 +476,21 @@ fn find(name: &str) -> Result<&'static Capability> {
         crate::deploy::TARGETS[..4].join(", "))
 }
 
+/// Capabilities that connect an app to a service, which `marlin add` refuses in a library.
+const LIBRARY_REFUSES: [&str; 5] = ["postgres", "mongo", "redis", "kafka", "consul"];
+
 /// Adds a capability. Safe to run again: lines and blocks already present (tagged or added by hand)
 /// are left alone, and anything a newer CLI adds to the capability is filled in.
 pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     let cap = find(name)?;
+    // A connection belongs to each app: its own database, consumer group, settings and secrets.
+    if project.library && LIBRARY_REFUSES.contains(&name) {
+        bail!(
+            "{name} is a connection each app keeps for itself (its own database or broker settings, health checks and \
+             secrets), so a library can't hold it. Add it to the apps instead: `marlin add {name} --project all` at the \
+             workspace's root, or `--project orders,payment` for some. Keep shared code here: records, clients and services."
+        );
+    }
     let build_file = project.root.join("build.gradle.kts");
     let build = std::fs::read_to_string(&build_file).context("cannot read build.gradle.kts")?;
     if name == "access" && !build.contains("// marlin:postgres") {

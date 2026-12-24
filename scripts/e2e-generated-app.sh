@@ -565,6 +565,13 @@ JAVA
   "$marlin" add github-actions >/dev/null
   grep -q "app: \[billing, orders\]" .github/workflows/ci.yml \
     || { echo "error: the workspace pipeline should publish an image per app" >&2; exit 1; }
+  # One compose.yaml for the workspace; marlin remove docker takes an app out of it and the pipeline.
+  "$marlin" add docker >/dev/null
+  grep -q "build: apps/orders" compose.yaml && grep -q "build: apps/billing" compose.yaml && [ ! -e apps/orders/compose.yaml ] \
+    || { echo "error: marlin add docker at the root should write one compose.yaml for every app" >&2; exit 1; }
+  "$marlin" remove docker --project billing >/dev/null
+  [ ! -e apps/billing/Dockerfile ] && ! grep -q "build: apps/billing" compose.yaml && grep -q "app: \[orders\]" .github/workflows/ci.yml \
+    || { echo "error: marlin remove docker --project billing should take billing out of compose.yaml and the pipeline" >&2; exit 1; }
   # Published, the library's jar carries its metadata where javac finds it: next to the module class.
   (cd libs/auth && "$marlin" add publish >/dev/null)
   ./gradlew -q :libs:auth:publish
