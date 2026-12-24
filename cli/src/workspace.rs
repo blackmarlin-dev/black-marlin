@@ -182,9 +182,24 @@ pub fn containing(start: &Path) -> Option<PathBuf> {
 /// The workspace whose own marlin.yml is the nearest at or above `start`: `start` is the
 /// workspace's root or a folder in it that isn't inside one of its projects.
 pub fn at(start: &Path) -> Option<PathBuf> {
-    let start = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
+    // A folder that isn't there has no workspace at it, even if the current folder is one.
+    let start = start.canonicalize().ok()?;
     let nearest = start.ancestors().find(|d| d.join(PROJECT_FILE).is_file())?;
     is_workspace(nearest).then(|| nearest.to_path_buf())
+}
+
+/// `--project orders` in a workspace: apps/orders (or libs/orders) when there's no `orders` folder
+/// here. Lists (`a,b`), `all` and anything else are left for the command to read.
+pub fn resolve(given: &Path, cwd: &Path) -> PathBuf {
+    let text = given.to_string_lossy();
+    if cwd.join(given).exists() || text.contains(',') || text.trim() == ALL {
+        return given.to_path_buf();
+    }
+    let Some(root) = containing(cwd) else { return given.to_path_buf() };
+    [root.join(given), root.join("apps").join(given), root.join("libs").join(given)]
+        .into_iter()
+        .find(|d| d.join(PROJECT_FILE).is_file() && !is_workspace(d))
+        .unwrap_or_else(|| given.to_path_buf())
 }
 
 /// The apps (`group` "apps") or libraries ("libs") in a workspace, by folder name.
@@ -210,7 +225,7 @@ pub fn not_a_project(root: &Path) -> String {
     }
 }
 
-fn workspace_name(root: &Path) -> String {
+pub fn workspace_name(root: &Path) -> String {
     let text = std::fs::read_to_string(root.join(PROJECT_FILE)).unwrap_or_default();
     crate::yaml::flatten(&text).get("workspace").cloned().unwrap_or_else(|| file_name(root))
 }
@@ -919,5 +934,70 @@ mod tests {
 
         let k8s = crate::deploy::add_to_workspace(&root, "kubernetes", false, false).unwrap();
         assert!(k8s.text.contains("apps/billing:\n") && root.join("apps/shipping/k8s/base/deployment.yaml").is_file(), "{}", k8s.text);
+    }
+
+    #[test]
+    fn a_workspace_has_one_compose_file_for_its_apps_and_services() {
+        let root = new_workspace(&scratch("compose"), &["orders", "billing"]);
+        let app = |name: &str| Project::load(&root.join("apps").join(name)).unwrap();
+        for name in ["orders", "billing"] {
+            crate::capabilities::add(&app(name), "postgres", false).unwrap();
+        }
+        crate::capabilities::add(&app("orders"), "redis", false).unwrap();
+        // Compose files apps got before: one marlin wrote and one you've edited.
+        std::fs::write(root.join("apps/orders/compose.yaml"), crate::deploy::stamped("name: orders\n")).unwrap();
+        std::fs::write(root.join("apps/billing/compose.yaml"), "name: billing # mine\n").unwrap();
+
+        let out = crate::deploy::add_to_workspace(&root, "docker", false, false).unwrap();
+        assert!(out.text.contains("The workspace:\n  Wrote the workspace's compose.yaml"), "{}", out.text);
+        assert!(out.text.contains("Deleted apps/orders/compose.yaml") && out.text.contains("Kept apps/billing/compose.yaml"), "{}", out.text);
+        assert!(!root.join("apps/orders/compose.yaml").exists() && root.join("apps/billing/compose.yaml").exists());
+        let compose = std::fs::read_to_string(root.join("compose.yaml")).unwrap();
+        for expected in [
+            "name: acme\n",
+            "  orders:\n    profiles: [apps]\n    build: apps/orders\n",
+            "\"${ORDERS_PORT:-6275}:6275\"",
+            "\"${BILLING_PORT:-6276}:6275\"",
+            "DB_URL: jdbc:postgresql://postgres:5432/orders",
+            "DB_URL: jdbc:postgresql://postgres:5432/billing",
+            "- \"--marlin.discovery.services.billing=http://billing:6275\"",
+            "databases:\n        condition: service_completed_successfully",
+            "for db in billing orders; do",
+            "\n  redis:\n",
+        ] {
+            assert!(compose.contains(expected), "{expected}\n{compose}");
+        }
+        assert!(!compose.contains("POSTGRES_DB"), "one database per app, made by the databases job: {compose}");
+
+        // marlin remove in an app rewrites the workspace's compose.yaml.
+        crate::capabilities::remove(&app("orders"), "redis", false).unwrap();
+        let compose = std::fs::read_to_string(root.join("compose.yaml")).unwrap();
+        assert!(!compose.contains("\n  redis:\n") && !compose.contains("REDIS_URL"), "{compose}");
+        let out = crate::deploy::remove(&app("billing"), "docker", false).unwrap();
+        assert!(out.text.contains("Deleted Dockerfile") && out.text.contains("Kept compose.yaml: it has your edits"), "{}", out.text);
+        let compose = std::fs::read_to_string(root.join("compose.yaml")).unwrap();
+        assert!(!compose.contains("build: apps/billing") && compose.contains("for db in billing orders"), "{compose}");
+
+        // At the root, every app's Docker files go, and the workspace's compose.yaml with them.
+        let out = crate::deploy::remove_from_workspace(&root, "docker", false).unwrap();
+        assert!(out.text.contains("The workspace:\n  Deleted compose.yaml"), "{}", out.text);
+        assert!(!root.join("compose.yaml").exists() && !root.join("apps/orders/Dockerfile").exists());
+        let nothing = crate::deploy::remove(&app("orders"), "kubernetes", false).unwrap();
+        assert!(nothing.text.contains("No kubernetes files here"), "{}", nothing.text);
+    }
+
+    #[test]
+    fn project_names_resolve_in_a_workspace_and_libraries_refuse_connections() {
+        let root = new_workspace(&scratch("resolve"), &["orders"]);
+        assert_eq!(resolve(Path::new("orders"), &root), root.join("apps/orders"));
+        assert_eq!(resolve(Path::new("all"), &root), PathBuf::from("all"));
+        assert_eq!(resolve(Path::new("nope"), &root), PathBuf::from("nope"));
+        assert!(at(&root.join("nope")).is_none(), "a missing folder isn't the workspace's root");
+
+        generate_library(&root, "shared", &ProjectOptions::default(), false).unwrap();
+        let library = Project::load(&root.join("libs/shared")).unwrap();
+        let refused = crate::capabilities::add(&library, "postgres", false).err().unwrap().to_string();
+        assert!(refused.contains("a library can't hold it") && refused.contains("marlin add postgres --project all"), "{refused}");
+        assert!(crate::capabilities::add(&library, "grpc", false).is_ok(), "a library can hold gRPC contracts");
     }
 }

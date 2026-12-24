@@ -5,6 +5,22 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **One compose.yaml per workspace:** `marlin add docker` at a workspace's root writes one
+  `compose.yaml` that runs every app with a Dockerfile (in the `apps` profile, each on its own
+  port and finding the others by name) and one container per service they use: one Postgres
+  with a database per app, made by a `databases` job, one Redis, one Kafka. Apps no longer get a
+  `compose.yaml` each, which started a Postgres, Redis and Kafka per app on the same ports; ones
+  marlin wrote are deleted while unedited. `marlin add` and `marlin remove` in an app point to
+  rewriting it.
+- **marlin remove docker, kubernetes, github-actions and gitlab-ci:** deletes the files `marlin
+  add` wrote, keeping those you've edited and Kubernetes' `secrets.env`. In a workspace, `marlin
+  remove` takes `--project orders,payment` or `--project all` like `marlin add`, and at the root
+  removes deployment files for every app. `--project orders` now finds `apps/orders` from the
+  workspace's root for every command, and `--project all` outside add, remove and dev says where
+  it works instead of naming an empty folder.
+- **Libraries refuse connections:** `marlin add postgres`, `mongo`, `redis`, `kafka` and `consul`
+  in a workspace library now stop and point to `marlin add ... --project all`. Each app keeps its
+  own database, broker settings and secrets; libraries hold shared code, and gRPC contracts.
 - **Workspaces, several apps at once:** `marlin g library events --into orders,billing` makes
   several apps use a new library, and `--into all` makes every app use it. At the workspace's
   root, `marlin add postgres redis --project all` adds capabilities to every app, and

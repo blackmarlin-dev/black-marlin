@@ -26,9 +26,17 @@ pub struct Project {
 impl Project {
     /// Finds the nearest folder at or above `start` (default: the current folder) with a marlin.yml.
     pub fn find(start: Option<&Path>) -> Result<Project> {
+        let cwd = std::env::current_dir().context("cannot read the current folder")?;
         let start = match start {
-            Some(p) => p.to_path_buf(),
-            None => std::env::current_dir().context("cannot read the current folder")?,
+            Some(p) => {
+                let path = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
+                if path.exists() {
+                    path
+                } else {
+                    return Self::named(p, &cwd);
+                }
+            }
+            None => cwd,
         };
         let start = start.canonicalize().unwrap_or(start);
         let mut dir = Some(start.as_path());
@@ -46,6 +54,25 @@ impl Project {
              pass --project <dir>, or create one with `marlin new`.",
             start.display()
         )
+    }
+
+    /// `--project orders` in a workspace: the app or library by its folder's name.
+    fn named(given: &Path, cwd: &Path) -> Result<Project> {
+        let Some(root) = crate::workspace::containing(cwd) else {
+            bail!("--project {}: there's no such folder.", given.display());
+        };
+        if given.as_os_str() == crate::workspace::ALL {
+            bail!(
+                "--project all works with marlin add, marlin remove and marlin dev; this command runs in one project. {}",
+                crate::workspace::members_sentence(&root)
+            );
+        }
+        for dir in [root.join(given), root.join("apps").join(given), root.join("libs").join(given)] {
+            if dir.join(PROJECT_FILE).is_file() && !crate::workspace::is_workspace(&dir) {
+                return Project::load(&dir);
+            }
+        }
+        bail!("--project {}: no app or library there. {}", given.display(), crate::workspace::members_sentence(&root))
     }
 
     pub fn load(root: &Path) -> Result<Project> {

@@ -88,7 +88,8 @@ At the workspace's root:
 | --- | --- |
 | `marlin dev` | Runs every app, each on its own port, with one log stream; changing a library restarts the apps that use it |
 | `marlin dev --project apps/orders,apps/billing` | Runs those apps |
-| `marlin add postgres redis --project all` | Adds the capabilities to every app; `--project orders,billing` adds them to some |
+| `marlin add postgres redis --project all` | Adds the capabilities to every app; `--project orders,billing` adds them to some. `marlin remove` takes the same |
+| `marlin add docker` | A Dockerfile for every app and [one `compose.yaml`](#docker-images-and-kubernetes) for the workspace |
 | `marlin build` | Builds and tests every project, and installs each app in `apps/<name>/build/install` |
 | `marlin test`, `marlin lint`, `marlin clean` | The same for the whole workspace |
 
@@ -96,7 +97,7 @@ Other commands need a project. Run at the root, they list the workspace's projec
 
 ### Postgres, Redis and Kafka in every app
 
-Give each app its own connections with `marlin add ... --project all`, rather than putting them in a shared library. Each service then has its own database, migrations, Kafka consumer group, health checks and secrets, configured in its own `application.yml`. One service can then change its schema, or move to another database, without touching the others. What `marlin add` writes is generated, so having it in every app costs nothing to keep up.
+Give each app its own connections with `marlin add ... --project all`, rather than putting them in a shared library (`marlin add postgres` in a library says so). Each service then has its own database, migrations, Kafka consumer group, health checks and secrets, configured in its own `application.yml`. One service can then change its schema, or move to another database, without touching the others. What `marlin add` writes is generated, so having it in every app costs nothing to keep up.
 
 Use libraries for code the apps share: event and request records, gRPC contracts, clients of another service, and services such as `AuthService`.
 
@@ -104,22 +105,44 @@ When `marlin dev` runs several apps, each app learns the others' addresses as `m
 
 ## Docker images and Kubernetes
 
-Each app ships as its own image. `marlin add docker` and `marlin add kubernetes` work in an app's folder as in a single app, and write their files there:
+Each app ships as its own image, but the workspace runs on your machine from one `compose.yaml` at its root. Run `marlin add docker` at the root:
 
 ```text
-apps/orders/
-├── Dockerfile        # packages apps/orders/build/install/orders
-├── .dockerignore
-├── compose.yaml      # the services orders uses, when it uses any
-└── k8s/              # after marlin add kubernetes
+acme/
+├── compose.yaml          # every app, and one container per service they use
+└── apps/
+    ├── orders/
+    │   ├── Dockerfile    # packages apps/orders/build/install/orders
+    │   ├── .dockerignore
+    │   └── k8s/          # after marlin add kubernetes
+    └── billing/
+        ├── Dockerfile
+        └── .dockerignore
 ```
+
+The workspace's `compose.yaml` runs:
+
+- **one Postgres**, with a database for each app that uses it. A short `databases` job makes any that are missing each time it starts, so an app added later gets its database too;
+- **one Redis, one Kafka** (and MongoDB or Consul when an app uses them), shared by the apps;
+- **each app with a Dockerfile**, on its own port on your machine (6275, 6276 and so on, as in `marlin dev`). Each app finds the others by name (`http://billing:6275`), as `marlin dev` tells it.
+
+```bash
+docker compose up -d                                       # the services, for marlin dev
+marlin build && docker compose --profile apps up --build   # the apps too, as in production
+```
+
+The apps are in the `apps` profile, so `docker compose up -d` starts only the services. After `marlin add` or `marlin remove` in an app, run `marlin add docker` again to rewrite the file; a `compose.yaml` you've edited is kept. Apps don't get a `compose.yaml` of their own. One that marlin wrote before is deleted while you haven't edited it.
+
+To build one app's image:
 
 ```bash
 cd apps/orders
 marlin build && docker build -t orders .
 ```
 
-`marlin build` in an app's folder builds the libraries it uses too, and puts their jars in `build/install/orders/lib`, so the image needs nothing from the rest of the workspace. Run at the workspace's root, `marlin add docker` and `marlin add kubernetes` write the files for every app.
+`marlin build` in an app's folder builds the libraries it uses too, and puts their jars in `build/install/orders/lib`, so the image needs nothing from the rest of the workspace. Kubernetes files stay per app, since each app is deployed on its own. `marlin add kubernetes` at the root writes them for every app.
+
+`marlin remove docker` (or `kubernetes`) takes the files out again, at the root for every app or with `--project` for some. Files you've edited are kept, and so is Kubernetes' `secrets.env`.
 
 Libraries aren't deployed, so these commands refuse to run in a library's folder.
 
