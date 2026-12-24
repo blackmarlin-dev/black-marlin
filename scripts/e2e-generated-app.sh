@@ -911,6 +911,104 @@ JAVA
     || { echo "error: the worker isn't in the generated wiring" >&2; exit 1; }
 )
 
+step "marlin add webhooks: endpoints with encrypted secrets on Postgres, and a @VerifyWebhook route that refuses a bad signature"
+(
+  cd agent-api
+  "$marlin" add webhooks
+  ls src/main/resources/db/migration/*__marlin_webhooks.sql >/dev/null \
+    || { echo "error: marlin add webhooks didn't write the migration" >&2; exit 1; }
+  grep -q "WebhooksModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: WebhooksModule isn't in AppModule's imports" >&2; exit 1; }
+  grep -q "@Module(imports = {DatabaseModule.class, QueueModule.class}" src/main/java/com/example/agentapi/webhooks/WebhooksModule.java \
+    || { echo "error: WebhooksModule doesn't import the database and queue modules" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/webhooks/controller/WebhookEndpointsController.java ] \
+    && [ -f src/test/java/com/example/agentapi/webhooks/controller/WebhookEndpointsControllerTest.java ] \
+    || { echo "error: marlin add webhooks didn't follow the layer layout (webhooks/controller/)" >&2; exit 1; }
+  python3 - <<'PY'
+import re
+p = "src/main/resources/application.yml"
+s = open(p).read()
+s = s.replace("  webhooks:\n", "  webhooks:\n    incoming:\n      github:\n        secret: ${GITHUB_WEBHOOK_SECRET:e2e-only-secret}\n", 1)
+open(p, "w").write(s)
+PY
+  grep -q "GITHUB_WEBHOOK_SECRET" src/main/resources/application.yml \
+    || { echo "error: couldn't add the incoming webhook's secret to application.yml" >&2; exit 1; }
+  mkdir -p src/main/java/com/example/agentapi/hooks src/test/java/com/example/agentapi/hooks
+  cat > src/main/java/com/example/agentapi/hooks/GitHubHooks.java <<'JAVA'
+package com.example.agentapi.hooks;
+
+import dev.blackmarlin.annotations.Body;
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.webhooks.VerifyWebhook;
+
+@Public
+@Controller("/hooks")
+public class GitHubHooks {
+
+    public record Push(String ref) {
+    }
+
+    public record Received(String ref) {
+    }
+
+    @Post("/github")
+    @VerifyWebhook("github")
+    public Received github(@Body Push push) {
+        return new Received(push.ref());
+    }
+}
+JAVA
+  cat > src/test/java/com/example/agentapi/hooks/GitHubHooksTest.java <<'JAVA'
+package com.example.agentapi.hooks;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class GitHubHooksTest {
+
+    static String sign(String secret, String body) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return "sha256=" + HexFormat.of().formatHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void aSignedPushIsHandledAndAForgedOneIsRefused(TestClient client) throws Exception {
+        String body = "{\"ref\":\"refs/heads/main\"}";
+        var signed = client.withHeader("X-Hub-Signature-256", sign("e2e-only-secret", body)).withHeader("X-GitHub-Delivery", "d-1")
+            .post("/hooks/github", body);
+        assertEquals(200, signed.status(), signed.body());
+        assertEquals("refs/heads/main", signed.json(GitHubHooks.Received.class).ref());
+        assertEquals(401, client.withHeader("X-Hub-Signature-256", sign("guessed", body)).post("/hooks/github", body).status());
+    }
+}
+JAVA
+  sed -i.bak 's/@Module(imports = {DatabaseModule.class, QueueModule.class}, controllers = WebhookEndpointsController.class,/@Module(imports = {DatabaseModule.class, QueueModule.class}, controllers = {WebhookEndpointsController.class, com.example.agentapi.hooks.GitHubHooks.class},/' \
+    src/main/java/com/example/agentapi/webhooks/WebhooksModule.java && rm src/main/java/com/example/agentapi/webhooks/WebhooksModule.java.bak
+  grep -q "com.example.agentapi.hooks.GitHubHooks.class" src/main/java/com/example/agentapi/webhooks/WebhooksModule.java \
+    || { echo "error: couldn't list GitHubHooks in WebhooksModule" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="anAdminAddsAnEndpointAndSeesItsSecretOnce' build/test-results/test/*WebhookEndpointsControllerTest*.xml \
+    || { echo "error: the generated WebhookEndpointsControllerTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="aSignedPushIsHandledAndAForgedOneIsRefused' build/test-results/test/*GitHubHooksTest*.xml \
+    || { echo "error: GitHubHooksTest didn't run" >&2; exit 1; }
+  grep -rq 'new dev.blackmarlin.webhooks.VerifyWebhookInterceptor(app, "github")' build/generated \
+    || { echo "error: the @VerifyWebhook interceptor isn't in the generated wiring" >&2; exit 1; }
+  "$marlin" routes | grep -q "/webhooks/endpoints/{id}/rotate-secret" \
+    || { echo "error: marlin routes doesn't list the webhooks routes" >&2; exit 1; }
+)
+
 step "marlin add locks: once-only work, fencing tokens and a @Leader in Postgres"
 (
   cd agent-api

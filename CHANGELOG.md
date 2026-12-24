@@ -5,6 +5,22 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Webhooks (ADR 0060, phase 1):**
+  - **Sending:** `marlin add webhooks` (after `postgres` and `queue`) gives the app `Webhooks`.
+    `webhooks.send("order.paid", data)` POSTs to every endpoint subscribed to the event, signed
+    with the Standard Webhooks headers. Deliveries go through the queue and wait for the
+    transaction to commit. Failed deliveries are retried with backoff, and an endpoint is turned
+    off after repeated failures or a 410.
+  - **Endpoints:** a generated `WebhookEndpointsController` lets the app's customers add
+    endpoints, rotate secrets (the old one keeps signing for a day), list deliveries and
+    redeliver. Secrets are encrypted with `marlin.encryption`.
+  - **Addresses:** outside dev and test, endpoints need https and a public address, so a
+    customer can't point the app at its own network.
+  - **Receiving:** `@VerifyWebhook("stripe")` on a `@Public` route checks the signature and
+    timestamp before the handler runs. It covers Standard Webhooks, Stripe, GitHub, Paystack and
+    a configurable HMAC. A delivery that was already handled gets 200 without running the
+    handler again. The build refuses `@VerifyWebhook` on routes that need a signed-in caller.
+
 - **Networks (ADR 0059, phase 1):** `marlin add network` gives `NetworkContext` the caller's ASN,
   ISP and country from IP database files the app downloads (MaxMind GeoLite2 or DB-IP Lite,
   read by Marlin without a library), Tor exits from the public list (downloaded daily, keeping

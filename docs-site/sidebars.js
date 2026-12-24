@@ -44,6 +44,7 @@ module.exports = {
         'guides/redis',
         'guides/scheduler',
         'guides/queue',
+        'guides/webhooks',
         'guides/locks',
         'guides/kafka',
         'guides/mail',

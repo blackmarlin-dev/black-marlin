@@ -135,6 +135,20 @@ const CAPABILITIES: &[Capability] = &[
                caller has the proxy's address.",
     },
     Capability {
+        name: "webhooks",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-webhooks\")"],
+        build_block: "",
+        config: "marlin:\n  webhooks:\n    # How many times a delivery is sent before it fails, and the wait between attempts.\n    attempts: 8\n    backoff: exponential 30s\n    # How long an endpoint has to answer.\n    timeout: PT10S\n    # Deliveries in a row that fail every attempt before an endpoint is turned off.\n    disable-after: 5\n    # After a secret is rotated, the old one also signs for this long.\n    rotation-overlap: P1D\n    # Deliveries older than this are deleted.\n    retention: P30D\n",
+        test_config: "",
+        env: "",
+        note: "webhooks/WebhooksModule provides Webhooks: call webhooks.send(\"order.paid\", data) and every endpoint that receives \
+               the event gets a POST signed with the Standard Webhooks headers, through the webhooks queue, retried with backoff. \
+               WebhookEndpointsController (admin role) serves /webhooks/endpoints to add endpoints, rotate secrets, list deliveries \
+               and redeliver. Secrets are encrypted: run `marlin secrets set marlin.encryption.keys.k1 --generate --profile dev` \
+               (and for each deployed profile). Outside dev and test, endpoints need https and a public address.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -473,6 +487,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "network" && !build.contains("// marlin:postgres") {
         bail!("network keeps its sightings in the database. Run `marlin add postgres` first, then `marlin add network`.");
     }
+    if name == "webhooks" && !build.contains("// marlin:postgres") {
+        bail!("webhooks keep endpoints and deliveries in the database. Run `marlin add postgres` first, then `marlin add webhooks`.");
+    }
+    if name == "webhooks" && !build.contains("// marlin:queue") {
+        bail!("webhooks are delivered through the queue, with retries. Run `marlin add queue` first, then `marlin add webhooks`.");
+    }
     if name == "devices" && !build.contains("// marlin:accounts") {
         bail!("devices are the ones marlin-accounts accounts sign in on. Run `marlin add accounts` first, then `marlin add devices`.");
     }
@@ -612,6 +632,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "network" {
         writes.extend(network_files(project)?);
+    }
+    if name == "webhooks" {
+        writes.extend(webhooks_files(project)?);
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -959,6 +982,60 @@ fn network_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>>
     let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "NetworkModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+
+/// The migration with the marlin-webhooks tables, `webhooks/WebhooksModule`, WebhookEndpointsController
+/// and its test. WebhooksModule imports the modules that provide Db and Queues, and is registered in
+/// AppModule's imports.
+fn webhooks_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_webhooks.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_webhooks.sql")), crate::templates::WEBHOOKS_MIGRATION.to_string()));
+    }
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let values = [("basePkg", project.base_package.as_str())];
+    let module_fqn = match existing_class(project, "WebhooksModule") {
+        Some(existing) => class_fqn(&existing, "WebhooksModule"),
+        None => {
+            let (dir, pkg) = placed(project, "webhooks", Role::Controller);
+            let module_pkg = format!("{}.webhooks", project.base_package);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let (queue_pkg, queue_module) = module_providing(project, "Queues.builder(")
+                .unwrap_or_else(|| (format!("{}.queue", project.base_package), "QueueModule".to_string()));
+            let mut imports = db_import;
+            imports.push_str(&format!("import {queue_pkg}.{queue_module};\n"));
+            let mut source = crate::templates::fill(crate::templates::WEBHOOKS_MODULE, &values)
+                .replace("{{moduleImports}}\n", &imports)
+                .replace("{{dbModule}}", &db_module)
+                .replace("{{queueModule}}", &queue_module);
+            if pkg != module_pkg {
+                source = crate::generate::add_import(&source, &format!("{pkg}.WebhookEndpointsController"));
+            }
+            if existing_class(project, "WebhookEndpointsController").is_none() {
+                writes.push((dir.join("WebhookEndpointsController.java"),
+                    crate::templates::fill(crate::templates::WEBHOOKS_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+            }
+            if existing_test(project, "WebhookEndpointsControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("WebhookEndpointsControllerTest.java"),
+                    crate::templates::fill(crate::templates::WEBHOOKS_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("webhooks/WebhooksModule.java"), source));
+            format!("{module_pkg}.WebhooksModule")
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "WebhooksModule", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -1653,6 +1730,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "oauth2" => &["marlin_oauth2"],
         "devices" => &["marlin_devices"],
         "network" => &["marlin_network"],
+        "webhooks" => &["marlin_webhooks"],
         "queue" => &["marlin_queue"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
@@ -1678,6 +1756,7 @@ fn data_note(name: &str) -> Option<&'static str> {
         "queue" => "Jobs still in the queue's store stay there.",
         "mail" => "Emails still waiting in the mail queue stay there.",
         "storage" => "Stored files stay where they are.",
+        "webhooks" => "Deliveries still waiting in the webhooks queue stay there, and fail once their worker is gone.",
         "oauth2" => "Accounts created through a provider have no password until they set one.",
         _ => return None,
     })
@@ -1836,6 +1915,40 @@ mod tests {
         let test_config = read(&project, "src/main/resources/application-test.yml");
         assert!(test_config.contains("enabled: false"), "the Tor list isn't downloaded in tests: {test_config}");
         std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn webhooks_need_a_database_and_the_queue_then_follow_the_layout() {
+        let project = app_in("webhooks-early", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        let Err(error) = super::add(&project, "webhooks", false) else { panic!("webhooks need the queue") };
+        assert!(error.to_string().contains("Run `marlin add queue` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        for (arch, folder) in [("layer", "/controller"), ("feature", "")] {
+            let project = app_in(&format!("webhooks-{arch}"), Some(arch), "    implementation(\"x\") // marlin:postgres\n");
+            super::add(&project, "queue", false).unwrap();
+            super::add(&project, "webhooks", false).unwrap();
+            let main = "src/main/java/com/acme/shop";
+            let pkg = format!("com.acme.shop.webhooks{}", folder.replace('/', "."));
+            let controller = read(&project, &format!("{main}/webhooks{folder}/WebhookEndpointsController.java"));
+            assert!(controller.starts_with(&format!("package {pkg};")) && controller.contains("@Roles(\"admin\")"), "{arch}: {controller}");
+            assert!(project.root.join(format!("src/test/java/com/acme/shop/webhooks{folder}/WebhookEndpointsControllerTest.java")).exists());
+            let module = read(&project, &format!("{main}/webhooks/WebhooksModule.java"));
+            assert!(module.contains("import com.acme.shop.database.DatabaseModule;") && module.contains("import com.acme.shop.queue.QueueModule;")
+                && module.contains("@Module(imports = {DatabaseModule.class, QueueModule.class}"), "{module}");
+            assert_eq!(module.contains(&format!("import {pkg}.WebhookEndpointsController;")), !folder.is_empty(), "{module}");
+            let app = read(&project, &format!("{main}/AppModule.java"));
+            assert!(app.contains("import com.acme.shop.webhooks.WebhooksModule;"), "{app}");
+            let migrations: Vec<String> = std::fs::read_dir(project.resources().join("db/migration")).unwrap()
+                .flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            assert!(migrations.iter().any(|m| m.ends_with("__marlin_webhooks.sql")), "{migrations:?}");
+            assert!(read(&project, "src/main/resources/application.yml").contains("rotation-overlap: P1D"));
+
+            let out = super::remove(&project, "webhooks", false).unwrap();
+            assert!(!project.root.join(format!("{main}/webhooks/WebhooksModule.java")).exists(), "{}", out.text);
+            assert!(!read(&project, "build.gradle.kts").contains("marlin-webhooks"));
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
     }
 
     #[test]
