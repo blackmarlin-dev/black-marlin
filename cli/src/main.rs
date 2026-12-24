@@ -58,7 +58,8 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
-    /// Project folder. Default: the nearest folder upwards with a marlin.yml.
+    /// Project folder. Default: the nearest folder upwards with a marlin.yml. In a workspace,
+    /// `marlin add` and `marlin dev` also take several (`orders,payment`) or `all` apps.
     #[arg(long, global = true, value_name = "DIR")]
     project: Option<PathBuf>,
 
@@ -87,7 +88,8 @@ enum Command {
     /// github-actions, gitlab-ci).
     ///
     /// Several at once: `marlin add redis queue cache` or `marlin add redis,queue,cache`. They're
-    /// added in that order, so put one before those that need it (`security accounts`).
+    /// added in that order, so put one before those that need it (`security accounts`). In a
+    /// workspace, `--project orders,payment` adds them to each app named, and `--project all` to every app.
     Add {
         #[arg(required = true, value_delimiter = ',')]
         capabilities: Vec<String>,
@@ -506,32 +508,33 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             generate::run(&project, &args).map(Some)
         }
         Command::Add { capabilities: names, dry_run, force } => {
+            let check = |name: &str| if deploy::is_target(name) { Ok(()) } else { capabilities::check_name(name) };
+            // --project orders,payment: the same capabilities in each project named.
+            let cwd = std::env::current_dir()?;
+            if let Some(dirs) = dir.as_deref().map(|d| workspace::listed(d, &cwd)).transpose()?.flatten() {
+                let names = capability_names(&names, check)?;
+                return add_to_projects(&dirs, &cwd, &names, force, dry_run).map(Some);
+            }
             // At a workspace's root: one pipeline for it, or files in each app or library.
             if let Some(root) = workspace::at(&start_dir(&dir)?) {
+                let given: Vec<&str> = names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).collect();
                 let names = capability_names(&names, |name| {
                     if deploy::is_target(name) {
                         return Ok(());
                     }
                     capabilities::check_name(name)?;
                     anyhow::bail!(
-                        "`marlin add {name}` adds to one app or library: run it in its folder, or here with --project apps/<app>. \
-                         At the workspace's root, marlin add takes docker, kubernetes, github-actions, gitlab-ci and publish."
+                        "`marlin add {name}` adds to apps and libraries, not to the workspace. Run it in an app's folder, or here: \
+                         `marlin add {list} --project all` for every app, or `--project orders,payment` for some. At the \
+                         workspace's root on its own, marlin add takes docker, kubernetes, github-actions, gitlab-ci and publish.",
+                        list = given.join(" ")
                     )
                 })?;
                 return each_capability(&names, "add", "added", |name| deploy::add_to_workspace(&root, name, force, dry_run)).map(Some);
             }
             let project = project::Project::find(dir.as_deref())?;
-            let names = capability_names(&names, |name| {
-                if deploy::is_target(name) { Ok(()) } else { capabilities::check_name(name) }
-            })?;
-            each_capability(&names, "add", "added", |name| {
-                if deploy::is_target(name) {
-                    deploy::add(&project, name, force, dry_run)
-                } else {
-                    capabilities::add(&project, name, dry_run)
-                }
-            })
-            .map(Some)
+            let names = capability_names(&names, check)?;
+            add_to_project(&project, &names, force, dry_run).map(Some)
         }
         Command::Remove { capabilities: names, dry_run, path, force, yes, no_check } => {
             let project = project::Project::find(dir.as_deref())?;
@@ -768,6 +771,49 @@ fn capability_names(given: &[String], check: impl Fn(&str) -> anyhow::Result<()>
         anyhow::bail!("name a capability, such as `marlin add redis`, or several: `marlin add redis queue cache`.");
     }
     Ok(names)
+}
+
+/// `marlin add` in one app or library.
+fn add_to_project(project: &project::Project, names: &[String], force: bool, dry_run: bool) -> anyhow::Result<Output> {
+    each_capability(names, "add", "added", |name| {
+        if deploy::is_target(name) {
+            deploy::add(project, name, force, dry_run)
+        } else {
+            capabilities::add(project, name, dry_run)
+        }
+    })
+}
+
+/// `marlin add ... --project a,b`: the capabilities in each project in turn, under its name. A
+/// failure says which projects are done and the command that finishes the rest.
+fn add_to_projects(dirs: &[PathBuf], cwd: &std::path::Path, names: &[String], force: bool, dry_run: bool) -> anyhow::Result<Output> {
+    let root = workspace::containing(cwd).unwrap_or_else(|| cwd.to_path_buf());
+    let labels: Vec<String> = dirs.iter().map(|d| workspace::label(&root, d)).collect();
+    let mut texts = Vec::new();
+    let mut results = Vec::new();
+    for (i, dir) in dirs.iter().enumerate() {
+        let outcome = project::Project::load(dir).and_then(|p| add_to_project(&p, names, force, dry_run));
+        match outcome {
+            Ok(out) => {
+                let body: Vec<String> = out.text.lines().map(|l| if l.is_empty() { String::new() } else { format!("  {l}") }).collect();
+                texts.push(format!("{}:\n{}", labels[i], body.join("\n")));
+                results.push(serde_json::json!({ "project": labels[i], "result": out.json }));
+            }
+            Err(error) => {
+                let done = if i == 0 { String::new() } else { format!("Done in {}. ", labels[..i].join(", ")) };
+                // One way on: the whole command again, as adding what's already there changes nothing.
+                let error = format!("{error:#}");
+                let error = error.lines().filter(|l| !l.starts_with("Fix that, then run")).collect::<Vec<_>>().join("\n");
+                anyhow::bail!(
+                    "{done}{}: {error}\nFix that, then run `marlin add {} --project {}` for the rest; what's already added stays as it is.",
+                    labels[i],
+                    names.join(" "),
+                    labels[i..].join(",")
+                );
+            }
+        }
+    }
+    Ok(Output::new(serde_json::Value::Array(results), texts.join("\n\n") + "\n"))
 }
 
 /// Runs `step` for each name in order. One name gives that step's own result. With several, a

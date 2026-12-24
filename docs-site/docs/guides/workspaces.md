@@ -67,6 +67,8 @@ implementation(project(":libs:auth")) // marlin:lib-auth
 public final class AppModule {}
 ```
 
+Several apps can use one library: `--into orders,billing`, or `--into all` for every app in the workspace. (`all` can't be an app's name.)
+
 Any provider in `orders` can now inject `AuthService`. As with any module, only what `AuthModule` exports can be injected; see [modules from a library jar](./modules.md#modules-from-a-library-jar).
 
 A library is a project like an app, so `marlin g` works inside it. Run `marlin g co tokens` in `libs/auth` and the controller goes into `AuthModule`, with a test that starts `AuthModule`. Every app that imports `AuthModule` then serves `/tokens`, and `marlin routes` in those apps lists it.
@@ -86,10 +88,17 @@ At the workspace's root:
 | --- | --- |
 | `marlin dev` | Runs every app, each on its own port, with one log stream; changing a library restarts the apps that use it |
 | `marlin dev --project apps/orders,apps/billing` | Runs those apps |
+| `marlin add postgres redis --project all` | Adds the capabilities to every app; `--project orders,billing` adds them to some |
 | `marlin build` | Builds and tests every project, and installs each app in `apps/<name>/build/install` |
 | `marlin test`, `marlin lint`, `marlin clean` | The same for the whole workspace |
 
 Other commands need a project. Run at the root, they list the workspace's projects and say how to pick one.
+
+### Postgres, Redis and Kafka in every app
+
+Give each app its own connections with `marlin add ... --project all`, rather than putting them in a shared library. Each service then has its own database, migrations, Kafka consumer group, health checks and secrets, configured in its own `application.yml`. One service can then change its schema, or move to another database, without touching the others. What `marlin add` writes is generated, so having it in every app costs nothing to keep up.
+
+Use libraries for code the apps share: event and request records, gRPC contracts, clients of another service, and services such as `AuthService`.
 
 When `marlin dev` runs several apps, each app learns the others' addresses as `marlin.discovery.services.<name>`, so a client with `service: billing` reaches the `billing` app. See [service discovery](./service-discovery.md).
 
