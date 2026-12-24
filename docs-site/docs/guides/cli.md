@@ -4,7 +4,7 @@ title: The marlin CLI
 
 # The marlin CLI
 
-Every command takes `--json` for machine-readable output and `--project <dir>`, such as `--project apps/orders` in a [workspace](workspaces.md).
+Every command takes `--json` for machine-readable output and `--project <dir>`, such as `--project apps/orders` in a [workspace](workspaces.md). In a workspace, `marlin add` and `marlin dev` also take several (`--project orders,billing`) or every app (`--project all`).
 
 In a terminal, output is in colour, using the same colours as the code on this site: Dracula on a
 dark background, GitHub on a light one. Completed steps start with ✓, warnings with ! and errors
@@ -131,7 +131,7 @@ removes the capability, and `marlin remove grpc Greeter` removes that service.
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 | test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
 | app | — | in a workspace: a new app in `apps/<name>`; takes `--package`, `--arch`, `--server`, `--features` |
-| library | `lib` | in a workspace: a new library in `libs/<name>`; `--into apps/<app>` makes that app use it, `--publish` makes it publishable. See [workspaces](./workspaces.md) |
+| library | `lib` | in a workspace: a new library in `libs/<name>`; `--into orders,billing` makes those apps use it (`--into all` for every app), `--publish` makes it publishable. See [workspaces](./workspaces.md) |
 
 ## Writing tests
 

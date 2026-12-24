@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Workspaces, several apps at once:** `marlin g library events --into orders,billing` makes
+  several apps use a new library, and `--into all` makes every app use it. At the workspace's
+  root, `marlin add postgres redis --project all` adds capabilities to every app, and
+  `--project orders,billing` to some. Asking for an app capability at the root now prints that
+  command, and an unknown name lists the apps.
 - **Feature flags (ADR 0060, phase 1):**
   - **Asking:** `marlin add flags` (after `postgres` and `security`) gives the app `Flags`. `flags.on("new-checkout")` is decided
     once per request, from rules: everyone, roles, tenants, named accounts, or a percentage of

@@ -521,6 +521,15 @@ step "marlin new --workspace: two apps and a library one of them uses, built as 
     && grep -q "AuthModule.class" apps/orders/src/main/java/com/example/acme/orders/AppModule.java \
     || { echo "error: g library --into didn't make orders use auth" >&2; exit 1; }
   git add -A && git commit -q -m "Auth library"
+  # --into all and --project all: one library and one capability for every app.
+  "$marlin" g library events --into all >/dev/null
+  "$marlin" add cache --project all >/dev/null
+  for app in orders billing; do
+    grep -q 'implementation(project(":libs:events"))' "apps/$app/build.gradle.kts" \
+      && grep -q "marlin-cache" "apps/$app/build.gradle.kts" \
+      || { echo "error: --into all and --project all should reach apps/$app" >&2; exit 1; }
+  done
+  git add -A && git commit -q -m "Events library and the cache in every app"
   (cd libs/auth && "$marlin" g co tokens >/dev/null)
   git add -A && git commit -q -m "Tokens controller"
   # orders injects what auth exports and serves the route auth's module declares.

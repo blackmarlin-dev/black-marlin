@@ -34,10 +34,10 @@ pub struct ProjectOptions {
     #[arg(long, value_delimiter = ',')]
     pub features: Vec<String>,
 
-    /// For library: the app that uses it, such as apps/orders. The app depends on the library and
-    /// its AppModule imports the library's module.
-    #[arg(long)]
-    pub into: Option<String>,
+    /// For library: the apps that use it, such as `--into orders,payment` (or apps/orders), or
+    /// `--into all` for every app. Each depends on the library and its AppModule imports its module.
+    #[arg(long, value_delimiter = ',', num_args = 1.., value_name = "APPS")]
+    pub into: Vec<String>,
 
     /// For library: make it publishable to a Maven repository, so other repositories can use it
     /// (as `marlin add publish` does in its folder).
@@ -67,7 +67,7 @@ pub fn generate(start: &Path, args: &crate::generate::GenerateArgs) -> Result<Ou
         clean_tree(&root)?;
     }
     if args.kind == "app" {
-        if args.workspace.into.is_some() || args.workspace.publish {
+        if !args.workspace.into.is_empty() || args.workspace.publish {
             bail!("--into and --publish are for libraries: `marlin g library auth --into apps/orders --publish`.");
         }
         generate_app(&root, &args.name, &args.workspace, args.dry_run)
@@ -81,25 +81,72 @@ pub fn generate(start: &Path, args: &crate::generate::GenerateArgs) -> Result<Ou
 
 /// Whether any option only `marlin g app` and `marlin g library` take was given.
 pub fn options_given(options: &ProjectOptions) -> bool {
-    options.package.is_some() || options.arch.is_some() || options.server.is_some() || !options.features.is_empty() || options.into.is_some() || options.publish
+    options.package.is_some() || options.arch.is_some() || options.server.is_some() || !options.features.is_empty() || !options.into.is_empty() || options.publish
 }
 
-/// The projects `--project apps/a,apps/b` names, relative to the current folder or the workspace.
+/// The projects `--project apps/a,apps/b` names, relative to the current folder or the workspace
+/// (`orders` finds apps/orders, and libs/orders for a library).
 pub fn listed(spec: &Path, cwd: &Path) -> Result<Option<Vec<PathBuf>>> {
     let text = spec.to_string_lossy();
+    let root = containing(cwd);
+    if text.trim() == ALL {
+        let Some(root) = root else { bail!("--project all means every app in a workspace, and {} isn't in one.", cwd.display()) };
+        let apps: Vec<PathBuf> = projects(&root, "apps").into_iter().map(|d| d.canonicalize().unwrap_or(d)).collect();
+        if apps.is_empty() {
+            bail!("--project all: the workspace has no apps yet. Add one with `marlin g app <name>`.");
+        }
+        return Ok(Some(apps));
+    }
     if !text.contains(',') {
         return Ok(None);
     }
-    let root = containing(cwd);
     let mut found = Vec::new();
     for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let candidates = [Some(cwd.join(part)), root.as_ref().map(|r| r.join(part)), root.as_ref().map(|r| r.join("apps").join(part))];
+        let candidates = [
+            Some(cwd.join(part)),
+            root.as_ref().map(|r| r.join(part)),
+            root.as_ref().map(|r| r.join("apps").join(part)),
+            root.as_ref().map(|r| r.join("libs").join(part)),
+        ];
         match candidates.into_iter().flatten().find(|d| d.join(PROJECT_FILE).is_file() && !is_workspace(d)) {
-            Some(dir) => found.push(dir.canonicalize().unwrap_or(dir)),
-            None => bail!("--project {part}: no app there. Name apps by folder, such as --project apps/orders,apps/billing."),
+            Some(dir) => {
+                let dir = dir.canonicalize().unwrap_or(dir);
+                if !found.contains(&dir) {
+                    found.push(dir);
+                }
+            }
+            None => bail!(
+                "--project {part}: no app or library there. {}",
+                match &root {
+                    Some(r) => format!("{} Name them by folder, comma-separated, such as --project orders,payment, or --project all for every app.", members_sentence(r)),
+                    None => "Name apps by folder, such as --project apps/orders,apps/billing.".to_string(),
+                }
+            ),
         }
     }
     Ok(Some(found))
+}
+
+/// `--into all` and `--project all`: every app in the workspace. No app or library may take the name.
+pub const ALL: &str = "all";
+
+/// "Its apps: apps/orders, apps/payment." (and its libraries), for errors that ask for a name.
+pub fn members_sentence(root: &Path) -> String {
+    let names = |group: &str| projects(root, group).iter().map(|p| format!("{group}/{}", file_name(p))).collect::<Vec<_>>();
+    let (apps, libs) = (names("apps"), names("libs"));
+    match (apps.is_empty(), libs.is_empty()) {
+        (true, true) => "The workspace has no apps yet; add one with `marlin g app <name>`.".to_string(),
+        (false, true) => format!("Its apps: {}.", apps.join(", ")),
+        (true, false) => format!("Its libraries: {}.", libs.join(", ")),
+        (false, false) => format!("Its apps: {}; its libraries: {}.", apps.join(", "), libs.join(", ")),
+    }
+}
+
+/// The workspace-relative label of a project folder, such as apps/orders.
+pub fn label(root: &Path, dir: &Path) -> String {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    dir.strip_prefix(&root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| dir.display().to_string())
 }
 
 /// Runs Gradle tasks for every project in the workspace, through its wrapper.
@@ -282,6 +329,9 @@ fn create_app(root: &Path, name: &str, options: &ProjectOptions) -> Result<Outpu
     if segment.is_empty() {
         bail!("give the app a name, for example `marlin g app orders`");
     }
+    if segment == ALL {
+        bail!("`all` is taken: --into all and --project all mean every app. Pick another name.");
+    }
     if root.join("libs").join(&segment).exists() {
         bail!("libs/{segment} exists; an app and a library with one name would share a Gradle project name. Pick another name.");
     }
@@ -343,6 +393,9 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
     if segment.is_empty() {
         bail!("give the library a name, for example `marlin g library auth`");
     }
+    if segment == ALL {
+        bail!("`all` is taken: --into all and --project all mean every app. Pick another name.");
+    }
     if root.join("apps").join(&segment).exists() {
         bail!("apps/{segment} exists; an app and a library with one name would share a Gradle project name. Pick another name.");
     }
@@ -350,10 +403,24 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
     if dir.exists() {
         bail!("libs/{segment} already exists. Pick another name; marlin never overwrites files.");
     }
-    let app = match &options.into {
-        Some(into) => Some(app_for(root, into)?),
-        None => None,
-    };
+    let mut named: Vec<String> = Vec::new();
+    for into in options.into.iter().map(|i| i.trim().trim_end_matches('/')).filter(|i| !i.is_empty()) {
+        if into == ALL {
+            named.extend(projects(root, "apps").iter().map(|p| file_name(p)));
+            if named.is_empty() {
+                bail!("--into all: the workspace has no apps yet. Add one with `marlin g app <name>`.");
+            }
+        } else {
+            named.push(into.to_string());
+        }
+    }
+    let mut apps: Vec<Project> = Vec::new();
+    for into in &named {
+        let app = app_for(root, into)?;
+        if !apps.iter().any(|a| a.root == app.root) {
+            apps.push(app);
+        }
+    }
     let package = match &options.package {
         Some(p) => p.clone(),
         None => format!("{}.{}", base_package(root)?, names::package_segment(&segment)),
@@ -394,20 +461,23 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
             write(&dir.join(file), content.as_bytes())?;
         }
     }
-    if let Some(app) = &app {
+    for app in &apps {
         let used = use_library(app, &segment, &format!("{package}.{class}Module"), dry_run)?;
         let verb = if dry_run { "Would update" } else { "Updated" };
         for file in used {
-            text.push_str(&format!("{verb} {}\n", app.relative(&file)));
-            changed.push(format!("apps/{}/{}", file_name(&app.root), app.relative(&file)));
+            let file = format!("apps/{}/{}", file_name(&app.root), app.relative(&file));
+            text.push_str(&format!("{verb} {file}\n"));
+            changed.push(file);
         }
     }
-    text.push_str(&match &app {
-        Some(a) => format!("apps/{} depends on {rel}, and its AppModule imports {class}Module.\n", file_name(&a.root)),
-        None => format!(
+    let users: Vec<String> = apps.iter().map(|a| format!("apps/{}", file_name(&a.root))).collect();
+    text.push_str(&match users.as_slice() {
+        [] => format!(
             "To use it from an app, add implementation(project(\":libs:{segment}\")) to the app's build.gradle.kts and \
-             {class}Module to its AppModule's imports; `--into apps/<app>` does both.\n"
+             {class}Module to its AppModule's imports; `--into orders,payment` does both for each app named.\n"
         ),
+        [one] => format!("{one} depends on {rel}, and its AppModule imports {class}Module.\n"),
+        many => format!("{} depend on {rel}, and their AppModules import {class}Module.\n", many.join(", ")),
     });
     if options.publish {
         text.push_str(&format!(
@@ -417,7 +487,7 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
     }
     Ok(Output::new(
         json!({ "library": rel, "package": package, "module": format!("{package}.{class}Module"), "dryRun": dry_run,
-                "into": app.as_ref().map(|a| format!("apps/{}", file_name(&a.root))), "updated": changed,
+                "into": users, "updated": changed,
                 "publish": options.publish }),
         text,
     ))
@@ -427,10 +497,14 @@ pub fn generate_library(root: &Path, name: &str, options: &ProjectOptions, dry_r
 fn app_for(root: &Path, into: &str) -> Result<Project> {
     let candidates = [root.join(into), root.join("apps").join(into), PathBuf::from(into)];
     let Some(dir) = candidates.iter().find(|d| d.join(PROJECT_FILE).is_file() && !is_workspace(d)) else {
-        let apps: Vec<String> = projects(root, "apps").iter().map(|p| format!("apps/{}", file_name(p))).collect();
+        let apps: Vec<String> = projects(root, "apps").iter().map(|p| file_name(p)).collect();
         bail!(
             "--into {into} isn't an app in this workspace. {}",
-            if apps.is_empty() { "Add one with `marlin g app <name>`.".to_string() } else { format!("Its apps: {}.", apps.join(", ")) }
+            if apps.is_empty() {
+                "Add one with `marlin g app <name>`.".to_string()
+            } else {
+                format!("Its apps: {}. Name one or several, comma-separated: --into {}.", apps.join(", "), apps.join(","))
+            }
         );
     };
     let project = Project::load(dir)?;
@@ -686,7 +760,7 @@ mod tests {
     #[test]
     fn a_library_goes_into_the_app_that_uses_it() {
         let root = new_workspace(&scratch("library"), &["orders"]);
-        let options = ProjectOptions { into: Some("orders".into()), ..Default::default() };
+        let options = ProjectOptions { into: vec!["orders".into()], ..Default::default() };
         let out = generate_library(&root, "auth", &options, false).unwrap();
         assert!(out.text.contains("apps/orders depends on libs/auth"), "{}", out.text);
         let lib = root.join("libs/auth");
@@ -717,7 +791,7 @@ mod tests {
         assert!(again.contains("libs/auth already exists"), "{again}");
         let clash = generate_app(&root, "auth", &ProjectOptions::default(), false).err().unwrap().to_string();
         assert!(clash.contains("share a Gradle project name"), "{clash}");
-        let into_lib = generate_library(&root, "audit", &ProjectOptions { into: Some("libs/auth".into()), ..Default::default() }, false);
+        let into_lib = generate_library(&root, "audit", &ProjectOptions { into: vec!["libs/auth".into()], ..Default::default() }, false);
         assert!(into_lib.err().unwrap().to_string().contains("is a library"));
     }
 
@@ -757,7 +831,34 @@ mod tests {
         let both = listed(Path::new("apps/orders,billing"), &root).unwrap().unwrap();
         assert_eq!(both, vec![root.join("apps/orders"), root.join("apps/billing")]);
         let missing = listed(Path::new("apps/orders,apps/nope"), &root).err().unwrap().to_string();
-        assert!(missing.contains("--project apps/nope"), "{missing}");
+        assert!(missing.contains("--project apps/nope") && missing.contains("Its apps: apps/billing, apps/orders"), "{missing}");
+        let mut all = listed(Path::new("all"), &root).unwrap().unwrap();
+        all.sort();
+        assert_eq!(all, vec![root.join("apps/billing"), root.join("apps/orders")]);
+        let twice = listed(Path::new("orders,apps/orders,"), &root).unwrap().unwrap();
+        assert_eq!(twice, vec![root.join("apps/orders")], "named twice, added once");
+    }
+
+    #[test]
+    fn a_library_goes_into_several_apps_or_all() {
+        let root = new_workspace(&scratch("into-all"), &["orders", "billing", "notify"]);
+        let some = ProjectOptions { into: vec!["orders".into(), "apps/billing".into(), "".into()], ..Default::default() };
+        let out = generate_library(&root, "events", &some, false).unwrap();
+        assert!(out.text.contains("apps/orders, apps/billing depend on libs/events, and their AppModules import EventsModule"), "{}", out.text);
+        assert!(!std::fs::read_to_string(root.join("apps/notify/build.gradle.kts")).unwrap().contains(":libs:events"));
+
+        let out = generate_library(&root, "auth", &ProjectOptions { into: vec!["all".into()], ..Default::default() }, false).unwrap();
+        for app in ["orders", "billing", "notify"] {
+            let build = std::fs::read_to_string(root.join(format!("apps/{app}/build.gradle.kts"))).unwrap();
+            assert!(build.contains("implementation(project(\":libs:auth\"))"), "{app}: {build}");
+        }
+        assert_eq!(out.json["into"].as_array().unwrap().len(), 3, "{}", out.json);
+
+        let wrong = generate_library(&root, "x", &ProjectOptions { into: vec!["order".into()], ..Default::default() }, false);
+        let wrong = wrong.err().unwrap().to_string();
+        assert!(wrong.contains("--into order isn't an app") && wrong.contains("--into billing,notify,orders"), "{wrong}");
+        let taken = generate_app(&root, "all", &ProjectOptions::default(), false).err().unwrap().to_string();
+        assert!(taken.contains("`all` is taken"), "{taken}");
     }
     #[test]
     fn a_library_publishes_and_unpublishes() {
