@@ -56,7 +56,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.data.Stored", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker", "dev.blackmarlin.locks.Leader",
-    "dev.blackmarlin.webhooks.VerifyWebhook",
+    "dev.blackmarlin.webhooks.VerifyWebhook", "dev.blackmarlin.flags.Flag",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
@@ -72,6 +72,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String CONTEXT = "dev.blackmarlin.core.http.Context";
     private static final String GUARD = "dev.blackmarlin.core.http.Guard";
     private static final String VERIFY_WEBHOOK = "dev.blackmarlin.webhooks.VerifyWebhook";
+    private static final String FLAG = "dev.blackmarlin.flags.Flag";
     private static final String CURRENT_USER = "dev.blackmarlin.core.access.CurrentUser";
     private static final String ACCESS_RULE = "dev.blackmarlin.core.access.AccessRule";
     private static final String ACCESS_CHECK = "dev.blackmarlin.core.access.AccessCheck";
@@ -920,6 +921,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
                     error(element, "@VerifyWebhook goes on a route method or a @Controller. Add @Post to " + element.getSimpleName()
                         + ", or remove @VerifyWebhook.");
+                }
+            }
+        }
+        TypeElement flagAnnotation = processingEnv.getElementUtils().getTypeElement(FLAG);
+        if (flagAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(flagAnnotation)) {
+                if (element instanceof TypeElement) {
+                    if (annotation(element, A + "Controller") == null) {
+                        error(element, "@Flag on a class goes on a @Controller, where it covers each route. Add @Controller to "
+                            + element.getSimpleName() + ", or ask flags.on(...) in its methods.");
+                    }
+                } else if (HTTP_ANNOTATIONS.keySet().stream().noneMatch(a -> annotation(element, a) != null)) {
+                    error(element, "@Flag goes on a route method or a @Controller. In other methods, inject Flags and ask"
+                        + " flags.on(\"" + string(annotation(element, FLAG), "value") + "\").");
                 }
             }
         }
@@ -2222,6 +2237,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (webhookExpr != null) {
                     interceptorExprs.add(webhookExpr);
                 }
+                interceptorExprs.addAll(flagged(controller, method));
                 AnnotationMirror rateLimit = annotation(method, A + "RateLimit");
                 if (rateLimit == null) {
                     rateLimit = annotation(controller, A + "RateLimit");
@@ -2859,6 +2875,25 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return null;
             }
             return "new dev.blackmarlin.webhooks.VerifyWebhookInterceptor(" + appVar + ", " + q(name) + ")";
+        }
+
+        /** The interceptors {@code @Flag} adds (ADR 0060): the controller's, then the method's. */
+        private List<String> flagged(TypeElement controller, ExecutableElement method) {
+            List<String> out = new ArrayList<>();
+            for (Element on : List.of(controller, method)) {
+                AnnotationMirror flag = annotation(on, FLAG);
+                if (flag == null) {
+                    continue;
+                }
+                String name = string(flag, "value");
+                if (!name.matches("[a-z0-9][a-z0-9_-]{0,199}")) {
+                    fail(method, "@Flag(" + q(name) + ")" + (on == method ? "" : " (from " + controller.getSimpleName() + ")")
+                        + " isn't a flag name. Use lower-case letters, digits, '-' and '_', such as @Flag(\"new-checkout\").");
+                    continue;
+                }
+                out.add("new dev.blackmarlin.flags.FlagInterceptor(" + appVar + ", " + q(name) + ")");
+            }
+            return out;
         }
 
         /** The interceptor {@code @Idempotent} adds, or null after reporting a misuse. */

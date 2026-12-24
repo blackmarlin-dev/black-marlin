@@ -32,6 +32,7 @@ include(
     "framework:marlin-devices",
     "framework:marlin-network",
     "framework:marlin-webhooks",
+    "framework:marlin-flags",
     "framework:marlin-oauth2",
     "framework:marlin-redis",
     "framework:marlin-cache",

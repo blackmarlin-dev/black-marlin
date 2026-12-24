@@ -101,7 +101,8 @@ Before the launch on 1 January 2027, in this order, one at a time:
     details, and Devices and Networks sections in the Dev UI. Locations and risk checks follow
     after launch.
 13. The first batteries (ADR 0060): signed webhooks out and verified webhooks in (`marlin add
-    webhooks` and `@VerifyWebhook`, done), feature flags, and `marlin seed`.
+    webhooks` and `@VerifyWebhook`, done), feature flags (`marlin add flags` and `@Flag`, done), and
+    `marlin seed`.
 14. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.
 

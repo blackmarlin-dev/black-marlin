@@ -12,7 +12,7 @@ marlin-webhooks covers both directions:
   checks each signature before the handler runs.
 
 ```bash
-marlin add postgres queue   # if the app doesn't have them yet
+marlin add postgres queue security   # if the app doesn't have them yet
 marlin add webhooks
 ```
 

@@ -149,6 +149,19 @@ const CAPABILITIES: &[Capability] = &[
                (and for each deployed profile). Outside dev and test, endpoints need https and a public address.",
     },
     Capability {
+        name: "flags",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-flags\")"],
+        build_block: "",
+        config: "marlin:\n  flags:\n    # Feature flags fixed for this deployment. Flags that change at runtime are in the\n    # marlin_flags table: PUT /flags/{name} as an admin, or the Dev UI in dev.\n    # new-checkout:\n    #   roles: [beta]      # on for callers with the beta role,\n    #   percentage: 10     # and for 10% of accounts, the same ones every time\n    # dark-mode: true      # on for everyone\n",
+        test_config: "",
+        env: "",
+        note: "flags/FlagsModule provides Flags: ask flags.on(\"new-checkout\") in business logic, or put @Flag(\"new-checkout\") on a route \
+               or controller so it answers 404 while the flag is off for the caller. A flag is decided once per request. Flags under \
+               marlin.flags are fixed for the deployment; FlagsController serves GET /flags (the caller's flags, api.flags.current() in \
+               the TypeScript client) and, for admins, the rules and PUT and DELETE /flags/{name} for flags in marlin_flags.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -487,11 +500,17 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "network" && !build.contains("// marlin:postgres") {
         bail!("network keeps its sightings in the database. Run `marlin add postgres` first, then `marlin add network`.");
     }
+    if name == "flags" && !build.contains("// marlin:postgres") {
+        bail!("flags that change at runtime are kept in the database. Run `marlin add postgres` first, then `marlin add flags`.");
+    }
     if name == "webhooks" && !build.contains("// marlin:postgres") {
         bail!("webhooks keep endpoints and deliveries in the database. Run `marlin add postgres` first, then `marlin add webhooks`.");
     }
     if name == "webhooks" && !build.contains("// marlin:queue") {
         bail!("webhooks are delivered through the queue, with retries. Run `marlin add queue` first, then `marlin add webhooks`.");
+    }
+    if (name == "webhooks" || name == "flags") && !build.contains("// marlin:security") {
+        bail!("{name} writes admin routes (@Roles(\"admin\")) that need a signed-in caller. Run `marlin add security` first, then `marlin add {name}`.");
     }
     if name == "devices" && !build.contains("// marlin:accounts") {
         bail!("devices are the ones marlin-accounts accounts sign in on. Run `marlin add accounts` first, then `marlin add devices`.");
@@ -635,6 +654,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "webhooks" {
         writes.extend(webhooks_files(project)?);
+    }
+    if name == "flags" {
+        writes.extend(flags_files(project)?);
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -1036,6 +1058,54 @@ fn webhooks_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
     let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "WebhooksModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+
+/// The migration with the marlin_flags table, `flags/FlagsModule`, FlagsController and its test.
+/// FlagsModule is registered in AppModule's imports.
+fn flags_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    let migrations = project.resources().join("db/migration");
+    let has_migration = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with("__marlin_flags.sql")))
+        .unwrap_or(false);
+    if !has_migration {
+        let version = crate::generate::next_migration_version(&migrations);
+        writes.push((migrations.join(format!("V{version}__marlin_flags.sql")), crate::templates::FLAGS_MIGRATION.to_string()));
+    }
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let values = [("basePkg", project.base_package.as_str())];
+    let module_fqn = match existing_class(project, "FlagsModule") {
+        Some(existing) => class_fqn(&existing, "FlagsModule"),
+        None => {
+            let (dir, pkg) = placed(project, "flags", Role::Controller);
+            let module_pkg = format!("{}.flags", project.base_package);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let mut source = crate::templates::fill(crate::templates::FLAGS_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            if pkg != module_pkg {
+                source = crate::generate::add_import(&source, &format!("{pkg}.FlagsController"));
+            }
+            if existing_class(project, "FlagsController").is_none() {
+                writes.push((dir.join("FlagsController.java"),
+                    crate::templates::fill(crate::templates::FLAGS_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+            }
+            if existing_test(project, "FlagsControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("FlagsControllerTest.java"),
+                    crate::templates::fill(crate::templates::FLAGS_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("flags/FlagsModule.java"), source));
+            format!("{module_pkg}.FlagsModule")
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "FlagsModule", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -1731,6 +1801,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "devices" => &["marlin_devices"],
         "network" => &["marlin_network"],
         "webhooks" => &["marlin_webhooks"],
+        "flags" => &["marlin_flags"],
         "queue" => &["marlin_queue"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
@@ -1923,9 +1994,13 @@ mod tests {
         let Err(error) = super::add(&project, "webhooks", false) else { panic!("webhooks need the queue") };
         assert!(error.to_string().contains("Run `marlin add queue` first"), "{error}");
         std::fs::remove_dir_all(&project.root).unwrap();
+        let project = app_in("webhooks-open", Some("layer"), "    implementation(\"x\") // marlin:postgres\n    implementation(\"y\") // marlin:queue\n");
+        let Err(error) = super::add(&project, "webhooks", false) else { panic!("webhooks need security for their admin routes") };
+        assert!(error.to_string().contains("Run `marlin add security` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
 
         for (arch, folder) in [("layer", "/controller"), ("feature", "")] {
-            let project = app_in(&format!("webhooks-{arch}"), Some(arch), "    implementation(\"x\") // marlin:postgres\n");
+            let project = app_in(&format!("webhooks-{arch}"), Some(arch), "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
             super::add(&project, "queue", false).unwrap();
             super::add(&project, "webhooks", false).unwrap();
             let main = "src/main/java/com/acme/shop";
@@ -1947,6 +2022,36 @@ mod tests {
             let out = super::remove(&project, "webhooks", false).unwrap();
             assert!(!project.root.join(format!("{main}/webhooks/WebhooksModule.java")).exists(), "{}", out.text);
             assert!(!read(&project, "build.gradle.kts").contains("marlin-webhooks"));
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn flags_need_a_database_then_follow_the_layout() {
+        let project = app_in("flags-early", Some("layer"), "");
+        let Err(error) = super::add(&project, "flags", false) else { panic!("flags need postgres") };
+        assert!(error.to_string().contains("Run `marlin add postgres` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+        let project = app_in("flags-open", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        let Err(error) = super::add(&project, "flags", false) else { panic!("flags need security for their admin routes") };
+        assert!(error.to_string().contains("Run `marlin add security` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        for (arch, folder) in [("layer", "/controller"), ("feature", "")] {
+            let project = app_in(&format!("flags-{arch}"), Some(arch), "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+            super::add(&project, "flags", false).unwrap();
+            let main = "src/main/java/com/acme/shop";
+            let pkg = format!("com.acme.shop.flags{}", folder.replace('/', "."));
+            let controller = read(&project, &format!("{main}/flags{folder}/FlagsController.java"));
+            assert!(controller.starts_with(&format!("package {pkg};")) && controller.contains("public Map<String, Boolean> current()"), "{arch}: {controller}");
+            let module = read(&project, &format!("{main}/flags/FlagsModule.java"));
+            assert!(module.contains("import com.acme.shop.database.DatabaseModule;") && module.contains("new DatabaseFlagStore(db)"), "{module}");
+            assert_eq!(module.contains(&format!("import {pkg}.FlagsController;")), !folder.is_empty(), "{module}");
+            assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.flags.FlagsModule;"));
+            assert!(project.resources().join("db/migration/V1__marlin_flags.sql").exists());
+            assert!(read(&project, "src/main/resources/application.yml").contains("# dark-mode: true"));
+            super::remove(&project, "flags", false).unwrap();
+            assert!(!project.root.join(format!("{main}/flags/FlagsModule.java")).exists());
             std::fs::remove_dir_all(&project.root).unwrap();
         }
     }

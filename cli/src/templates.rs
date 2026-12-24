@@ -78,6 +78,9 @@ templates! {
     WEBHOOKS_MODULE => "webhooks/WebhooksModule.java",
     WEBHOOKS_CONTROLLER => "webhooks/WebhookEndpointsController.java",
     WEBHOOKS_TEST => "webhooks/WebhookEndpointsControllerTest.java",
+    FLAGS_MODULE => "flags/FlagsModule.java",
+    FLAGS_CONTROLLER => "flags/FlagsController.java",
+    FLAGS_TEST => "flags/FlagsControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
     KAFKA_MODULE => "kafka/KafkaModule.java",
     KAFKA_DATABASE_MODULE => "kafka/DatabaseKafkaModule.java",
@@ -161,6 +164,9 @@ pub const NETWORK_MIGRATION: &str = include_str!("../../framework/marlin-network
 
 /// The marlin_webhook_* tables for DatabaseWebhookStore; the framework's copy, so the two agree.
 pub const WEBHOOKS_MIGRATION: &str = include_str!("../../framework/marlin-webhooks/src/main/resources/dev/blackmarlin/webhooks/marlin_webhooks.sql");
+
+/// The marlin_flags table for DatabaseFlagStore; the framework's copy, so the two agree.
+pub const FLAGS_MIGRATION: &str = include_str!("../../framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql");
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
 pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");

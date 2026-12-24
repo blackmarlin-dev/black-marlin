@@ -5,8 +5,21 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Feature flags (ADR 0060, phase 1):**
+  - **Asking:** `marlin add flags` (after `postgres` and `security`) gives the app `Flags`. `flags.on("new-checkout")` is decided
+    once per request, from rules: everyone, roles, tenants, named accounts, or a percentage of
+    accounts by a stable hash, so a user doesn't switch between requests. `enabled: false` turns
+    a flag off for everyone.
+  - **Where flags live:** flags under `marlin.flags` are fixed for the deployment. Flags in the
+    `marlin_flags` table change at runtime, through `FlagsController` (admins) or the Dev UI in
+    dev, and every change is audited.
+  - **Routes:** `@Flag("new-checkout")` on a route or controller answers 404 while the flag is
+    off for the caller.
+  - **Clients:** `GET /flags` (`api.flags.current()` in the TypeScript client) returns the
+    caller's flags without their rules.
+
 - **Webhooks (ADR 0060, phase 1):**
-  - **Sending:** `marlin add webhooks` (after `postgres` and `queue`) gives the app `Webhooks`.
+  - **Sending:** `marlin add webhooks` (after `postgres`, `queue` and `security`) gives the app `Webhooks`.
     `webhooks.send("order.paid", data)` POSTs to every endpoint subscribed to the event, signed
     with the Standard Webhooks headers. Deliveries go through the queue and wait for the
     transaction to commit. Failed deliveries are retried with backoff, and an endpoint is turned

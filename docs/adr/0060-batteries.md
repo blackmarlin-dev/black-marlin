@@ -1,6 +1,6 @@
 # 0060. Batteries
 
-**Status:** accepted; phase 1 being built (webhooks done) · **Date:** 2026-12-24 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0033](0033-typescript-client.md)
+**Status:** accepted; phase 1 being built (webhooks and flags done) · **Date:** 2026-12-24 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0033](0033-typescript-client.md)
 
 ## Context
 Marlin covers the plumbing: HTTP, data, security, queues, events, mail, files, locks. Above that
@@ -104,7 +104,7 @@ ADR 0061 (audit logs) is built on its own, first after launch.
 
 ## Phase 1 as built: webhooks
 - **Module and installation.** marlin-webhooks needs marlin-queue. `marlin add webhooks` needs
-  `postgres` and `queue`, and writes:
+  `postgres`, `queue` and `security` (its admin routes need a signed-in caller), and writes:
   - the `marlin_webhooks` migration;
   - `webhooks/WebhooksModule`, which imports the modules that provide `Db` and `Queues`;
   - `WebhookEndpointsController`, under `@Roles("admin")`, and its test.
@@ -128,6 +128,35 @@ ADR 0061 (audit logs) is built on its own, first after launch.
     sends one, otherwise by a hash of the signature. A handled repeat gets 200 without running
     the handler; a failed handler is forgotten, so a retry runs it again.
 - **Not yet.** The Dev UI section for webhooks and flags comes with the flags step.
+
+## Phase 1 as built: flags
+- **Module and installation.** marlin-flags. `marlin add flags` needs `postgres` and `security`
+  (its admin routes need a signed-in caller), and writes:
+  - the `marlin_flags` migration;
+  - `flags/FlagsModule`;
+  - `FlagsController` and its test.
+- **The controller.** `GET /flags` is `@Public` and returns the caller's flags as names and on or
+  off; flags with `client: false` are left out. The rules routes and `PUT` and `DELETE
+  /flags/{name}` are under `@Roles("admin")`. The TypeScript client calls `GET /flags` as
+  `api.flags.current()`, named from the route like any other call; it needs no special case in
+  the generator.
+- **Rules.** A flag is on if any rule matches. `enabled: false` wins over every rule.
+- **Percentages.** The SHA-256 of `flag:account` picks a bucket from 0 to 99, so raising the
+  percentage keeps everyone who was in. Callers who aren't signed in aren't part of a
+  percentage.
+- **Configuration.** Every key under `marlin.flags` is a flag. The module has no settings of its
+  own there, so a flag can never clash with a setting's name. Flag names have no dots, which
+  keeps the keys unambiguous.
+- **One answer per request.** Answers are kept in a request attribute, so a flag is decided once
+  per request. Database flags are read again at most every 10 seconds (`refreshEvery` on the
+  builder), and at once after a local change.
+- **Public routes.** `Principal.current` is only set once a non-public route's access check has
+  run, so `Flags` identifies the caller with `AccessCheck.caller` through the app's
+  authenticators. That's how a flag can be on for a role on a `@Public` route. Credentials that
+  don't check out are treated as no one.
+- **`@Flag`.** The processor reads it by name and adds `FlagInterceptor`, the controller's first
+  and then the method's. As the app starts, it fails if any route uses `@Flag` without a `Flags`
+  provider, and warns about flags nobody has set.
 
 ## Not doing
 - A plugin marketplace or third-party plugin loading at runtime. A battery is a module the
