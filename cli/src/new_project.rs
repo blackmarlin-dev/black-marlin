@@ -76,6 +76,12 @@ pub struct NewArgs {
     #[arg(long, default_value = "none")]
     pub ci: String,
 
+    /// Deploy from the pipeline (ADR 0068): kubernetes writes the Kubernetes files and a pipeline
+    /// that deploys main to staging and v* tags to prod (GitHub Actions unless --ci gitlab), or none.
+    /// `marlin add deployment` adds it later.
+    #[arg(long, default_value = "none")]
+    pub deploy: String,
+
     /// Make signed-in callers the default for routes that don't say who may call them, with
     /// @Authenticated on AppModule (ADR 0034). Needs security in --features. Without it, a route
     /// with no access rule fails the build.
@@ -217,7 +223,7 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         capabilities::add(&project, feature, false)?;
     }
     generate::update_agents_md(&project)?;
-    let deployment = crate::deploy::for_new(&project, !args.no_docker, args.ci.trim())?;
+    let deployment = crate::deploy::for_new(&project, !args.no_docker, args.ci.trim(), args.deploy.trim())?;
     if let Some(workspace) = &args.inside {
         let rel = dir.strip_prefix(workspace).unwrap_or(&dir).display().to_string();
         let text = format!(

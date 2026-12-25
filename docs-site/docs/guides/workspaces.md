@@ -141,7 +141,15 @@ cd apps/orders
 marlin build && docker build -t orders .
 ```
 
-`marlin build` in an app's folder builds the libraries it uses too, and puts their jars in `build/install/orders/lib`, so the image needs nothing from the rest of the workspace. Kubernetes files stay per app, since each app is deployed on its own. `marlin add kubernetes` at the root writes them for every app.
+`marlin build` in an app's folder builds the libraries it uses too, and puts their jars in `build/install/orders/lib`, so the image needs nothing from the rest of the workspace.
+
+Kubernetes files stay per app, since each app is deployed on its own: `k8s/base`, and overlays for staging and prod. `marlin add kubernetes` at the root writes them for every app. A development cluster works like `compose.yaml`: the apps' dev overlays hold only the apps, and `k8s/dev` at the root includes them and runs each service once, with a Postgres database per app (a short Job makes any that are missing):
+
+```bash
+marlin build && docker compose --profile apps build && kubectl apply -k k8s/dev
+```
+
+To deploy the apps to staging and prod from the workspace's pipeline, run `marlin add deployment` at the root; see [deployments](deployment.md#deployments).
 
 `marlin remove docker` (or `kubernetes`) takes the files out again, at the root for every app or with `--project` for some. Files you've edited are kept, and so is Kubernetes' `secrets.env`.
 

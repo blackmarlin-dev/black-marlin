@@ -5,6 +5,19 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Deployments (ADR 0068, phase 1):** `marlin add deployment` (or `marlin new --deploy
+  kubernetes`) makes the GitHub Actions or GitLab pipeline deploy: a push to main deploys the new
+  image to staging by its digest, and a `v*` tag deploys that same digest to prod after approval,
+  with nothing rebuilt. Both run `k8s/deploy.sh`, which checks the environment's settings against
+  `secrets.env.example`, applies the overlay, and rolls back a rollout that fails.
+  `marlin remove deployment` stops it. `marlin add kubernetes` writes a staging overlay, and the
+  prod overlay no longer names a placeholder registry.
+- **A workspace's development cluster runs each service once:** apps' dev overlays used to each
+  run a Postgres (and Redis, Kafka, MongoDB) under the same name, so applying two of them clashed
+  and only the first app's database was created. Now `k8s/dev` at the workspace's root includes
+  every app's dev overlay and runs each service once, with a Postgres database per app, like
+  the root compose.yaml. `marlin add kubernetes` deletes the apps' old service files while
+  unedited.
 - **Builders and withers for records (ADR 0067):** `@Builder` generates `OrderBuilder`
   (`builder()`, `from(order)`, `build()`), and `@With` generates `OrderWith`, whose
   `withStatus(...)` and other withers return a copy with one component changed; the record adds

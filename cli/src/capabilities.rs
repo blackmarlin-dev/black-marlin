@@ -473,7 +473,7 @@ fn find(name: &str) -> Result<&'static Capability> {
     }
     let known: Vec<&str> = CAPABILITIES.iter().map(|c| c.name).collect();
     bail!("unknown capability '{name}'. Available: {}; deployment files: {}.", known.join(", "),
-        crate::deploy::TARGETS[..4].join(", "))
+        crate::deploy::TARGETS[..6].join(", "))
 }
 
 /// Capabilities that connect an app to a service, which `marlin add` refuses in a library.

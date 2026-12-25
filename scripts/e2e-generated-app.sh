@@ -619,6 +619,31 @@ JAVA
   "$marlin" remove docker --project billing >/dev/null
   [ ! -e apps/billing/Dockerfile ] && ! grep -q "build: apps/billing" compose.yaml && grep -q "app: \[orders\]" .github/workflows/ci.yml \
     || { echo "error: marlin remove docker --project billing should take billing out of compose.yaml and the pipeline" >&2; exit 1; }
+  # Deployments: each app's own overlays, one k8s/dev for the dev cluster, and a pipeline that
+  # deploys every app (ADR 0068). billing gets its Dockerfile back.
+  "$marlin" add deployment > deployment.txt
+  grep -q "BILLING_SECRETS, ORDERS_SECRETS" deployment.txt \
+    || { cat deployment.txt; echo "error: marlin add deployment at the root should name each app's settings secret" >&2; exit 1; }
+  grep -q "  - ../../apps/billing/k8s/overlays/dev" k8s/dev/kustomization.yaml \
+    && grep -q "  - ../../apps/orders/k8s/overlays/dev" k8s/dev/kustomization.yaml \
+    || { echo "error: the workspace's k8s/dev should include every app's dev overlay" >&2; exit 1; }
+  [ -f apps/orders/k8s/overlays/staging/kustomization.yaml ] && [ -f k8s/deploy.sh ] && grep -qx "deploy: kubernetes" marlin.yml \
+    || { echo "error: marlin add deployment didn't write the staging overlays, k8s/deploy.sh or deploy: in marlin.yml" >&2; exit 1; }
+  grep -q "{ app: billing, secret: BILLING }" .github/workflows/ci.yml && grep -q "  deploy-prod:" .github/workflows/ci.yml \
+    || { echo "error: the workspace pipeline should deploy every app" >&2; exit 1; }
+  if command -v kubectl >/dev/null; then
+    kubectl kustomize k8s/dev > dev.yaml || { echo "error: the workspace's k8s/dev doesn't render" >&2; exit 1; }
+    [ "$(grep -c "^kind: Deployment" dev.yaml)" -ge 2 ] || { echo "error: k8s/dev should run both apps" >&2; exit 1; }
+    rm dev.yaml
+  fi
+  if "$marlin" remove kubernetes > refused.txt 2>&1 || ! grep -q "marlin remove deployment" refused.txt; then
+    cat refused.txt; echo "error: marlin remove kubernetes should refuse while the pipeline deploys" >&2; exit 1
+  fi
+  rm refused.txt
+  "$marlin" remove deployment >/dev/null
+  ! grep -q "deploy-staging" .github/workflows/ci.yml && [ ! -e k8s/deploy.sh ] \
+    || { echo "error: marlin remove deployment should take the deploy jobs and k8s/deploy.sh out" >&2; exit 1; }
+  rm deployment.txt
   "$marlin" test --project orders,billing >/dev/null \
     || { echo "error: marlin test --project orders,billing should test those two apps" >&2; exit 1; }
   # Published, the library's jar carries its metadata where javac finds it: next to the module class.
@@ -1803,6 +1828,44 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
   fi
   "$marlin" add github-actions >/dev/null
   grep -q "ghcr.io" .github/workflows/ci.yml || { echo "error: the workflow doesn't publish the image" >&2; exit 1; }
+
+  # marlin add deployment: staging on main, prod on v* tags, through k8s/deploy.sh (ADR 0068).
+  "$marlin" add deployment >/dev/null
+  grep -q "run: sh k8s/deploy.sh . agent-api staging ghcr.io/" .github/workflows/ci.yml \
+    && grep -q "if: startsWith(github.ref, 'refs/tags/v')" .github/workflows/ci.yml \
+    || { echo "error: marlin add deployment didn't add the deploy jobs" >&2; exit 1; }
+  if command -v kubectl >/dev/null; then
+    # A stand-in kubectl that never reaches a cluster: it renders what deploy.sh applies.
+    stub="$work/kubectl-stub"
+    mkdir -p "$stub"
+    real_kubectl="$(command -v kubectl)"
+    cat > "$stub/kubectl" <<SH
+#!/bin/sh
+echo "kubectl \$*" >> "$stub/calls"
+case "\$1 \$2" in
+  "config current-context") echo e2e ;;
+  "apply -k") "$real_kubectl" kustomize "\$3" > "$stub/applied.yaml" ;;
+  "rollout status") exit "\${STUB_ROLLOUT:-0}" ;;
+esac
+SH
+    chmod +x "$stub/kubectl"
+    digest="sha256:$(printf '%064d' 0)"
+    settings="$(grep -v '^#' k8s/overlays/staging/secrets.env.example | sed 's/=$/=x/')"
+    PATH="$stub:$PATH" CI=true KUBE_CONFIG=e2e APP_SECRETS="DB_URL=x" sh k8s/deploy.sh . agent-api staging "ghcr.io/acme/agent-api@$digest" 2> deploy.err \
+      && { echo "error: deploy.sh deployed with settings missing" >&2; exit 1; }
+    grep -q "lack:.* DB_USER" deploy.err || { cat deploy.err; echo "error: deploy.sh didn't name the missing settings" >&2; exit 1; }
+    PATH="$stub:$PATH" CI=true KUBE_CONFIG=e2e APP_SECRETS="$settings" KUBE_NAMESPACE=shop sh k8s/deploy.sh . agent-api staging "ghcr.io/acme/agent-api@$digest" >/dev/null \
+      || { echo "error: deploy.sh failed with every setting there" >&2; exit 1; }
+    grep -q "image: ghcr.io/acme/agent-api@$digest" "$stub/applied.yaml" && grep -q "namespace: shop" "$stub/applied.yaml" \
+      || { echo "error: deploy.sh didn't apply the image by digest in the namespace" >&2; exit 1; }
+    if PATH="$stub:$PATH" STUB_ROLLOUT=1 CI=true KUBE_CONFIG=e2e APP_SECRETS="$settings" sh k8s/deploy.sh . agent-api prod "ghcr.io/acme/agent-api@$digest" 2>/dev/null; then
+      echo "error: deploy.sh succeeded although the rollout failed" >&2; exit 1
+    fi
+    grep -q "rollout undo deployment/agent-api" "$stub/calls" || { echo "error: deploy.sh didn't roll back a failed rollout" >&2; exit 1; }
+    [ ! -e k8s/overlays/staging/secrets.env ] && [ ! -e k8s/overlays/.deploy-staging ] \
+      || { echo "error: deploy.sh left its settings or overlay behind" >&2; exit 1; }
+    rm -rf "$stub" deploy.err
+  fi
 )
 
 step "marlin db sync: the build checks entities against db/schema.json"

@@ -13,6 +13,7 @@ mod contracts;
 mod db;
 mod defaults;
 mod deploy;
+mod deployment;
 mod doctor;
 mod generate;
 mod keys;
@@ -88,7 +89,7 @@ enum Command {
 
     /// Add a capability (postgres, redis, kafka, grpc, consul, cache, security, access, accounts, oauth2, devices, network, webhooks, flags, mail, storage, cors,
     /// openapi, ai, dev-ui, native, format...) or deployment files (docker, kubernetes,
-    /// github-actions, gitlab-ci).
+    /// github-actions, gitlab-ci, and deployment: a pipeline that deploys to staging and prod).
     ///
     /// Several at once: `marlin add redis queue cache` or `marlin add redis,queue,cache`. They're
     /// added in that order, so put one before those that need it (`security accounts`). In a
@@ -534,14 +535,15 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                     anyhow::bail!(
                         "`marlin add {name}` adds to apps and libraries, not to the workspace. Run it in an app's folder, or here: \
                          `marlin add {list} --project all` for every app, or `--project orders,payment` for some. At the \
-                         workspace's root on its own, marlin add takes docker, kubernetes, github-actions, gitlab-ci and publish.",
+                         workspace's root on its own, marlin add takes docker, kubernetes, deployment, github-actions, gitlab-ci and publish.",
                         list = given.join(" ")
                     )
                 })?;
+                let names = deployment_last(names);
                 return each_capability(&names, "add", "added", |name| deploy::add_to_workspace(&root, name, force, dry_run)).map(Some);
             }
             let project = project::Project::find(dir.as_deref())?;
-            let names = capability_names(&names, check)?;
+            let names = deployment_last(capability_names(&names, check)?);
             add_to_project(&project, &names, force, dry_run).map(Some)
         }
         Command::Remove { capabilities: names, dry_run, path, force, yes, no_check } => {
@@ -574,7 +576,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                     anyhow::bail!(
                         "`marlin remove {name}` removes from apps and libraries, not from the workspace. Run it in an app's folder, \
                          or here: `marlin remove {list} --project all` for every app, or `--project orders,payment` for some. At the \
-                         workspace's root on its own, marlin remove takes docker, kubernetes, github-actions, gitlab-ci and publish.",
+                         workspace's root on its own, marlin remove takes docker, kubernetes, deployment, github-actions, gitlab-ci and publish.",
                         list = given.join(" ")
                     )
                 })?;
@@ -844,6 +846,13 @@ fn some_projects(dir: &Option<PathBuf>, cwd: &std::path::Path) -> anyhow::Result
         anyhow::bail!("several projects (`--project a,b`) build together only in a workspace; run the command in each project's folder.");
     };
     Ok(Some((root, dirs)))
+}
+
+/// `deployment` after the others, so `marlin add deployment gitlab-ci` deploys from the GitLab
+/// pipeline it has just written.
+fn deployment_last(mut names: Vec<String>) -> Vec<String> {
+    names.sort_by_key(|n| n == "deployment");
+    names
 }
 
 /// `marlin add` in one app or library.
