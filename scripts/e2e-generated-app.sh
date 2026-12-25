@@ -630,11 +630,40 @@ JAVA
   [ -f apps/orders/k8s/overlays/staging/kustomization.yaml ] && [ -f k8s/deploy.sh ] && grep -qx "deploy: kubernetes" marlin.yml \
     || { echo "error: marlin add deployment didn't write the staging overlays, k8s/deploy.sh or deploy: in marlin.yml" >&2; exit 1; }
   grep -q "{ app: billing, secret: BILLING }" .github/workflows/ci.yml && grep -q "  deploy-prod:" .github/workflows/ci.yml \
-    || { echo "error: the workspace pipeline should deploy every app" >&2; exit 1; }
+    && grep -q "run: sh k8s/deploy.sh --workspace-dev ghcr.io/\${{ github.repository }} \${{ github.sha }} billing orders" .github/workflows/ci.yml \
+    || { echo "error: the workspace pipeline should deploy every app, and dev once with k8s/dev" >&2; exit 1; }
   if command -v kubectl >/dev/null; then
     kubectl kustomize k8s/dev > dev.yaml || { echo "error: the workspace's k8s/dev doesn't render" >&2; exit 1; }
     [ "$(grep -c "^kind: Deployment" dev.yaml)" -ge 2 ] || { echo "error: k8s/dev should run both apps" >&2; exit 1; }
     rm dev.yaml
+    # dev in a cluster: one apply of k8s/dev with each app's image by digest. Stand-ins for kubectl
+    # (it renders what would be applied) and docker (it "pulls" any tag) never reach a cluster.
+    stub="$work/workspace-stub"
+    mkdir -p "$stub"
+    real_kubectl="$(command -v kubectl)"
+    cat > "$stub/kubectl" <<SH
+#!/bin/sh
+echo "kubectl \$*" >> "$stub/calls"
+case "\$1 \$2" in
+  "config current-context") echo e2e ;;
+  "apply -k") "$real_kubectl" kustomize "\$3" > "$stub/applied.yaml" ;;
+esac
+SH
+    cat > "$stub/docker" <<'SH'
+#!/bin/sh
+case "$1" in
+  pull) ;;
+  inspect) echo "${4%:*}@sha256:$(printf '%064d' 1)" ;;
+esac
+SH
+    chmod +x "$stub/kubectl" "$stub/docker"
+    PATH="$stub:$PATH" CI=true KUBE_CONFIG=e2e sh k8s/deploy.sh --workspace-dev ghcr.io/acme/biz abc123 billing orders > deploy.out \
+      || { cat deploy.out; echo "error: deploy.sh --workspace-dev failed" >&2; exit 1; }
+    grep -q "image: ghcr.io/acme/biz/orders@sha256:" "$stub/applied.yaml" && grep -q "image: ghcr.io/acme/biz/billing@sha256:" "$stub/applied.yaml" \
+      && grep -q "rollout status deployment/orders" "$stub/calls" && grep -q "Deployed billing orders to dev" deploy.out \
+      || { cat deploy.out; echo "error: deploy.sh --workspace-dev should apply k8s/dev with both apps' images by digest" >&2; exit 1; }
+    [ ! -e k8s/.deploy-dev ] || { echo "error: deploy.sh --workspace-dev left its overlay behind" >&2; exit 1; }
+    rm -rf "$stub" deploy.out
   fi
   if "$marlin" remove kubernetes > refused.txt 2>&1 || ! grep -q "marlin remove deployment" refused.txt; then
     cat refused.txt; echo "error: marlin remove kubernetes should refuse while the pipeline deploys" >&2; exit 1
@@ -1840,11 +1869,24 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
   "$marlin" add github-actions >/dev/null
   grep -q "ghcr.io" .github/workflows/ci.yml || { echo "error: the workflow doesn't publish the image" >&2; exit 1; }
 
-  # marlin add deployment: staging on main, prod on v* tags, through k8s/deploy.sh (ADR 0068).
-  "$marlin" add deployment >/dev/null
-  grep -q "run: sh k8s/deploy.sh . agent-api staging ghcr.io/" .github/workflows/ci.yml \
-    && grep -q "if: startsWith(github.ref, 'refs/tags/v')" .github/workflows/ci.yml \
-    || { echo "error: marlin add deployment didn't add the deploy jobs" >&2; exit 1; }
+  # marlin add deployment: develop to dev, staging to staging, main to prod, through k8s/deploy.sh
+  # (ADR 0068); --flow trunk deploys main to staging and v* tags to prod.
+  "$marlin" add deployment --flow trunk >/dev/null
+  grep -q "if: startsWith(github.ref, 'refs/tags/v')" .github/workflows/ci.yml && grep -qx "deploy-flow: trunk" marlin.yml \
+    || { echo "error: marlin add deployment --flow trunk should deploy v* tags to prod" >&2; exit 1; }
+  "$marlin" add deployment --flow branches > deployment.txt
+  grep -q "Updated how the pipeline deploys" deployment.txt && grep -qx "deploy-branches: develop staging main" marlin.yml \
+    || { cat deployment.txt; echo "error: marlin add deployment --flow branches should switch the flow" >&2; exit 1; }
+  grep -q "run: sh k8s/deploy.sh . agent-api dev ghcr.io/" .github/workflows/ci.yml \
+    && grep -q "github.ref == 'refs/heads/develop'" .github/workflows/ci.yml \
+    && grep -q "run: sh k8s/deploy.sh . agent-api prod ghcr.io/" .github/workflows/ci.yml \
+    && ! grep -q "refs/tags/v" .github/workflows/ci.yml \
+    || { echo "error: marlin add deployment didn't add a deploy job per branch" >&2; exit 1; }
+  if git rev-parse --verify --quiet HEAD >/dev/null; then
+    git rev-parse --verify --quiet refs/heads/develop >/dev/null && git rev-parse --verify --quiet refs/heads/staging >/dev/null \
+      || { cat deployment.txt; echo "error: marlin add deployment should create the develop and staging branches" >&2; exit 1; }
+  fi
+  rm deployment.txt
   if command -v kubectl >/dev/null; then
     # A stand-in kubectl that never reaches a cluster: it renders what deploy.sh applies.
     stub="$work/kubectl-stub"
@@ -1875,7 +1917,15 @@ SH
     grep -q "rollout undo deployment/agent-api" "$stub/calls" || { echo "error: deploy.sh didn't roll back a failed rollout" >&2; exit 1; }
     [ ! -e k8s/overlays/staging/secrets.env ] && [ ! -e k8s/overlays/.deploy-staging ] \
       || { echo "error: deploy.sh left its settings or overlay behind" >&2; exit 1; }
-    rm -rf "$stub" deploy.err
+    # dev without settings in the pipeline: the dev overlay's example values, for its own services.
+    mv k8s/overlays/dev/secrets.env "$work/dev-secrets.env"
+    PATH="$stub:$PATH" CI=true KUBE_CONFIG=e2e sh k8s/deploy.sh . agent-api dev "ghcr.io/acme/agent-api@$digest" > deploy.out \
+      || { cat deploy.out; echo "error: deploy.sh to dev failed without APP_SECRETS" >&2; exit 1; }
+    grep -q "secrets.env.example's dev values" deploy.out && grep -q "image: ghcr.io/acme/agent-api@$digest" "$stub/applied.yaml" \
+      && [ ! -e k8s/overlays/dev/secrets.env ] \
+      || { cat deploy.out; echo "error: deploy.sh to dev should use the example's values and leave no secrets.env" >&2; exit 1; }
+    mv "$work/dev-secrets.env" k8s/overlays/dev/secrets.env
+    rm -rf "$stub" deploy.err deploy.out
   fi
 )
 
