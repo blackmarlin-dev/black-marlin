@@ -12,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,6 +52,8 @@ final class DefaultContext implements Context {
     private Map<String, String> query;
     private byte[] requestBody;
     private boolean bodyTaken;
+    /** The Content-Length the body stream was opened with, or -1. */
+    private long declaredLength = -1;
     private FormData form;
     private final List<java.nio.file.Path> temporary = new java.util.ArrayList<>();
     /** A streamed response body, from {@link #download}, sent by {@link #commit()}. */
@@ -372,12 +375,43 @@ final class DefaultContext implements Context {
     public byte[] bodyBytes() {
         if (requestBody == null) {
             try (InputStream in = bodyStream()) {
-                requestBody = in.readAllBytes();
+                requestBody = readAll(in, declaredLength);
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot read the request body", e);
             }
         }
         return requestBody;
+    }
+
+    /**
+     * The whole stream, read into an array the size of the body: {@code declared} bytes when the
+     * Content-Length gave it, growing from 1 KB when it didn't. {@code readAllBytes()} starts with
+     * 16 KB whatever the body's size. Bytes past the declared length (a gzipped body unpacks to
+     * more) are read too, so nothing is cut off.
+     */
+    static byte[] readAll(InputStream in, long declared) throws IOException {
+        if (declared >= 0 && declared <= Integer.MAX_VALUE - 8) {
+            byte[] bytes = in.readNBytes((int) declared);
+            int next = bytes.length == declared ? in.read() : -1;
+            if (next < 0) {
+                return bytes;
+            }
+            byte[] rest = in.readAllBytes();
+            byte[] all = new byte[bytes.length + 1 + rest.length];
+            System.arraycopy(bytes, 0, all, 0, bytes.length);
+            all[bytes.length] = (byte) next;
+            System.arraycopy(rest, 0, all, bytes.length + 1, rest.length);
+            return all;
+        }
+        byte[] buffer = new byte[1024];
+        int length = 0;
+        for (int read; (read = in.read(buffer, length, buffer.length - length)) >= 0; ) {
+            length += read;
+            if (length == buffer.length) {
+                buffer = Arrays.copyOf(buffer, (int) Math.min(buffer.length * 2L, Integer.MAX_VALUE - 8));
+            }
+        }
+        return length == buffer.length ? buffer : Arrays.copyOf(buffer, length);
     }
 
     /** A Content-Length: digits only, so {@code +3}, {@code 3, 5} or {@code -1} can't frame a body two ways. */
@@ -410,6 +444,7 @@ final class DefaultContext implements Context {
             if (size > limit) {
                 throw LimitedInputStream.tooLarge(limit, key);
             }
+            declaredLength = size;
         }
         try {
             // A gzipped body is unpacked before the limit counts it, so it can't expand past it.
@@ -587,7 +622,7 @@ final class DefaultContext implements Context {
             jsonValue = value;
             return;
         }
-        bytes(Json.writeOutgoing(value).getBytes(StandardCharsets.UTF_8), "application/json");
+        bytes(Json.writeOutgoingBytes(value), "application/json");
         jsonValue = value;
         versionedEtag = versioned;
     }

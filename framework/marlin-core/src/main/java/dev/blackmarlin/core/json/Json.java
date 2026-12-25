@@ -16,6 +16,8 @@ import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.ObjectWriter;
+import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.exc.InvalidFormatException;
 import tools.jackson.databind.exc.MismatchedInputException;
@@ -53,8 +55,10 @@ public final class Json {
     private Json() {
     }
 
-    // Bound while writing what leaves the app, so @Mask applies there and nowhere else.
-    private static final ScopedValue<Boolean> OUTGOING = ScopedValue.newInstance();
+    // Set on the writer for what leaves the app, so @Mask applies there and nowhere else. An
+    // attribute of one immutable writer costs nothing per call, unlike binding a scoped value.
+    private static final String OUTGOING = "dev.blackmarlin.json.outgoing";
+    private static final ObjectWriter OUTGOING_WRITER = MAPPER.writer().withAttribute(OUTGOING, Boolean.TRUE);
 
     /**
      * Writes a value the app sends out, such as a response body: like {@link #write}, with
@@ -64,12 +68,31 @@ public final class Json {
      * @return compact JSON
      */
     public static String writeOutgoing(Object value) {
-        return ScopedValue.where(OUTGOING, Boolean.TRUE).call(() -> write(value));
+        try {
+            return OUTGOING_WRITER.writeValueAsString(value);
+        } catch (JacksonException e) {
+            throw writeError(value, e);
+        }
     }
 
-    /** Whether {@link #writeOutgoing} is writing on this thread. */
-    static boolean outgoing() {
-        return OUTGOING.isBound();
+    /**
+     * {@link #writeOutgoing} as UTF-8 bytes, written straight from the value: a response body
+     * needs no String in between.
+     *
+     * @param value the value
+     * @return compact JSON, in UTF-8
+     */
+    public static byte[] writeOutgoingBytes(Object value) {
+        try {
+            return OUTGOING_WRITER.writeValueAsBytes(value);
+        } catch (JacksonException e) {
+            throw writeError(value, e);
+        }
+    }
+
+    /** Whether {@code context} is writing for {@link #writeOutgoing}. */
+    static boolean outgoing(SerializationContext context) {
+        return context.getAttribute(OUTGOING) == Boolean.TRUE;
     }
 
     /** Writes a value as compact JSON. */
@@ -77,10 +100,14 @@ public final class Json {
         try {
             return MAPPER.writeValueAsString(value);
         } catch (JacksonException e) {
-            String type = value == null ? "null" : value.getClass().getName();
-            throw new JsonException("Cannot write " + type + " as JSON: " + e.getOriginalMessage()
-                + ". Return a record, map, list or simple value, or add Jackson annotations to the type.", e);
+            throw writeError(value, e);
         }
+    }
+
+    private static JsonException writeError(Object value, JacksonException e) {
+        String type = value == null ? "null" : value.getClass().getName();
+        return new JsonException("Cannot write " + type + " as JSON: " + e.getOriginalMessage()
+            + ". Return a record, map, list or simple value, or add Jackson annotations to the type.", e);
     }
 
     /**

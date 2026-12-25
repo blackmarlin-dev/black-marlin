@@ -1,7 +1,9 @@
 package dev.blackmarlin.core.json;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,15 @@ class MaskTest {
     void outgoingJsonIsMasked() {
         assertEquals("{\"name\":\"Ada\",\"card\":\"******4242\",\"email\":\"a******@example.com\",\"phone\":\"+44******89\","
             + "\"note\":\"******\",\"code\":\"******\",\"balance\":\"******\"}", Json.writeOutgoing(ADA));
+    }
+
+    @Test
+    void responseBodiesAreTheSameJsonAsUtf8Bytes() {
+        record Note(String text, Customer customer) {
+        }
+        for (Object value : List.of(ADA, "Hello, World!", new Note("Ünïcödé, 日本語 and 🐟", ADA), Map.of("n", 1.5), List.of())) {
+            assertArrayEquals(Json.writeOutgoing(value).getBytes(StandardCharsets.UTF_8), Json.writeOutgoingBytes(value), value.toString());
+        }
     }
 
     @Test
