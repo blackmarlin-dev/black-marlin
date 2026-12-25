@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Faster routing (ADR 0046, phase 2):** finding a route no longer compares the request with
+  every route or splits route paths per request. Routes without parameters are looked up by path,
+  routes with parameters are grouped by length and first segment, and nothing is allocated until
+  a route matches. Among 500 routes, a literal path went from 317 KB allocated per lookup to 32
+  bytes; a request with a path parameter allocates 41% less, and a 404 53% less (JMH, in
+  process). The duplicate-route check at startup no longer runs a regular expression over every
+  route for each route added.
 - **413 on the JDK engine when the app closes the body:** a handler that reads the body in
   try-with-resources closed the JDK server's stream when the read hit the size limit, which
   stopped Marlin draining the rest, so a client still sending could get a connection reset instead
