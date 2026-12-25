@@ -1,0 +1,146 @@
+# 0066. marlin-gateway: the workspace's front door, configured like the apps behind it
+
+**Status:** proposed · **Date:** 2026-12-25 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0024](0024-typed-config-live-values-and-secrets.md), [0044](0044-hardening-the-request-path.md), [0046](0046-performance-programme.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0065](0065-oauth-roles-working-together.md)
+
+## Context
+Teams with several services put one gateway in front of them for routing, authentication,
+rate limits, retries and a single public address. The common choices:
+- **Spring Cloud Gateway:** route predicates and filters in YAML or a Java DSL, on reactive
+  WebFlux (or, newer, Spring MVC). Custom filters in the reactive model are hard to write and
+  hard to debug.
+- **Kong, Envoy, Traefik and NGINX:** fast, but configured in their own languages, with plugins
+  in Lua, C++ or Go. None of them knows the apps behind it: their routes, access rules or
+  service names.
+
+A Marlin workspace already knows a lot about its apps: each app's routes and the access rule on
+every route (`marlin-metadata.json`), service names (ADR 0032), ports (ADR 0062) and the
+compose file (ADR 0017). A gateway that reads that knowledge needs little configuration, and it
+can refuse a request at the edge with the same rule the app would apply. Marlin also has most of
+the parts a gateway needs:
+- the Helidon engine on virtual threads;
+- the hostile-input limits (ADR 0044);
+- JWT and API-key authentication (ADR 0015) and rate limits on Redis (ADR 0016);
+- live config (ADR 0024), service discovery through Consul, and the guarded benchmark tooling
+  (ADR 0046).
+
+The goal is a gateway that is simpler to set up than Spring Cloud Gateway, secure by default,
+and fast. "Fast" is a measured statement only: nothing is claimed until `benchmarks/gateway` has
+committed results.
+
+## Decision
+
+### GW1. A gateway is a Marlin app
+- `marlin g app edge --gateway` in a workspace, or `marlin new edge --gateway`, writes an app with
+  marlin-gateway. Its routes are config; its filters are Java.
+- It runs on the Helidon engine. Filters are plain blocking code on virtual threads, debugged
+  like any route, not a reactive pipeline.
+
+```yaml
+marlin:
+  gateway:
+    routes:
+      orders:
+        path: /api/orders/**
+        to: orders                  # a workspace app, a service name or a URL
+        strip-prefix: 1
+        access: authenticated       # public | authenticated | roles: [...] | permissions: [...]
+        timeout: 5s
+        retry: { attempts: 2, on: [502, 503, 504] }
+        rate-limit: 100/min per caller
+```
+
+- **Deny by default reaches the edge:** a route without `access` fails startup with the fix, as an
+  unannotated controller fails the build (ADR 0015).
+
+### GW2. Routes from the apps
+- With `routes: from-workspace`, the CLI writes the gateway's routes from each app's metadata:
+  paths, methods and access rules. The gateway refuses at the edge what the app would refuse, and
+  the app still checks, since the gateway is never the only line of defence.
+- `marlin routes --project edge` shows the merged table: path, target app, access, limits.
+- `marlin security diff` covers the gateway's routes, so a change that opens a route fails CI.
+
+### GW3. Proxying
+- Bodies stream both ways without buffering; the request size limit (ADR 0044) still applies.
+- Hop-by-hop headers are dropped. `Forwarded` and `X-Forwarded-*` are set; incoming ones are
+  trusted only from configured proxies, as in the apps. The request ID and W3C `traceparent` are
+  passed on.
+- Upstream connections are pooled, over HTTP/1.1 or HTTP/2.
+- Load balancing spreads requests across an app's instances, by least in flight or round robin.
+  Instances come from compose service names, DNS, Consul, or Kubernetes later. An instance whose
+  `/health/ready` fails is taken out of rotation.
+- **Retries only when safe:** GET, HEAD and OPTIONS, or a request with an `Idempotency-Key`, and
+  only on connection failures or the listed statuses, with a retry budget so retries can't pile up
+  during an outage.
+- A circuit breaker per upstream opens after repeated failures and answers 503 with `Retry-After`,
+  instead of letting requests queue behind a failing service.
+
+### GW4. Security at the edge
+- Authentication: JWT with the issuer's keys and audience checks, API keys, mTLS from clients.
+- Calls upstream either forward the caller's token or exchange it for one with the upstream's
+  audience (ADR 0065, I4).
+- **Backend-for-frontend:** for a browser app, the gateway is the OAuth client. The browser gets a
+  session cookie with CSRF protection; tokens stay on the server and are refreshed there
+  (ADR 0065, I5).
+- CORS, security headers and the hostile-input suite apply as in every Marlin app. The gateway
+  joins the suite in `tests/engines`.
+
+### GW5. Traffic
+- Rate limits and quotas per caller, API key, IP or route, on Redis across gateway instances.
+- Header and path rewrites, and redirects.
+- Weighted routes for canary releases; feature flag routing with marlin-flags; mirroring a share
+  of traffic to a new version, with the mirror's responses discarded.
+
+### GW6. Protocols
+- Server-sent events pass through unbuffered, with heartbeats untouched.
+- WebSocket upgrades are proxied once Marlin has WebSockets (a later ADR).
+- gRPC is proxied over HTTP/2.
+
+### GW7. Filters in Java
+- `GatewayFilter` is an interface: `handle(GatewayExchange exchange, Next next)`. Filters are
+  providers registered through the generated wiring (no scanning), ordered, and attached to all
+  routes or to named routes.
+- Common filters are built in, so most gateways need no Java at all.
+
+### GW8. Seeing and running it
+- Metrics per route and upstream: requests, latency, status classes, retries, open circuits.
+  Plus access logs, and a Gateway section in the Dev UI showing routes, upstream health and live
+  requests.
+- Routes reload live (ADR 0024): a bad change is refused as a whole and the running routes stay.
+- Graceful drain like the apps (ADR 0011). The generated compose file and Kubernetes manifests
+  expose only the gateway; the apps stay private.
+
+### GW9. Measured, not claimed
+- `benchmarks/gateway` measures what the gateway adds over calling the app directly: latency at
+  p50, p99 and p99.9, requests per second, CPU per request, and memory. It does this for plain
+  proxying, with JWT checks, and with rate limits, and compares the same routes on Spring Cloud
+  Gateway and Envoy.
+- The suite uses the guard of ADR 0046 (quiet machine, cool-down before each gateway).
+- JMH covers the filter chain and route matching. The allocation-per-request test covers proxying.
+- No performance statement about the gateway appears anywhere until those results are committed.
+
+## Phases
+1. GW1, GW3 (streaming, pooling, timeouts) and GW4's JWT and API keys, with `benchmarks/gateway`
+   from the first commit.
+2. GW2 (routes from the workspace), load balancing and health, rate limits, retries and the
+   circuit breaker.
+3. The backend-for-frontend and token exchange, together with ADR 0065.
+4. GW6 (SSE, then gRPC, then WebSockets), GW5 (canary, flags, mirroring) and the Dev UI section.
+
+All after launch.
+
+## Not doing
+- **A scripting language or plugin runtime** (Lua, WASM). Filters are Java, built and tested like
+  the rest of the app.
+- **A service mesh.** No sidecars, and no traffic between services through the gateway: services
+  call each other directly with marlin-client.
+- **A control plane or admin UI first.** Config in the repository and live reload come first.
+- **An API marketplace or developer portal.** The OpenAPI documents it would show already exist
+  per app; a portal can follow.
+
+## Consequences
+- In a workspace, the gateway's routes and access rules come from the apps, so it can't silently
+  drift from them, and CI catches a change that opens a route.
+- Teams write gateway logic in the same Java as their services, on the same engine, with the same
+  tests and Dev UI.
+- It is one more production component to harden. It joins the hostile-input suite, the fuzz
+  targets and the benchmarks before its first release.
