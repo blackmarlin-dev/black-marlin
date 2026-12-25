@@ -8,6 +8,7 @@
 #   benchmarks/data/run.sh --stacks marlin,jpa # some stacks
 #   benchmarks/data/run.sh --smoke             # checks the harness in about a minute; numbers mean nothing
 #   benchmarks/data/run.sh --force             # record even if the machine check fails (marked forced)
+#   benchmarks/data/run.sh --prof gc           # with a JMH profiler: gc adds bytes allocated per operation
 #
 # Needs Docker: it starts its own Postgres container and removes it afterwards. Laptop numbers
 # compare stacks on one machine; publish only runs on documented hardware (benchmarks/README.md).
@@ -19,6 +20,7 @@ only="DataBenchmark"
 stacks="marlin,jdbc,jpa"
 smoke=false
 force=false
+prof=""
 image="postgres:17-alpine"
 
 while [ $# -gt 0 ]; do
@@ -28,6 +30,7 @@ while [ $# -gt 0 ]; do
     --image) image="$2"; shift 2 ;;
     --smoke) smoke=true; shift ;;
     --force) force=true; shift ;;
+    --prof) prof="$2"; shift 2 ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
@@ -68,6 +71,7 @@ else
   jmh=(-f 1 -wi 3 -w 5s -i 5 -r 5s)
 fi
 jmh+=(-foe true)   # a failing benchmark fails the run
+if [ -n "$prof" ]; then jmh+=(-prof "$prof"); fi
 
 stamp="$(date +%Y-%m-%d-%H%M)$($smoke && echo -smoke || true)"
 mkdir -p "$here/results"
