@@ -539,11 +539,14 @@ FROM eclipse-temurin:25-jre
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 WORKDIR /app
 COPY build/install/{{name}}/ ./
+# A training run starts the app once and writes Java's AOT cache, so containers start with its
+# classes already loaded and linked. It needs no database or settings and always succeeds.
+RUN MARLIN_PROFILE=prod JAVA_OPTS="-XX:AOTCacheOutput=/app/app.aot" /app/bin/{{name}} --marlin.aot.train=true
 USER 10001
 
 # Containers run the prod profile; its settings come from environment variables (see .env.example).
 ENV MARLIN_PROFILE=prod \
-    JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+    JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -XX:AOTCache=/app/app.aot"
 EXPOSE {{port}}
 # The image has no curl, so the check speaks HTTP through bash.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \

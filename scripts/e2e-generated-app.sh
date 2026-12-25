@@ -1801,6 +1801,17 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
 (
   cd agent-api
   [ -f Dockerfile ] && [ -f .dockerignore ] || { echo "error: marlin new didn't write the Dockerfile" >&2; exit 1; }
+  # The image trains Java's AOT cache while it builds (ADR 0046, phase 3): with prod's profile and
+  # none of its settings or services, training still writes a cache and exits 0.
+  grep -q -- "--marlin.aot.train=true" Dockerfile && grep -q -- "-XX:AOTCache=/app/app.aot" Dockerfile \
+    || { echo "error: the Dockerfile doesn't train and use the AOT cache" >&2; exit 1; }
+  ./gradlew --quiet installDist
+  MARLIN_PROFILE=prod JAVA_OPTS="-XX:AOTCacheOutput=$work/agent-api.aot" build/install/agent-api/bin/agent-api \
+    --marlin.aot.train=true > train.txt 2>&1 \
+    || { cat train.txt; echo "error: AOT training failed; it should always exit 0" >&2; exit 1; }
+  grep -q "AOT training done" train.txt && [ -s "$work/agent-api.aot" ] \
+    || { cat train.txt; echo "error: AOT training didn't answer its requests or write the cache" >&2; exit 1; }
+  rm -f "$work/agent-api.aot"
   "$marlin" add docker >/dev/null
   grep -q "image: postgres:17-alpine" compose.yaml && grep -q "image: redis:8-alpine" compose.yaml \
     && grep -q "DB_URL: jdbc:postgresql://postgres:5432/agent_api" compose.yaml \

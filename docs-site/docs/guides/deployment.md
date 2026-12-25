@@ -41,6 +41,30 @@ Java, so `docker stop` reaches the app and it [shuts down gracefully](health-and
 Black Marlin 0.x isn't on Maven Central yet, so the image is built from your build rather than
 inside Docker.
 
+### Faster starts with the AOT cache
+
+While the image builds, the Dockerfile runs the app once in training mode and saves
+[Java's AOT cache](https://openjdk.org/jeps/483) to `/app/app.aot`. Containers start with the
+classes it recorded already loaded and linked, so a new replica answers sooner. The cache belongs to
+the image: it's made with the image's JDK and your jars, so it's rebuilt with every image.
+
+```dockerfile
+# After COPY, before USER, so the build can write /app/app.aot:
+RUN MARLIN_PROFILE=prod JAVA_OPTS="-XX:AOTCacheOutput=/app/app.aot" /app/bin/my-api --marlin.aot.train=true
+# And in the ENV line:
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -XX:AOTCache=/app/app.aot"
+```
+
+Training (`--marlin.aot.train=true`, or `MARLIN_AOT_TRAIN=true`) wires the app, starts it on a
+free local port, sends it a few hundred requests to `/health/live`, and exits. It runs no
+migrations, no `onStart` and no one-off command, and the build has none of production's
+settings, so a `${VAR}` that isn't set reads as empty. A feature that still can't install is left
+out. If wiring still fails, training keeps the classes loaded up to that point and trains a bare app
+on the same engine instead. Training always exits 0, so the image still builds.
+
+If you set `JAVA_OPTS` yourself (in Kubernetes, say), keep `-XX:AOTCache=/app/app.aot` in it. If a
+cache doesn't match the JVM or the jars, Java warns and starts without it.
+
 ## compose.yaml
 
 With Postgres or Redis, `compose.yaml` runs them next to the app, with health checks the app waits

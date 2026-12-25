@@ -150,11 +150,14 @@ public final class Config {
 
         // Placeholders resolve against real environment variables first, then .env, then other keys.
         // Secret values are taken as written: a generated password may contain ${.
+        // An AOT training run (ADR 0046) builds in an image without production's settings, so a
+        // placeholder that isn't set reads as empty there instead of stopping startup.
         Map<String, String> lookup = new LinkedHashMap<>(dotenv);
         lookup.putAll(env);
+        boolean training = setting.apply("marlin.aot.train").map("true"::equalsIgnoreCase).orElse(false);
         for (Map.Entry<String, String> e : values.entrySet()) {
             if (!secrets.keys().contains(e.getKey())) {
-                e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0));
+                e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0, training));
             }
         }
         return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader, secrets, watches);
@@ -427,7 +430,7 @@ public final class Config {
     }
 
     private static String resolvePlaceholders(String key, String value, Map<String, String> lookup,
-                                              Map<String, String> values, int depth) {
+                                              Map<String, String> values, int depth, boolean unsetIsEmpty) {
         if (value == null || !value.contains("${")) {
             return value;
         }
@@ -444,6 +447,9 @@ public final class Config {
                 replacement = values.get(name);
             }
             if (replacement == null) {
+                if (fallback == null && unsetIsEmpty) {
+                    fallback = "";
+                }
                 if (fallback == null) {
                     throw new ConfigException("Config key '" + key + "' uses ${" + name
                         + "}, which isn't set. Set " + name + " in the environment or .env, or add a default: ${"
@@ -451,7 +457,7 @@ public final class Config {
                 }
                 replacement = fallback;
             }
-            replacement = resolvePlaceholders(key, replacement, lookup, values, depth + 1);
+            replacement = resolvePlaceholders(key, replacement, lookup, values, depth + 1, unsetIsEmpty);
             m.appendReplacement(out, Matcher.quoteReplacement(replacement));
         }
         m.appendTail(out);

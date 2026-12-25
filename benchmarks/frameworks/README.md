@@ -63,6 +63,11 @@ which apps on other frameworks may not do, so a report shows who did which work.
 - **Each stack's recommended production settings:**
   - Spring Boot runs on virtual threads, with open-in-view off.
   - FastAPI runs on uvloop and httptools, as uvicorn's `standard` extra installs them.
+- **`marlin-aot` is the same Marlin app with Java's AOT cache** (JEP 483 and 515), trained the
+  way the generated Dockerfile trains it: `--marlin.aot.train=true` with `-XX:AOTCacheOutput`,
+  then started with `-XX:AOTCache`. It compares Marlin with and without the cache. Spring Boot and
+  Quarkus can use the same JDK feature; they run here without it, as they ship by default. App
+  size includes the cache file.
 
 ## Reading the numbers
 

@@ -74,6 +74,29 @@ abstract class EngineContract {
         return running;
     }
 
+    @Test
+    void aotTrainingAnswersRequestsOnAFreeLocalPortAndExits() {
+        List<Integer> exits = new ArrayList<>();
+        AotTraining.exit = exits::add;
+        try {
+            MarlinApp app = app("--marlin.aot.train=true");
+            app.beforeListen("migrations", () -> {
+                throw new AssertionError("training runs no startup tasks");
+            });
+            java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+            app.use((ctx, next) -> {
+                requests.incrementAndGet();
+                next.run();
+            });
+
+            assertEquals(null, app.listen(), "no server is left running");
+            assertEquals(List.of(0), exits);
+            assertEquals(AotTraining.REQUESTS, requests.get());
+        } finally {
+            AotTraining.exit = System::exit;
+        }
+    }
+
     private HttpResponse<String> get(RunningApp app, String path, String... headers) throws Exception {
         return send(app, "GET", path, null, headers);
     }
