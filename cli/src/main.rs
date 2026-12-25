@@ -102,6 +102,19 @@ enum Command {
         /// Deployment files: replace them even when you've edited them.
         #[arg(long)]
         force: bool,
+        /// For deployment: branches (an environment per branch, the default: develop to dev,
+        /// staging to staging, main to prod) or trunk (main to staging, v* tags to prod).
+        #[arg(long, value_name = "branches|trunk")]
+        flow: Option<String>,
+        /// For deployment: the branch dev follows (default develop).
+        #[arg(long, value_name = "BRANCH")]
+        dev_branch: Option<String>,
+        /// For deployment: the branch staging follows (default staging).
+        #[arg(long, value_name = "BRANCH")]
+        staging_branch: Option<String>,
+        /// For deployment: the branch prod follows (default main).
+        #[arg(long, value_name = "BRANCH")]
+        prod_branch: Option<String>,
     },
 
     /// Remove capabilities added with `marlin add` (`marlin remove redis cache`), or code written by
@@ -516,7 +529,14 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             generate::run(&project, &args).map(Some)
         }
-        Command::Add { capabilities: names, dry_run, force } => {
+        Command::Add { capabilities: names, dry_run, force, flow, dev_branch, staging_branch, prod_branch } => {
+            let options = deployment::Options { flow, dev_branch, staging_branch, prod_branch };
+            if options.given() {
+                if !names.iter().any(|n| n.trim() == "deployment") {
+                    anyhow::bail!("--flow, --dev-branch, --staging-branch and --prod-branch are for `marlin add deployment`.");
+                }
+                deployment::use_options(options)?;
+            }
             let check = |name: &str| if deploy::is_target(name) { Ok(()) } else { capabilities::check_name(name) };
             // --project orders,payment: the same capabilities in each project named.
             let cwd = std::env::current_dir()?;

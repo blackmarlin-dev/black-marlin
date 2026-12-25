@@ -149,7 +149,7 @@ Kubernetes files stay per app, since each app is deployed on its own: `k8s/base`
 marlin build && docker compose --profile apps build && kubectl apply -k k8s/dev
 ```
 
-To deploy the apps to staging and prod from the workspace's pipeline, run `marlin add deployment` at the root; see [deployments](deployment.md#deployments).
+To deploy the apps to dev, staging and prod from the workspace's pipeline, run `marlin add deployment` at the root; see [deployments](deployment.md#deployments).
 
 `marlin remove docker` (or `kubernetes`) takes the files out again, at the root for every app or with `--project` for some. Files you've edited are kept, and so is Kubernetes' `secrets.env`.
 

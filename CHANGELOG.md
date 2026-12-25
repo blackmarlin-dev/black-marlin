@@ -29,12 +29,16 @@ All notable changes to Black Marlin are recorded here. Versions follow
   written straight to UTF-8 bytes, without a String in between, and `@Mask` no longer needs a
   scoped value bound per response: 140 to 230 bytes less on every request.
 - **Deployments (ADR 0068, phase 1):** `marlin add deployment` (or `marlin new --deploy
-  kubernetes`) makes the GitHub Actions or GitLab pipeline deploy: a push to main deploys the new
-  image to staging by its digest, and a `v*` tag deploys that same digest to prod after approval,
-  with nothing rebuilt. Both run `k8s/deploy.sh`, which checks the environment's settings against
-  `secrets.env.example`, applies the overlay, and rolls back a rollout that fails.
-  `marlin remove deployment` stops it. `marlin add kubernetes` writes a staging overlay, and the
-  prod overlay no longer names a placeholder registry.
+  kubernetes`) makes the GitHub Actions or GitLab pipeline deploy an environment per branch:
+  merging into `develop` deploys dev, `staging` deploys staging, and `main` deploys prod after
+  approval, reusing the image staging ran when the source tree is the same. Other branch names go
+  in `--dev-branch`, `--staging-branch` and `--prod-branch`; `--flow trunk` deploys main to staging
+  and `v*` tags to prod instead. It creates the local `develop` and `staging` branches and never
+  pushes. Every job runs `k8s/deploy.sh`, which checks the environment's settings against
+  `secrets.env.example`, applies the overlay, and rolls back a rollout that fails; in a workspace,
+  dev applies the root `k8s/dev` once with every app. `marlin remove deployment` stops it.
+  `marlin add kubernetes` writes a staging overlay, and the prod overlay no longer names a
+  placeholder registry.
 - **A workspace's development cluster runs each service once:** apps' dev overlays used to each
   run a Postgres (and Redis, Kafka, MongoDB) under the same name, so applying two of them clashed
   and only the first app's database was created. Now `k8s/dev` at the workspace's root includes

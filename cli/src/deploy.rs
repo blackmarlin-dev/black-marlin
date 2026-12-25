@@ -1705,7 +1705,7 @@ pub(crate) fn github_actions(project: &Project) -> (PathBuf, String) {
     if project.root.join("Dockerfile").exists() {
         s.push_str(&GITHUB_IMAGE_JOB.replace("{{name}}", &n));
         if crate::deployment::deploys_app(project) {
-            s = crate::deployment::github(&s, &crate::deployment::Deployed::App(n));
+            s = crate::deployment::github(&s, &crate::deployment::Deployed::App(n), &crate::deployment::flow(&project.root));
         }
     }
     (project.root.join(".github/workflows/ci.yml"), s)
@@ -1724,7 +1724,7 @@ pub(crate) fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> 
             s.push_str(&GITHUB_IMAGES_JOB.replace("{{apps}}", &apps.join(", ")));
             let deployed = crate::deployment::deployed_apps(root);
             if crate::deployment::is_on(root) && !deployed.is_empty() {
-                s = crate::deployment::github(&s, &crate::deployment::Deployed::Workspace(deployed));
+                s = crate::deployment::github(&s, &crate::deployment::Deployed::Workspace(deployed), &crate::deployment::flow(root));
             }
         }
         (root.join(".github/workflows/ci.yml"), s)
@@ -1736,7 +1736,7 @@ pub(crate) fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> 
             s.push_str(&GITLAB_IMAGES_JOB.replace("{{apps}}", &apps.join(", ")));
             let deployed = crate::deployment::deployed_apps(root);
             if crate::deployment::is_on(root) && !deployed.is_empty() {
-                s = crate::deployment::gitlab(&s, &crate::deployment::Deployed::Workspace(deployed));
+                s = crate::deployment::gitlab(&s, &crate::deployment::Deployed::Workspace(deployed), &crate::deployment::flow(root));
             }
         }
         (root.join(".gitlab-ci.yml"), s)
@@ -1871,7 +1871,7 @@ pub(crate) fn gitlab_ci(project: &Project) -> (PathBuf, String) {
     if project.root.join("Dockerfile").exists() {
         s.push_str(&GITLAB_IMAGE_JOB.replace("{{name}}", &n));
         if crate::deployment::deploys_app(project) {
-            s = crate::deployment::gitlab(&s, &crate::deployment::Deployed::App(n));
+            s = crate::deployment::gitlab(&s, &crate::deployment::Deployed::App(n), &crate::deployment::flow(&project.root));
         }
     }
     (project.root.join(".gitlab-ci.yml"), s)

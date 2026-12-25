@@ -144,18 +144,47 @@ and prod overlays name no registry: the image is set when it's deployed, by its 
 
 ## Deployments
 
-`marlin add deployment` makes the pipeline deploy the app:
+`marlin add deployment` makes the pipeline deploy the app, an environment per branch. A change
+reaches production by being merged from one branch to the next:
 
-| Event | Deploys | To |
+```
+feature/*  ──merge──►  develop  ──merge──►  staging  ──merge──►  main
+                          │                    │                   │
+                       dev env            staging env          prod env
+```
+
+| A push to | Deploys | To |
 | --- | --- | --- |
-| A push to main | the image main just built, by its digest | staging |
-| A `v*` tag | the image main built for that commit, the same digest staging ran; nothing is rebuilt | prod, after approval |
+| a feature branch, or a pull request | nothing: it builds and runs the tests | – |
+| `develop` | the app, with the throwaway Postgres, Redis and the rest of its dev overlay | dev |
+| `staging` | the image of that commit | staging, shaped like prod |
+| `main` | the image staging ran, when `main`'s source tree is the same | prod, after approval |
 
 ```bash
 marlin add deployment              # GitHub Actions, or the pipeline the app already has
 marlin add deployment gitlab-ci    # GitLab CI
+marlin add deployment --dev-branch dev --prod-branch master   # other branch names
+marlin add deployment --flow trunk # main deploys staging, a v* tag deploys prod
 marlin remove deployment           # the pipeline stops deploying; Docker and k8s files stay
 ```
+
+An image is built once per source tree. When merging `staging` into `main` changes nothing else,
+`main` has the same tree, and prod gets the image staging ran rather than a new build. A hotfix
+merged straight into `main` is built, and the job says that prod runs a build staging didn't. After
+a hotfix, merge `main` back into `staging` and `develop`:
+
+```bash
+git switch -c fix/login main     # fix, then open a pull request into main
+git switch staging && git merge main && git push
+git switch develop && git merge staging && git push
+```
+
+`marlin add deployment` creates the `develop` and `staging` branches from the current commit when
+they're missing, and prints the `git push` that publishes them; it never pushes. Branch names take
+letters, digits, `.`, `_` and `-`, since each is also an image tag. dev, staging and prod can share
+a cluster in three namespaces (`KUBE_NAMESPACE` per environment), or each have their own
+(`KUBE_CONFIG` per environment). With `--flow trunk`, a push to main deploys staging, a `v*` tag
+deploys the same image to prod, and dev is only on your machine.
 
 It writes what's missing of the Dockerfile, the `k8s/` files and the pipeline, records
 `deploy: kubernetes` in `marlin.yml`, and adds `k8s/deploy.sh`, which both pipelines run. Before
@@ -163,9 +192,9 @@ the first deployment, set these per environment:
 
 | | GitHub Actions | GitLab CI |
 | --- | --- | --- |
-| Where | Settings > Environments: `staging` and `prod` | Settings > CI/CD > Variables, scoped to `staging` and to `prod` |
+| Where | Settings > Environments: `dev`, `staging` and `prod` | Settings > CI/CD > Variables, scoped to each environment |
 | `KUBE_CONFIG` | secret: a kubeconfig whose user may deploy there | File variable |
-| `APP_SECRETS` | secret: the lines of `k8s/overlays/<env>/secrets.env.example`, filled in | File variable |
+| `APP_SECRETS` | secret: the lines of `k8s/overlays/<env>/secrets.env.example`, filled in. Optional for dev, which otherwise uses its example's values | File variable |
 | `KUBE_NAMESPACE` | variable, when the kubeconfig's namespace isn't the one | variable |
 | Approval for prod | required reviewers on the `prod` environment | the prod job starts when someone runs it |
 
@@ -192,7 +221,12 @@ without stored keys, Argo CD, Helm and single servers with Portainer are planned
 
 In a workspace, run `marlin add deployment` at the root. Its one pipeline deploys every app with a
 Dockerfile and a staging overlay, each with its own settings: `ORDERS_SECRETS` for `apps/orders`,
-and so on.
+and so on. dev applies the root `k8s/dev` once, with every app's image, since its services run
+once for all of them:
+
+```bash
+sh k8s/deploy.sh --workspace-dev ghcr.io/acme/shop <commit> orders billing
+```
 
 ## CI
 
