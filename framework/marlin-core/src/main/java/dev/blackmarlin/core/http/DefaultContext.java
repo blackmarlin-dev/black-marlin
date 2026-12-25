@@ -73,7 +73,8 @@ final class DefaultContext implements Context {
     private String versionedEtag;
 
     /** Where event streams subscribe; set by the pipeline. */
-    EventChannels eventChannels = new EventChannels();
+    /** The app's channels, set by the pipeline for every request. */
+    EventChannels eventChannels;
 
     /** Set by {@link #noCompression()}. */
     private boolean noCompression;
@@ -293,12 +294,18 @@ final class DefaultContext implements Context {
         return clientAddress;
     }
 
+    /** {@code String.format("%08x", value)} without the formatter. */
+    static String hex8(int value) {
+        String hex = Integer.toHexString(value);
+        return hex.length() == 8 ? hex : "0".repeat(8 - hex.length()) + hex;
+    }
+
     @Override
     public String requestId() {
         if (requestId == null) {
             String sent = header(REQUEST_ID_HEADER).orElse("");
             requestId = VALID_REQUEST_ID.matcher(sent).matches() ? sent
-                : String.format("%08x", ThreadLocalRandom.current().nextInt());
+                : hex8(ThreadLocalRandom.current().nextInt());
         }
         return requestId;
     }
