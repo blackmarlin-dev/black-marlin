@@ -875,6 +875,7 @@ pub const DEPLOY_SH: &str = r#"#!/bin/sh
 #                   the overlay's own secrets.env; for dev, its secrets.env.example's dev values.
 #                   A workspace's dev reads <APP>_SECRETS (ORDERS_SECRETS for apps/orders).
 #   KUBE_NAMESPACE  the namespace to deploy into, when it isn't the kubeconfig's.
+#   ROLLOUT_TIMEOUT how long an app may take to become ready before it's rolled back (300s).
 set -eu
 
 usage="usage: sh k8s/deploy.sh <app folder> <app name> <dev|staging|prod> <image>, or sh k8s/deploy.sh --workspace-dev <image prefix> <tag> <app>..."
@@ -1008,7 +1009,7 @@ if [ -n "${KUBE_NAMESPACE:-}" ]; then echo "namespace: $KUBE_NAMESPACE" >> "$wra
 kubectl apply -k "$wrapper"
 failed=""
 for app in $apps; do
-  if ! kubectl rollout status "deployment/$app" --timeout=300s $ns; then
+  if ! kubectl rollout status "deployment/$app" --timeout="${ROLLOUT_TIMEOUT:-300s}" $ns; then
     echo "error: $app didn't become ready in $env, so it's rolled back to the version before." >&2
     kubectl rollout undo "deployment/$app" $ns || true
     failed="$failed $app"

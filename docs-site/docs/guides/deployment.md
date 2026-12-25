@@ -202,7 +202,8 @@ the first deployment, set these per environment:
 
 1. checks the settings have every key `secrets.env.example` lists, and names any that's missing;
 2. applies the overlay with the image's digest (and the namespace);
-3. waits for the rollout, and **rolls back** when the new version doesn't become ready.
+3. waits for the rollout, and **rolls back** when the new version doesn't become ready within
+   `ROLLOUT_TIMEOUT` (300s by default; a variable like `KUBE_NAMESPACE`).
 
 It runs by hand too, with your current kubectl context and the overlay's own `secrets.env`:
 
