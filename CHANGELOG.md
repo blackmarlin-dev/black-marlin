@@ -12,6 +12,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   bytes; a request with a path parameter allocates 41% less, and a 404 53% less (JMH, in
   process). The duplicate-route check at startup no longer runs a regular expression over every
   route for each route added.
+- **Less work per request (ADR 0046, phase 2):** request IDs no longer go through
+  `String.format`, ETags reuse one SHA-256 digest instead of looking one up per response, and a
+  request no longer builds server-sent event state it never uses: about 600 bytes less allocated
+  per request (plaintext 4,488 → 3,903 bytes in JMH, in process).
 - **413 on the JDK engine when the app closes the body:** a handler that reads the body in
   try-with-resources closed the JDK server's stream when the read hit the size limit, which
   stopped Marlin draining the rest, so a client still sending could get a connection reset instead

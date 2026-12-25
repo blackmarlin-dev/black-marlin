@@ -147,6 +147,14 @@ this programme measures a path that's already safe.
   7,608 B). Parameter routes under the same first segment are still compared one by one: the
   benchmark puts 250 under 10 first segments, which is why that row grows with the route count.
   A tree over every segment would remove that; it waits for a profile that shows it matters.
+- **Small costs on every request (2026-12-25)**, found with `jfr view allocation-by-site` on
+  `RequestBenchmark`: the request ID came from `String.format("%08x")`; every GET's ETag called
+  `MessageDigest.getInstance("SHA-256")`, a provider lookup and a reflective constructor, where
+  cloning one digest does; and every context built an `EventChannels` (two concurrent maps) that
+  the pipeline replaced at once. JMH `2026-12-25-0855` against `-0821`: about 520 to 710 bytes
+  less per request in every scenario (plaintext 4,488 → 3,903 B, path parameter 5,080 → 4,443 B,
+  404 5,652 → 5,059 B). Still to look at: `commit()` copies the response headers into a new map
+  with a list per header, and `markBaseline()` copies them again before routing.
 
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.

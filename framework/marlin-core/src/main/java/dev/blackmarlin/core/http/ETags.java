@@ -46,11 +46,27 @@ public final class ETags {
         }
     }
 
+    /**
+     * Copied for each body: cloning skips the provider lookup and reflective construction that
+     * {@code MessageDigest.getInstance} does on every call (ADR 0046).
+     */
+    private static final MessageDigest SHA_256 = sha256();
+
     /** The ETag of a body: the first 128 bits of its SHA-256, quoted. */
     static String of(byte[] body) {
+        MessageDigest sha;
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(body);
-            return quoted(Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(digest, 16)));
+            sha = (MessageDigest) SHA_256.clone();
+        } catch (CloneNotSupportedException e) {
+            sha = sha256();
+        }
+        byte[] digest = sha.digest(body);
+        return quoted(Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(digest, 16)));
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("This JVM has no SHA-256, which every Java runtime must have.", e);
         }
