@@ -617,6 +617,19 @@ public final class MarlinApp {
 
     private synchronized RunningApp start(Integer explicitPort) {
         assertNotStarted();
+        if (AotTraining.requested(config) && !ConfigCheck.requested(config)) {
+            try {
+                return start(explicitPort, true);
+            } catch (RuntimeException | Error e) {
+                AotTraining.stopped(e);
+                throw e;
+            }
+        }
+        return start(explicitPort, false);
+    }
+
+    /** With {@code training}, the AOT training run: no startup tasks or onStart, a free local port. */
+    private RunningApp start(Integer explicitPort, boolean training) {
 
         if (ConfigCheck.requested(config)) {
             try {
@@ -631,7 +644,11 @@ public final class MarlinApp {
             return null;
         }
         for (Feature feature : ServiceLoader.load(Feature.class)) {
-            feature.install(this);
+            if (training) {
+                AotTraining.install(feature, this);
+            } else {
+                feature.install(this);
+            }
         }
         boolean devOrTest = config.hasProfile("dev") || config.hasProfile("test");
         healthRoutes = new HealthRoutes(() -> state, this::healthChecks, config.getDuration("marlin.health.timeout", Duration.ofSeconds(5)),
@@ -644,7 +661,7 @@ public final class MarlinApp {
             internalRoute(HttpMethod.GET, Route.normalize(globalPrefix, dev.blackmarlin.core.http.LiveChanges.PATH), liveChanges::serve,
                 "marlin-core#live-changes");
         }
-        for (Map.Entry<String, StartupTask> task : beforeListen.entrySet()) {
+        for (Map.Entry<String, StartupTask> task : training ? Map.<String, StartupTask>of().entrySet() : beforeListen.entrySet()) {
             try {
                 task.getValue().run();
             } catch (RuntimeException e) {
@@ -653,7 +670,7 @@ public final class MarlinApp {
                 throw new IllegalStateException("Startup task '" + task.getKey() + "' failed: " + e.getMessage(), e);
             }
         }
-        java.util.Optional<String> oneOff = OneOff.requested(config);
+        java.util.Optional<String> oneOff = training ? java.util.Optional.empty() : OneOff.requested(config);
         if (oneOff.isPresent()) {
             OneOff.run(oneOff.get(), commands);
             return null;
@@ -734,8 +751,8 @@ public final class MarlinApp {
         Engine engine = engine(config.getString("marlin.server.engine", ""));
         warnAboutTheJdkEngineInProduction(engine);
 
-        String bindHost = host != null ? host : config.getString("marlin.server.host", "0.0.0.0");
-        int bindPort = explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", Marlin.DEFAULT_PORT);
+        String bindHost = training ? "127.0.0.1" : host != null ? host : config.getString("marlin.server.host", "0.0.0.0");
+        int bindPort = training ? 0 : explicitPort != null ? explicitPort : port != null ? port : config.getInt("marlin.server.port", Marlin.DEFAULT_PORT);
         Duration grace = config.getDuration("marlin.server.shutdown-grace", Duration.ofSeconds(10));
         Duration drainDelay = config.getDuration("marlin.server.drain-delay", Duration.ZERO);
         dev.blackmarlin.core.spi.ServerLimits limits = dev.blackmarlin.core.spi.ServerLimits.from(config);
@@ -777,6 +794,15 @@ public final class MarlinApp {
         if (tried != bindPort) {
             LOG.log(System.Logger.Level.WARNING, "Port " + bindPort + " is taken, so this dev app listens on " + tried
                 + ". Set marlin.server.port to choose one.");
+        }
+        if (training) {
+            try {
+                AotTraining.exercise(server.port());
+            } finally {
+                server.stop(Duration.ZERO);
+            }
+            AotTraining.done();
+            return null;
         }
 
         List<Lifecycle> lifecycles = distinct(Lifecycle.class);

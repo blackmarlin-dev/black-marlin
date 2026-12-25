@@ -52,13 +52,18 @@ public final class Marlin {
      * @return the app, not yet listening
      */
     public static MarlinApp create(Class<?> root, java.util.function.Consumer<MarlinApp> beforeWiring, String... args) {
-        if (!ConfigCheck.requested(args)) {
+        boolean check = ConfigCheck.requested(args);
+        if (!check && !AotTraining.requested(args)) {
             return wire(root, beforeWiring, args);
         }
         try {
             return wire(root, beforeWiring, args);
         } catch (RuntimeException | Error e) {
-            ConfigCheck.failed(e);
+            if (check) {
+                ConfigCheck.failed(e);
+            } else {
+                AotTraining.stopped(e);
+            }
             throw e;
         }
     }

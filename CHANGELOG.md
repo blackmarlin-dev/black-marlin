@@ -5,6 +5,16 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Faster container starts with the AOT cache (ADR 0046, phase 3):** the Dockerfile `marlin add
+  docker` writes now trains Java's AOT cache while the image builds and starts the app with it.
+  Training is the new `--marlin.aot.train=true`: the app starts on a free local port, answers a
+  few hundred requests and exits, with no migrations, no `onStart` and none of production's
+  settings (an unset `${VAR}` reads as empty there, and an app that still can't wire trains the
+  framework alone). `marlin add docker` updates a Dockerfile you haven't edited; in one you have,
+  add the two lines from the deployment guide. If you set `JAVA_OPTS` yourself, keep
+  `-XX:AOTCache=/app/app.aot` in it. In the frameworks suite, the first response came 1,011 → 412
+  ms after launch and idle memory went 196 → 131 MB (run `2026-12-25-1414`, each app started at
+  full speed).
 - **Request bodies cost their size (ADR 0046, phase 2):** reading a body used to allocate 16 KB
   however small it was; it now reads into an array the size of the Content-Length. A request
   with a JSON body allocates 71% less in process (21,821 → 6,261 bytes, JMH). JSON responses are

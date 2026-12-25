@@ -189,6 +189,38 @@ this programme measures a path that's already safe.
   Across phase 2 so far, a plain-text request in process went from 5,228 to 2,907 bytes (44%
   less) and a 404 from 11,984 to 4,083 bytes (`-0159` against `-1305`).
 
+## Phase 3 as built
+
+- **The AOT cache, trained in the image (2026-12-25).** `--marlin.aot.train=true` (or
+  `MARLIN_AOT_TRAIN=true`) is a training run for Java's AOT cache (JEP 483 and 515). The app wires,
+  installs its features, starts on a free port on 127.0.0.1, answers 300 requests to
+  `/health/live` and exits 0. It runs no startup tasks (migrations), no `onStart` and no one-off
+  command. The Dockerfile `marlin add docker` writes runs it with `-XX:AOTCacheOutput=/app/app.aot`
+  and starts the app with `-XX:AOTCache=/app/app.aot`.
+
+  The plan put the training in `marlin build`. It moved to the image because a cache only works
+  with the JDK, operating system and jars it was trained with: one trained on a Mac is no use in a
+  Linux container, and a jar rebuilt after training makes Java warn and start without it.
+
+  An image builds without production's settings or services, so training is forgiving. A
+  `${VAR}` that isn't set reads as empty, a feature that still can't install is left out, and if
+  the app's wiring still fails, training keeps the classes loaded so far and trains a bare app
+  (the engine, router, pipeline and JSON) instead. It always exits 0, so the image builds.
+  `hello-modules` under the prod profile stops at a required API-key hash and still writes a
+  37 MB cache through the bare app, against 14 MB without the fallback.
+
+  The cache is still used when the container's limits make the JVM choose another collector
+  than the build did: checked with `--cpus=1 --memory=512m` and `-Xlog:aot`.
+
+  The `frameworks` suite gains `marlin-aot`: the same app, trained the same way. In run
+  `2026-12-25-1414` each app started at full speed (the guard checks before each): first response
+  1,011 → 412 ms and first database response 1,247 → 637 ms, median of three starts; idle memory
+  196 → 131 MB. The distribution grows by the 39 MB cache (15 → 54 MB). The CPU slowed during
+  both apps' load, so that run's throughput and latency aren't compared.
+- **The guard's silent exit (2026-12-25).** When no cool-down was needed, `guard_settle` ended the
+  run with status 1 and no message: `$([ "$waited" -gt 0 ] && echo ...)` failed inside an
+  assignment under `set -e`. Runs had only passed when the first app needed a cool-down.
+
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.
 - Rewriting Helidon's HTTP parsing: Marlin builds on it (ADR 0013); problems found there go
