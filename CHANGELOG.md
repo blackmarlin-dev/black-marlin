@@ -39,6 +39,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   dev applies the root `k8s/dev` once with every app. `marlin remove deployment` stops it.
   `marlin add kubernetes` writes a staging overlay, and the prod overlay no longer names a
   placeholder registry.
+- **Deployments are tested on a real cluster:** `scripts/deploy-check.sh`, which CI runs, deploys
+  a generated app to a throwaway kind cluster with `k8s/deploy.sh`: dev with its own Postgres,
+  staging with its settings given like the pipeline's secret, and a broken staging deploy that must
+  be rolled back while the version before keeps answering. `k8s/deploy.sh` reads
+  `ROLLOUT_TIMEOUT` (300s by default) for how long an app may take to become ready.
 - **A workspace's development cluster runs each service once:** apps' dev overlays used to each
   run a Postgres (and Redis, Kafka, MongoDB) under the same name, so applying two of them clashed
   and only the first app's database was created. Now `k8s/dev` at the workspace's root includes

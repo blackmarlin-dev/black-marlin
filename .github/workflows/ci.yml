@@ -66,6 +66,25 @@ jobs:
           node-version: 22
       - run: scripts/e2e-generated-app.sh
 
+  deploy:
+    name: Deployment (a throwaway kind cluster)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install kind
+        run: |
+          curl -sSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c -
+          sudo install kind /usr/local/bin/kind
+      # A generated app deployed with k8s/deploy.sh to dev and staging, and a broken rollout rolled back.
+      - run: scripts/deploy-check.sh
+
   native:
     name: Native images (GraalVM)
     runs-on: ubuntu-latest

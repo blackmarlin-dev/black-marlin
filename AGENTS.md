@@ -16,6 +16,7 @@ Guidance for AI coding agents working on the Black Marlin repository itself. (Ap
 | CLI (Rust) | `cli/` | `cd cli && cargo test && cargo build` |
 | Docs site | `docs-site/` | `cd docs-site && npm run build` |
 | Generated apps | `scripts/` | `scripts/e2e-generated-app.sh` (after changing the processor, templates or `marlin new`/`g`) |
+| Deployments and native images | `scripts/` | `scripts/deploy-check.sh` deploys a generated app to a throwaway kind cluster (after changing `k8s/` templates or `deploy.sh`; needs Docker, kubectl and kind); `scripts/native-check.sh` builds apps natively (needs GraalVM in `GRAALVM_HOME`) |
 
 ## Rules
 
