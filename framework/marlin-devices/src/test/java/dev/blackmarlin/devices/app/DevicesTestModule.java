@@ -2,7 +2,7 @@ package dev.blackmarlin.devices.app;
 
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.accounts.DatabaseAccountStore;
-import dev.blackmarlin.accounts.DatabaseOneTimeCodeStore;
+import dev.blackmarlin.otp.DatabaseOneTimeCodeStore;
 import dev.blackmarlin.accounts.DatabaseRefreshTokenStore;
 import dev.blackmarlin.accounts.DatabaseSecondFactorStore;
 import dev.blackmarlin.accounts.DatabaseSessionStore;
@@ -13,7 +13,7 @@ import dev.blackmarlin.data.Db;
 import dev.blackmarlin.devices.DatabaseDeviceStore;
 import dev.blackmarlin.devices.Devices;
 import dev.blackmarlin.security.JwtAuthenticator;
-import dev.blackmarlin.security.OneTimeCodes;
+import dev.blackmarlin.otp.OneTimeCodes;
 import dev.blackmarlin.security.Sessions;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,6 +30,8 @@ public final class DevicesTestModule {
             .encryption(dev.blackmarlin.data.Encryption.random()).build();
         run(db, Accounts.class, "marlin_accounts.sql");
         run(db, Accounts.class, "marlin_sessions.sql");
+        run(db, Accounts.class, "marlin_mfa.sql");
+        run(db, dev.blackmarlin.otp.OneTimeCodes.class, "marlin_one_time_codes.sql");
         run(db, Devices.class, "marlin_devices.sql");
         return db;
     }

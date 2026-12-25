@@ -2,7 +2,7 @@ package dev.blackmarlin.oauth2.app;
 
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.accounts.DatabaseAccountStore;
-import dev.blackmarlin.accounts.DatabaseOneTimeCodeStore;
+import dev.blackmarlin.otp.DatabaseOneTimeCodeStore;
 import dev.blackmarlin.accounts.DatabaseRefreshTokenStore;
 import dev.blackmarlin.accounts.DatabaseSecondFactorStore;
 import dev.blackmarlin.accounts.DatabaseSessionStore;
@@ -13,7 +13,7 @@ import dev.blackmarlin.data.Db;
 import dev.blackmarlin.oauth2.DatabaseExternalIdentityStore;
 import dev.blackmarlin.oauth2.OAuth2SignIn;
 import dev.blackmarlin.security.JwtAuthenticator;
-import dev.blackmarlin.security.OneTimeCodes;
+import dev.blackmarlin.otp.OneTimeCodes;
 import dev.blackmarlin.security.Sessions;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,6 +30,8 @@ public final class OAuth2TestModule {
             .encryption(dev.blackmarlin.data.Encryption.random()).build();
         run(db, Accounts.class.getResourceAsStream("marlin_accounts.sql"));
         run(db, Accounts.class.getResourceAsStream("marlin_sessions.sql"));
+        run(db, Accounts.class.getResourceAsStream("marlin_mfa.sql"));
+        run(db, dev.blackmarlin.otp.OneTimeCodes.class.getResourceAsStream("marlin_one_time_codes.sql"));
         run(db, OAuth2SignIn.class.getResourceAsStream("marlin_oauth2.sql"));
         return db;
     }

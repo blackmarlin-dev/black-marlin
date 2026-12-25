@@ -5,6 +5,19 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Second factors and one-time codes are features of their own (ADR 0072):** `marlin add
+  accounts` now writes accounts, tokens and cookie sessions only: no second-factor routes or
+  tables, and no encryption keys to set. `marlin add mfa` adds second factors: `mfa/MfaModule`,
+  which provides a `SecondFactorSetup` that marlin-accounts connects to `Accounts` as the app
+  starts, `MfaController` with the sign-in, step-up and `/auth/me/mfa` routes, its test, and the
+  `marlin_second_factors` and `marlin_recovery_codes` tables. `marlin add otp` adds `OneTimeCodes`
+  on the database for an app's own flows, with or without accounts. `OneTimeCodes`,
+  `OneTimeCodeStore`, `InMemoryOneTimeCodeStore` and `DatabaseOneTimeCodeStore` move to the new
+  `marlin-otp` module, package `dev.blackmarlin.otp`; change your imports. In an app without MFA,
+  `marlin add devices` lets a signed-in account sign out its other devices without a second
+  factor, and `marlin add mfa` asks for one again. In the TypeScript client, `completeSignIn` moves
+  from `api.accounts` to `api.mfa`. Apps whose `AccountsModule` calls `.secondFactors(...)` keep
+  working.
 - **Faster container starts with the AOT cache (ADR 0046, phase 3):** the Dockerfile `marlin add
   docker` writes now trains Java's AOT cache while the image builds and starts the app with it.
   Training is the new `--marlin.aot.train=true`: the app starts on a free local port, answers a

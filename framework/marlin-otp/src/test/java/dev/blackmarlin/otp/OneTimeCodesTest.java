@@ -1,4 +1,4 @@
-package dev.blackmarlin.security;
+package dev.blackmarlin.otp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.core.http.HttpStatusException;
-import dev.blackmarlin.security.sessions.MovableClock;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 

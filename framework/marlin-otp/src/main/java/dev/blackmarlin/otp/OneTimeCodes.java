@@ -1,4 +1,4 @@
-package dev.blackmarlin.security;
+package dev.blackmarlin.otp;
 
 import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.core.config.Config;

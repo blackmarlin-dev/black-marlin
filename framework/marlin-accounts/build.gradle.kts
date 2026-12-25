@@ -4,6 +4,8 @@ dependencies {
     api(project(":framework:marlin-core"))
     api(project(":framework:marlin-security"))
     api(project(":framework:marlin-data"))
+    // One-time codes, for codes sent by email and SMS (ADR 0072).
+    api(project(":framework:marlin-otp"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

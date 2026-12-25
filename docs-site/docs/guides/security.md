@@ -419,13 +419,11 @@ and an `AccountsModule` in `accounts/` with an `AccountsController` where the pr
 | `DELETE /auth/session` | Ends the session and deletes the cookie |
 | `GET /auth/me` | The signed-in account |
 | `POST /auth/me/password` | Changes the password and signs out every device and session |
-| `POST /auth/sign-in/second-factor`, `/auth/session/second-factor` | Finishes a sign-in with a [second factor](#second-factors) |
-| `POST /auth/sign-in/send-code` | Sends a sign-in code by email or SMS |
-| `POST /auth/step-up`, `/auth/step-up/send-code` | Confirms a second factor again, for `@SecondFactor` routes |
-| `/auth/me/mfa/...` | Sets up and turns off second factors (`MfaController`) |
 
 Mobile apps and services use the tokens; browsers are better off with the session, because
 JavaScript never sees the cookie. Delete the routes your clients don't use.
+[Second factors](#second-factors) come with `marlin add mfa`, and
+[one-time codes](#one-time-codes) for your own flows with `marlin add otp`.
 
 The controller is yours to change; the rules are in `Accounts`:
 
@@ -518,7 +516,20 @@ A frontend on another origin also needs `credentials: "include"` and CORS with c
 
 ### Second factors
 
-Accounts can add a second factor, and from then on sign-in asks for it:
+`marlin add mfa` (after `marlin add accounts`) adds second factors. It writes `mfa/MfaModule`, an
+`MfaController` where the layout puts controllers, its test, and a migration with the
+`marlin_second_factors` and `marlin_recovery_codes` tables (and `marlin_one_time_codes` if it isn't
+there yet). `MfaModule` provides a `SecondFactorSetup`, which marlin-accounts connects to `Accounts`
+as the app starts, so `AccountsModule` doesn't change. `MfaController` serves:
+
+| Route | Does |
+| --- | --- |
+| `POST /auth/sign-in/second-factor`, `/auth/session/second-factor` | Finishes a sign-in with a second factor |
+| `POST /auth/sign-in/send-code` | Sends a sign-in code by email or SMS |
+| `POST /auth/step-up`, `/auth/step-up/send-code` | Confirms a second factor again, for `@SecondFactor` routes |
+| `/auth/me/mfa/...` | Sets up and turns off second factors |
+
+From then on, accounts can add a second factor, and sign-in asks for it:
 
 | Method | Set up with | Signs in with |
 | --- | --- | --- |
@@ -570,20 +581,16 @@ switch (accounts.signIn(email, password)) {
   `app.name`.
 
 **Codes by email and SMS** need a `CodeSender`, which sends with your mailer or SMS provider.
-Until one is provided, those methods aren't offered:
+Until `MfaModule` passes one, those methods aren't offered:
 
 ```java
 @Provides
-static Accounts accounts(Db db, Config config, Sessions sessions, Mailer mailer, SmsClient sms) {
+static SecondFactorSetup secondFactors(Db db, Config config, Mailer mailer, SmsClient sms) {
     OneTimeCodes codes = OneTimeCodes.builder(new DatabaseOneTimeCodeStore(db)).fromConfig(config).build();
-    return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config)
-        .sessions(sessions)
-        .secondFactors(new DatabaseSecondFactorStore(db), codes)
-        .codeSender(CodeSender.of(
-            (account, code, validFor) -> mailer.send(Email.to(account.email()).subject("Your sign-in code")
-                .text("Your code is " + code + ".")),
-            (account, phone, code, validFor) -> sms.send(phone, "Your code is " + code)))
-        .build();
+    return new SecondFactorSetup(new DatabaseSecondFactorStore(db), codes, CodeSender.of(
+        (account, code, validFor) -> mailer.send(Email.to(account.email()).subject("Your sign-in code")
+            .text("Your code is " + code + ".")),
+        (account, phone, code, validFor) -> sms.send(phone, "Your code is " + code)));
 }
 ```
 
@@ -609,8 +616,10 @@ provider that puts `mfa` in `amr` after a multi-factor sign-in.
 
 ### One-time codes
 
-`OneTimeCodes` (marlin-security) is the same machinery for your own flows, such as confirming an
-email address:
+`OneTimeCodes` (marlin-otp) is the same machinery for your own flows, such as confirming an
+email address or a payment. `marlin add otp` (after `marlin add postgres`; accounts aren't needed)
+writes `otp/OtpModule`, which provides `OneTimeCodes` on the database, and the
+`marlin_one_time_codes` migration if it isn't there. Inject `OneTimeCodes` where you need it:
 
 ```java
 OneTimeCodes.Issued issued = codes.issue("verify-email", account.id());
@@ -719,7 +728,7 @@ device. The server keeps only a hash of the key.
 | `GET /me/devices` | The account's devices, most recently used first; the caller's has `current: true` |
 | `PATCH /me/devices/{id}` | Renames one, with `{ "name": "Work laptop" }` |
 | `DELETE /me/devices/{id}` | Signs it out: its refresh tokens and sessions stop working |
-| `POST /me/devices/sign-out-others` | Signs out every other device; needs a recent second factor |
+| `POST /me/devices/sign-out-others` | Signs out every other device; with [second factors](#second-factors), needs a recent one |
 | `POST /me/devices/current/trust` | "Remember this device"; needs a recent second factor |
 | `DELETE /me/devices/{id}/trust` | Stops trusting one |
 
@@ -730,7 +739,7 @@ hasn't used is `marlin.devices.new-device`:
 | --- | --- |
 | `allow` | Goes ahead |
 | `notify` (default) | Goes ahead, and the owner gets an email when marlin-mail is added |
-| `step-up` | Also asks for a second factor. Accounts without one get an emailed code when MfaController's code sender sends email; otherwise the sign-in is refused with 403 |
+| `step-up` | Also asks for a second factor. Accounts without one get an emailed code when `MfaModule`'s code sender sends email; otherwise, or without `marlin add mfa`, the sign-in is refused with 403 |
 | `block` | Refused with 403 |
 
 The new-device rules skip an account's first device, so sign-up and the first sign-in go ahead
