@@ -53,6 +53,26 @@ class RepositoriesTest {
     }
 
     @Test
+    void aRowsOwnCreationTimeIsKeptAndAMissingOneIsNow(Orders orders) {
+        Instant imported = Instant.parse("2024-03-01T09:30:00Z");
+        Order given = new Order(null, "A-2", "bo@example.com", Status.NEW, new BigDecimal("1.00"), List.of(), null, 0, imported, null);
+        assertEquals(imported, orders.insert(given).createdAt());
+
+        Instant before = Instant.now().minusSeconds(60);
+        List<Order> batch = orders.insertAll(List.of(
+            new Order(null, "B-1", "cy@example.com", Status.NEW, new BigDecimal("2.00"), List.of(), null, 0, imported, null),
+            Order.of("B-2", "cy@example.com", Status.NEW, "3.00")));
+        assertEquals(imported, batch.get(0).createdAt(), "a batch row's own time");
+        assertTrue(batch.get(1).createdAt().isAfter(before), "a batch row without one gets now(): " + batch.get(1));
+
+        UUID id = UUID.randomUUID();
+        Order upserted = orders.upsert(new Order(id, "C-1", "di@example.com", Status.NEW, new BigDecimal("4.00"), List.of(), null, 0,
+            imported, null));
+        assertEquals(imported, upserted.createdAt());
+        assertTrue(orders.upsert(Order.of("C-2", "di@example.com", Status.NEW, "5.00")).createdAt().isAfter(before));
+    }
+
+    @Test
     void missingRowsAre404(Orders orders) {
         UUID id = UUID.randomUUID();
         HttpStatusException missing = assertThrows(HttpStatusException.class, () -> orders.getById(id));

@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Inserts without a null parameter (ADR 0046, phase 4):** generated repositories wrote
+  `coalesce(?::timestamptz, now())` for a `@CreatedAt` column and bound a null when the row had
+  no time, which made each insert slower than the same insert written by hand. A row without one
+  now gets `now()` in the SQL; a row that brings its own (an import) binds it. `insert`,
+  `insertAll` (rows may mix) and `upsert` all do this. A quiet run of `benchmarks/data` will give
+  the numbers.
+- **`benchmarks/data/run.sh --prof <profiler>`** runs the suite with a JMH profiler, such as
+  `gc` for the bytes each operation allocates.
 - **Second factors and one-time codes are features of their own (ADR 0072):** `marlin add
   accounts` now writes accounts, tokens and cookie sessions only: no second-factor routes or
   tables, and no encryption keys to set. `marlin add mfa` adds second factors: `mfa/MfaModule`,

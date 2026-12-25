@@ -113,6 +113,13 @@ public final class Repositories {
         return values.toString();
     }
 
+    /** {@code head + " values " + rows + " " + tail}, each row with its own placeholders. */
+    public static String multiRowInsert(String head, java.util.List<String> rows, String tail) {
+        StringJoiner values = new StringJoiner(", ", head + " values ", " " + tail);
+        rows.forEach(values::add);
+        return values.toString();
+    }
+
     /** The values of several rows in one array, in order. */
     public static Object[] flatten(List<Object[]> rows) {
         List<Object> out = new ArrayList<>();

@@ -975,10 +975,20 @@ final class RepositoryGenerator {
             return "insert into " + e.table() + " (" + String.join(", ", columns) + ")";
         }
 
-        private String valuesRow(boolean withId) {
+        /** The @CreatedAt component, if the entity has one. */
+        private Prop createdAt() {
+            return e.props().stream().filter(Prop::createdAt).findFirst().orElse(null);
+        }
+
+        /**
+         * One row's values. A @CreatedAt column is {@code now()} unless {@code created} (the row
+         * brings its own time): binding a null there for {@code coalesce(?, now())} made every
+         * insert slower than hand-written SQL in benchmarks/data (ADR 0046 phase 4).
+         */
+        private String valuesRow(boolean withId, boolean created) {
             List<String> values = new ArrayList<>();
             for (Prop p : insertProps(withId)) {
-                values.add(p.createdAt() ? "coalesce(?::timestamptz, now())" : "?");
+                values.add(p.createdAt() && !created ? "now()" : "?");
             }
             if (e.updatedAt() != null) {
                 values.add("now()");
@@ -1018,7 +1028,14 @@ final class RepositoryGenerator {
         private void insert() {
             String t = entityType();
             String returning = " returning " + e.columns();
-            String withId = constant("INSERT", insertSql(true) + " values " + valuesRow(true) + returning);
+            Prop created = createdAt();
+            String withId = constant("INSERT", insertSql(true) + " values " + valuesRow(true, false) + returning);
+            if (created != null) {
+                // The row's own creation time, such as when importing: bound instead of now().
+                withId = "(created ? " + constant("INSERT_CREATED_AT", insertSql(true) + " values " + valuesRow(true, true) + returning)
+                    + " : " + withId + ")";
+            }
+            String createdLine = created == null ? "" : "        boolean created = " + created.accessor("entity") + " != null;\n";
             StringBuilder values = new StringBuilder();
             values.append("    /** The insert parameters of one row. */\n");
             values.append("    private Object[] insertValues(").append(t).append(" row, boolean withId) {\n");
@@ -1026,6 +1043,9 @@ final class RepositoryGenerator {
             for (Prop p : insertProps(true)) {
                 if (p.id() && e.generatedId()) {
                     values.append("        if (withId) {\n            values.add(").append(valueOf(p, "row")).append(");\n        }\n");
+                } else if (p.createdAt()) {
+                    values.append("        if (").append(p.accessor("row")).append(" != null) {\n            values.add(")
+                        .append(valueOf(p, "row")).append(");\n        }\n");
                 } else {
                     values.append("        values.add(").append(valueOf(p, "row")).append(");\n");
                 }
@@ -1038,13 +1058,17 @@ final class RepositoryGenerator {
 
             String body;
             if (e.generatedId()) {
-                String generated = constant("INSERT_GENERATED_ID", insertSql(false) + " values " + valuesRow(false) + returning);
-                body = "        boolean withId = " + e.id().accessor("entity") + " != null;\n"
+                String generated = constant("INSERT_GENERATED_ID", insertSql(false) + " values " + valuesRow(false, false) + returning);
+                if (created != null) {
+                    generated = "(created ? " + constant("INSERT_GENERATED_ID_CREATED_AT", insertSql(false) + " values "
+                        + valuesRow(false, true) + returning) + " : " + generated + ")";
+                }
+                body = createdLine + "        boolean withId = " + e.id().accessor("entity") + " != null;\n"
                     + "        try {\n"
                     + "            return db.queryOne(withId ? " + withId + " : " + generated + ", " + mapRef()
                     + ", insertValues(entity, withId)).orElseThrow();\n";
             } else {
-                body = "        try {\n"
+                body = createdLine + "        try {\n"
                     + "            return db.queryOne(" + withId + ", " + mapRef() + ", insertValues(entity, true)).orElseThrow();\n";
             }
             body += "        } catch (dev.blackmarlin.data.DataException e) {\n"
@@ -1070,9 +1094,19 @@ final class RepositoryGenerator {
             all.append("        for (int from = 0; from < entities.size(); from += perStatement) {\n");
             all.append("            java.util.List<").append(t).append("> chunk = entities.subList(from, Math.min(entities.size(), from + perStatement));\n");
             all.append("            java.util.List<Object[]> rows = chunk.stream().map(r -> insertValues(r, withId)).toList();\n");
-            all.append("            String sql = dev.blackmarlin.data.Repositories.multiRowInsert(withId ? ").append(q(insertSql(true)))
-                .append(" : ").append(q(insertSql(false))).append(",\n                withId ? ").append(q(valuesRow(true)))
-                .append(" : ").append(q(valuesRow(false))).append(", chunk.size(), ").append(q(returning.strip())).append(");\n");
+            if (created == null) {
+                all.append("            String sql = dev.blackmarlin.data.Repositories.multiRowInsert(withId ? ").append(q(insertSql(true)))
+                    .append(" : ").append(q(insertSql(false))).append(",\n                withId ? ").append(q(valuesRow(true, false)))
+                    .append(" : ").append(q(valuesRow(false, false))).append(", chunk.size(), ").append(q(returning.strip())).append(");\n");
+            } else {
+                // Rows that bring their own creation time bind it; the others get now().
+                all.append("            java.util.List<String> rowSql = chunk.stream().map(r -> ").append(created.accessor("r"))
+                    .append(" != null\n                ? (withId ? ").append(q(valuesRow(true, true))).append(" : ").append(q(valuesRow(false, true)))
+                    .append(")\n                : (withId ? ").append(q(valuesRow(true, false))).append(" : ").append(q(valuesRow(false, false)))
+                    .append(")).toList();\n");
+                all.append("            String sql = dev.blackmarlin.data.Repositories.multiRowInsert(withId ? ").append(q(insertSql(true)))
+                    .append(" : ").append(q(insertSql(false))).append(", rowSql, ").append(q(returning.strip())).append(");\n");
+            }
             all.append("            try {\n");
             all.append("                out.addAll(db.query(sql, ").append(mapRef())
                 .append(", dev.blackmarlin.data.Repositories.flatten(rows)));\n");
@@ -1084,7 +1118,9 @@ final class RepositoryGenerator {
             String allBody = all.toString();
             if (!e.generatedId()) {
                 allBody = allBody.replace("withId ? " + q(insertSql(true)) + " : " + q(insertSql(false)), q(insertSql(true)))
-                    .replace("withId ? " + q(valuesRow(true)) + " : " + q(valuesRow(false)), q(valuesRow(true)));
+                    .replace("(withId ? " + q(valuesRow(true, true)) + " : " + q(valuesRow(false, true)) + ")", q(valuesRow(true, true)))
+                    .replace("(withId ? " + q(valuesRow(true, false)) + " : " + q(valuesRow(false, false)) + ")", q(valuesRow(true, false)))
+                    .replace("withId ? " + q(valuesRow(true, false)) + " : " + q(valuesRow(false, false)), q(valuesRow(true, false)));
             }
             methods.add(method("java.util.List<" + t + "> insertAll(java.util.List<" + t + "> entities)", allBody));
         }
@@ -1175,8 +1211,14 @@ final class RepositoryGenerator {
             String guard = tenant() ? " where existing." + tenantColumn() + " = excluded." + tenantColumn() : "";
             String head = insertSql(true).replaceFirst("^insert into " + Pattern.quote(e.table()) + " ",
                 Matcher.quoteReplacement("insert into " + e.table() + " as existing "));
-            String sql = constant("UPSERT", head + " values " + valuesRow(true) + " on conflict (" + e.id().column()
-                + ") do update set " + String.join(", ", setClauses("excluded.")) + guard + " returning " + e.columns());
+            String tail = " on conflict (" + e.id().column() + ") do update set " + String.join(", ", setClauses("excluded."))
+                + guard + " returning " + e.columns();
+            String sql = constant("UPSERT", head + " values " + valuesRow(true, false) + tail);
+            Prop created = createdAt();
+            if (created != null) {
+                sql = "(" + created.accessor("entity") + " != null ? " + constant("UPSERT_CREATED_AT", head + " values "
+                    + valuesRow(true, true) + tail) + " : " + sql + ")";
+            }
             StringBuilder body = new StringBuilder();
             if (e.generatedId()) {
                 body.append("        if (").append(e.id().accessor("entity")).append(" == null) {\n");

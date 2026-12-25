@@ -143,7 +143,12 @@ class RepositoriesTest {
             assertTrue(source.contains("\"select id, customer_email, status, total, tags, ship_to, version, created_at, updated_at"
                 + " from orders where id = ?\""), source);
             assertTrue(source.contains("\"insert into orders (id, customer_email, status, total, tags, ship_to, version, created_at,"
-                + " updated_at) values (?, ?, ?, ?, ?, ?, ?, coalesce(?::timestamptz, now()), now()) returning"), source);
+                + " updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now()) returning"), source);
+            // A row that brings its own creation time binds it; no null is ever bound for it.
+            assertTrue(source.contains("INSERT_CREATED_AT =\n        \"insert into orders (id, customer_email, status, total, tags, ship_to,"
+                + " version, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, now()) returning"), source);
+            assertTrue(source.contains("if (row.createdAt() != null) {"), source);
+            assertFalse(source.contains("coalesce("), source);
             assertTrue(source.contains("set customer_email = ?, status = ?, total = ?, tags = ?, ship_to = ?,"
                 + " updated_at = now(), version = version + 1 where id = ? and version = ? returning"), source);
             assertTrue(source.contains("where lower(customer_email) = lower(?) order by created_at desc limit 1"), source);
