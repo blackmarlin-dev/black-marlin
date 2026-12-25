@@ -73,7 +73,9 @@ this programme measures a path that's already safe.
 ## Phase 1 as built
 - **The guard** is `benchmarks/guard.sh`, sourced by every `run.sh` after the build and before
   the load. It waits up to 90 seconds for the 1-minute load average to fall below a quarter of
-  the cores (at least 1.5), then fails on: a higher load; another process above 25% of a core; on
+  the cores (at least 1.5) and for other processes to go quiet, since the build just before it
+  stays busy for a minute in the averages. Then it fails on: a higher load; another process above
+  25% of a core; on
   macOS, `CPU_Speed_Limit` or `CPU_Scheduler_Limit` below 100 or fewer available CPUs in `pmset
   -g therm`, Low Power Mode, or battery power; on Linux, a CPU governor other than `performance`.
   `--force` records anyway with a banner, and a second check after the load marks a run that
@@ -88,10 +90,22 @@ this programme measures a path that's already safe.
   which already measures it against JDBC and JPA. CI runs `run.sh --smoke`.
 - **The allocation test** is `tests/engines`' `AllocationTest`. It uses the same in-process
   engine (priority -100, so it's never picked unless named), warms each scenario 30,000 times,
-  then divides `getCurrentThreadAllocatedBytes` over 5,000 requests. Growth past 10%, and at
+  then measures `getCurrentThreadAllocatedBytes` over ten batches of 2,000 requests and keeps the
+  lowest, since allocation only falls as the JIT finishes, which takes longer on a CI runner.
+  The baseline has lines per OS (`linux.json=...`, `mac.json=...`): Linux allocated 0.3 to 9%
+  more than macOS on the same JDK, so CI compares with Linux figures, recorded in an
+  `eclipse-temurin:25` container with 2 CPUs, and a Mac with its own. Growth past 10%, and at
   least 256 bytes, fails with the command that records a new baseline. Repeated runs differed by
   up to about 6% on one scenario, from the JIT, hence the margin.
 - **The guide** is `benchmarks/PROFILING.md`.
+- **The first full run (2026-12-25)** is committed in each suite's `results/`. The machine check
+  passed before every suite, but this laptop (an 8-core Intel i9 MacBook Pro) throttles under
+  sustained load: by the end of JMH the CPU was held at 97%, after data at 70% and after
+  frameworks at 54%. Only the engines run finished at full speed. The guard marked the other
+  three, and the frameworks numbers in particular can't be compared, since the apps run one after
+  another and the later ones met a slower CPU. Allocation figures don't depend on the clock, so
+  JMH's still stand. Comparisons between frameworks need a machine that holds its clock for an
+  hour, or the frameworks suite waiting for the CPU to cool before each app.
 - **First finding, to be confirmed by a guarded run:** `Router.match` splits every route's path
   on every request, so a lookup allocates in proportion to the number of routes. It's the first
   candidate for phase 2.

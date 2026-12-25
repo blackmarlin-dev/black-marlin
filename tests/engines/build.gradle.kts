@@ -15,6 +15,10 @@ dependencies {
 tasks.test {
     // The JDK server reads its limits once per JVM, so each suite gets its own (ADR 0044).
     forkEvery = 1
+    // The whole message, so a CI log shows what failed: AllocationTest's table of bytes per request.
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
     // MARLIN_ALLOCATION_RECORD=1 ./gradlew :tests:engines:test --tests '*AllocationTest' rewrites the baseline.
     environment("MARLIN_ALLOCATION_RECORD", System.getenv("MARLIN_ALLOCATION_RECORD") ?: "")
 }
