@@ -163,6 +163,10 @@ final class Compilation {
         return read(sourceOutput.resolve(qualifiedName.replace('.', '/') + ".java"));
     }
 
+    Path classOutputPath() {
+        return classOutput;
+    }
+
     String resource(String path) {
         return read(classOutput.resolve(path));
     }

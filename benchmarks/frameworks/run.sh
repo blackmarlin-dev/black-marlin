@@ -11,13 +11,14 @@
 #   benchmarks/frameworks/run.sh --force                  # record even if the machine check fails (marked forced)
 #   benchmarks/frameworks/run.sh --cool 900               # wait up to 900 s for full CPU speed before each app (default 600)
 #
-# Needs a JDK 25, Node 20+, Python 3.10+, Docker and oha (brew install oha). Laptop numbers compare
-# frameworks on one machine; publish only runs on documented hardware (benchmarks/README.md).
+# Needs a JDK 25, Node 20+, Python 3.10+, Docker and oha (brew install oha); marlin-native also
+# needs GRAALVM_HOME set to a GraalVM for JDK 25. Laptop numbers compare frameworks on one
+# machine; publish only runs on documented hardware (benchmarks/README.md).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$root/benchmarks/frameworks"
-all="marlin marlin-aot spring-boot quarkus nestjs nestjs-fastify fastapi"
+all="marlin marlin-aot marlin-native spring-boot quarkus nestjs nestjs-fastify fastapi"
 frameworks="$all"
 duration=20s
 warmup=5s
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     --smoke) smoke=true; starts=1; shift ;;
     --force) force=true; shift ;;
     --cool) cool="$2"; shift 2 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
 done
@@ -84,6 +85,10 @@ build_app() {
         "$here/marlin/build/install/frameworks-marlin/bin/frameworks-marlin" --marlin.aot.train=true \
         >"$here/build/marlin-aot-train.log" 2>&1
       [ -f "$here/build/marlin.aot" ] || { echo "error: training wrote no AOT cache; see $here/build/marlin-aot-train.log." >&2; exit 1; } ;;
+    marlin-native)
+      # The same app as a native image (ADR 0046, phase 3), built with GraalVM's native-image.
+      [ -n "${GRAALVM_HOME:-}" ] || { echo "error: marlin-native needs GRAALVM_HOME set to a GraalVM for JDK 25." >&2; exit 1; }
+      (cd "$root" && ./gradlew --quiet :benchmarks:frameworks-marlin:nativeCompile) ;;
     spring-boot) (cd "$root" && ./gradlew --quiet -p benchmarks/frameworks/spring-boot bootJar) ;;
     quarkus) (cd "$here/quarkus" && ./mvnw -q -B package -DskipTests) ;;
     nestjs|nestjs-fastify)
@@ -112,6 +117,8 @@ start_app() {
     marlin) JAVA_OPTS="$jvm_opts" "$here/marlin/build/install/frameworks-marlin/bin/frameworks-marlin" >"$log" 2>&1 & ;;
     marlin-aot) JAVA_OPTS="$jvm_opts -XX:AOTCache=$here/build/marlin.aot" \
       "$here/marlin/build/install/frameworks-marlin/bin/frameworks-marlin" >"$log" 2>&1 & ;;
+    # The same heap limit as the JVM apps; a native image takes -Xmx too.
+    marlin-native) "$here/marlin/build/native/nativeCompile/frameworks-marlin" -Xmx512m >"$log" 2>&1 & ;;
     spring-boot) java $jvm_opts -jar "$here/spring-boot/build/libs/app.jar" >"$log" 2>&1 & ;;
     quarkus) java $jvm_opts -jar "$here/quarkus/target/quarkus-app/quarkus-run.jar" >"$log" 2>&1 & ;;
     nestjs) ADAPTER=express WORKERS="$workers" node "$here/nestjs/dist/main.js" >"$log" 2>&1 & ;;
@@ -129,6 +136,7 @@ app_size() {
   case "$1" in
     marlin) kb=$(du -sk "$here/marlin/build/install/frameworks-marlin/lib" | cut -f1) ;;
     marlin-aot) kb=$(du -sk "$here/marlin/build/install/frameworks-marlin/lib" "$here/build/marlin.aot" | awk '{s+=$1} END {print s}') ;;
+    marlin-native) kb=$(du -sk "$here/marlin/build/native/nativeCompile/frameworks-marlin" | cut -f1) ;;
     spring-boot) kb=$(du -sk "$here/spring-boot/build/libs/app.jar" | cut -f1) ;;
     quarkus) kb=$(du -sk "$here/quarkus/target/quarkus-app" | cut -f1) ;;
     nestjs|nestjs-fastify)
@@ -145,6 +153,7 @@ app_version() {
   case "$1" in
     marlin) echo "Black Marlin $(sed -n 's/^version=//p' "$root/gradle.properties") on Helidon $(sed -n 's/^helidon = "\(.*\)"/\1/p' "$root/gradle/libs.versions.toml"), marlin-data" ;;
     marlin-aot) echo "$(app_version marlin), with Java's AOT cache from a training run" ;;
+    marlin-native) echo "$(app_version marlin), as a native image ($("$GRAALVM_HOME/bin/native-image" --version 2>/dev/null | head -1))" ;;
     spring-boot) echo "Spring Boot $(sed -n 's/.*springframework.boot") version "\(.*\)"/\1/p' "$here/spring-boot/build.gradle.kts"), Web MVC on Tomcat, virtual threads, Spring Data JPA" ;;
     quarkus) echo "Quarkus $(sed -n 's:.*<quarkus.version>\(.*\)</quarkus.version>.*:\1:p' "$here/quarkus/pom.xml"), Quarkus REST, Hibernate ORM with Panache" ;;
     nestjs) echo "NestJS $(node -p "require('$here/nestjs/package.json').dependencies['@nestjs/core']") on Express, TypeORM, $workers processes" ;;

@@ -409,13 +409,17 @@ const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         name: "native",
-        plugins: &["id(\"org.graalvm.buildtools.native\") version \"0.10.6\""],
-        dependencies: &[],
+        plugins: &["id(\"org.graalvm.buildtools.native\") version \"1.1.21\""],
+        // Only on the native-image classpath: what Helidon and the rest need at image build time.
+        dependencies: &["nativeImageCompileOnly(\"dev.blackmarlin:marlin-native\")"],
         build_block: "",
         config: "",
         test_config: "",
         env: "",
-        note: "Build with `marlin build --native` on a GraalVM JDK 25.",
+        note: "Build with `marlin build --native` on a GraalVM JDK 25 (GRAALVM_HOME, or JAVA_HOME pointing at it); \
+               the app is build/native/nativeCompile/<name>. The processor registers your records, enums and sealed \
+               types for JSON. A library that reads classes by reflection may need its own metadata: see the native \
+               guide.",
     },
     Capability {
         name: "format",

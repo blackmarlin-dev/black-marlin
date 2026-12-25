@@ -73,7 +73,16 @@ pub fn build(project: &Project, native: bool) -> Result<()> {
         if !build.contains("org.graalvm.buildtools.native") {
             bail!("native builds need the GraalVM plugin: run `marlin add native` first.");
         }
-        return gradle(project, &["nativeCompile"]);
+        if !has_native_image() {
+            bail!(
+                "native builds need GraalVM for JDK 25, and native-image wasn't found in GRAALVM_HOME, JAVA_HOME or PATH. \
+                 Install it (`sdk install java 25.0.1-graalce`, or from graalvm.org) and set GRAALVM_HOME to it."
+            );
+        }
+        gradle(project, &["nativeCompile"])?;
+        let name = root_project_name(project);
+        eprintln!("Built build/native/nativeCompile/{name}. Run it with build/native/nativeCompile/{name}.");
+        return Ok(());
     }
     gradle(project, &["build", "installDist"])?;
     crate::metadata::mark_built(project);
@@ -84,6 +93,15 @@ pub fn build(project: &Project, native: bool) -> Result<()> {
     let name = root_project_name(project);
     eprintln!("Built build/install/{name}. Run it with build/install/{name}/bin/{name}, or `marlin start <profile>`.");
     Ok(())
+}
+
+/// native-image in GRAALVM_HOME or JAVA_HOME (where the GraalVM Gradle plugin looks), or on PATH.
+fn has_native_image() -> bool {
+    let exe = if cfg!(windows) { "native-image.cmd" } else { "native-image" };
+    let in_home = |var: &str| std::env::var_os(var).is_some_and(|home| std::path::Path::new(&home).join("bin").join(exe).is_file());
+    in_home("GRAALVM_HOME")
+        || in_home("JAVA_HOME")
+        || std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(exe).is_file()))
 }
 
 pub fn format(project: &Project) -> Result<()> {

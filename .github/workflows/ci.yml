@@ -67,16 +67,19 @@ jobs:
       - run: scripts/e2e-generated-app.sh
 
   native:
-    name: Native example (GraalVM)
+    name: Native images (GraalVM)
     runs-on: ubuntu-latest
-    if: false # Enable once the native plugin is wired into the examples (Phase 2).
     steps:
       - uses: actions/checkout@v4
+      # Sets JAVA_HOME and GRAALVM_HOME; native-image runs on it, and so do Gradle and the apps' builds.
       - uses: graalvm/setup-graalvm@v1
         with:
           java-version: "25"
-          distribution: graalvm
-      - run: ./gradlew :examples:hello-modules:nativeCompile
+          distribution: graalvm-community
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # hello-modules and a generated app (new, g res, add native) built natively and checked over HTTP.
+      - run: scripts/native-check.sh
 
   cli:
     name: CLI (Rust)
