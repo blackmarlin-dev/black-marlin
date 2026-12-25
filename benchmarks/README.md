@@ -26,4 +26,26 @@ Planned: native images, JWT-authenticated routes, and Micronaut.
   written the way its own documentation shows; JPA gets insert batching turned on, which Spring
   Boot leaves off.
 
-Rule: no performance claim appears in the docs or README until it's measured here.
+- `jmh/`: micro-benchmarks of the hot paths with JMH (ADR 0046). One request through the whole
+  pipeline in process, with no socket (plain text, JSON, a path parameter, a validated query
+  parameter, a validated body, a refused body, no route), finding a route among 20 to 500, and
+  JSON writing and reading. Each reports time and bytes allocated per operation. `jmh/run.sh
+  --only <regex>` runs some; `--smoke` runs each once, as CI does.
+
+Allocation per request is also a test: `tests/engines`' `AllocationTest` fails when a request
+allocates more than `allocation-baseline.properties` allows, so growth is seen in review.
+
+## A quiet machine
+
+Every `run.sh` checks the machine before recording (`guard.sh`): the load average, other busy
+processes, thermal throttling, Low Power Mode and battery on macOS, the CPU governor on Linux. A
+failed check stops the run; `--force` records anyway and marks the report as forced. A run that
+slowed down by its end is marked too. Smoke runs skip the check, since their numbers mean nothing.
+
+## Finding where the time goes
+
+[PROFILING.md](PROFILING.md): which benchmark answers which question, JFR and async-profiler on
+the benchmarks, reading allocation profiles, and how to propose a speed-up with its measurement.
+
+Rule: no performance claim appears in the docs or README until it's measured here, on a machine
+that passed the check.

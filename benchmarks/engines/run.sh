@@ -5,6 +5,7 @@
 #   benchmarks/engines/run.sh                       # every engine, 30 s per scenario, 64 connections
 #   benchmarks/engines/run.sh --duration 60s --connections 256 --engines helidon
 #   benchmarks/engines/run.sh --smoke               # checks the harness without load; no oha needed
+#   benchmarks/engines/run.sh --force               # record even if the machine check fails (marked forced)
 #
 # Load comes from oha (https://github.com/hatoo/oha): brew install oha, or cargo install oha.
 # Laptop numbers are for comparing engines on one machine; publish only runs on documented
@@ -18,6 +19,7 @@ warmup=10s
 connections=64
 engines="helidon jdk"
 smoke=false
+force=false
 port=18480
 
 while [ $# -gt 0 ]; do
@@ -28,7 +30,8 @@ while [ $# -gt 0 ]; do
     --engines) engines="$2"; shift 2 ;;
     --port) port="$2"; shift 2 ;;
     --smoke) smoke=true; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --force) force=true; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
 done
@@ -54,25 +57,14 @@ echo "==> Building the benchmark app"
 (cd "$root" && ./gradlew --quiet :benchmarks:engines:installDist)
 app="$here/build/install/engines/bin/engines"
 
+# shellcheck source=../guard.sh
+guard_force=$force
+guard_skip=$smoke
+. "$root/benchmarks/guard.sh"
+guard_check
+
 stamp="$(date +%Y-%m-%d-%H%M)"
 mkdir -p "$here/results"
-report="$here/results/$stamp$(if $smoke; then echo -smoke; fi).md"
-{
-  echo "# Engine benchmark, $stamp"
-  echo
-  echo "| Setting | Value |"
-  echo "| --- | --- |"
-  echo "| CPU | $(sysctl -n machdep.cpu.brand_string 2>/dev/null || grep -m1 'model name' /proc/cpuinfo | cut -d: -f2) |"
-  echo "| Cores | $(sysctl -n hw.ncpu 2>/dev/null || nproc) |"
-  echo "| OS | $(uname -sr) |"
-  echo "| Java | $(java -version 2>&1 | head -1) |"
-  if $smoke; then
-    echo "| Mode | smoke: endpoints checked once, no load |"
-  else
-    echo "| Load | $(oha --version 2>/dev/null | head -1), $connections connections, $duration per scenario after $warmup warm-up |"
-  fi
-  echo
-} > "$report"
 
 pid=""
 stop_app() {
@@ -138,6 +130,22 @@ EOF
   stop_app
 done
 
+guard_after
+report="$here/results/$stamp$(if $smoke; then echo -smoke; fi).md"
+{
+  echo "# Engine benchmark, $stamp"
+  echo
+  guard_banner
+  echo "| Setting | Value |"
+  echo "| --- | --- |"
+  guard_rows
+  if $smoke; then
+    echo "| Mode | smoke: endpoints checked once, no load |"
+  else
+    echo "| Load | $(oha --version 2>/dev/null | head -1), $connections connections, $duration per scenario after $warmup warm-up |"
+  fi
+  echo
+} > "$report"
 {
   echo "## Startup and memory"
   echo

@@ -4,3 +4,5 @@ node_modules/
 dist/
 .venv/
 __pycache__/
+# Smoke runs check the harness; their numbers aren't results.
+results/*-smoke.md

@@ -1,6 +1,6 @@
 # 0046. The performance programme: measure first, then the hot path, startup and the data path
 
-**Status:** proposed · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+**Status:** accepted, phase 1 being built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
 
 ## Context
 Marlin's design should make it fast and small: wiring generated at build time instead of
@@ -69,6 +69,32 @@ this programme measures a path that's already safe.
 2. The hot-path pass.
 3. The AOT cache in `marlin build` and the Dockerfile; native in CI and in the suite.
 4. The data path.
+
+## Phase 1 as built
+- **The guard** is `benchmarks/guard.sh`, sourced by every `run.sh` after the build and before
+  the load. It waits up to 90 seconds for the 1-minute load average to fall below a quarter of
+  the cores (at least 1.5), then fails on: a higher load; another process above 25% of a core; on
+  macOS, `CPU_Speed_Limit` or `CPU_Scheduler_Limit` below 100 or fewer available CPUs in `pmset
+  -g therm`, Low Power Mode, or battery power; on Linux, a CPU governor other than `performance`.
+  `--force` records anyway with a banner, and a second check after the load marks a run that
+  slowed down by its end (heat, battery, Low Power Mode). Smoke runs skip it. Every report gets
+  the same machine rows: CPU and cores, memory, OS, Java, and the check's outcome.
+- **JMH** is `benchmarks/jmh`. `RequestBenchmark` sends one request through the whole pipeline
+  with an engine that opens no socket (`InProcessEngine`, a normal `Engine` provider that keeps
+  the dispatcher), so it measures Marlin's own work: seven scenarios, from plain text to a
+  refused body and no route. `RouterBenchmark` looks among 20, 100 and 500 routes;
+  `JsonBenchmark` writes and reads the request benchmark's records. Every run uses `-prof gc`,
+  so each result has bytes allocated per operation. Row mapping stays in `benchmarks/data`,
+  which already measures it against JDBC and JPA. CI runs `run.sh --smoke`.
+- **The allocation test** is `tests/engines`' `AllocationTest`. It uses the same in-process
+  engine (priority -100, so it's never picked unless named), warms each scenario 30,000 times,
+  then divides `getCurrentThreadAllocatedBytes` over 5,000 requests. Growth past 10%, and at
+  least 256 bytes, fails with the command that records a new baseline. Repeated runs differed by
+  up to about 6% on one scenario, from the JIT, hence the margin.
+- **The guide** is `benchmarks/PROFILING.md`.
+- **First finding, to be confirmed by a guarded run:** `Router.match` splits every route's path
+  on every request, so a lookup allocates in proportion to the number of routes. It's the first
+  candidate for phase 2.
 
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.

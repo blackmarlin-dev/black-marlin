@@ -1,0 +1,2 @@
+# Smoke runs check the harness; their numbers aren't results.
+results/*-smoke.*
