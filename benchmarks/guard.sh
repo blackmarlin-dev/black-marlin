@@ -178,7 +178,8 @@ guard_settle() {
     load="$(guard_load)"
   done
   if [ -z "$throttle" ]; then
-    guard_part_status="full speed, load $load$([ "$waited" -gt 0 ] && echo ", after ${waited}s")"
+    # An if, not `[ ] && echo`: under set -e a failed $(...) in an assignment ends the run silently.
+    guard_part_status="full speed, load $load$(if [ "$waited" -gt 0 ]; then echo ", after ${waited}s"; fi)"
     return 0
   fi
   throttle="$(echo "$throttle" | head -1)"
