@@ -321,7 +321,8 @@ pub fn create(args: &NewArgs) -> Result<Output> {
 
     let mut committed = false;
     if !args.skip_git && Command::new("git").arg("--version").output().is_ok() {
-        committed = git(&dir, &["init", "-q"]) && git(&dir, &["add", "-A"])
+        // On main whatever init.defaultBranch says: deployments send main to prod (ADR 0068).
+        committed = git(&dir, &["init", "-q"]) && git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]) && git(&dir, &["add", "-A"])
             && git(&dir, &["commit", "-q", "-m", "Initial commit from marlin new --workspace"]);
     }
     let package_note = if placeholder && args.package.is_none() {

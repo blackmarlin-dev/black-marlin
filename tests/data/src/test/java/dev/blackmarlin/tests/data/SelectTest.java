@@ -68,7 +68,8 @@ class SelectTest {
             .orderBy(Order_.reference.asc())
             .list()));
         assertEquals(List.of(), orders.select().where(Order_.customerEmail.contains("%")).list(), "% is literal");
-        assertEquals(List.of("A", "B"), refs(orders.select().where(Order_.customerEmail.startsWith("ada")).list()));
+        assertEquals(List.of("A", "B"), refs(orders.select().where(Order_.customerEmail.startsWith("ada"))
+            .orderBy(Order_.reference.asc()).list()));
         assertEquals(List.of("D"), refs(orders.select().orderBy(Order_.total.desc()).offset(1).limit(1).list()));
         assertEquals("A", orders.select().orderBy(Order_.total.asc()).first().orElseThrow().reference());
         assertEquals(2, orders.select().where(Order_.status.eq(Status.NEW)).count());

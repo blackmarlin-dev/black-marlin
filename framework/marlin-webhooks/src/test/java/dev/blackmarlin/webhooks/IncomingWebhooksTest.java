@@ -79,7 +79,9 @@ class IncomingWebhooksTest {
 
         TestResponse stale = standard("msg_3", now - 600, "{}", STANDARD);
         assertEquals(401, stale.status());
-        assertTrue(stale.body().contains("600s old") && stale.body().contains("marlin.webhooks.incoming.standard.tolerance"), stale.body());
+        // 600s, or a little more when a second ticks during the test.
+        assertTrue(stale.body().matches("(?s).*60[0-9]s old.*") && stale.body().contains("marlin.webhooks.incoming.standard.tolerance"),
+            stale.body());
 
         TestResponse unsigned = app.client().post("/incoming/standard", "{}");
         assertEquals(401, unsigned.status());
