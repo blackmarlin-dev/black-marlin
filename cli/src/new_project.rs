@@ -242,7 +242,8 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
     let mut git = false;
     let mut committed = false;
     if !args.skip_git && Command::new("git").arg("--version").output().is_ok() {
-        git = run_git(&dir, &["init", "-q"]);
+        // On main whatever init.defaultBranch says: deployments send main to prod (ADR 0068).
+        git = run_git(&dir, &["init", "-q"]) && run_git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
         // `marlin g` refuses to run on a dirty tree, so start from a commit; otherwise the first
         // generate after `marlin new` fails.
         committed = git && run_git(&dir, &["add", "-A"]) && run_git(&dir, &["commit", "-q", "-m", "Initial commit from marlin new"]);

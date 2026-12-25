@@ -44,6 +44,9 @@ for arch in layer feature hexagonal modular; do
   cd "$work"
   "$marlin" new "shop-$arch" --arch "$arch" --server "$server" >/dev/null
   cd "shop-$arch"
+  # Whatever init.defaultBranch says (CI's git starts on master): deployments send main to prod.
+  [ "$(git branch --show-current)" = main ] \
+    || { echo "error: marlin new started on $(git branch --show-current), not main" >&2; exit 1; }
   "$marlin" g res payments
   "$marlin" g s refunds -p payments --force --log
   grep -rq "private static final Logger log = LoggerFactory.getLogger(RefundsService.class);" src/main/java \
