@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Builders and withers for records (ADR 0067):** `@Builder` generates `OrderBuilder`
+  (`builder()`, `from(order)`, `build()`), and `@With` generates `OrderWith`, whose
+  `withStatus(...)` and other withers return a copy with one component changed; the record adds
+  `implements OrderWith`. Both are plain generated Java that calls the canonical constructor, so
+  the compact constructor's defaults and checks still run, with nothing reflective at runtime.
+  `marlin g builder Order [--with]` and `marlin g with Order` add them to a record, and
+  `marlin remove builder|with Order` takes them away.
 - **Faster routing (ADR 0046, phase 2):** finding a route no longer compares the request with
   every route or splits route paths per request. Routes without parameters are looked up by path,
   routes with parameters are grouped by length and first segment, and nothing is allocated until

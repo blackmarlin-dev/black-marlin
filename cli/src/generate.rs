@@ -32,6 +32,7 @@ pub struct GenerateArgs {
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
     /// Mongo migration (mongo-migration), resource (res),
     /// client (cl), event (ev), consumer (cons), grpc, grpc-client, or test: `marlin g test c|s|res <Class>`.
+    /// builder or with: put @Builder or @With on a record that exists (`marlin g builder Order --with`).
     /// In a workspace: app or library (lib), a project in apps/ or libs/.
     pub kind: String,
 
@@ -86,6 +87,10 @@ pub struct GenerateArgs {
     /// For a mongo-migration: encrypt the plain values of an @Encrypt field, as `collection.field`.
     #[arg(long, value_name = "COLLECTION.FIELD")]
     pub encrypt: Option<String>,
+
+    /// For a builder: add @With too, so the record gets withers and toBuilder().
+    #[arg(long)]
+    pub with: bool,
 
     #[command(flatten)]
     pub workspace: crate::workspace::ProjectOptions,
@@ -226,6 +231,16 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
     if let Some(extra) = &args.target {
         bail!("unexpected '{extra}': `marlin g {}` takes one name", args.kind);
+    }
+    // @Builder and @With edit a record that exists instead of writing a file (ADR 0067).
+    if crate::recordtools::is_kind(&args.kind) {
+        if args.name.is_empty() {
+            bail!("name the record, such as `marlin g {} Order`", args.kind.to_lowercase());
+        }
+        return crate::recordtools::add(project, &args.kind, &args.name, args.with, args.dry_run, args.force);
+    }
+    if args.with {
+        bail!("--with is for builders: `marlin g builder {} --with`", if args.name.is_empty() { "Order" } else { &args.name });
     }
     let kind = Kind::parse(&args.kind)?;
     if args.list_undeclared {
@@ -1938,7 +1953,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None, workspace: Default::default() }
+        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None, with: false, workspace: Default::default() }
     }
 
     #[test]

@@ -103,7 +103,7 @@ fn tools() -> Value {
               "package": { "type": "string", "description": "The new base package, such as com.acme.orders." },
               "dryRun": { "type": "boolean" }, "build": { "type": "boolean", "description": "Compile afterwards (default true)." } },
             "required": ["package"] } },
-        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, event (a Kafka @Event record; topic sets its topic), consumer (a @Consumer of event), grpc (a .proto file and the @GrpcService serving it), grpc-client (a @GrpcClient provider for another service; proto is the path of its .proto file), test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
+        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, event (a Kafka @Event record; topic sets its topic), consumer (a @Consumer of event), grpc (a .proto file and the @GrpcService serving it), grpc-client (a @GrpcClient provider for another service; proto is the path of its .proto file), builder or with (put @Builder or @With on the record named, with its import and, for @With, `implements <Record>With`), test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
@@ -114,9 +114,10 @@ fn tools() -> Value {
               "proto": { "type": "string", "description": "For a grpc-client: the path of the service's .proto file, copied into src/main/proto." },
               "encrypt": { "type": "string", "description": "For a mongo-migration: encrypt the plain values of an @Encrypt field, as collection.field." },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
+              "with": { "type": "boolean", "description": "For kind builder: add @With too (withers and toBuilder())." },
               "project": project },
             "required": ["kind", "name"] } },
-        { "name": "marlin_remove_code", "description": "Remove code that marlin g wrote: the class and its test, its entries in every @Module list, a client's settings, or with kind resource (res) or module (m) the whole feature package and its parent's import. Kinds are marlin_generate's, except migrations, which are never removed. When code that stays still uses the class, nothing is removed and the lines are listed (stillUses): change that code first. Files in a package that marlin g didn't write are only deleted with yes. Compiles the app afterwards (compiles). Use dryRun first.",
+        { "name": "marlin_remove_code", "description": "Remove code that marlin g wrote: the class and its test, its entries in every @Module list, a client's settings, or with kind resource (res) or module (m) the whole feature package and its parent's import. Kinds are marlin_generate's, except migrations, which are never removed; builder and with take @Builder or @With off the record named. When code that stays still uses the class, nothing is removed and the lines are listed (stillUses): change that code first. Files in a package that marlin g didn't write are only deleted with yes. Compiles the app afterwards (compiles). Use dryRun first.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string", "description": "The class name (OrdersController) or the name given to marlin g (orders)." },
               "path": { "type": "string", "description": "The package, when several classes share the name." },
@@ -197,6 +198,7 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 event: args["event"].as_str().map(str::to_string),
                 proto: args["proto"].as_str().map(str::to_string),
                 encrypt: args["encrypt"].as_str().map(str::to_string),
+                with: args["with"].as_bool().unwrap_or(false),
                 workspace: Default::default(),
             })
         }
@@ -204,6 +206,9 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
             let (Some(kind), Some(item)) = (args["kind"].as_str(), args["name"].as_str()) else {
                 bail!("kind and name are required");
             };
+            if crate::recordtools::is_kind(kind) {
+                return crate::recordtools::remove(&project, kind, item, args["dryRun"].as_bool().unwrap_or(false), true);
+            }
             crate::remove_code::run(&project, &crate::remove_code::Args {
                 kind,
                 name: item,

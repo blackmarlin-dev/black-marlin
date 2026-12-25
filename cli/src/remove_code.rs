@@ -566,7 +566,7 @@ mod tests {
     fn g(project: &Project, kind: &str, name: &str, path: Option<&str>) {
         let args = GenerateArgs { kind: kind.into(), name: name.into(), target: None, path: path.map(Into::into), flat: false,
             dry_run: false, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None,
-            encrypt: None, workspace: Default::default() };
+            encrypt: None, with: false, workspace: Default::default() };
         crate::generate::run(project, &args).unwrap();
     }
 
