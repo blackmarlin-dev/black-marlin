@@ -118,6 +118,36 @@ this programme measures a path that's already safe.
   on every request, so a lookup allocates in proportion to the number of routes. It's the first
   candidate for phase 2.
 
+## Phase 2 as built
+- **Routing (2026-12-25).** `Router.match` compared the request with every route and split every
+  route's path again on each request, so a lookup allocated about 630 bytes per route. Now:
+  - routes without parameters are found in a map by path;
+  - routes with parameters are split once, when added, and grouped by segment count and then
+    by first segment, found by binary search without cutting the segment out of the path.
+    A route with a literal first segment always beats one starting with a parameter, so that
+    group is searched only when the first has no match;
+  - nothing is allocated until a route matches; parameters go straight into an immutable map,
+    which `Map.copyOf` in the context keeps as it is;
+  - the duplicate check keys "method shape" in a map instead of a regex over every route per
+    `add`, which was quadratic at startup.
+
+  Behaviour is unchanged: the router tests added with it pass against the old router too.
+  Measured with `benchmarks/jmh` (results `2026-12-25-0159` before, `2026-12-25-0821` after; both
+  on the throttling laptop, so the times are indicative and the bytes exact):
+
+  | Benchmark | Before | After |
+  | --- | --- | --- |
+  | Literal path among 500 routes | 148,888 ns, 317,128 B | 16 ns, 32 B |
+  | No route among 500 | 137,360 ns, 317,688 B | 26 ns, 0 B |
+  | Parameter path among 500 | 145,032 ns, 318,032 B | 930 ns, 96 B |
+  | Request with a path parameter | 5,408 ns, 8,652 B | 3,754 ns, 5,080 B |
+  | Request with no route (404) | 8,784 ns, 11,984 B | 5,433 ns, 5,652 B |
+
+  The allocation baseline went down with it (mac path-param 9,280 → 5,680 B, not-found 14,248 →
+  7,608 B). Parameter routes under the same first segment are still compared one by one: the
+  benchmark puts 250 under 10 first segments, which is why that row grows with the route count.
+  A tree over every segment would remove that; it waits for a profile that shows it matters.
+
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.
 - Rewriting Helidon's HTTP parsing: Marlin builds on it (ADR 0013); problems found there go
