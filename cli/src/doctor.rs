@@ -193,7 +193,8 @@ fn compressing_proxy(root: &std::path::Path, dir: &std::path::Path, depth: usize
             _ => (l.contains("traefik.http.middlewares.") && l.contains(".compress")) || l.starts_with("compress: {}"),
         });
         if compresses {
-            return Some(path.strip_prefix(root).unwrap_or(&path).display().to_string());
+            // With / on every OS: it's shown in a message, and the same on Windows.
+            return Some(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }
     None

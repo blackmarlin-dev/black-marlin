@@ -9,7 +9,7 @@
 #   guard_banner           # a line for the top of a forced report, or nothing
 #
 # Settings, from the calling script: guard_force (true|false), guard_skip (true for smoke runs,
-# whose numbers mean nothing), guard_wait (seconds to wait for the load to settle, default 90).
+# whose numbers mean nothing), guard_wait (seconds to wait for the machine to settle, default 90).
 
 guard_force="${guard_force:-false}"
 guard_skip="${guard_skip:-false}"
@@ -94,11 +94,15 @@ guard_check() {
   # A quarter of the cores, at least 1.5: a laptop's background work fits, a build or a video call doesn't.
   limit="$(awk -v c="$cores" 'BEGIN { l = c / 4; if (l < 1.5) l = 1.5; print l }')"
   load="$(guard_load)"
-  while awk -v l="$load" -v m="$limit" 'BEGIN { exit !(l > m) }' && [ "$waited" -lt "$guard_wait" ]; do
-    [ "$waited" -eq 0 ] && echo "==> Waiting up to ${guard_wait}s for the load average ($load) to fall below $limit"
+  busy="$(guard_busy | paste -sd ',' - | sed 's/,/, /g')"
+  # The build just before this, and its Gradle daemon, stay busy for a while: CPU use is an
+  # average that decays over a minute or so. Wait for the load and other processes to settle.
+  while { awk -v l="$load" -v m="$limit" 'BEGIN { exit !(l > m) }' || [ -n "$busy" ]; } && [ "$waited" -lt "$guard_wait" ]; do
+    [ "$waited" -eq 0 ] && echo "==> Waiting up to ${guard_wait}s for the machine to settle (load $load${busy:+; busy: $busy})"
     sleep 5
     waited=$((waited + 5))
     load="$(guard_load)"
+    busy="$(guard_busy | paste -sd ',' - | sed 's/,/, /g')"
   done
   if awk -v l="$load" -v m="$limit" 'BEGIN { exit !(l > m) }'; then
     guard_failures+=("the load average is $load, above $limit for $cores cores: close other work")
@@ -106,7 +110,6 @@ guard_check() {
   while IFS= read -r line; do
     [ -n "$line" ] && guard_failures+=("$line")
   done < <(guard_throttle)
-  busy="$(guard_busy | paste -sd ',' - | sed 's/,/, /g')"
   if [ -n "$busy" ]; then
     guard_failures+=("other processes are busy: $busy")
   fi

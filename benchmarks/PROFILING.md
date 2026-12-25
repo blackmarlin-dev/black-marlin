@@ -119,5 +119,7 @@ analysis. That's why measurements come after a warm-up.
    MARLIN_ALLOCATION_RECORD=1 ./gradlew :tests:engines:test --tests '*AllocationTest'
    ```
 
-   When allocation drops, record the lower baseline too, so the gain is kept.
+   It rewrites the lines of the OS you run it on; CI checks the `linux.` lines, so for a Linux
+   figure run it in a container (`eclipse-temurin:25`). When allocation drops, record the lower
+   baseline too, so the gain is kept.
 4. No numbers in the docs or README unless they come from a committed result in `benchmarks/`.

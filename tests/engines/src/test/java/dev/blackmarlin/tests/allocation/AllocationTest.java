@@ -25,16 +25,32 @@ import org.junit.jupiter.api.Test;
  * the whole pipeline in process, on this thread, so {@code getCurrentThreadAllocatedBytes} sees all
  * of Marlin's work and nothing of a socket's. Growth past the margin fails, so it's seen in review;
  * a change that means to allocate more updates the baseline in the same commit and says why.
+ *
+ * <p>Each OS has its own lines ({@code linux.json=...}, {@code mac.json=...}): the JDK allocates a
+ * little differently on each, so CI compares with Linux figures and a Mac with its own.
  */
 class AllocationTest {
 
     private static final Path BASELINE = Path.of("src/test/resources/allocation-baseline.properties");
-    /** Warm enough for the JIT to settle, so escape analysis has done what it will. */
+    /** Warm enough for the JIT to compile the path, so escape analysis has done what it will. */
     private static final int WARMUP = 30_000;
-    private static final int MEASURED = 5_000;
+    /**
+     * Measured in batches, keeping the lowest: allocation only falls as the JIT finishes its work,
+     * which takes longer on a machine with fewer cores, such as a CI runner.
+     */
+    private static final int BATCHES = 10;
+    private static final int BATCH = 2_000;
     /** Allowed growth: 10%, and at least 256 bytes, since small requests vary by a few objects. */
     private static final double MARGIN = 0.10;
     private static final long MIN_MARGIN = 256;
+
+    /** The baseline's prefix for this OS: linux, mac or windows. */
+    private static final String OS = os();
+
+    private static String os() {
+        String name = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
+        return name.contains("mac") ? "mac" : name.contains("win") ? "windows" : "linux";
+    }
 
     private static final byte[] ORDER =
         "{\"customer\":\"acme\",\"lines\":[{\"sku\":\"A-1\",\"quantity\":2},{\"sku\":\"B-7\",\"quantity\":1}]}"
@@ -73,11 +89,15 @@ class AllocationTest {
 
     private static long perRequest(Request request) {
         var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
-        long before = threads.getCurrentThreadAllocatedBytes();
-        for (int i = 0; i < MEASURED; i++) {
-            dispatcher.dispatch(request);
+        long lowest = Long.MAX_VALUE;
+        for (int b = 0; b < BATCHES; b++) {
+            long before = threads.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < BATCH; i++) {
+                dispatcher.dispatch(request);
+            }
+            lowest = Math.min(lowest, (threads.getCurrentThreadAllocatedBytes() - before) / BATCH);
         }
-        return (threads.getCurrentThreadAllocatedBytes() - before) / MEASURED;
+        return lowest;
     }
 
     @Test
@@ -95,35 +115,53 @@ class AllocationTest {
             record(measured);
             return;
         }
-        Properties baseline = new Properties();
-        try (var in = Files.newInputStream(BASELINE)) {
-            baseline.load(in);
-        }
+        Properties baseline = load();
         List<String> grown = new ArrayList<>();
         List<String> report = new ArrayList<>();
         measured.forEach((name, bytes) -> {
-            long allowed = Long.parseLong(baseline.getProperty(name, "-1"));
-            report.add(String.format("  %-13s %,7d B/request (baseline %,d)", name, bytes, allowed));
+            long allowed = Long.parseLong(baseline.getProperty(OS + "." + name, "-1"));
+            report.add(String.format("  %-13s %,7d B/request (%s baseline %,d)", name, bytes, OS, allowed));
             if (allowed < 0) {
-                grown.add(name + " has no baseline");
+                grown.add(name + " has no " + OS + " baseline");
             } else if (bytes > allowed + Math.max(MIN_MARGIN, (long) (allowed * MARGIN))) {
                 grown.add(String.format("%s allocates %,d bytes per request, up from %,d", name, bytes, allowed));
             }
         });
-        System.out.println("Bytes allocated per request:\n" + String.join("\n", report));
+        System.out.println("Bytes allocated per request on " + OS + ":\n" + String.join("\n", report));
         assertTrue(grown.isEmpty(), String.join("; ", grown) + ". Find what allocates more (benchmarks/PROFILING.md), or if"
             + " it's meant to, run MARLIN_ALLOCATION_RECORD=1 ./gradlew :tests:engines:test --tests '*AllocationTest' and commit"
-            + " the new baseline with the reason.");
+            + " the new baseline with the reason.\n" + String.join("\n", report));
     }
 
+    private static Properties load() throws IOException {
+        Properties baseline = new Properties();
+        if (Files.exists(BASELINE)) {
+            try (var in = Files.newInputStream(BASELINE)) {
+                baseline.load(in);
+            }
+        }
+        return baseline;
+    }
+
+    /** Rewrites this OS's lines and keeps the others', sorted by OS. */
     private static void record(Map<String, Long> measured) throws IOException {
+        Properties baseline = load();
+        measured.forEach((name, bytes) -> baseline.setProperty(OS + "." + name, Long.toString(bytes)));
         StringBuilder out = new StringBuilder("""
-            # Bytes allocated per request by AllocationTest (ADR 0046), in process on one thread.
-            # Written by MARLIN_ALLOCATION_RECORD=1 ./gradlew :tests:engines:test --tests '*AllocationTest'.
+            # Bytes allocated per request by AllocationTest (ADR 0046), in process on one thread, per OS.
+            # Written by MARLIN_ALLOCATION_RECORD=1 ./gradlew :tests:engines:test --tests '*AllocationTest',
+            # which rewrites the lines of the OS it runs on. CI compares with the linux lines.
             # Commit a change here with the reason: what allocates more or less, and why.
             """);
-        measured.forEach((name, bytes) -> out.append(name).append('=').append(bytes).append('\n'));
+        for (String os : List.of("linux", "mac", "windows")) {
+            for (Scenario s : scenarios()) {
+                String value = baseline.getProperty(os + "." + s.name());
+                if (value != null) {
+                    out.append(os).append('.').append(s.name()).append('=').append(value).append('\n');
+                }
+            }
+        }
         Files.writeString(BASELINE, out);
-        System.out.println("Wrote " + BASELINE.toAbsolutePath() + ":\n" + out);
+        System.out.println("Wrote the " + OS + " lines of " + BASELINE.toAbsolutePath() + ":\n" + out);
     }
 }
