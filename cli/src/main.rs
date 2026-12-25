@@ -24,6 +24,7 @@ mod ops;
 mod output;
 mod proto;
 mod project;
+mod recordtools;
 mod remove_code;
 mod rename_package;
 mod run;
@@ -552,7 +553,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let listed = dir.as_deref().map(|d| workspace::listed(d, &cwd)).transpose()?.flatten();
             let root = if listed.is_none() { workspace::at(&start_dir(&dir)?) } else { None };
             if listed.is_some() || root.is_some() {
-                if remove_code::is_code(&names) {
+                if remove_code::is_code(&names) || names.first().is_some_and(|k| recordtools::is_kind(k)) {
                     anyhow::bail!("removing code works in one project: run it in the app's or library's folder, or here with --project apps/<app>.");
                 }
                 if path.is_some() || force || yes || no_check {
@@ -580,6 +581,15 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 return each_capability(&names, "remove", "removed", |name| deploy::remove_from_workspace(&root, name, dry_run)).map(Some);
             }
             let project = project::Project::find(dir.as_deref())?;
+            if let Some(kind) = names.first().filter(|k| recordtools::is_kind(k)) {
+                let [_, record] = names.as_slice() else {
+                    anyhow::bail!("`marlin remove {kind}` takes the record's name, such as `marlin remove {kind} Order`.");
+                };
+                if path.is_some() || yes || no_check {
+                    anyhow::bail!("`marlin remove {kind} {record}` takes --dry-run and --force only.");
+                }
+                return recordtools::remove(&project, kind, record, dry_run, force).map(Some);
+            }
             if remove_code::is_code(&names) {
                 let args = remove_code::Args {
                     kind: &names[0],

@@ -46,7 +46,7 @@ import javax.tools.StandardLocation;
  */
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
     "dev.blackmarlin.annotations.ContractStub",
-    "dev.blackmarlin.annotations.Config",
+    "dev.blackmarlin.annotations.Config", "dev.blackmarlin.annotations.Builder", "dev.blackmarlin.annotations.With",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.NoCompression", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.Reads", "dev.blackmarlin.annotations.Changes",
     "dev.blackmarlin.annotations.QueryBudget",
@@ -309,6 +309,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private boolean finished;
     private Validation validation;
     private ConfigRecordGenerator configRecords;
+    private RecordBuilders recordBuilders;
     /** {@code @Config} record → the modules whose {@code config} lists it, by name; more than one is an error. */
     private final Map<String, List<String>> configOwners = new HashMap<>();
     private TransactionalSubclass transactional;
@@ -720,6 +721,11 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        if (recordBuilders == null) {
+            recordBuilders = new RecordBuilders(processingEnv);
+        }
+        // Builders and withers stand alone: no module or wiring needs them (ADR 0067).
+        recordBuilders.process(round, this::error);
         if (mongoMigrations == null) {
             mongoMigrations = new MongoMigrationProcessor(processingEnv);
         }

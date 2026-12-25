@@ -132,6 +132,7 @@ removes the capability, and `marlin remove grpc Greeter` removes that service.
 | mongo-migration | — | `src/main/java/<base-package>/migrations/V<n>Name.java`, a numbered `@Migration` class that runs before the app listens; automatically adds `marlin-mongo` if needed |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
 | test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
+| builder, with | — | edits a record that exists: `@Builder` and its import, or `@With` with `implements <Record>With`; `marlin g builder Order --with` does both, and `marlin remove builder\|with Order` takes them away. See [builders and withers](../core/builders-and-withers.md) |
 | app | — | in a workspace: a new app in `apps/<name>`; takes `--package`, `--arch`, `--server`, `--features` |
 | library | `lib` | in a workspace: a new library in `libs/<name>`; `--into orders,billing` makes those apps use it (`--into all` for every app), `--publish` makes it publishable. See [workspaces](./workspaces.md) |
 

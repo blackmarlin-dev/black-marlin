@@ -74,8 +74,55 @@ for arch in layer feature hexagonal modular; do
       || { echo "error: marlin package left com.example.shophexagonal behind" >&2; exit 1; }
   fi
 
+  if [ "$arch" = layer ]; then
+    step "marlin g builder Refund --with: @Builder, @With and implements RefundWith on a record, used by a test"
+    service="$(find src/main/java -name RefundsService.java)"
+    pkg="$(sed -n 's/^package \(.*\);/\1/p' "$service")"
+    cat > "$(dirname "$service")/Refund.java" <<JAVA
+package $pkg;
+
+import java.util.List;
+
+public record Refund(String id, long cents, List<String> reasons) {
+}
+JAVA
+    "$marlin" g builder Refund --with --force | tee builder.txt
+    grep -q "Added @Builder and @With on Refund" builder.txt \
+      || { echo "error: marlin g builder --with didn't report adding both annotations" >&2; exit 1; }
+    grep -q "public record Refund(String id, long cents, List<String> reasons) implements RefundWith {" "$(dirname "$service")/Refund.java" \
+      || { echo "error: marlin g builder --with didn't add implements RefundWith" >&2; exit 1; }
+    "$marlin" g with Refund --force | grep -q "Refund already has @With" \
+      || { echo "error: a second marlin g with changed Refund again" >&2; exit 1; }
+    "$marlin" remove with Refund --dry-run | grep -q "Would remove @With on Refund" \
+      || { echo "error: marlin remove with --dry-run didn't find @With on Refund" >&2; exit 1; }
+    test_dir="src/test/java/${pkg//.//}"
+    mkdir -p "$test_dir"
+    cat > "$test_dir/RefundBuilderTest.java" <<JAVA
+package $pkg;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class RefundBuilderTest {
+    @Test
+    void buildsAndCopies() {
+        Refund refund = RefundBuilder.builder().id("r1").cents(500).build();
+        assertEquals(List.of(), refund.reasons());
+        Refund more = refund.withCents(700).toBuilder().reasons(List.of("late")).build();
+        assertEquals(new Refund("r1", 700, List.of("late")), more);
+    }
+}
+JAVA
+  fi
+
   step "Building and testing shop-$arch"
   ./gradlew --quiet build
+  if [ "$arch" = layer ]; then
+    grep -q 'failures="0" errors="0"' build/test-results/test/*RefundBuilderTest.xml \
+      || { echo "error: shop-layer's RefundBuilderTest failed or didn't run" >&2; exit 1; }
+  fi
   grep -q 'testcase name="createRejectsAnEmptyName(TestClient)"' build/test-results/test/*PaymentsControllerTest.xml \
     || { echo "error: the tests marlin g test wrote for shop-$arch didn't run" >&2; exit 1; }
   grep -q 'failures="0" errors="0"' build/test-results/test/*PaymentsControllerTest.xml \

@@ -14,6 +14,7 @@ module.exports = {
         'guides/workspaces',
         'core/middleware',
         'core/validation-and-binding',
+        'core/builders-and-withers',
         'core/guards',
         'guides/interceptors',
         'core/error-handling',

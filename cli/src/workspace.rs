@@ -816,7 +816,7 @@ mod tests {
         let args = crate::generate::GenerateArgs {
             kind: "co".into(), name: "tokens".into(), target: None, path: None, flat: false, dry_run: false, force: true,
             empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None,
-            workspace: ProjectOptions::default(),
+            with: false, workspace: ProjectOptions::default(),
         };
         crate::generate::run(&library, &args).unwrap();
         let module = std::fs::read_to_string(lib.join("src/main/java/com/acme/auth/AuthModule.java")).unwrap();
