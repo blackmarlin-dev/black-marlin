@@ -11,13 +11,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class JobLocksTest {
 
-    private static final Instant TICK = Instant.parse("2026-12-18T03:00:00Z");
+    // Near now: DatabaseJobLock deletes runs older than a week, so a fixed date fails a week later.
+    private static final Instant TICK = Instant.now().truncatedTo(ChronoUnit.HOURS);
 
     @Test
     void theDatabaseLockLetsOneInstanceClaimARun() throws Exception {
