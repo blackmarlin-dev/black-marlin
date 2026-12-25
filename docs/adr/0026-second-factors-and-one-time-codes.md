@@ -1,6 +1,6 @@
 # 0026. Second factors and one-time codes
 
-**Status:** accepted · **Date:** 2026-12-19
+**Status:** accepted, amended by [0072](0072-mfa-and-one-time-codes-as-features.md) (F1, F5) · **Date:** 2026-12-19
 
 ## Context
 marlin-accounts signs users in with a password (ADR 0015, S5). A leaked or reused password is
