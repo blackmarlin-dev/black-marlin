@@ -68,10 +68,10 @@ class EncryptedColumnsTest {
         assertTrue(impl.contains("dev.blackmarlin.data.Columns.decryptJson(row,"), impl);
         assertTrue(impl.contains("insert into customers (id, name, tax_id, scan, bank, tax_id_index) values (?, ?, ?, ?, ?, ?)"),
             impl);
-        assertTrue(impl.contains("values.add(dev.blackmarlin.data.Sql.encrypt(row.taxId(), \"customers.tax_id\"));"), impl);
-        assertTrue(impl.contains("values.add(dev.blackmarlin.data.Sql.encrypt(dev.blackmarlin.data.Sql.json(row.bank()),"
-            + " \"customers.bank\"));"), impl);
-        assertTrue(impl.contains("values.add(dev.blackmarlin.data.Sql.index(row.taxId(), \"customers.tax_id\"));"), impl);
+        assertTrue(impl.contains("values[at++] = dev.blackmarlin.data.Sql.encrypt(row.taxId(), \"customers.tax_id\");"), impl);
+        assertTrue(impl.contains("values[at++] = dev.blackmarlin.data.Sql.encrypt(dev.blackmarlin.data.Sql.json(row.bank()),"
+            + " \"customers.bank\");"), impl);
+        assertTrue(impl.contains("values[at++] = dev.blackmarlin.data.Sql.index(row.taxId(), \"customers.tax_id\");"), impl);
         assertTrue(impl.contains("tax_id_index = ?"), "update rewrites the index: " + impl);
         assertTrue(impl.contains("tax_id_index = excluded.tax_id_index"), "upsert rewrites the index: " + impl);
         assertTrue(impl.contains("select id, name, tax_id, scan, bank from customers where tax_id_index = ?"), impl);

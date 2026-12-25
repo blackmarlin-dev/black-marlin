@@ -1053,21 +1053,26 @@ final class RepositoryGenerator {
             StringBuilder values = new StringBuilder();
             values.append("    /** The insert parameters of one row. */\n");
             values.append("    private Object[] insertValues(").append(t).append(" row, boolean withId) {\n");
-            values.append("        java.util.List<Object> values = new java.util.ArrayList<>();\n");
+            int columns = insertProps(true).size() + indexed().size();
+            boolean optional = insertProps(true).stream().anyMatch(p -> (p.id() && e.generatedId()) || p.createdAt());
+            values.append("        Object[] values = new Object[").append(columns).append("];\n");
+            values.append("        int at = 0;\n");
             for (Prop p : insertProps(true)) {
                 if (p.id() && e.generatedId()) {
-                    values.append("        if (withId) {\n            values.add(").append(valueOf(p, "row")).append(");\n        }\n");
+                    values.append("        if (withId) {\n            values[at++] = ").append(valueOf(p, "row")).append(";\n        }\n");
                 } else if (p.createdAt()) {
-                    values.append("        if (").append(p.accessor("row")).append(" != null) {\n            values.add(")
-                        .append(valueOf(p, "row")).append(");\n        }\n");
+                    values.append("        if (").append(p.accessor("row")).append(" != null) {\n            values[at++] = ")
+                        .append(valueOf(p, "row")).append(";\n        }\n");
                 } else {
-                    values.append("        values.add(").append(valueOf(p, "row")).append(");\n");
+                    values.append("        values[at++] = ").append(valueOf(p, "row")).append(";\n");
                 }
             }
             for (Prop p : indexed()) {
-                values.append("        values.add(").append(indexOf(p, "row." + p.name() + "()")).append(");\n");
+                values.append("        values[at++] = ").append(indexOf(p, "row." + p.name() + "()")).append(";\n");
             }
-            values.append("        return values.toArray();\n    }\n");
+            // A generated id or a missing creation time leaves the last places unused.
+            values.append(optional ? "        return at == values.length ? values : java.util.Arrays.copyOf(values, at);\n    }\n"
+                : "        return values;\n    }\n");
             methods.add(values.toString());
 
             String body;
