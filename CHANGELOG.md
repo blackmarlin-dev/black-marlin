@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Request bodies cost their size (ADR 0046, phase 2):** reading a body used to allocate 16 KB
+  however small it was; it now reads into an array the size of the Content-Length. A request
+  with a JSON body allocates 71% less in process (21,821 → 6,261 bytes, JMH). JSON responses are
+  written straight to UTF-8 bytes, without a String in between, and `@Mask` no longer needs a
+  scoped value bound per response: 140 to 230 bytes less on every request.
 - **Deployments (ADR 0068, phase 1):** `marlin add deployment` (or `marlin new --deploy
   kubernetes`) makes the GitHub Actions or GitLab pipeline deploy: a push to main deploys the new
   image to staging by its digest, and a `v*` tag deploys that same digest to prod after approval,

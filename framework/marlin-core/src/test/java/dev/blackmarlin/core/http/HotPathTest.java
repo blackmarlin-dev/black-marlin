@@ -1,7 +1,12 @@
 package dev.blackmarlin.core.http;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +17,31 @@ import org.junit.jupiter.api.Test;
 
 /** Hot-path shortcuts give the same results as the code they replaced (ADR 0046). */
 class HotPathTest {
+
+    @Test
+    void bodiesReadWholeLikeReadAllBytes() throws IOException {
+        for (int size : new int[] {0, 1, 100, 1023, 1024, 1025, 5000, 70_000}) {
+            byte[] body = new byte[size];
+            for (int i = 0; i < size; i++) {
+                body[i] = (byte) (i * 31);
+            }
+            // Read a few bytes at a time, as a socket gives them.
+            assertArrayEquals(body, DefaultContext.readAll(trickle(body), size), "declared " + size);
+            assertArrayEquals(body, DefaultContext.readAll(trickle(body), -1), "undeclared " + size);
+            // A gzipped body declares fewer bytes than it unpacks to; a short one ends early.
+            assertArrayEquals(body, DefaultContext.readAll(trickle(body), size / 2), "more than declared " + size);
+            assertArrayEquals(body, DefaultContext.readAll(trickle(body), size + 10L), "less than declared " + size);
+        }
+    }
+
+    private static InputStream trickle(byte[] body) {
+        return new FilterInputStream(new ByteArrayInputStream(body)) {
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                return super.read(b, off, Math.min(len, 7));
+            }
+        };
+    }
 
     @Test
     void requestIdsAreEightHexDigitsLikeStringFormat() {

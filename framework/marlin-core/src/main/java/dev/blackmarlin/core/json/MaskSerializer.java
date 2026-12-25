@@ -35,7 +35,7 @@ public final class MaskSerializer extends ValueSerializer<Object> {
 
     @Override
     public void serialize(Object value, JsonGenerator out, SerializationContext context) throws JacksonException {
-        if (mask == null || !Json.outgoing() || shown(mask)) {
+        if (mask == null || !Json.outgoing(context) || shown(mask)) {
             context.findValueSerializer(value.getClass()).serialize(value, out, context);
             return;
         }

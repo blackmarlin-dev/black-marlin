@@ -171,8 +171,23 @@ this programme measures a path that's already safe.
   `respond(int, Map, byte[])` need the new signature. JMH `2026-12-25-0953` against `-0936`: 456
   to 624 bytes less per request (plaintext 3,643 → 3,047 B).
 
-  Across phase 2 so far, a plain-text request in process went from 5,228 to 3,047 bytes (42%
-  less) and a 404 from 11,984 to 4,251 bytes (`-0159` against `-0953`).
+- **Request bodies read at their size (2026-12-25).** A JFR allocation profile of the `post-json`
+  scenario put 99% of its bytes in `InputStream.readAllBytes`, which starts with a 16 KB buffer
+  whatever the body's size: a 100-byte JSON body cost over 16 KB. `bodyBytes()` now reads the
+  Content-Length's number of bytes into an array of that size, and bytes past it (a gzipped body
+  unpacks to more) still, so nothing is cut off; without a Content-Length it grows from 1 KB.
+- **JSON responses written as bytes (2026-12-25).** `ctx.json(...)` wrote the value to a String
+  and encoded that as UTF-8, and bound a scoped value for every response so `@Mask` knew the
+  JSON was going out. It now writes UTF-8 bytes straight from the value, through one immutable
+  writer whose attribute tells `@Mask` the same. Parsing request bodies from bytes instead of a
+  String was tried and dropped: Jackson's byte parser allocated as much as the String it saved.
+
+  JMH `2026-12-25-1305` against `-0953`: `post-json` 21,821 → 6,261 B and `invalid-body` 23,955
+  → 8,195 B per request (71% and 66% less); the other scenarios 140 to 230 bytes less
+  (plaintext 3,047 → 2,907 B, json 3,091 → 2,931 B, path parameter 3,571 → 3,347 B).
+
+  Across phase 2 so far, a plain-text request in process went from 5,228 to 2,907 bytes (44%
+  less) and a 404 from 11,984 to 4,083 bytes (`-0159` against `-1305`).
 
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.
