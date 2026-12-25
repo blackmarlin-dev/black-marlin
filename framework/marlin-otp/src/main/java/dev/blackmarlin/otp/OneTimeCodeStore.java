@@ -1,4 +1,4 @@
-package dev.blackmarlin.security;
+package dev.blackmarlin.otp;
 
 import java.time.Instant;
 import java.util.Optional;

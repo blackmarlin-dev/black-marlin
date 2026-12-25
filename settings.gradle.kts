@@ -31,6 +31,7 @@ include(
     "framework:marlin-access",
     "framework:marlin-accounts",
     "framework:marlin-devices",
+    "framework:marlin-otp",
     "framework:marlin-network",
     "framework:marlin-webhooks",
     "framework:marlin-flags",

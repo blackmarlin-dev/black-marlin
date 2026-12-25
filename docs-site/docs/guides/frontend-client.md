@@ -343,14 +343,14 @@ route. On another site than the API, also set `marlin.cors.credentials` and the 
 
 ### Second factors
 
-An account with a second factor gets a challenge instead of tokens or a session.
-`"challenge" in result` tells them apart:
+With [`marlin add mfa`](security.md#second-factors), an account with a second factor gets a
+challenge instead of tokens or a session. `"challenge" in result` tells them apart:
 
 ```ts
 const result = await api.accounts.signIn({ body: { email, password } });
 if ("challenge" in result) {
   const code = await askForCode(result.methods);            // totp, email, sms or recovery
-  await api.accounts.completeSignIn({ body: { challenge: result.challenge!, method: "totp", code } });
+  await api.mfa.completeSignIn({ body: { challenge: result.challenge!, method: "totp", code } });
 }
 ```
 

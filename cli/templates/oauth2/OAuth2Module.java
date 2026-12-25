@@ -1,7 +1,7 @@
 package {{basePkg}}.oauth2;
 
 import dev.blackmarlin.accounts.Accounts;
-import dev.blackmarlin.accounts.DatabaseOneTimeCodeStore;
+import dev.blackmarlin.otp.DatabaseOneTimeCodeStore;
 import dev.blackmarlin.annotations.Module;
 import dev.blackmarlin.annotations.Provides;
 import dev.blackmarlin.core.config.Config;

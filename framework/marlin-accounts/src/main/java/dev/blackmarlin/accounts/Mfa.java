@@ -5,7 +5,7 @@ import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.json.Mask;
 import dev.blackmarlin.core.validation.Violations;
 import dev.blackmarlin.security.ApiKeys;
-import dev.blackmarlin.security.OneTimeCodes;
+import dev.blackmarlin.otp.OneTimeCodes;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;

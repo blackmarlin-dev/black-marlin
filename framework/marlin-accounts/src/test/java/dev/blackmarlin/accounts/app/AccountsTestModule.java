@@ -2,9 +2,10 @@ package dev.blackmarlin.accounts.app;
 
 import dev.blackmarlin.accounts.Accounts;
 import dev.blackmarlin.accounts.DatabaseAccountStore;
-import dev.blackmarlin.accounts.DatabaseOneTimeCodeStore;
+import dev.blackmarlin.otp.DatabaseOneTimeCodeStore;
 import dev.blackmarlin.accounts.DatabaseSecondFactorStore;
-import dev.blackmarlin.security.OneTimeCodes;
+import dev.blackmarlin.accounts.SecondFactorSetup;
+import dev.blackmarlin.otp.OneTimeCodes;
 import dev.blackmarlin.accounts.DatabaseRefreshTokenStore;
 import dev.blackmarlin.accounts.DatabaseSessionStore;
 import dev.blackmarlin.accounts.IssuedApiKeys;
@@ -28,8 +29,9 @@ public final class AccountsTestModule {
     static Db db() {
         Db db = Db.builder().url("jdbc:h2:mem:accounts-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1")
             .encryption(dev.blackmarlin.data.Encryption.random()).build();
-        for (String file : new String[] {"marlin_accounts.sql", "marlin_sessions.sql"}) {
-            try (InputStream in = Accounts.class.getResourceAsStream(file)) {
+        for (String file : new String[] {"accounts/marlin_accounts.sql", "accounts/marlin_sessions.sql", "accounts/marlin_mfa.sql",
+            "otp/marlin_one_time_codes.sql"}) {
+            try (InputStream in = Accounts.class.getResourceAsStream("/dev/blackmarlin/" + file)) {
                 String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)^--.*$", "");
                 for (String statement : sql.split(";")) {
                     if (!statement.isBlank()) {
@@ -53,14 +55,19 @@ public final class AccountsTestModule {
         return new SentCodes();
     }
 
+    /** As `marlin add accounts` writes it: no second factors here. */
     @Provides
-    static Accounts accounts(Db db, Config config, Sessions sessions, SentCodes sent) {
-        OneTimeCodes codes = OneTimeCodes.builder(new DatabaseOneTimeCodeStore(db)).fromConfig(config).build();
+    static Accounts accounts(Db db, Config config, Sessions sessions) {
         return Accounts.builder(new DatabaseAccountStore(db), new DatabaseRefreshTokenStore(db)).fromConfig(config)
             .sessions(sessions)
-            .secondFactors(new DatabaseSecondFactorStore(db), codes)
-            .codeSender(sent)
             .build();
+    }
+
+    /** As `marlin add mfa`'s MfaModule provides it; AccountsFeature connects it to Accounts as the app starts. */
+    @Provides
+    static SecondFactorSetup secondFactors(Db db, Config config, SentCodes sent) {
+        OneTimeCodes codes = OneTimeCodes.builder(new DatabaseOneTimeCodeStore(db)).fromConfig(config).build();
+        return new SecondFactorSetup(new DatabaseSecondFactorStore(db), codes, sent);
     }
 
     @Provides

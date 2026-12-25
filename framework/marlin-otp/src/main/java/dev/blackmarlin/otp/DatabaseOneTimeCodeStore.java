@@ -1,7 +1,7 @@
-package dev.blackmarlin.accounts;
+package dev.blackmarlin.otp;
 
+import dev.blackmarlin.data.Columns;
 import dev.blackmarlin.data.Db;
-import dev.blackmarlin.security.OneTimeCodeStore;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -18,7 +18,7 @@ public final class DatabaseOneTimeCodeStore implements OneTimeCodeStore {
 
     @Override
     public void save(Stored c) {
-        Object[] values = {c.hash(), Times.of(c.issuedAt()), Times.of(c.expiresAt()), c.attempts(), c.purpose(), c.subject()};
+        Object[] values = {c.hash(), c.issuedAt(), c.expiresAt(), c.attempts(), c.purpose(), c.subject()};
         int updated = db.update("update marlin_one_time_codes set hash = ?, issued_at = ?, expires_at = ?, attempts = ?"
             + " where purpose = ? and subject = ?", values);
         if (updated == 0) {
@@ -53,11 +53,11 @@ public final class DatabaseOneTimeCodeStore implements OneTimeCodeStore {
 
     /** Deletes codes that expired before {@code now}; run it now and then to keep the table small. */
     public int deleteExpired(Instant now) {
-        return db.update("delete from marlin_one_time_codes where expires_at <= ?", Times.of(now));
+        return db.update("delete from marlin_one_time_codes where expires_at <= ?", now);
     }
 
     private static Stored code(ResultSet row) throws SQLException {
         return new Stored(row.getString("purpose"), row.getString("subject"), row.getString("hash"),
-            Times.read(row, "issued_at"), Times.read(row, "expires_at"), row.getInt("attempts"));
+            Columns.instant(row, "issued_at"), Columns.instant(row, "expires_at"), row.getInt("attempts"));
     }
 }

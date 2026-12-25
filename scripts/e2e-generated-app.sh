@@ -719,7 +719,7 @@ step "marlin add access: roles and groups in the database, migrated and tested o
     || { echo "error: the marlin-access migration didn't run on the test database" >&2; exit 1; }
 )
 
-step "marlin add accounts: tokens, cookie sessions and second factors on Postgres, then marlin add cors"
+step "marlin add accounts: tokens and cookie sessions on Postgres, without second factors, then marlin add cors"
 (
   cd agent-api
   "$marlin" add accounts
@@ -741,10 +741,9 @@ step "marlin add accounts: tokens, cookie sessions and second factors on Postgre
     || { echo "error: the marlin-accounts and marlin-sessions migrations didn't run on the test database" >&2; exit 1; }
   grep -q 'testcase name="browsersUseASessionCookieAndTheCsrfToken' build/test-results/test/*AccountsControllerTest*.xml \
     || { echo "error: the generated AccountsControllerTest didn't run" >&2; exit 1; }
-  grep -q 'testcase name="anAuthenticatorAppBecomesASecondFactor' build/test-results/test/*AccountsControllerTest*.xml \
-    || { echo "error: the generated second-factor test didn't run" >&2; exit 1; }
-  grep -q 'answers 401 without a second factor in the last 10 minutes' build/test-results/test/*AccessTest*.xml \
-    || { echo "error: the generated AccessTest doesn't cover MfaController's @SecondFactor routes" >&2; exit 1; }
+  ! ls src/main/resources/db/migration/*__marlin_mfa.sql src/main/java/com/example/agentapi/accounts/controller/MfaController.java 2>/dev/null \
+    && ! grep -q '@Post("/sign-in/second-factor")' src/main/java/com/example/agentapi/accounts/controller/AccountsController.java \
+    || { echo "error: marlin add accounts wrote second factors; they come with marlin add mfa" >&2; exit 1; }
   grep -q '"logger":"dev.blackmarlin.audit"' build/test-results/test/*AccountsControllerTest*.xml \
     || { echo "error: the generated accounts tests didn't write audit events to the JSON log" >&2; exit 1; }
   grep -rq "RateLimitInterceptor(app::rateLimitStore, 10" build/generated \
@@ -774,14 +773,54 @@ step "marlin add oauth2: sign-in with providers, tested against a stub OIDC prov
   grep -q "GOOGLE_CLIENT_ID=" .env.example \
     || { echo "error: marlin add oauth2 didn't add the provider settings to .env.example" >&2; exit 1; }
   ./gradlew --quiet build
-  grep -q "Applied 5 migrations" build/test-results/test/*.xml \
-    || { echo "error: the marlin-oauth2 migration didn't run on the test database" >&2; exit 1; }
+  ls src/main/resources/db/migration/*__marlin_one_time_codes.sql >/dev/null \
+    || { echo "error: marlin add oauth2 didn't write the one-time codes its sign-in codes use" >&2; exit 1; }
+  grep -q "Applied 6 migrations" build/test-results/test/*.xml \
+    || { echo "error: the marlin-oauth2 and one-time codes migrations didn't run on the test database" >&2; exit 1; }
   grep -q 'testcase name="anAppOnAnotherOriginSignsInWithAProvider' build/test-results/test/*OAuth2ControllerTest*.xml \
     || { echo "error: the generated OAuth2ControllerTest didn't run" >&2; exit 1; }
   grep -q 'testcase name="anAccountWithThatEmailIsNotTakenOver' build/test-results/test/*OAuth2ControllerTest*.xml \
     || { echo "error: the generated OAuth2ControllerTest doesn't check that accounts aren't linked by email" >&2; exit 1; }
   "$marlin" routes | grep -q "/auth/oauth2/{provider}/callback" \
     || { echo "error: marlin routes doesn't list the provider callback" >&2; exit 1; }
+)
+
+step "marlin add mfa and marlin add otp: second factors for accounts, and one-time codes of the app's own"
+(
+  cd agent-api
+  "$marlin" add mfa
+  ls src/main/resources/db/migration/*__marlin_mfa.sql >/dev/null \
+    && [ "$(ls src/main/resources/db/migration/*__marlin_one_time_codes.sql | wc -l | tr -d ' ')" = 1 ] \
+    || { echo "error: marlin add mfa didn't write its migration, or wrote marlin_one_time_codes a second time" >&2; exit 1; }
+  grep -q "MfaModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: MfaModule isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/mfa/MfaModule.java ] \
+    && [ -f src/main/java/com/example/agentapi/mfa/controller/MfaController.java ] \
+    && [ -f src/test/java/com/example/agentapi/mfa/controller/MfaControllerTest.java ] \
+    && [ -f src/main/java/com/example/agentapi/mfa/dto/SecondFactorRequest.java ] \
+    || { echo "error: marlin add mfa didn't follow the layer layout (mfa/, mfa/controller/, mfa/dto/)" >&2; exit 1; }
+  ! grep -q "secondFactors" src/main/java/com/example/agentapi/accounts/AccountsModule.java \
+    || { echo "error: marlin add mfa edited AccountsModule; marlin-accounts connects MfaModule's setup itself" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q "Applied 7 migrations" build/test-results/test/*.xml \
+    || { echo "error: the second-factor migration didn't run on the test database" >&2; exit 1; }
+  grep -q 'testcase name="anAuthenticatorAppBecomesASecondFactor' build/test-results/test/*MfaControllerTest*.xml \
+    || { echo "error: the generated MfaControllerTest didn't run" >&2; exit 1; }
+  grep -q 'answers 401 without a second factor in the last 10 minutes' build/test-results/test/*AccessTest*.xml \
+    || { echo "error: the generated AccessTest doesn't cover MfaController's @SecondFactor routes" >&2; exit 1; }
+
+  "$marlin" add otp
+  [ -f src/main/java/com/example/agentapi/otp/OtpModule.java ] \
+    && grep -q "OtpModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    && grep -q "dev.blackmarlin:marlin-otp" build.gradle.kts \
+    && [ "$(ls src/main/resources/db/migration/*__marlin_one_time_codes.sql | wc -l | tr -d ' ')" = 1 ] \
+    || { echo "error: marlin add otp didn't write OtpModule, register it and add marlin-otp, or wrote the migration twice" >&2; exit 1; }
+  ./gradlew --quiet build
+  "$marlin" remove otp >/dev/null
+  [ ! -f src/main/java/com/example/agentapi/otp/OtpModule.java ] \
+    && ! grep -q "OtpModule" src/main/java/com/example/agentapi/AppModule.java \
+    && ls src/main/resources/db/migration/*__marlin_one_time_codes.sql >/dev/null \
+    || { echo "error: marlin remove otp didn't take OtpModule out, or deleted the migration MFA uses" >&2; exit 1; }
 )
 
 step "marlin add devices: the devices accounts sign in on, listed and renamed through DevicesController"
@@ -799,8 +838,10 @@ step "marlin add devices: the devices accounts sign in on, listed and renamed th
   grep -q "new-device: notify" src/main/resources/application.yml \
     || { echo "error: marlin add devices didn't add marlin.devices to application.yml" >&2; exit 1; }
   ./gradlew --quiet build
-  grep -q "Applied 6 migrations" build/test-results/test/*.xml \
+  grep -q "Applied 8 migrations" build/test-results/test/*.xml \
     || { echo "error: the marlin-devices migration didn't run on the test database" >&2; exit 1; }
+  grep -B1 "public SignedOut signOutOthers" src/main/java/com/example/agentapi/devices/controller/DevicesController.java | grep -q "@SecondFactor" \
+    || { echo "error: with marlin add mfa, signing out the other devices doesn't ask for a second factor" >&2; exit 1; }
   grep -q 'testcase name="signingInRecordsTheDeviceAndItsOwnerSeesIt' build/test-results/test/*DevicesControllerTest*.xml \
     || { echo "error: the generated DevicesControllerTest didn't run" >&2; exit 1; }
   "$marlin" routes | grep -q "/me/devices/sign-out-others" \
@@ -818,7 +859,7 @@ step "marlin add network: sightings per account and address, with the Tor list o
   grep -q "NETWORK_ASN_DATABASE=" .env.example \
     || { echo "error: marlin add network didn't add the IP database paths to .env.example" >&2; exit 1; }
   ./gradlew --quiet build
-  grep -q "Applied 7 migrations" build/test-results/test/*.xml \
+  grep -q "Applied 9 migrations" build/test-results/test/*.xml \
     || { echo "error: the marlin-network migration didn't run on the test database" >&2; exit 1; }
 )
 

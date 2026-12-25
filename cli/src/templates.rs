@@ -67,8 +67,11 @@ templates! {
     ACCESS_DATABASE_MODULE => "access/DatabaseModule.java",
     ACCOUNTS_MODULE => "accounts/AccountsModule.java",
     ACCOUNTS_CONTROLLER => "accounts/AccountsController.java",
-    MFA_CONTROLLER => "accounts/MfaController.java",
     ACCOUNTS_TEST => "accounts/AccountsControllerTest.java",
+    MFA_MODULE => "mfa/MfaModule.java",
+    MFA_CONTROLLER => "mfa/MfaController.java",
+    MFA_TEST => "mfa/MfaControllerTest.java",
+    OTP_MODULE => "otp/OtpModule.java",
     OAUTH2_MODULE => "oauth2/OAuth2Module.java",
     OAUTH2_CONTROLLER => "oauth2/OAuth2Controller.java",
     OAUTH2_TEST => "oauth2/OAuth2ControllerTest.java",
@@ -151,6 +154,12 @@ pub const ACCESS_MIGRATION: &str = include_str!("../../framework/marlin-access/s
 /// The marlin-accounts tables; the framework's copy, so the migration and the database stores agree.
 pub const ACCOUNTS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_accounts.sql");
 
+/// The second-factor tables `marlin add mfa` copies; the framework's copy, so the migration and DatabaseSecondFactorStore agree.
+pub const MFA_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_mfa.sql");
+
+/// The marlin_one_time_codes table, for `marlin add otp`, `mfa` and `oauth2`; the framework's copy, so it and DatabaseOneTimeCodeStore agree.
+pub const ONE_TIME_CODES_MIGRATION: &str = include_str!("../../framework/marlin-otp/src/main/resources/dev/blackmarlin/otp/marlin_one_time_codes.sql");
+
 /// The marlin_sessions table for DatabaseSessionStore; its own migration so apps that added accounts earlier get it on rerun.
 pub const SESSIONS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_sessions.sql");
 
@@ -226,19 +235,23 @@ mod tests {
 pub const ACCOUNTS_DTOS: &[(&str, &str)] = &[
     ("AccountView", include_str!("../templates/accounts/dto/AccountView.java")),
     ("ChangePasswordRequest", include_str!("../templates/accounts/dto/ChangePasswordRequest.java")),
-    ("CodeSent", include_str!("../templates/accounts/dto/CodeSent.java")),
-    ("ConfirmPhoneRequest", include_str!("../templates/accounts/dto/ConfirmPhoneRequest.java")),
-    ("ConfirmRequest", include_str!("../templates/accounts/dto/ConfirmRequest.java")),
-    ("PhoneRequest", include_str!("../templates/accounts/dto/PhoneRequest.java")),
-    ("RecoveryCodes", include_str!("../templates/accounts/dto/RecoveryCodes.java")),
     ("RefreshRequest", include_str!("../templates/accounts/dto/RefreshRequest.java")),
     ("RegisterRequest", include_str!("../templates/accounts/dto/RegisterRequest.java")),
-    ("SecondFactorRequest", include_str!("../templates/accounts/dto/SecondFactorRequest.java")),
-    ("SendCodeRequest", include_str!("../templates/accounts/dto/SendCodeRequest.java")),
     ("SessionView", include_str!("../templates/accounts/dto/SessionView.java")),
     ("SignInRequest", include_str!("../templates/accounts/dto/SignInRequest.java")),
-    ("StepUpCodeRequest", include_str!("../templates/accounts/dto/StepUpCodeRequest.java")),
-    ("StepUpRequest", include_str!("../templates/accounts/dto/StepUpRequest.java")),
+];
+
+/// `marlin add mfa`'s request and response records, by class name. Each goes in the layout's dto folder.
+pub const MFA_DTOS: &[(&str, &str)] = &[
+    ("CodeSent", include_str!("../templates/mfa/dto/CodeSent.java")),
+    ("ConfirmPhoneRequest", include_str!("../templates/mfa/dto/ConfirmPhoneRequest.java")),
+    ("ConfirmRequest", include_str!("../templates/mfa/dto/ConfirmRequest.java")),
+    ("PhoneRequest", include_str!("../templates/mfa/dto/PhoneRequest.java")),
+    ("RecoveryCodes", include_str!("../templates/mfa/dto/RecoveryCodes.java")),
+    ("SecondFactorRequest", include_str!("../templates/mfa/dto/SecondFactorRequest.java")),
+    ("SendCodeRequest", include_str!("../templates/mfa/dto/SendCodeRequest.java")),
+    ("StepUpCodeRequest", include_str!("../templates/mfa/dto/StepUpCodeRequest.java")),
+    ("StepUpRequest", include_str!("../templates/mfa/dto/StepUpRequest.java")),
 ];
 
 /// `marlin add oauth2`'s request and response records, by class name. Each goes in the layout's dto folder.

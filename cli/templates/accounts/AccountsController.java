@@ -26,13 +26,10 @@ import dev.blackmarlin.security.Sessions;
  *   <li>A session cookie, for browsers: POST /auth/session sets an HttpOnly cookie and returns a
  *       csrfToken; send it as {@code X-CSRF-Token} with every request that changes things.
  * </ul>
- * Accounts with a second factor (see MfaController) get {@code challenge} and {@code methods}
- * instead of tokens or a session: post the challenge with a code to /auth/sign-in/second-factor
- * (or /auth/session/second-factor). Routes with {@code @SecondFactor(within = ...)} answer 401
- * with {@code error="insufficient_user_authentication"} when the second factor is too old: post a
- * code to /auth/step-up and call again.
+ * With `marlin add mfa`, accounts that set up a second factor get {@code challenge} and
+ * {@code methods} instead of tokens or a session, finished at POST /auth/sign-in/second-factor.
  * Sign-in and register are rate limited per client address, on top of the account lockout after
- * repeated wrong passwords and codes. Behind a proxy or load balancer, set marlin.server.trusted-proxies so
+ * repeated wrong passwords. Behind a proxy or load balancer, set marlin.server.trusted-proxies so
  * the limit counts clients, not the proxy. Added by `marlin add accounts`.
  */
 @Controller("/auth")
@@ -61,22 +58,6 @@ public class AccountsController {
         return accounts.signIn(request.email(), request.password());
     }
 
-    /** Finishes a token sign-in for an account with a second factor. */
-    @Post("/sign-in/second-factor")
-    @Public
-    @RateLimit(requests = 10, per = "PT1M", by = By.IP)
-    public Accounts.Tokens completeSignIn(@Body SecondFactorRequest request) {
-        return accounts.completeSignIn(request.challenge(), request.method(), request.code());
-    }
-
-    /** Sends a sign-in code by email or SMS, for either kind of sign-in. */
-    @Post("/sign-in/send-code")
-    @Public
-    @RateLimit(requests = 5, per = "PT15M", by = By.IP)
-    public CodeSent sendSignInCode(@Body SendCodeRequest request) {
-        return new CodeSent(accounts.sendSignInCode(request.challenge(), request.method()));
-    }
-
     @Post("/refresh")
     @Public
     @RateLimit(requests = 30, per = "PT1M", by = By.IP)
@@ -97,35 +78,6 @@ public class AccountsController {
     @RateLimit(requests = 10, per = "PT1M", by = By.IP)
     public Accounts.SessionSignIn startSession(@Body SignInRequest request, Context ctx) {
         return accounts.signIn(ctx, request.email(), request.password());
-    }
-
-    /** Finishes a session sign-in for an account with a second factor. */
-    @Post("/session/second-factor")
-    @Public
-    @RateLimit(requests = 10, per = "PT1M", by = By.IP)
-    public Accounts.SessionStarted completeSession(@Body SecondFactorRequest request, Context ctx) {
-        return accounts.completeSignIn(ctx, request.challenge(), request.method(), request.code());
-    }
-
-    /**
-     * Confirms a second factor again for routes with {@code @SecondFactor(within = ...)}: new
-     * tokens for token callers, a new session (and CSRF token) for browsers.
-     */
-    @Post("/step-up")
-    @Authenticated
-    @RateLimit(requests = 10, per = "PT5M")
-    public Accounts.SignIn stepUp(@CurrentUser Principal caller, @Body StepUpRequest request, Context ctx) {
-        return sessions.current(ctx).isPresent()
-            ? accounts.stepUp(ctx, caller.subject(), request.method(), request.code())
-            : accounts.stepUp(caller.subject(), request.method(), request.code());
-    }
-
-    /** Sends a code by email or SMS for /auth/step-up. */
-    @Post("/step-up/send-code")
-    @Authenticated
-    @RateLimit(requests = 5, per = "PT15M")
-    public CodeSent sendStepUpCode(@CurrentUser Principal caller, @Body StepUpCodeRequest request) {
-        return new CodeSent(accounts.sendStepUpCode(caller.subject(), request.method()));
     }
 
     /** The session's CSRF token again, such as after a page reload. */

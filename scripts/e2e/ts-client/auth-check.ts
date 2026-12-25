@@ -101,7 +101,7 @@ async function main() {
   assert(signOuts() === 1 && !(await auth.signedIn()), "signOut forgets the tokens");
   const challenged = await api.accounts.signIn({ body: { email, password } });
   assert("challenge" in challenged && challenged.methods?.includes("recovery"), `a challenge: ${JSON.stringify(Object.keys(challenged))}`);
-  await api.accounts.completeSignIn({ body: { challenge: challenged.challenge!, method: "recovery", code: recovery.shift()! } });
+  await api.mfa.completeSignIn({ body: { challenge: challenged.challenge!, method: "recovery", code: recovery.shift()! } });
   assert((await api.accounts.me()).email === email, "signed in after the second factor");
 
   // A refresh token the server no longer takes signs the client out.

@@ -38,7 +38,7 @@ import java.util.UUID;
  *   <li>Each refresh replaces the refresh token. Presenting a replaced token again means it was
  *       copied, so every token from that sign-in is revoked.
  *   <li>Refresh tokens are random and stored as SHA-256 hashes.
- *   <li>With {@link Builder#secondFactors}, accounts that set up a second factor get a
+ *   <li>With second factors ({@code marlin add mfa}, or {@link Builder#secondFactors}), accounts that set one up get a
  *       {@link SecondFactorRequired} challenge instead of tokens, and finish with
  *       {@link #completeSignIn(String, String, String)}. Wrong codes count with wrong passwords.
  * </ul>
@@ -122,7 +122,10 @@ public final class Accounts {
     // Verified against when the email is unknown, so both answers take about as long.
     private final String decoyHash;
     // Null when second factors aren't set up.
-    private final Mfa mfa;
+    // Second factors: from the builder, or connected as the app starts (SecondFactorSetup); null without them.
+    private volatile Mfa mfa;
+    private final String issuer;
+    private final CodeSender codeSender;
     // The caller's devices (ADR 0059), connected by marlin-devices; null without it.
     private volatile SignInDevices devices;
 
@@ -141,6 +144,8 @@ public final class Accounts {
         this.clock = b.clock;
         this.sessions = b.sessions;
         this.decoyHash = hasher.hash(UUID.randomUUID().toString());
+        this.issuer = b.issuer;
+        this.codeSender = b.codeSender;
         this.mfa = b.factors == null ? null : new Mfa(b.factors, b.codes, b.codeSender, b.accounts, b.issuer, b.clock);
     }
 
@@ -150,11 +155,32 @@ public final class Accounts {
      * @throws IllegalStateException when Accounts was built without {@code .secondFactors(...)}
      */
     public Mfa mfa() {
-        if (mfa == null) {
-            throw new IllegalStateException("Second factors need a store: build Accounts with"
-                + " .secondFactors(new DatabaseSecondFactorStore(db), codes).");
+        Mfa m = mfa;
+        if (m == null) {
+            throw new IllegalStateException("Second factors aren't set up. Run `marlin add mfa`, which provides a"
+                + " SecondFactorSetup, or build Accounts with .secondFactors(new DatabaseSecondFactorStore(db), codes).");
         }
-        return mfa;
+        return m;
+    }
+
+    /** Whether second factors are set up, so accounts can turn one on. */
+    public boolean hasSecondFactors() {
+        return mfa != null;
+    }
+
+    /**
+     * Turns on second factors with the app's {@link SecondFactorSetup} (ADR 0072). marlin-accounts
+     * calls it as the app starts; apps don't.
+     *
+     * @throws IllegalStateException when Accounts was also built with {@code .secondFactors(...)}
+     */
+    public void secondFactors(SecondFactorSetup setup) {
+        if (mfa != null) {
+            throw new IllegalStateException("Second factors are set up twice: Accounts was built with .secondFactors(...),"
+                + " and the app also provides a SecondFactorSetup (MfaModule). Keep one: delete .secondFactors(...) from"
+                + " AccountsModule.");
+        }
+        mfa = new Mfa(setup.store(), setup.codes(), setup.sender() != null ? setup.sender() : codeSender, accounts, issuer, clock);
     }
 
     /**
@@ -372,7 +398,8 @@ public final class Accounts {
     }
 
     private Optional<SecondFactorRequired> secondFactorFor(Account account, String kind) {
-        Optional<SecondFactors> factors = mfa == null ? Optional.empty() : mfa.active(account.id());
+        Mfa m = mfa;
+        Optional<SecondFactors> factors = m == null ? Optional.empty() : m.active(account.id());
         SignInDevices d = devices;
         SignInDevices.Ask ask = d == null ? SignInDevices.Ask.AS_USUAL : d.check(account, factors.isPresent());
         if (ask == SignInDevices.Ask.SKIP_SECOND_FACTOR) {
@@ -383,12 +410,12 @@ public final class Accounts {
             return Optional.empty();
         }
         if (factors.isPresent()) {
-            return Optional.of(new SecondFactorRequired(challenge(account, kind, false), mfa.methods(factors.get()),
+            return Optional.of(new SecondFactorRequired(challenge(account, kind, false), m.methods(factors.get()),
                 CHALLENGE_TTL.toSeconds()));
         }
         if (ask == SignInDevices.Ask.SECOND_FACTOR) {
             // A new device, and no factor set up: a code by email stands in for one.
-            if (mfa == null || !mfa.sendsEmail()) {
+            if (m == null || !m.sendsEmail()) {
                 Audit.denied("account.sign-in", account.id(), Map.of("method", kind, "reason", "new-device-without-second-factor"));
                 throw new HttpStatusException(403, "Signing in on a new device needs a second factor, and this account has"
                     + " none. Sign in on a device you've used before and set one up, or ask an administrator.");
@@ -527,7 +554,8 @@ public final class Accounts {
             throw HttpStatusException.unauthorized("This account is disabled.");
         }
         // With a second factor still to come, the count stays: a right password mustn't reset wrong codes.
-        boolean pending = mfa != null && mfa.active(account.id()).isPresent();
+        Mfa m = mfa;
+        boolean pending = m != null && m.active(account.id()).isPresent();
         Account signedIn = pending ? account : account.withFailures(0, null);
         if (hasher.needsRehash(account.passwordHash())) {
             signedIn = signedIn.withPasswordHash(hasher.hash(password));
@@ -701,7 +729,7 @@ public final class Accounts {
         private Clock clock = Clock.systemUTC();
         private Sessions sessions;
         private SecondFactorStore factors;
-        private dev.blackmarlin.security.OneTimeCodes codes;
+        private dev.blackmarlin.otp.OneTimeCodes codes;
         private CodeSender codeSender;
         private String issuer = "Black Marlin app";
         private String tokenIssuer;
@@ -772,7 +800,7 @@ public final class Accounts {
          * Turns on second factors: accounts that set one up are asked for it at sign-in.
          * {@code codes} keeps the codes sent by email and SMS; it may be null without a {@link #codeSender}.
          */
-        public Builder secondFactors(SecondFactorStore store, dev.blackmarlin.security.OneTimeCodes codes) {
+        public Builder secondFactors(SecondFactorStore store, dev.blackmarlin.otp.OneTimeCodes codes) {
             this.factors = java.util.Objects.requireNonNull(store, "store");
             this.codes = codes;
             return this;

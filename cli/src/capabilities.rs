@@ -79,17 +79,44 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-accounts\")"],
         build_block: "",
-        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n    # The name authenticator apps show next to the account (default: app.name).\n    # second-factor.issuer: Acme\n  # Codes sent by email or SMS: how long they work and how many wrong tries they allow.\n  one-time-codes:\n    ttl: PT10M\n    max-attempts: 5\n  sessions:\n    # Browser sessions end after this long without requests, or this long after sign-in.\n    idle-timeout: PT30M\n    absolute-timeout: PT12H\n    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).\n    same-site: lax\n",
+        config: "marlin:\n  accounts:\n    # Access tokens can't be revoked, so keep them short; clients refresh.\n    access-token-ttl: PT15M\n    refresh-token-ttl: P30D\n    # Wrong passwords in a row before sign-in is locked, and for how long.\n    lockout-after: 5\n    lockout-for: PT15M\n    min-password-length: 8\n  sessions:\n    # Browser sessions end after this long without requests, or this long after sign-in.\n    idle-timeout: PT30M\n    absolute-timeout: PT12H\n    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).\n    same-site: lax\n",
         test_config: "",
         env: "",
         note: "AccountsController (in accounts/, in the layout's controller folder) serves POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out), \
                cookie sessions for browsers (POST, GET and DELETE /auth/session) and GET /auth/me; delete the routes you don't use. \
                Access tokens are signed with JWT_SECRET, so set it in .env. Give accounts roles with Accounts.setRoles, \
                and issue API keys for services with IssuedApiKeys.issue. Sign-in and register are rate limited per client \
-               address; behind a proxy, set marlin.server.trusted-proxies. MfaController sets up second factors \
-               (authenticator apps, recovery codes; email and SMS codes once AccountsModule has a CodeSender), and \
-               @SecondFactor(within = \"PT10M\") asks for a recent one on sensitive routes. TOTP secrets are encrypted: \
-               run `marlin secrets set marlin.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).",
+               address; behind a proxy, set marlin.server.trusted-proxies. For second factors, run `marlin add mfa`; \
+               for one-time codes of your own, `marlin add otp`.",
+    },
+    Capability {
+        name: "mfa",
+        plugins: &[],
+        // In marlin-accounts, which `marlin add accounts` added.
+        dependencies: &[],
+        build_block: "",
+        config: "marlin:\n  accounts:\n    # The name authenticator apps show next to the account (default: app.name).\n    # second-factor.issuer: Acme\n",
+        test_config: "",
+        env: "",
+        note: "mfa/MfaModule and MfaController (in the layout's controller folder) add second factors to accounts: authenticator \
+               apps and recovery codes under /auth/me/mfa, and email and SMS codes once MfaModule has a CodeSender. Accounts \
+               with one get a challenge at sign-in, finished at /auth/sign-in/second-factor (or /auth/session/second-factor), \
+               and @SecondFactor(within = \"PT10M\") asks for a recent one on sensitive routes (POST /auth/step-up). TOTP \
+               secrets are encrypted: run `marlin secrets set marlin.encryption.keys.k1 --generate --profile dev` (and for \
+               each deployed profile).",
+    },
+    Capability {
+        name: "otp",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-otp\")"],
+        build_block: "",
+        config: "marlin:\n  # One-time codes: how long they work, wrong tries allowed, and how soon a new one can be sent.\n  one-time-codes:\n    ttl: PT10M\n    max-attempts: 5\n    resend-after: PT30S\n",
+        test_config: "",
+        env: "",
+        note: "otp/OtpModule provides OneTimeCodes: issue a code for a purpose and a subject (codes.issue(\"verify-email\", userId)), \
+               send it yourself (with marlin-mail, or your SMS provider's client), and check what the user types with \
+               codes.verify(...), which passes once. Codes are kept as salted hashes in marlin_one_time_codes; five wrong \
+               tries end a code.",
     },
     Capability {
         name: "oauth2",
@@ -111,12 +138,13 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-devices\")"],
         build_block: "",
-        config: "marlin:\n  devices:\n    # Signing in on a device the account hasn't used: allow, notify (email the owner when\n    # marlin-mail is added), step-up (also ask for a second factor or an emailed code) or block.\n    # An account's first device is never new.\n    new-device: notify\n    # How long \"Remember this device\" skips the second factor.\n    trust-for: P30D\n    # How long after its first sign-in DeviceContext says a device is new.\n    new-for: P1D\n    # Devices unseen this long are deleted.\n    retention: P90D\n",
+        config: "marlin:\n  devices:\n    # Signing in on a device the account hasn't used: allow, notify (email the owner when\n    # marlin-mail is added), step-up (also ask for a second factor or an\n    # emailed code; needs `marlin add mfa`) or block.\n    # An account's first device is never new.\n    new-device: notify\n    # How long \"Remember this device\" skips the second factor.\n    trust-for: P30D\n    # How long after its first sign-in DeviceContext says a device is new.\n    new-for: P1D\n    # Devices unseen this long are deleted.\n    retention: P90D\n",
         test_config: "",
         env: "",
         note: "devices/DevicesModule and DevicesController (in the layout's controller folder) serve GET /me/devices (the account's devices, \
                the caller's marked current), PATCH and DELETE /me/devices/{id} to rename and sign out, POST /me/devices/sign-out-others \
-               and POST /me/devices/current/trust (\"Remember this device\", after a second factor). Sign-in records the device and \
+               and POST /me/devices/current/trust (\"Remember this device\", after a second factor; with `marlin add mfa`, signing out the \
+               other devices asks for one too). Sign-in records the device and \
                applies marlin.devices.new-device. Inject DeviceContext to use the caller's device in business logic. The TypeScript \
                client sends the device's key once you regenerate it (`marlin client`); other clients send a random X-Device-Id per device.",
     },
@@ -527,6 +555,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if (name == "webhooks" || name == "flags") && !build.contains("// marlin:security") {
         bail!("{name} writes admin routes (@Roles(\"admin\")) that need a signed-in caller. Run `marlin add security` first, then `marlin add {name}`.");
     }
+    if name == "mfa" && !build.contains("// marlin:accounts") {
+        bail!("second factors protect marlin-accounts sign-in. Run `marlin add accounts` first, then `marlin add mfa`.");
+    }
+    if name == "otp" && !build.contains("// marlin:postgres") {
+        bail!("one-time codes are kept in the database, so every instance can check them. Run `marlin add postgres` first, then `marlin add otp`.");
+    }
     if name == "devices" && !build.contains("// marlin:accounts") {
         bail!("devices are the ones marlin-accounts accounts sign in on. Run `marlin add accounts` first, then `marlin add devices`.");
     }
@@ -660,6 +694,12 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "oauth2" {
         writes.extend(oauth2_files(project)?);
+    }
+    if name == "mfa" {
+        writes.extend(mfa_files(project)?);
+    }
+    if name == "otp" {
+        writes.extend(otp_files(project)?);
     }
     if name == "devices" {
         writes.extend(devices_files(project)?);
@@ -917,7 +957,7 @@ fn accounts_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>
                 .replace("{{dbModule}}", &db_module);
             let module_pkg = format!("{}.accounts", project.base_package);
             let mut controllers = Vec::new();
-            for (class, template) in [("AccountsController", crate::templates::ACCOUNTS_CONTROLLER), ("MfaController", crate::templates::MFA_CONTROLLER)] {
+            for (class, template) in [("AccountsController", crate::templates::ACCOUNTS_CONTROLLER)] {
                 if pkg != module_pkg {
                     source = crate::generate::add_import(&source, &format!("{pkg}.{class}"));
                 }
@@ -971,8 +1011,13 @@ fn devices_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>>
                 source = crate::generate::add_import(&source, &format!("{pkg}.DevicesController"));
             }
             if existing_class(project, "DevicesController").is_none() {
-                writes.push((dir.join("DevicesController.java"),
-                    crate::templates::fill(crate::templates::DEVICES_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+                let mut controller = crate::templates::fill(crate::templates::DEVICES_CONTROLLER, &values).replace("{{pkg}}", &pkg);
+                // Without `marlin add mfa` no one could pass @SecondFactor, so signing out the other
+                // devices needs only a signed-in account; `marlin add mfa` puts it back.
+                if existing_class(project, "MfaModule").is_none() {
+                    controller = controller.replace(SIGN_OUT_OTHERS_WITH_SECOND_FACTOR, SIGN_OUT_OTHERS);
+                }
+                writes.push((dir.join("DevicesController.java"), controller));
             }
             if existing_test(project, "DevicesControllerTest").is_none() {
                 writes.push((project.test_dir_for(&dir).join("DevicesControllerTest.java"),
@@ -991,6 +1036,108 @@ fn devices_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>>
     Ok(writes)
 }
 
+
+/// DevicesController's sign-out-others route, with and without its second-factor check.
+const SIGN_OUT_OTHERS_WITH_SECOND_FACTOR: &str = "    @Post(\"/sign-out-others\")\n    @SecondFactor(within = \"PT10M\")\n";
+const SIGN_OUT_OTHERS: &str = "    @Post(\"/sign-out-others\")\n";
+
+/// Writes `V<n>__<suffix>.sql` with `content` unless a migration with that suffix is there, numbered
+/// after the migrations already planned in `writes` so the versions stay in order.
+fn migration_once(project: &Project, suffix: &str, content: &str, writes: &mut Vec<(std::path::PathBuf, String)>) {
+    let migrations = project.resources().join("db/migration");
+    let exists = std::fs::read_dir(&migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with(&format!("__{suffix}.sql"))))
+        .unwrap_or(false);
+    let planned = writes.iter().filter(|(p, _)| p.parent() == Some(migrations.as_path())).count() as u32;
+    if !exists && !writes.iter().any(|(p, _)| p.to_string_lossy().ends_with(&format!("__{suffix}.sql"))) {
+        let version = crate::generate::next_migration_version(&migrations) + planned;
+        writes.push((migrations.join(format!("V{version}__{suffix}.sql")), content.to_string()));
+    }
+}
+
+/// `marlin add mfa` (ADR 0072): the second-factor tables (and marlin_one_time_codes when it's
+/// missing), `mfa/MfaModule`, MfaController with its records, and its test. MfaModule is
+/// registered in AppModule's imports; marlin-accounts connects its setup to Accounts as the app
+/// starts, so AccountsModule isn't touched. Files that exist are kept, so reruns keep edits.
+fn mfa_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    migration_once(project, "marlin_mfa", crate::templates::MFA_MIGRATION, &mut writes);
+    migration_once(project, "marlin_one_time_codes", crate::templates::ONE_TIME_CODES_MIGRATION, &mut writes);
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let values = [("basePkg", project.base_package.as_str())];
+    let module_fqn = match existing_class(project, "MfaModule") {
+        Some(existing) => class_fqn(&existing, "MfaModule"),
+        None => {
+            let (dir, pkg) = placed(project, "mfa", Role::Controller);
+            let module_pkg = format!("{}.mfa", project.base_package);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let accounts = find_class(project, "AccountsModule")
+                .map(|p| class_fqn(&p, "AccountsModule"))
+                .unwrap_or_else(|| format!("{}.accounts.AccountsModule", project.base_package));
+            let mut source = crate::templates::fill(crate::templates::MFA_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            source = crate::generate::add_import(&source, &accounts);
+            if pkg != module_pkg {
+                source = crate::generate::add_import(&source, &format!("{pkg}.MfaController"));
+            }
+            // An app from before ADR 0072 has MfaController in accounts/ already, registered there.
+            if existing_class(project, "MfaController").is_none() {
+                let controller = crate::templates::fill(crate::templates::MFA_CONTROLLER, &values).replace("{{pkg}}", &pkg);
+                with_dtos(project, "mfa", &pkg, crate::templates::MFA_DTOS, vec![(dir.join("MfaController.java"), controller)], &mut writes);
+            } else {
+                source = source.replace(", controllers = MfaController.class", "");
+            }
+            if existing_test(project, "MfaControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("MfaControllerTest.java"),
+                    crate::templates::fill(crate::templates::MFA_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("mfa/MfaModule.java"), source));
+            format!("{module_pkg}.MfaModule")
+        }
+    };
+    // Devices added before MFA sign the other devices out without a second factor; now there is one.
+    if let Some(devices) = existing_class(project, "DevicesController") {
+        if let Ok(text) = std::fs::read_to_string(&devices) {
+            if text.contains(SIGN_OUT_OTHERS) && !text.contains(SIGN_OUT_OTHERS_WITH_SECOND_FACTOR) && text.contains("import dev.blackmarlin.annotations.SecondFactor;") {
+                writes.push((devices, text.replacen(SIGN_OUT_OTHERS, SIGN_OUT_OTHERS_WITH_SECOND_FACTOR, 1)));
+            }
+        }
+    }
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "MfaModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// `marlin add otp` (ADR 0072): marlin_one_time_codes when it's missing and `otp/OtpModule`, which
+/// provides OneTimeCodes, registered in AppModule's imports. Files that exist are kept.
+fn otp_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    migration_once(project, "marlin_one_time_codes", crate::templates::ONE_TIME_CODES_MIGRATION, &mut writes);
+    let module_fqn = match existing_class(project, "OtpModule") {
+        Some(existing) => class_fqn(&existing, "OtpModule"),
+        None => {
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let source = crate::templates::fill(crate::templates::OTP_MODULE, &[("basePkg", project.base_package.as_str())])
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            let base = project.java_main().join(project.base_package.replace('.', "/"));
+            writes.push((base.join("otp/OtpModule.java"), source));
+            format!("{}.otp.OtpModule", project.base_package)
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "OtpModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
 
 /// The migration with the marlin_network_sightings table and `network/NetworkModule`, registered
 /// in AppModule's imports. Files that exist are kept, so reruns keep edits.
@@ -1138,6 +1285,8 @@ fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> 
         let version = crate::generate::next_migration_version(&migrations);
         writes.push((migrations.join(format!("V{version}__marlin_oauth2.sql")), crate::templates::OAUTH2_MIGRATION.to_string()));
     }
+    // Sign-in exchange codes and link tickets are one-time codes.
+    migration_once(project, "marlin_one_time_codes", crate::templates::ONE_TIME_CODES_MIGRATION, &mut writes);
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let values = [("basePkg", project.base_package.as_str())];
     // Apps from before layouts applied to `marlin add` have it in accounts/; leave it there.
@@ -1812,7 +1961,9 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
     let suffixes: &[&str] = match name {
         "access" => &["marlin_access"],
         "accounts" => &["marlin_accounts", "marlin_sessions"],
-        "oauth2" => &["marlin_oauth2"],
+        "oauth2" => &["marlin_oauth2", "marlin_one_time_codes"],
+        "mfa" => &["marlin_mfa", "marlin_one_time_codes"],
+        "otp" => &["marlin_one_time_codes"],
         "devices" => &["marlin_devices"],
         "network" => &["marlin_network"],
         "webhooks" => &["marlin_webhooks"],
@@ -1927,14 +2078,16 @@ mod tests {
             let project = app_in(&format!("accounts-{arch}"), Some(arch), ACCOUNTS_DEPS);
             super::add(&project, "accounts", false).unwrap();
             super::add(&project, "oauth2", false).unwrap();
+            super::add(&project, "mfa", false).unwrap();
 
             let main = "src/main/java/com/acme/shop";
             let pkg = |feature: &str| format!("com.acme.shop.{feature}{}", folder.replace('/', "."));
-            for (feature, class) in [("accounts", "AccountsController"), ("accounts", "MfaController"), ("oauth2", "OAuth2Controller")] {
+            for (feature, class) in [("accounts", "AccountsController"), ("mfa", "MfaController"), ("oauth2", "OAuth2Controller")] {
                 let source = read(&project, &format!("{main}/{feature}{folder}/{class}.java"));
                 assert!(source.starts_with(&format!("package {};", pkg(feature))), "{arch}: {source}");
             }
-            for (feature, class) in [("accounts", "AccountsControllerTest"), ("oauth2", "OAuth2ControllerTest")] {
+            assert!(!project.root.join(format!("{main}/accounts{folder}/MfaController.java")).exists(), "{arch}: MFA isn't part of accounts");
+            for (feature, class) in [("accounts", "AccountsControllerTest"), ("mfa", "MfaControllerTest"), ("oauth2", "OAuth2ControllerTest")] {
                 let source = read(&project, &format!("src/test/java/com/acme/shop/{feature}{folder}/{class}.java"));
                 assert!(source.starts_with(&format!("package {};", pkg(feature))), "{arch}: {source}");
             }
@@ -1947,10 +2100,90 @@ mod tests {
                 assert!(accounts.contains(&format!("import {}.AccountsController;", pkg("accounts"))), "{accounts}");
                 assert!(oauth2.contains(&format!("import {}.OAuth2Controller;", pkg("oauth2"))), "{oauth2}");
             }
+            let mfa = read(&project, &format!("{main}/mfa/MfaModule.java"));
+            assert!(mfa.contains("import com.acme.shop.accounts.AccountsModule;") && mfa.contains("import com.acme.shop.database.DatabaseModule;"), "{mfa}");
+            assert_eq!(mfa.contains(&format!("import {}.MfaController;", pkg("mfa"))), !folder.is_empty(), "{mfa}");
+            assert!(!accounts.contains("secondFactors") && !accounts.contains("MfaController"), "{accounts}");
             let app = read(&project, &format!("{main}/AppModule.java"));
             assert!(app.contains("import com.acme.shop.oauth2.OAuth2Module;") && app.contains("AccountsModule.class"), "{app}");
+            assert!(app.contains("import com.acme.shop.mfa.MfaModule;"), "{app}");
+            let migrations = migrations(&project);
+            assert_eq!(migrations.iter().filter(|m| m.ends_with("__marlin_one_time_codes.sql")).count(), 1, "oauth2 and mfa share one: {migrations:?}");
+            assert!(migrations.iter().any(|m| m.ends_with("__marlin_mfa.sql")), "{migrations:?}");
             std::fs::remove_dir_all(&project.root).unwrap();
         }
+    }
+
+    fn migrations(project: &crate::project::Project) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(project.resources().join("db/migration")).unwrap()
+            .flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn mfa_needs_accounts_then_writes_its_tables_module_and_controller() {
+        let project = app_in("mfa-early", Some("layer"), ACCOUNTS_DEPS);
+        let Err(error) = super::add(&project, "mfa", false) else { panic!("mfa needs accounts") };
+        assert!(error.to_string().contains("marlin add accounts"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        let project = app_in("mfa", Some("feature"), ACCOUNTS_DEPS);
+        super::add(&project, "accounts", false).unwrap();
+        let before = migrations(&project);
+        assert!(!before.iter().any(|m| m.contains("one_time_codes") || m.contains("marlin_mfa")), "accounts alone has neither: {before:?}");
+        super::add(&project, "mfa", false).unwrap();
+        let after = migrations(&project);
+        let n = before.len();
+        assert!(after.contains(&format!("V{}__marlin_mfa.sql", n + 1)) && after.contains(&format!("V{}__marlin_one_time_codes.sql", n + 2)), "{after:?}");
+        let controller = read(&project, "src/main/java/com/acme/shop/mfa/MfaController.java");
+        assert!(controller.contains("accounts.mfa()"), "{controller}");
+        for dto in ["SecondFactorRequest", "RecoveryCodes", "StepUpRequest"] {
+            assert!(project.root.join(format!("src/main/java/com/acme/shop/mfa/{dto}.java")).exists(), "{dto}");
+        }
+        let config = read(&project, "src/main/resources/application.yml");
+        assert!(config.contains("second-factor.issuer"), "{config}");
+
+        // A second add keeps what's there and adds nothing twice.
+        super::add(&project, "mfa", false).unwrap();
+        assert_eq!(migrations(&project), after);
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn remove_mfa_leaves_accounts_and_the_tables() {
+        let project = app_in("rm-mfa", Some("layer"), ACCOUNTS_DEPS);
+        super::add(&project, "accounts", false).unwrap();
+        super::add(&project, "mfa", false).unwrap();
+        let out = super::remove(&project, "mfa", false).unwrap();
+        let main = project.root.join("src/main/java/com/acme/shop");
+        assert!(!main.join("mfa/MfaModule.java").exists() && !main.join("mfa/controller/MfaController.java").exists(), "{}", out.text);
+        assert!(!main.join("mfa/dto/SecondFactorRequest.java").exists(), "{}", out.text);
+        assert!(main.join("accounts/AccountsModule.java").exists() && main.join("accounts/controller/AccountsController.java").exists());
+        let app = read(&project, "src/main/java/com/acme/shop/AppModule.java");
+        assert!(!app.contains("MfaModule") && app.contains("AccountsModule"), "{app}");
+        let migrations = migrations(&project);
+        assert!(migrations.iter().any(|m| m.ends_with("__marlin_mfa.sql")), "the tables stay: {migrations:?}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn otp_needs_a_database_then_writes_its_module_and_table() {
+        let project = app_in("otp-early", None, "");
+        let Err(error) = super::add(&project, "otp", false) else { panic!("otp needs postgres") };
+        assert!(error.to_string().contains("marlin add postgres"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        let project = app_in("otp", None, "    implementation(\"x\") // marlin:postgres\n");
+        super::add(&project, "otp", false).unwrap();
+        let module = read(&project, "src/main/java/com/acme/shop/otp/OtpModule.java");
+        assert!(module.contains("new DatabaseOneTimeCodeStore(db)") && module.contains("import com.acme.shop.database.DatabaseModule;"), "{module}");
+        let app = read(&project, "src/main/java/com/acme/shop/AppModule.java");
+        assert!(app.contains("import com.acme.shop.otp.OtpModule;"), "{app}");
+        assert_eq!(migrations(&project), vec!["V1__marlin_one_time_codes.sql".to_string()]);
+        assert!(read(&project, "build.gradle.kts").contains("dev.blackmarlin:marlin-otp"));
+        assert!(read(&project, "src/main/resources/application.yml").contains("one-time-codes"));
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
@@ -1980,6 +2213,12 @@ mod tests {
                 .flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
             assert!(migrations.iter().any(|m| m == "V3__marlin_devices.sql"), "{migrations:?}");
             assert!(read(&project, "build.gradle.kts").contains("dev.blackmarlin:marlin-devices"));
+            let sign_out_others = "@Post(\"/sign-out-others\")\n    @SecondFactor";
+            assert!(!controller.contains(sign_out_others), "nothing could pass a second factor without mfa: {controller}");
+            assert!(controller.contains("@Post(\"/current/trust\")\n    @SecondFactor"), "{controller}");
+            super::add(&project, "mfa", false).unwrap();
+            let controller = read(&project, &format!("{main}/devices{folder}/DevicesController.java"));
+            assert!(controller.contains(sign_out_others), "marlin add mfa puts the check back: {controller}");
             std::fs::remove_dir_all(&project.root).unwrap();
         }
     }

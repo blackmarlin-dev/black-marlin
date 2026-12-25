@@ -10,7 +10,7 @@ import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.Cookie;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.json.Json;
-import dev.blackmarlin.security.OneTimeCodeStore;
+import dev.blackmarlin.otp.OneTimeCodeStore;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLEncoder;
