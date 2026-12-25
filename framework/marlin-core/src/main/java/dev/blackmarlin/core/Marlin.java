@@ -18,7 +18,7 @@ import java.util.ServiceLoader;
  */
 public final class Marlin {
 
-    public static final String VERSION = "0.1.0-SNAPSHOT";
+    public static final String VERSION = "0.1.0";
 
     /**
      * The port an app listens on when {@code marlin.server.port} isn't set: 6275, "MARL" on a phone
