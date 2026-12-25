@@ -403,6 +403,7 @@ fn create_app(root: &Path, name: &str, options: &ProjectOptions) -> Result<Outpu
         // A Dockerfile, as `marlin new` writes; the workspace's pipeline publishes its image.
         no_docker: false,
         ci: "none".into(),
+        deploy: "none".into(),
         auth_default: false,
         workspace: false,
         apps: Vec::new(),
@@ -760,6 +761,7 @@ mod tests {
             skip_git: true,
             no_docker: false,
             ci: "none".into(),
+            deploy: "none".into(),
             auth_default: false,
             workspace: true,
             apps: apps.iter().map(|a| a.to_string()).collect(),
@@ -851,6 +853,7 @@ mod tests {
             skip_git: true,
             no_docker: true,
             ci: "none".into(),
+            deploy: "none".into(),
             auth_default: false,
             workspace: false,
             apps: Vec::new(),

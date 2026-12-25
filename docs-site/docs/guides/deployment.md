@@ -12,9 +12,10 @@ Black Marlin writes the files that build, ship and run your app, from what the a
 | `marlin add kubernetes` (or `k8s`) | Kustomize files under `k8s/`: the app, a dev overlay, a prod overlay |
 | `marlin add github-actions` | `.github/workflows/ci.yml` |
 | `marlin add gitlab-ci` | `.gitlab-ci.yml` |
+| `marlin add deployment` | What's missing of the above, and a pipeline that [deploys](#deployments) main to staging and `v*` tags to prod |
 
 `marlin new` writes the Dockerfile by default (`--no-docker` leaves it out) and a pipeline with
-`--ci github` or `--ci gitlab`. Services come later: once the app has `marlin add postgres` or
+`--ci github` or `--ci gitlab`; `--deploy kubernetes` adds the Kubernetes files and the deploy jobs. Services come later: once the app has `marlin add postgres` or
 `marlin add redis`, run `marlin add docker` and it adds `compose.yaml`. `marlin add postgres` and
 `marlin add redis` remind you when the deployment files don't run the new service yet.
 
@@ -62,7 +63,8 @@ without other tools:
 | Folder | What |
 | --- | --- |
 | `k8s/base` | The app: a Deployment with startup, liveness (`/health/live`) and readiness (`/health/ready`) probes, a drain delay so the Service stops sending traffic before the app stops, a non-root read-only container, and a Service. With [marlin-ops](ops.md), the pods carry `prometheus.io/*` scrape annotations |
-| `k8s/overlays/dev` | One replica, and Postgres and Redis running in the cluster for a development cluster (kind, minikube, Docker Desktop) |
+| `k8s/overlays/dev` | One replica, and Postgres and Redis running in the cluster for a development cluster (kind, minikube, Docker Desktop). In a workspace, the services run once for every app from `k8s/dev` at its root |
+| `k8s/overlays/staging` | Shaped like prod, with one replica; services are your managed or shared ones |
 | `k8s/overlays/prod` | Two replicas with a PodDisruptionBudget; services are your managed ones |
 
 ```bash
@@ -70,10 +72,62 @@ marlin build && docker build -t my-api .
 kubectl apply -k k8s/overlays/dev
 ```
 
-Settings come from `secrets.env` in each overlay, turned into a Secret. Both are git-ignored:
+Settings come from `secrets.env` in each overlay, turned into a Secret. They're git-ignored:
 `marlin add kubernetes` fills the dev one with the in-cluster services' addresses, and
-`secrets.env.example` lists the keys (those of `.env.example`) for prod. Set the image in
-`k8s/overlays/prod/kustomization.yaml` to your registry.
+`secrets.env.example` lists the keys (those of `.env.example`) for staging and prod. The staging
+and prod overlays name no registry: the image is set when it's deployed, by its digest.
+
+## Deployments
+
+`marlin add deployment` makes the pipeline deploy the app:
+
+| Event | Deploys | To |
+| --- | --- | --- |
+| A push to main | the image main just built, by its digest | staging |
+| A `v*` tag | the image main built for that commit, the same digest staging ran; nothing is rebuilt | prod, after approval |
+
+```bash
+marlin add deployment              # GitHub Actions, or the pipeline the app already has
+marlin add deployment gitlab-ci    # GitLab CI
+marlin remove deployment           # the pipeline stops deploying; Docker and k8s files stay
+```
+
+It writes what's missing of the Dockerfile, the `k8s/` files and the pipeline, records
+`deploy: kubernetes` in `marlin.yml`, and adds `k8s/deploy.sh`, which both pipelines run. Before
+the first deployment, set these per environment:
+
+| | GitHub Actions | GitLab CI |
+| --- | --- | --- |
+| Where | Settings > Environments: `staging` and `prod` | Settings > CI/CD > Variables, scoped to `staging` and to `prod` |
+| `KUBE_CONFIG` | secret: a kubeconfig whose user may deploy there | File variable |
+| `APP_SECRETS` | secret: the lines of `k8s/overlays/<env>/secrets.env.example`, filled in | File variable |
+| `KUBE_NAMESPACE` | variable, when the kubeconfig's namespace isn't the one | variable |
+| Approval for prod | required reviewers on the `prod` environment | the prod job starts when someone runs it |
+
+`k8s/deploy.sh` then, for each deployment:
+
+1. checks the settings have every key `secrets.env.example` lists, and names any that's missing;
+2. applies the overlay with the image's digest (and the namespace);
+3. waits for the rollout, and **rolls back** when the new version doesn't become ready.
+
+It runs by hand too, with your current kubectl context and the overlay's own `secrets.env`:
+
+```bash
+sh k8s/deploy.sh . my-api staging ghcr.io/acme/my-api:<commit>
+```
+
+To go back to an earlier version after a good rollout, re-run that version's deploy job, or
+`kubectl rollout undo deployment/my-api`. On GitHub, the cluster pulls images from `ghcr.io`:
+make the package public, or give the cluster an image pull secret.
+
+Kubernetes is the same on every cloud, so this works with EKS, AKS, GKE, DigitalOcean or a
+cluster of your own, through a kubeconfig whose user is a ServiceAccount. Signing in to a cloud
+without stored keys, Argo CD, Helm and single servers with Portainer are planned
+([ADR 0068](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0068-deployments.md)).
+
+In a workspace, run `marlin add deployment` at the root. Its one pipeline deploys every app with a
+Dockerfile and a staging overlay, each with its own settings: `ORDERS_SECRETS` for `apps/orders`,
+and so on.
 
 ## CI
 

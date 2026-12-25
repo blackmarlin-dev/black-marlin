@@ -25,7 +25,7 @@ use crate::output::Output;
 use crate::project::Project;
 
 /// The names `marlin add` hands to this module.
-pub const TARGETS: [&str; 6] = ["docker", "github-actions", "gitlab-ci", "kubernetes", "k8s", "publish"];
+pub const TARGETS: [&str; 7] = ["docker", "github-actions", "gitlab-ci", "kubernetes", "k8s", "deployment", "publish"];
 
 /// A service the app connects to, recognised from build.gradle.kts.
 struct Service {
@@ -107,9 +107,12 @@ pub fn add(project: &Project, target: &str, force: bool, dry_run: bool) -> Resul
     add_in(project, target, force, dry_run, true)
 }
 
-fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace_compose_too: bool) -> Result<Output> {
+pub(crate) fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace_compose_too: bool) -> Result<Output> {
     if target == "publish" {
         return crate::workspace::publish(project, dry_run);
+    }
+    if target == "deployment" {
+        return crate::deployment::add_to_app(project, force, dry_run);
     }
     if let Some(workspace) = &project.workspace {
         if project.library {
@@ -139,17 +142,24 @@ fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace
     for (path, content) in files {
         write_generated(&project.root, &path, &content, force, dry_run, &mut report)?;
     }
+    let mut stale = Vec::new();
     if matches!(target, "kubernetes" | "k8s") {
         ignore(project, "k8s/overlays/*/secrets.env", dry_run, &mut report)?;
+        let files = kubernetes(project);
+        prune_k8s(project, &files, dry_run, &mut stale)?;
     }
-    // A new Dockerfile joins the workspace's pipeline, which publishes an image per app.
+    // A new Dockerfile joins the workspace's pipeline, which publishes an image per app; new
+    // Kubernetes files join its k8s/dev, and its deployments when it deploys.
     let mut pipeline = Report::default();
     let mut compose_report = Report::default();
     let mut compose_deleted = Vec::new();
-    if let (Some(root), "docker") = (&project.workspace, target) {
+    if let (Some(root), "docker" | "kubernetes" | "k8s") = (&project.workspace, target) {
         refresh_pipelines(root, force, dry_run, &mut pipeline)?;
-        if workspace_compose_too {
+        if workspace_compose_too && target == "docker" {
             refresh_workspace_compose(root, force, dry_run, &mut compose_report, &mut compose_deleted)?;
+        }
+        if workspace_compose_too && target != "docker" {
+            refresh_workspace_k8s(root, force, dry_run, &mut compose_report, &mut compose_deleted)?;
         }
     }
     let found = services(project);
@@ -169,9 +179,13 @@ fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace
              everything as in production.",
             found.iter().map(|s| s.name).collect::<Vec<_>>().join(" ")
         ),
+        "kubernetes" | "k8s" if project.workspace.is_some() => "at the workspace's root, marlin build && docker compose \
+             --profile apps build && kubectl apply -k k8s/dev runs every app with Kubernetes files and their services. \
+             `marlin add deployment` deploys to staging and prod."
+            .to_string(),
         "kubernetes" | "k8s" => format!(
-            "marlin build && docker build -t {} . && kubectl apply -k k8s/overlays/dev. For production, fill \
-             k8s/overlays/prod/secrets.env (it's git-ignored) and set the image in k8s/overlays/prod/kustomization.yaml.",
+            "marlin build && docker build -t {} . && kubectl apply -k k8s/overlays/dev. `marlin add deployment` \
+             deploys to staging and prod from your pipeline.",
             image(project)
         ),
         "gitlab-ci" => "Commit .gitlab-ci.yml. Until Black Marlin is on Maven Central, set the MARLIN_REPOSITORY_URL \
@@ -182,17 +196,26 @@ fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace
             .to_string(),
     };
     let mut text = report.text(dry_run);
+    for f in &stale {
+        text.push_str(&format!("{} {f}: {}\n", if dry_run { "Would delete" } else { "Deleted" },
+            if project.workspace.is_some() { "the workspace's k8s/dev runs the services now" } else { "no longer needed" }));
+    }
     for f in &pipeline.written {
-        text.push_str(&format!("{} the workspace's {f}: it publishes this app's image too\n", if dry_run { "Would update" } else { "Updated" }));
+        let why = if target == "docker" { "it publishes this app's image too" } else { "it deploys this app too" };
+        text.push_str(&format!("{} the workspace's {f}: {why}\n", if dry_run { "Would update" } else { "Updated" }));
     }
     for f in &pipeline.kept {
         text.push_str(&format!("Kept the workspace's {f}: it has your edits. Add {} to its list of apps yourself.\n", name(project)));
     }
-    text.push_str(&workspace_compose_text(&compose_report, &compose_deleted, dry_run));
+    if target == "docker" {
+        text.push_str(&workspace_compose_text(&compose_report, &compose_deleted, dry_run));
+    } else {
+        text.push_str(&workspace_k8s_text(&compose_report, &compose_deleted, dry_run));
+    }
     text.push_str(&format!("Next: {next}\n"));
     Ok(Output::new(
         json!({ "target": target, "dryRun": dry_run, "written": report.written, "unchanged": report.unchanged,
-                "kept": report.kept, "services": found.iter().map(|s| s.name).collect::<Vec<_>>(), "next": next,
+                "kept": report.kept, "deleted": stale, "services": found.iter().map(|s| s.name).collect::<Vec<_>>(), "next": next,
                 "workspacePipeline": pipeline.written }),
         text,
     ))
@@ -201,6 +224,9 @@ fn add_in(project: &Project, target: &str, force: bool, dry_run: bool, workspace
 /// `marlin add <target>` at a workspace's root: one pipeline for the whole workspace, Docker or
 /// Kubernetes files in each app, or publishing in each library.
 pub fn add_to_workspace(root: &Path, target: &str, force: bool, dry_run: bool) -> Result<Output> {
+    if target == "deployment" {
+        return crate::deployment::add_to_workspace(root, force, dry_run);
+    }
     if matches!(target, "github-actions" | "gitlab-ci") {
         let apps = imaged_apps(root);
         let (path, content) = workspace_pipeline(root, target, &apps);
@@ -257,11 +283,25 @@ pub fn add_to_workspace(root: &Path, target: &str, force: bool, dry_run: bool) -
         results.push(json!({ "project": ".", "result": { "written": report.written, "unchanged": report.unchanged,
                                                          "kept": report.kept, "deleted": deleted } }));
     }
+    if matches!(target, "kubernetes" | "k8s") {
+        let mut report = Report::default();
+        let mut deleted = Vec::new();
+        refresh_workspace_k8s(root, force, dry_run, &mut report, &mut deleted)?;
+        refresh_pipelines(root, force, dry_run, &mut report)?;
+        let mut body = workspace_k8s_text(&report, &deleted, dry_run);
+        if !report.written.is_empty() || !report.unchanged.is_empty() {
+            body.push_str("Next: marlin build && docker compose --profile apps build && kubectl apply -k k8s/dev\n");
+        }
+        let lines: Vec<String> = body.lines().map(|l| format!("  {l}")).collect();
+        texts.push(format!("The workspace:\n{}", lines.join("\n")));
+        results.push(json!({ "project": ".", "result": { "written": report.written, "unchanged": report.unchanged,
+                                                         "kept": report.kept, "deleted": deleted } }));
+    }
     Ok(Output::new(serde_json::Value::Array(results), texts.join("\n\n") + "\n"))
 }
 
 /// What happened to the workspace's compose.yaml (and the apps' old ones), one line each.
-fn workspace_compose_text(report: &Report, deleted: &[String], dry_run: bool) -> String {
+pub(crate) fn workspace_compose_text(report: &Report, deleted: &[String], dry_run: bool) -> String {
     let mut text = String::new();
     for f in &report.written {
         text.push_str(&format!("{} the workspace's {f}\n", if dry_run { "Would write" } else { "Wrote" }));
@@ -299,7 +339,7 @@ fn workspace_compose_next(root: &Path) -> String {
 }
 
 /// The apps in a workspace with a Dockerfile, whose images the workspace's pipeline publishes.
-fn imaged_apps(root: &Path) -> Vec<String> {
+pub(crate) fn imaged_apps(root: &Path) -> Vec<String> {
     crate::workspace::projects(root, "apps")
         .iter()
         .filter(|dir| dir.join("Dockerfile").is_file())
@@ -316,7 +356,7 @@ pub fn joined_pipelines(root: &Path) -> Result<Vec<String>> {
 }
 
 /// Rewrites the workspace's pipelines that exist, for the apps that now have a Dockerfile.
-fn refresh_pipelines(root: &Path, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
+pub(crate) fn refresh_pipelines(root: &Path, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
     let apps = imaged_apps(root);
     for target in ["github-actions", "gitlab-ci"] {
         let (path, content) = workspace_pipeline(root, target, &apps);
@@ -364,20 +404,12 @@ pub fn refresh(project: &Project) -> Result<String> {
         for (path, content) in &files {
             write_generated(&project.root, path, content, false, false, &mut report)?;
         }
-        let mut stack = vec![k8s];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            for e in entries.flatten() {
-                let path = e.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if !files.iter().any(|(p, _)| *p == path)
-                    && std::fs::read_to_string(&path).is_ok_and(|t| unedited(&t) == Some(true))
-                {
-                    std::fs::remove_file(&path)?;
-                    deleted.push(project.relative(&path));
-                }
-            }
+        prune_k8s(project, &files, false, &mut deleted)?;
+        if let Some(root) = &project.workspace {
+            let (mut r, mut d) = (Report::default(), Vec::new());
+            refresh_workspace_k8s(root, false, false, &mut r, &mut d)?;
+            r.unchanged.clear();
+            workspace_text.push_str(&workspace_k8s_text(&r, &d, false));
         }
     }
     let mut text = String::new();
@@ -395,16 +427,29 @@ pub fn refresh(project: &Project) -> Result<String> {
 }
 
 /// What `marlin new` writes: a Dockerfile, and a pipeline when asked for. Services come later,
-/// with `marlin add docker`.
-pub fn for_new(project: &Project, docker: bool, ci: &str) -> Result<Vec<String>> {
+/// with `marlin add docker`. With `--deploy kubernetes`, the Kubernetes files too, and a pipeline
+/// that deploys (GitHub Actions unless `--ci gitlab`).
+pub fn for_new(project: &Project, docker: bool, ci: &str, deploy: &str) -> Result<Vec<String>> {
     if !["none", "", "github", "github-actions", "gitlab", "gitlab-ci"].contains(&ci) {
         bail!("unknown CI '{ci}'. Use github, gitlab or none.");
     }
+    let deploying = match deploy {
+        "none" | "" => false,
+        "kubernetes" | "k8s" => true,
+        other => bail!("unknown deployment '{other}'. Use kubernetes or none; Helm, Argo CD and single servers are planned (ADR 0068)."),
+    };
+    if deploying && !docker {
+        bail!("--deploy kubernetes ships the app's Docker image, so it needs the Dockerfile: leave out --no-docker.");
+    }
+    let ci = if deploying && matches!(ci, "none" | "") { "github" } else { ci };
     let mut report = Report::default();
     if docker {
         for (path, content) in self::docker(project, false) {
             write_generated(&project.root, &path, &content, false, false, &mut report)?;
         }
+    }
+    if deploying && project.workspace.is_none() {
+        crate::deployment::for_new(project, &mut report)?;
     }
     // After the Dockerfile, so the pipeline sees it and publishes the image.
     let pipeline = match ci {
@@ -448,7 +493,7 @@ pub fn hint_after_capability(project: &Project, capability: &str) -> Option<Stri
 // ---------------------------------------------------------------------------------------------
 // Docker
 
-fn name(project: &Project) -> String {
+pub(crate) fn name(project: &Project) -> String {
     // In a workspace, the app's Gradle project is named after its folder, and so is
     // build/install/<name>.
     match &project.workspace {
@@ -778,7 +823,7 @@ fn workspace_compose(root: &Path) -> Option<String> {
 /// Writes the workspace's compose.yaml for what its apps use now, or deletes it (while unedited)
 /// when nothing is left. An app's own compose.yaml from before goes too, while unedited: the
 /// workspace's runs everything. Adds what it did to `report` and `deleted`.
-fn refresh_workspace_compose(root: &Path, force: bool, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
+pub(crate) fn refresh_workspace_compose(root: &Path, force: bool, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
     let path = root.join("compose.yaml");
     match workspace_compose(root) {
         Some(content) => write_generated(root, &path, &content, force, dry_run, report)?,
@@ -791,7 +836,7 @@ fn refresh_workspace_compose(root: &Path, force: bool, dry_run: bool, report: &m
 }
 
 /// Deletes a generated file you haven't edited; one you have goes into `report.kept`.
-fn remove_generated(root: &Path, path: &Path, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
+pub(crate) fn remove_generated(root: &Path, path: &Path, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
     let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
     let relative = path.strip_prefix(root).unwrap_or(path).display().to_string().replace('\\', "/");
     if unedited(&text) == Some(true) {
@@ -806,7 +851,7 @@ fn remove_generated(root: &Path, path: &Path, dry_run: bool, report: &mut Report
 }
 
 /// Removes empty folders from `dir` upwards, stopping at `root`.
-fn prune_empty(root: &Path, dir: &Path) {
+pub(crate) fn prune_empty(root: &Path, dir: &Path) {
     let mut current = Some(dir);
     while let Some(d) = current {
         if d == root || !d.starts_with(root) || std::fs::remove_dir(d).is_err() {
@@ -849,6 +894,13 @@ fn remove_in(project: &Project, target: &str, dry_run: bool, workspace_compose_t
     if target == "publish" {
         return crate::workspace::unpublish(project, dry_run);
     }
+    if target == "deployment" {
+        return crate::deployment::remove_from_app(project, dry_run);
+    }
+    // In a workspace, an app without Docker or Kubernetes files just leaves the pipeline's deployments.
+    if project.workspace.is_none() {
+        crate::deployment::check_still_needed(&project.root, target)?;
+    }
     if let Some(workspace) = &project.workspace {
         if project.library {
             bail!("{} is a library and has no deployment files: apps that use it are what's deployed.", project.name);
@@ -871,18 +923,22 @@ fn remove_in(project: &Project, target: &str, dry_run: bool, workspace_compose_t
         remove_generated(&project.root, &path, dry_run, &mut report, &mut deleted)?;
     }
     if !dry_run {
-        for dir in [project.root.join("k8s/overlays/dev"), project.root.join("k8s/overlays/prod"), project.root.join("k8s/base"), project.root.join(".github/workflows")] {
+        for dir in [project.root.join("k8s/overlays/dev"), project.root.join("k8s/overlays/staging"), project.root.join("k8s/overlays/prod"),
+                    project.root.join("k8s/base"), project.root.join(".github/workflows")] {
             prune_empty(&project.root, &dir);
         }
     }
     // The workspace's pipelines stop publishing this app's image, and its compose.yaml stops running it.
     let mut workspace = Report::default();
     let mut workspace_deleted = Vec::new();
-    if let (Some(root), "docker") = (&project.workspace, target) {
+    if let (Some(root), "docker" | "kubernetes") = (&project.workspace, target) {
         refresh_pipelines(root, false, dry_run, &mut workspace)?;
-        if workspace_compose_too {
+        if workspace_compose_too && target == "docker" {
             refresh_workspace_compose(root, false, dry_run, &mut workspace, &mut workspace_deleted)?;
             workspace.kept.retain(|f| !f.contains('/'));
+        }
+        if workspace_compose_too && target == "kubernetes" && !dry_run {
+            refresh_workspace_k8s(root, false, dry_run, &mut workspace, &mut workspace_deleted)?;
         }
     }
     let verb = if dry_run { "Would delete" } else { "Deleted" };
@@ -920,6 +976,10 @@ fn remove_in(project: &Project, target: &str, dry_run: bool, workspace_compose_t
 /// every app (and the workspace's compose.yaml), or publishing in every library.
 pub fn remove_from_workspace(root: &Path, target: &str, dry_run: bool) -> Result<Output> {
     let target = if target == "k8s" { "kubernetes" } else { target };
+    if target == "deployment" {
+        return crate::deployment::remove_from_workspace(root, dry_run);
+    }
+    crate::deployment::check_still_needed(root, target)?;
     if matches!(target, "github-actions" | "gitlab-ci") {
         let file = if target == "github-actions" { root.join(".github/workflows/ci.yml") } else { root.join(".gitlab-ci.yml") };
         let mut report = Report::default();
@@ -967,6 +1027,24 @@ pub fn remove_from_workspace(root: &Path, target: &str, dry_run: bool) -> Result
         }
         results.push(json!({ "project": ".", "result": { "deleted": deleted, "kept": report.kept, "written": report.written } }));
     }
+    if target == "kubernetes" {
+        let mut report = Report::default();
+        let mut deleted = Vec::new();
+        for path in [root.join("k8s/dev/kustomization.yaml"), root.join("k8s/dev/postgres.yaml"), root.join("k8s/dev/databases.yaml"),
+                     root.join("k8s/dev/redis.yaml"), root.join("k8s/dev/kafka.yaml"), root.join("k8s/dev/mongo.yaml")] {
+            remove_generated(root, &path, dry_run, &mut report, &mut deleted)?;
+        }
+        if !dry_run {
+            prune_empty(root, &root.join("k8s/dev"));
+        }
+        let verb = if dry_run { "Would delete" } else { "Deleted" };
+        let mut lines: Vec<String> = deleted.iter().map(|f| format!("  {verb} {f}")).collect();
+        lines.extend(report.kept.iter().map(|f| format!("  Kept {f}: it has your edits. Delete it yourself if you don't need it.")));
+        if !lines.is_empty() {
+            texts.push(format!("The workspace:\n{}", lines.join("\n")));
+        }
+        results.push(json!({ "project": ".", "result": { "deleted": deleted, "kept": report.kept } }));
+    }
     if texts.is_empty() {
         texts.push(format!("The workspace has no {group} with {target} files; nothing to remove."));
     }
@@ -983,9 +1061,16 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
     let k8s = project.root.join("k8s");
     let mut files = Vec::new();
 
+    let in_workspace = project.workspace.is_some();
+    // How deploy.sh is run for this app: from the app's folder, or from the workspace's root.
+    let deploy = |env: &str| if in_workspace {
+        format!("sh k8s/deploy.sh apps/{n} {n} {env} <image>   (at the workspace's root)")
+    } else {
+        format!("sh k8s/deploy.sh . {n} {env} <image>")
+    };
     files.push((k8s.join("base/kustomization.yaml"), format!(
-        "# The app, the same in every environment. The overlays add what differs: k8s/overlays/dev runs\n\
-         # the services it needs in the cluster, k8s/overlays/prod expects them from outside.\n\
+        "# The app, the same in every environment. The overlays add what differs: k8s/overlays/dev for a\n\
+         # development cluster, k8s/overlays/staging and k8s/overlays/prod with your own services.\n\
          apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nlabels:\n  - pairs:\n      \
          app.kubernetes.io/part-of: {n}\nresources:\n  - deployment.yaml\n  - service.yaml\n"
     )));
@@ -1025,15 +1110,26 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
         dev_values.push((key.clone(), value));
     }
 
-    let mut dev = format!(
-        "# For a development cluster (kind, minikube, Docker Desktop): one replica, and the services\n\
-         # the app uses running next to it.\n#\n#   marlin build && docker build -t {n} . && kubectl apply -k k8s/overlays/dev\n#\n\
-         # Settings come from secrets.env next to this file (git-ignored; secrets.env.example lists them).\n\
-         apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n"
-    );
+    let mut dev = if in_workspace {
+        format!(
+            "# This app in a development cluster (kind, minikube, Docker Desktop): one replica and the image\n\
+             # built on your machine. The services it uses run once for every app in the workspace's k8s/dev,\n\
+             # which includes this overlay. At the workspace's root:\n#\n\
+             #   marlin build && docker compose --profile apps build && kubectl apply -k k8s/dev\n#\n\
+             # Settings come from secrets.env next to this file (git-ignored; secrets.env.example lists them).\n\
+             apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n"
+        )
+    } else {
+        format!(
+            "# For a development cluster (kind, minikube, Docker Desktop): one replica, and the services\n\
+             # the app uses running next to it.\n#\n#   marlin build && docker build -t {n} . && kubectl apply -k k8s/overlays/dev\n#\n\
+             # Settings come from secrets.env next to this file (git-ignored; secrets.env.example lists them).\n\
+             apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n"
+        )
+    };
     // Consul isn't run here: in Kubernetes, clients find services by their DNS names, and a
-    // cluster that uses Consul installs it with its Helm chart.
-    for service in found.iter().filter(|s| s.name != "consul") {
+    // cluster that uses Consul installs it with its Helm chart. In a workspace, k8s/dev runs them.
+    for service in found.iter().filter(|s| s.name != "consul" && !in_workspace) {
         dev.push_str(&format!("  - {}.yaml\n", service.name));
     }
     dev.push_str(&format!(
@@ -1054,37 +1150,212 @@ fn kubernetes(project: &Project) -> Vec<(PathBuf, String)> {
     if !k8s.join("overlays/dev/secrets.env").exists() {
         files.push((k8s.join("overlays/dev/secrets.env"), secrets_env(&dev_values, true)));
     }
-    if uses(&found, "postgres") {
+    if uses(&found, "postgres") && !in_workspace {
         files.push((k8s.join("overlays/dev/postgres.yaml"), POSTGRES_K8S.replace("{{name}}", &n).replace("{{db}}", &db)
             .replace("{{image}}", POSTGRES_IMAGE)));
     }
-    if uses(&found, "redis") {
+    if uses(&found, "redis") && !in_workspace {
         files.push((k8s.join("overlays/dev/redis.yaml"), REDIS_K8S.replace("{{image}}", REDIS_IMAGE)));
     }
-    if uses(&found, "kafka") {
+    if uses(&found, "kafka") && !in_workspace {
         files.push((k8s.join("overlays/dev/kafka.yaml"), KAFKA_K8S.replace("{{image}}", KAFKA_IMAGE)));
     }
-    if uses(&found, "mongo") {
+    if uses(&found, "mongo") && !in_workspace {
         files.push((k8s.join("overlays/dev/mongo.yaml"), MONGO_K8S.replace("{{image}}", MONGO_IMAGE)));
     }
+
+    let prod_values: Vec<(String, String)> = keys.iter().map(|k| (k.clone(), String::new())).collect();
+    files.push((k8s.join("overlays/staging/kustomization.yaml"), format!(
+        "# Staging: shaped like production, with one replica. Postgres, Redis, Kafka and other services are\n\
+         # your managed or shared ones; their URLs and passwords go in secrets.env next to this file, which\n\
+         # is git-ignored (secrets.env.example lists the keys). The image is set when it's deployed, by its\n\
+         # digest; the pipeline from `marlin add deployment` runs:\n#\n#   {}\n\
+         apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n\
+         secretGenerator:\n  - name: {n}-secrets\n    envs:\n      - secrets.env\nreplicas:\n  - name: {n}\n    count: 1\n",
+        deploy("staging")
+    )));
+    files.push((k8s.join("overlays/staging/secrets.env.example"), secrets_env(&prod_values, false)));
 
     files.push((k8s.join("overlays/prod/kustomization.yaml"), format!(
         "# Production: two replicas or more, kept available during node maintenance. Postgres, Redis, Kafka\n\
          # and other services are your managed ones; their URLs and passwords go in secrets.env next to this\n\
-         # file, which is git-ignored (secrets.env.example lists the keys). Point images: at your registry.\n#\n\
-         #   kubectl apply -k k8s/overlays/prod\n\
+         # file, which is git-ignored (secrets.env.example lists the keys). The image is set when it's\n\
+         # deployed, by the digest staging ran; the pipeline from `marlin add deployment` runs:\n#\n#   {}\n\
          apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\n  \
-         - pod-disruption-budget.yaml\nsecretGenerator:\n  - name: {n}-secrets\n    envs:\n      - secrets.env\n\
-         images:\n  - name: {n}\n    newName: registry.example.com/{n}\n    newTag: \"0.1.0\"\n"
+         - pod-disruption-budget.yaml\nsecretGenerator:\n  - name: {n}-secrets\n    envs:\n      - secrets.env\n",
+        deploy("prod")
     )));
     files.push((k8s.join("overlays/prod/pod-disruption-budget.yaml"), format!(
         "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: {n}\nspec:\n  minAvailable: 1\n  selector:\n    \
          matchLabels:\n      app.kubernetes.io/name: {n}\n"
     )));
-    let prod_values: Vec<(String, String)> = keys.iter().map(|k| (k.clone(), String::new())).collect();
     files.push((k8s.join("overlays/prod/secrets.env.example"), secrets_env(&prod_values, false)));
     files
 }
+
+/// The generated files under the app's k8s/ that aren't in `files` any more, deleted while
+/// unedited: the service files a workspace app's dev overlay had before k8s/dev ran them, or files
+/// a removed service needed. deploy.sh belongs to `marlin add deployment` and stays.
+fn prune_k8s(project: &Project, files: &[(PathBuf, String)], dry_run: bool, deleted: &mut Vec<String>) -> Result<()> {
+    let mut stack = vec![project.root.join("k8s")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if !files.iter().any(|(p, _)| *p == path)
+                && path != project.root.join("k8s/deploy.sh")
+                && std::fs::read_to_string(&path).is_ok_and(|t| unedited(&t) == Some(true))
+            {
+                if !dry_run {
+                    std::fs::remove_file(&path)?;
+                }
+                deleted.push(project.relative(&path));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The apps in a workspace with a dev overlay, which the workspace's k8s/dev includes.
+fn k8s_apps(root: &Path) -> Vec<ComposeApp> {
+    compose_apps(root)
+        .into_iter()
+        .filter(|a| root.join("apps").join(&a.folder).join("k8s/overlays/dev/kustomization.yaml").is_file())
+        .collect()
+}
+
+/// The workspace's k8s/dev (ADR 0068): every app's dev overlay, and each service its apps use, run
+/// once, with a Postgres database per app. Empty when no app has Kubernetes files.
+fn workspace_k8s_dev(root: &Path) -> Vec<(PathBuf, String)> {
+    let apps = k8s_apps(root);
+    if apps.is_empty() {
+        return Vec::new();
+    }
+    let dir = root.join("k8s/dev");
+    let found: Vec<&Service> =
+        SERVICES.iter().filter(|s| s.name != "consul" && apps.iter().any(|a| uses(&a.found, s.name))).collect();
+    let databases: Vec<&str> = apps.iter().filter(|a| uses(&a.found, "postgres")).map(|a| a.db.as_str()).collect();
+    let mut k = String::from(
+        "# The workspace's apps in a development cluster (kind, minikube, Docker Desktop), and the services\n\
+         # they use, run once for all of them: one Postgres with a database per app, as in compose.yaml.\n\
+         # `marlin add kubernetes` in an app adds it here.\n#\n\
+         #   marlin build && docker compose --profile apps build && kubectl apply -k k8s/dev\n\
+         apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n",
+    );
+    for app in &apps {
+        k.push_str(&format!("  - ../../apps/{}/k8s/overlays/dev\n", app.folder));
+    }
+    let mut files = Vec::new();
+    for service in &found {
+        k.push_str(&format!("  - {}.yaml\n", service.name));
+        let content = match service.name {
+            "postgres" => POSTGRES_K8S
+                .replace("# Postgres for the dev overlay only: one pod with a small volume.",
+                         "# One Postgres for every app in the dev cluster, with a small volume; databases.yaml makes each app's\n# database.")
+                .replace("            - name: POSTGRES_DB\n              value: {{db}}\n", "")
+                .replace(" -d \\\"$POSTGRES_DB\\\"", "")
+                .replace("name: {{name}}-secrets\n                  key: DB_USER", "name: postgres-credentials\n                  key: POSTGRES_USER")
+                .replace("name: {{name}}-secrets\n                  key: DB_PASSWORD", "name: postgres-credentials\n                  key: POSTGRES_PASSWORD")
+                .replace("{{image}}", POSTGRES_IMAGE),
+            "redis" => REDIS_K8S.replace("{{image}}", REDIS_IMAGE),
+            "kafka" => KAFKA_K8S.replace("{{image}}", KAFKA_IMAGE),
+            _ => MONGO_K8S.replace("{{image}}", MONGO_IMAGE),
+        };
+        files.push((dir.join(format!("{}.yaml", service.name)), content));
+    }
+    if !databases.is_empty() {
+        k.push_str("  - databases.yaml\n");
+        // A Job can't be changed once created, so its name follows the list: an app added later gets
+        // a new Job, and finished ones delete themselves.
+        let job = DATABASES_JOB
+            .replace("{{hash}}", &hash(&databases.join(" "))[..8])
+            .replace("{{image}}", POSTGRES_IMAGE)
+            .replace("{{databases}}", &databases.join(" "));
+        files.push((dir.join("databases.yaml"), job));
+        k.push_str(
+            "# The dev cluster's Postgres login, which each app's secrets.env (DB_USER, DB_PASSWORD) uses too.\n\
+             secretGenerator:\n  - name: postgres-credentials\n    literals:\n      - POSTGRES_USER=postgres\n      \
+             - POSTGRES_PASSWORD=postgres\n",
+        );
+    }
+    files.insert(0, (dir.join("kustomization.yaml"), k));
+    files
+}
+
+/// Writes the workspace's k8s/dev for the apps that have Kubernetes files now, and deletes its
+/// generated files that are no longer needed (all of them when no app has any), while unedited.
+pub(crate) fn refresh_workspace_k8s(root: &Path, force: bool, dry_run: bool, report: &mut Report, deleted: &mut Vec<String>) -> Result<()> {
+    let files = workspace_k8s_dev(root);
+    for (path, content) in &files {
+        write_generated(root, path, content, force, dry_run, report)?;
+    }
+    let dir = root.join("k8s/dev");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut stale: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file() && !files.iter().any(|(f, _)| f == p)).collect();
+        stale.sort();
+        for path in stale {
+            remove_generated(root, &path, dry_run, report, deleted)?;
+        }
+    }
+    if !dry_run {
+        prune_empty(root, &dir);
+    }
+    Ok(())
+}
+
+/// What happened to the workspace's k8s/dev, one line each.
+pub(crate) fn workspace_k8s_text(report: &Report, deleted: &[String], dry_run: bool) -> String {
+    let mut text = String::new();
+    for f in &report.written {
+        text.push_str(&format!("{} the workspace's {f}\n", if dry_run { "Would write" } else { "Wrote" }));
+    }
+    for f in deleted {
+        text.push_str(&format!("{} {f}\n", if dry_run { "Would delete" } else { "Deleted" }));
+    }
+    for f in &report.kept {
+        text.push_str(&format!("Kept the workspace's {f}: it has your edits. Rerun with --force to rewrite it.\n"));
+    }
+    text
+}
+
+const DATABASES_JOB: &str = r#"# Makes each app's database in the dev cluster's Postgres when it's missing, then exits.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: databases-{{hash}}
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: databases
+          image: {{image}}
+          env:
+            - name: PGHOST
+              value: postgres
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -q; do sleep 2; done
+              for db in {{databases}}; do
+                psql -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 || psql -c "CREATE DATABASE \"$db\""
+              done
+"#;
 
 /// The variable names in .env.example, in order.
 fn env_keys(project: &Project) -> Vec<String> {
@@ -1422,7 +1693,7 @@ spec:
 // ---------------------------------------------------------------------------------------------
 // CI
 
-fn github_actions(project: &Project) -> (PathBuf, String) {
+pub(crate) fn github_actions(project: &Project) -> (PathBuf, String) {
     let n = name(project);
     let mut s = GITHUB_ACTIONS
         .replace("{{about}}", "Builds and tests every push and pull request; on main, also publishes the image to GitHub's\n# container registry (ghcr.io) when the project has a Dockerfile.")
@@ -1430,13 +1701,16 @@ fn github_actions(project: &Project) -> (PathBuf, String) {
         .replace("{{distribution}}", &format!("build/install/{n}/"));
     if project.root.join("Dockerfile").exists() {
         s.push_str(&GITHUB_IMAGE_JOB.replace("{{name}}", &n));
+        if crate::deployment::deploys_app(project) {
+            s = crate::deployment::github(&s, &crate::deployment::Deployed::App(n));
+        }
     }
     (project.root.join(".github/workflows/ci.yml"), s)
 }
 
 /// The workspace's pipeline (ADR 0056): one build for every app and library, then an image for
 /// each app in `apps`.
-fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> (PathBuf, String) {
+pub(crate) fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> (PathBuf, String) {
     if target == "github-actions" {
         let mut s = GITHUB_ACTIONS
             .replace("{{about}}", "Builds and tests the workspace on every push and pull request; on main, also publishes an\n# image to GitHub's container registry (ghcr.io) for each app with a Dockerfile.")
@@ -1445,6 +1719,10 @@ fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> (PathBuf, S
             .replace("{{distribution}}", "|\n            settings.gradle.kts\n            apps/*/build/install/");
         if !apps.is_empty() {
             s.push_str(&GITHUB_IMAGES_JOB.replace("{{apps}}", &apps.join(", ")));
+            let deployed = crate::deployment::deployed_apps(root);
+            if crate::deployment::is_on(root) && !deployed.is_empty() {
+                s = crate::deployment::github(&s, &crate::deployment::Deployed::Workspace(deployed));
+            }
         }
         (root.join(".github/workflows/ci.yml"), s)
     } else {
@@ -1453,6 +1731,10 @@ fn workspace_pipeline(root: &Path, target: &str, apps: &[String]) -> (PathBuf, S
             .replace("{{artifacts}}", "[apps/*/build/install/, \"**/build/reports/tests/\"]");
         if !apps.is_empty() {
             s.push_str(&GITLAB_IMAGES_JOB.replace("{{apps}}", &apps.join(", ")));
+            let deployed = crate::deployment::deployed_apps(root);
+            if crate::deployment::is_on(root) && !deployed.is_empty() {
+                s = crate::deployment::gitlab(&s, &crate::deployment::Deployed::Workspace(deployed));
+            }
         }
         (root.join(".gitlab-ci.yml"), s)
     }
@@ -1578,13 +1860,16 @@ const GITHUB_IMAGES_JOB: &str = r#"
             ghcr.io/${{ github.repository }}/${{ matrix.app }}:latest
 "#;
 
-fn gitlab_ci(project: &Project) -> (PathBuf, String) {
+pub(crate) fn gitlab_ci(project: &Project) -> (PathBuf, String) {
     let n = name(project);
     let mut s = GITLAB_CI
         .replace("{{about}}", "Builds and tests every push and merge request; on the default branch, also publishes the image\n# to the project's container registry when the project has a Dockerfile.")
         .replace("{{artifacts}}", &format!("[build/install/{n}/, build/reports/tests/]"));
     if project.root.join("Dockerfile").exists() {
         s.push_str(&GITLAB_IMAGE_JOB.replace("{{name}}", &n));
+        if crate::deployment::deploys_app(project) {
+            s = crate::deployment::gitlab(&s, &crate::deployment::Deployed::App(n));
+        }
     }
     (project.root.join(".gitlab-ci.yml"), s)
 }
@@ -1662,14 +1947,14 @@ image:
 // Writing, without losing edits
 
 #[derive(Default)]
-struct Report {
-    written: Vec<String>,
-    unchanged: Vec<String>,
-    kept: Vec<String>,
+pub(crate) struct Report {
+    pub(crate) written: Vec<String>,
+    pub(crate) unchanged: Vec<String>,
+    pub(crate) kept: Vec<String>,
 }
 
 impl Report {
-    fn text(&self, dry_run: bool) -> String {
+    pub(crate) fn text(&self, dry_run: bool) -> String {
         let verb = if dry_run { "Would write" } else { "Wrote" };
         let mut s = String::new();
         for f in &self.written {
@@ -1710,7 +1995,7 @@ fn unedited(existing: &str) -> Option<bool> {
     Some(recorded == hash(body.trim_end()))
 }
 
-fn write_generated(root: &Path, path: &Path, content: &str, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
+pub(crate) fn write_generated(root: &Path, path: &Path, content: &str, force: bool, dry_run: bool, report: &mut Report) -> Result<()> {
     let relative = path.strip_prefix(root).unwrap_or(path).display().to_string().replace('\\', "/");
     let is_secrets = path.file_name().is_some_and(|f| f == "secrets.env");
     let new = if is_secrets { content.to_string() } else { stamped(content) };
