@@ -3497,8 +3497,91 @@ public final class MarlinProcessor extends AbstractProcessor {
             for (String module : ownModules) {
                 writeResource(besideModule(module, MODULE_POINTER), copy + "\n");
             }
+            writeNativeMetadata(ownModules.iterator().next());
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot write Black Marlin metadata: " + e.getMessage());
+        }
+    }
+
+    /**
+     * The reflection a native image needs for JSON (ADR 0046, phase 3): Jackson reads records'
+     * components, enums' constants and sealed types' annotations by reflection, and native-image
+     * keeps only what's registered. The types are the ones the processor already knows reach JSON:
+     * every record, enum and sealed interface in the API schemas (routes, services, clients, Kafka
+     * events) and the queue workers' payloads. Written to
+     * META-INF/native-image/marlin/<package>/reachability-metadata.json, where native-image finds
+     * it on the classpath; a JVM run never reads it.
+     */
+    private void writeNativeMetadata(String module) throws IOException {
+        Set<String> types = new TreeSet<>();
+        Set<String> seen = new HashSet<>();
+        var elements = processingEnv.getElementUtils();
+        for (String name : List.copyOf(java.util.stream.Stream.of(schemaJson.keySet(), enumJson.keySet(), unionJson.keySet())
+                .flatMap(Set::stream).toList())) {
+            TypeElement type = elements.getTypeElement(name);
+            if (type != null) {
+                nativeType(type.asType(), types, seen);
+            }
+        }
+        for (QueueWorkers.Method worker : workerMethods.values()) {
+            if (worker != null && !worker.method().getParameters().isEmpty()) {
+                nativeType(worker.method().getParameters().getFirst().asType(), types, seen);
+            }
+        }
+        if (types.isEmpty()) {
+            return;
+        }
+        StringBuilder json = new StringBuilder("{\n  \"reflection\": [\n");
+        boolean first = true;
+        for (String type : types) {
+            json.append(first ? "" : ",\n").append("    {\"type\": ").append(q(type))
+                .append(", \"allDeclaredFields\": true, \"allDeclaredMethods\": true, \"allDeclaredConstructors\": true}");
+            first = false;
+        }
+        json.append("\n  ]\n}\n");
+        TypeElement type = elements.getTypeElement(module);
+        String pkg = type == null ? "app" : elements.getPackageOf(type).getQualifiedName().toString();
+        writeResource("META-INF/native-image/marlin/" + (pkg.isEmpty() ? "app" : pkg) + "/reachability-metadata.json", json.toString());
+    }
+
+    /** Adds {@code type}'s records, enums and sealed interfaces, with what they contain, by binary name. */
+    private void nativeType(TypeMirror type, Set<String> out, Set<String> seen) {
+        if (type.getKind() == TypeKind.ARRAY) {
+            nativeType(((javax.lang.model.type.ArrayType) type).getComponentType(), out, seen);
+            return;
+        }
+        if (type.getKind() != TypeKind.DECLARED) {
+            return;
+        }
+        DeclaredType declared = (DeclaredType) type;
+        for (TypeMirror argument : declared.getTypeArguments()) {
+            nativeType(argument, out, seen);
+        }
+        TypeElement element = (TypeElement) declared.asElement();
+        String name = processingEnv.getElementUtils().getBinaryName(element).toString();
+        if (!seen.add(name) || name.startsWith("java.") || name.startsWith("javax.")) {
+            return;
+        }
+        switch (element.getKind()) {
+            case RECORD -> {
+                out.add(name);
+                element.getRecordComponents().forEach(c -> nativeType(c.asType(), out, seen));
+            }
+            case ENUM -> out.add(name);
+            case INTERFACE -> {
+                if (element.getModifiers().contains(Modifier.SEALED)) {
+                    out.add(name);
+                    element.getPermittedSubclasses().forEach(p -> nativeType(p, out, seen));
+                }
+            }
+            case CLASS -> {
+                if (element.getModifiers().contains(Modifier.SEALED)) {
+                    out.add(name);
+                    element.getPermittedSubclasses().forEach(p -> nativeType(p, out, seen));
+                }
+            }
+            default -> {
+            }
         }
     }
 

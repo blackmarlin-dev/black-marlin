@@ -221,6 +221,40 @@ this programme measures a path that's already safe.
   run with status 1 and no message: `$([ "$waited" -gt 0 ] && echo ...)` failed inside an
   assignment under `set -e`. Runs had only passed when the first app needed a cool-down.
 
+- **Native images, checked in CI (2026-12-25).** Marlin had never been built natively; the CI job
+  was switched off. Five things stood in the way:
+  - **Logging.** The JDK sets up Marlin's `System.LoggerFinder` while native-image builds the
+    image, and some JDK classes keep a logger in a static field. `marlin-logging` declares those
+    classes initialized at build time. That's safe: they hold no settings, and a logger's level is
+    looked up on first use.
+  - **Helidon.** Its service registry loads its descriptors by name from `META-INF/helidon`. A
+    new module, `marlin-native`, brings Helidon's GraalVM extension. Apps add it with
+    `nativeImageCompileOnly`, so it's on the native-image classpath only and the JVM build, its
+    distribution and its Docker image don't carry it.
+  - **JSON.** Jackson reads records' components by reflection. The processor writes
+    `META-INF/native-image/marlin/<package>/reachability-metadata.json` with every record, enum and
+    sealed type in the API schemas (routes, services, clients, Kafka events) and the queue workers'
+    payloads, by binary name. It's a list the processor already had, written at compile time; no
+    scanning.
+  - **Resources.** `application-<profile>.yml` and `META-INF/marlin` (the API metadata, the data
+    catalogs, Swagger UI's files) are read by computed names. `marlin-core` lists them.
+  - **The Gradle plugin.** GraalVM's plugin 0.10.6 breaks Gradle's configuration cache, which
+    Marlin's builds use. `marlin add native` now uses 1.1.21 and adds `marlin-native`, and
+    `marlin build --native` names the fix when it can't find `native-image`.
+
+  `scripts/native-check.sh`, which CI's native job runs, builds hello-modules and a generated app
+  (`new`, `g res`, `add native`) natively. It checks them over HTTP: JSON in and out, validation,
+  malformed bodies, 401 and 404, the dev profile's docs and Dev UI, and the graceful stop.
+
+  The `frameworks` suite gains `marlin-native`, the same app with marlin-data and Postgres, and
+  `-Xmx512m` like the JVM apps. In run 2026-12-25-1550 (each app started at full speed), the native app answered its first
+  request in 91 ms against 1,106 for the JVM and 456 with the AOT cache, and its first database
+  query in 168 ms against 1,350 and 699. It idled at 37 MB against 196 and 131, and peaked at 194 MB
+  under load against 559 and 740. The binary is 58 MB with no JDK beside it. The CPU was held back
+  before each app's load ended, so that run's requests per second don't count; throughput waits for
+  a run at full speed. On macOS, the first start of a new binary also waits about a second while
+  the system scans it, so the suite's median of three starts is what to read.
+
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.
 - Rewriting Helidon's HTTP parsing: Marlin builds on it (ADR 0013); problems found there go

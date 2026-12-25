@@ -15,6 +15,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `-XX:AOTCache=/app/app.aot` in it. In the frameworks suite, the first response came 1,011 → 412
   ms after launch and idle memory went 196 → 131 MB (run `2026-12-25-1414`, each app started at
   full speed).
+- **Native images work (ADR 0046, phase 3):** `marlin add native` and `marlin build --native`
+  now build an app that runs: Marlin's logging, Helidon's service registry, the records Jackson
+  reads and the profile files are all declared for GraalVM, the processor writing the records' list
+  at compile time. `marlin add native` adds `nativeImageCompileOnly("dev.blackmarlin:marlin-native")`
+  and the GraalVM plugin 1.1.21 (0.10.6 broke Gradle's configuration cache); in an app that already
+  has native, add both by hand. CI builds hello-modules and a generated app natively and checks them
+  over HTTP (`scripts/native-check.sh`). In the frameworks suite, the native app answered first in
+  91 ms (1,106 on the JVM) and idled at 37 MB (196), run `2026-12-25-1550`.
 - **Request bodies cost their size (ADR 0046, phase 2):** reading a body used to allocate 16 KB
   however small it was; it now reads into an array the size of the Content-Length. A request
   with a JSON body allocates 71% less in process (21,821 → 6,261 bytes, JMH). JSON responses are

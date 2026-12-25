@@ -1,0 +1,7 @@
+{
+  "comment": "The resources a Black Marlin app reads by computed names, which a native image keeps only when they're listed: each profile's application-<profile>.yml, and META-INF/marlin (the API metadata, the data catalogs, Swagger UI's files).",
+  "resources": [
+    {"glob": "application*.yml"},
+    {"glob": "META-INF/marlin/**"}
+  ]
+}
