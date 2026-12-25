@@ -41,6 +41,9 @@ Every `run.sh` checks the machine before recording (`guard.sh`): the load averag
 processes, thermal throttling, Low Power Mode and battery on macOS, the CPU governor on Linux. A
 failed check stops the run; `--force` records anyway and marks the report as forced. A run that
 slowed down by its end is marked too. Smoke runs skip the check, since their numbers mean nothing.
+The frameworks suite also waits before each app, up to 600 s (`--cool <seconds>`), for the CPU to
+come back to full speed and the load to settle, since the app before heats a laptop; a report table
+shows each app's machine before and after its load.
 
 ## Finding where the time goes
 

@@ -16,7 +16,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
   of the request path in process, routing and JSON, each with bytes allocated per operation; CI
   runs them once each. `tests/engines` gains an allocation-per-request test against a recorded
   baseline, and `benchmarks/PROFILING.md` shows contributors how to profile with JFR and
-  async-profiler and how to propose a speed-up.
+  async-profiler and how to propose a speed-up. The frameworks suite waits before each app for
+  the CPU to come back to full speed (`--cool <seconds>`, default 600), since the app before heats
+  a laptop, and its report says whether each app kept full speed.
 - **marlin seed (ADR 0060, phase 1):** fills the dev database with made-up rows from the
   `@Table` records: parents before the tables that point at them, many-to-many tables too, values
   that fit each column's type and size, enum constants and `@Stored` codes, new values for unique
