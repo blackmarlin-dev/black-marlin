@@ -11,7 +11,7 @@ Guidance for AI coding agents working on the Black Marlin repository itself. (Ap
 | Engine contract tests | `tests/engines` | `./gradlew :tests:engines:test` (every engine runs one suite; add a test here for engine behaviour) |
 | Fuzz tests (request parsers) | `tests/fuzz` | `./gradlew :tests:fuzz:test` replays saved inputs; `scripts/fuzz.sh [30s] [target]` fuzzes with Jazzer (add a target when Marlin parses new request input) |
 | MongoDB integration tests | `tests/mongo` | `./gradlew :tests:mongo:test` (Testcontainers; needs Docker) |
-| Benchmarks | `benchmarks/*` | `benchmarks/engines/run.sh --smoke`, or without `--smoke` when oha is installed; `benchmarks/data/run.sh [--smoke]` and `benchmarks/frameworks/run.sh [--smoke]` (Docker; frameworks also needs Node and Python) |
+| Benchmarks | `benchmarks/*` | `benchmarks/engines/run.sh --smoke`, or without `--smoke` when oha is installed; `benchmarks/data/run.sh [--smoke]` and `benchmarks/frameworks/run.sh [--smoke]` (Docker; frameworks also needs Node and Python); `benchmarks/jmh/run.sh [--smoke] [--only <regex>]` for the hot paths. Each refuses a busy or throttled machine unless `--force`; see `benchmarks/PROFILING.md` |
 | Examples | `examples/*` | `./gradlew :examples:hello-modules:run --args="--profile=dev"` |
 | CLI (Rust) | `cli/` | `cd cli && cargo test && cargo build` |
 | Docs site | `docs-site/` | `cd docs-site && npm run build` |

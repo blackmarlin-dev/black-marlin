@@ -68,6 +68,7 @@ include(
     // Benchmark apps (benchmarks/README.md)
     "benchmarks:engines",
     "benchmarks:data",
+    "benchmarks:jmh",
     "benchmarks:frameworks-marlin",
 )
 

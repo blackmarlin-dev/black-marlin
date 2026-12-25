@@ -1,0 +1,6 @@
+# The profile the JMH benchmarks start the app with: no request log, no Dev UI, no live reload.
+marlin:
+  log:
+    level: warn
+  dev:
+    enabled: false

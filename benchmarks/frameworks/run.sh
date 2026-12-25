@@ -8,6 +8,7 @@
 #   benchmarks/frameworks/run.sh --workers 4              # Node and Python processes (default: physical cores)
 #   benchmarks/frameworks/run.sh --skip-build             # reuse the last build of each app
 #   benchmarks/frameworks/run.sh --smoke                  # builds, starts and checks every app; no load
+#   benchmarks/frameworks/run.sh --force                  # record even if the machine check fails (marked forced)
 #
 # Needs a JDK 25, Node 20+, Python 3.10+, Docker and oha (brew install oha). Laptop numbers compare
 # frameworks on one machine; publish only runs on documented hardware (benchmarks/README.md).
@@ -26,6 +27,7 @@ pool=16
 port=18490
 build=true
 smoke=false
+force=false
 image="postgres:17-alpine"
 jvm_opts="-Xmx512m -XX:+UseCompactObjectHeaders"
 
@@ -41,7 +43,8 @@ while [ $# -gt 0 ]; do
     --port) port="$2"; shift 2 ;;
     --skip-build) build=false; shift ;;
     --smoke) smoke=true; starts=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --force) force=true; shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
 done
@@ -208,6 +211,12 @@ done
 docker exec -i "$container" psql -q -v ON_ERROR_STOP=1 -U bench -d bench <"$here/schema.sql" >/dev/null
 db_port="$(docker port "$container" 5432/tcp | head -1 | sed 's/.*://')"
 
+# shellcheck source=../guard.sh
+guard_force=$force
+guard_skip=$smoke
+. "$root/benchmarks/guard.sh"
+guard_check
+
 order='{"customer":"acme","lines":[{"sku":"A-1","quantity":2},{"sku":"B-7","quantity":1}]}'
 bad_order='{"customer":"","lines":[{"sku":"A-1","quantity":0}]}'
 # name | method | path | expected status
@@ -331,18 +340,18 @@ EOF
   versions+="| $f | $(app_version "$f") |"$'\n'
   stop_app
 done
+guard_after
 
 {
   echo "# Framework benchmark, $stamp"
   echo
   $smoke && echo "**Smoke run: every app built, started and checked once, without load.**" && echo
+  guard_banner
   echo "| Setting | Value |"
   echo "| --- | --- |"
-  echo "| Machine | $(uname -sm), $(sysctl -n machdep.cpu.brand_string 2>/dev/null || grep -m1 'model name' /proc/cpuinfo | cut -d: -f2) |"
-  echo "| Cores | $(sysctl -n hw.physicalcpu 2>/dev/null || nproc) physical, $(sysctl -n hw.ncpu 2>/dev/null || nproc) logical |"
-  echo "| Memory | $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )) GB |"
-  echo "| OS | $(uname -sr) |"
-  echo "| Java | $(java -version 2>&1 | head -1), \`$jvm_opts\` |"
+  guard_rows
+  echo "| Physical cores | $(sysctl -n hw.physicalcpu 2>/dev/null || nproc) |"
+  echo "| JVM options | \`$jvm_opts\` |"
   echo "| Node | $(node -v) |"
   echo "| Python | $(python3 -V 2>&1 | cut -d' ' -f2) |"
   echo "| Postgres | $image in Docker ($(docker info --format '{{.NCPU}} CPUs' 2>/dev/null)), 10,000 rows, a pool of $pool connections per process |"

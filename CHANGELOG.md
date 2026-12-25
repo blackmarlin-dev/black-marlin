@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Measuring performance (ADR 0046, phase 1):** every benchmark's `run.sh` now checks the
+  machine first and refuses to record on a busy, throttled, battery-powered or Low Power Mode
+  machine unless `--force`, which marks the report. `benchmarks/jmh` adds JMH micro-benchmarks
+  of the request path in process, routing and JSON, each with bytes allocated per operation; CI
+  runs them once each. `tests/engines` gains an allocation-per-request test against a recorded
+  baseline, and `benchmarks/PROFILING.md` shows contributors how to profile with JFR and
+  async-profiler and how to propose a speed-up.
 - **marlin seed (ADR 0060, phase 1):** fills the dev database with made-up rows from the
   `@Table` records: parents before the tables that point at them, many-to-many tables too, values
   that fit each column's type and size, enum constants and `@Stored` codes, new values for unique

@@ -18,6 +18,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew build
 
+  jmh:
+    name: Micro-benchmarks (smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      # One short iteration of each: catches benchmarks that break. CI machines aren't quiet, so no numbers are kept.
+      - run: benchmarks/jmh/run.sh --smoke
+
   fuzz:
     name: Fuzz the request parsers (30 s each)
     runs-on: ubuntu-latest
