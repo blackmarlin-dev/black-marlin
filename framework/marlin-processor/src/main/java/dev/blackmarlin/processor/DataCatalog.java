@@ -25,9 +25,11 @@ final class DataCatalog {
      *
      * @param sqlType the snapshot's type, or null without a snapshot
      * @param markers such as {@code id}, {@code version}, {@code tenant}, {@code encrypted}
+     * @param values  for an enum, what the column holds: its {@code @Stored} values, or its
+     *                constants' names; null for anything else. {@code marlin seed} picks from them.
      */
     record Column(String component, String javaType, String column, String sqlType, Boolean nullable, String defaultValue,
-                  List<String> markers) {
+                  List<String> markers, List<String> values) {
     }
 
     /** A declared @Index or @Unique. */
@@ -109,7 +111,8 @@ final class DataCatalog {
                     .append(", \"javaType\": ").append(str(c.javaType())).append(", \"column\": ").append(str(c.column()))
                     .append(", \"sqlType\": ").append(str(c.sqlType())).append(", \"nullable\": ").append(c.nullable())
                     .append(", \"default\": ").append(str(c.defaultValue())).append(", \"markers\": ")
-                    .append(strings(c.markers())).append('}');
+                    .append(strings(c.markers())).append(", \"values\": ")
+                    .append(c.values() == null ? "null" : strings(c.values())).append('}');
             }
             s.append("], \"declaredIndexes\": [");
             for (int i = 0; i < e.declared().size(); i++) {

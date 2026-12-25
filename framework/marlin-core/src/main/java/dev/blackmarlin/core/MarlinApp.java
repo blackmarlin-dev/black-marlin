@@ -83,6 +83,7 @@ public final class MarlinApp {
     private String basePackage = "";
     private final Map<String, String> startupLinks = new java.util.LinkedHashMap<>();
     private final Map<String, StartupTask> beforeListen = new java.util.LinkedHashMap<>();
+    private final Map<String, OneOff.Registered> commands = new java.util.LinkedHashMap<>();
     private final Map<String, java.util.function.Consumer<RunningApp>> afterListen = new java.util.LinkedHashMap<>();
     private final Map<String, Runnable> onShutdown = new java.util.LinkedHashMap<>();
     private final dev.blackmarlin.core.http.EventChannels eventChannels = new dev.blackmarlin.core.http.EventChannels();
@@ -100,6 +101,22 @@ public final class MarlinApp {
         STARTING,
         READY,
         STOPPING
+    }
+
+    /**
+     * A one-off command a module adds, such as {@code seed} from marlin-data. It runs instead of
+     * the server; see {@link #command}.
+     */
+    @FunctionalInterface
+    public interface Command {
+
+        /**
+         * Runs the command. What it prints goes to the console of whoever ran it.
+         *
+         * @return the exit code: 0 when it worked
+         * @throws Exception to fail with exit code 1 and the exception's message
+         */
+        int run() throws Exception;
     }
 
     /**
@@ -447,6 +464,26 @@ public final class MarlinApp {
     }
 
     /**
+     * Adds a one-off command. Started with {@code --marlin.run=<name>} (which {@code marlin seed}
+     * and the like pass), the app installs its features and runs its startup tasks, such as
+     * migrations, then runs the command instead of listening, and exits with its code. Features
+     * call this from {@code install}.
+     *
+     * @param name        what {@code --marlin.run} names, such as {@code seed}
+     * @param description one line for the list an unknown name prints
+     * @param command     the work
+     * @return this app
+     */
+    public MarlinApp command(String name, String description, Command command) {
+        assertNotStarted();
+        OneOff.Registered before = commands.putIfAbsent(name, new OneOff.Registered(description, command));
+        if (before != null) {
+            throw new IllegalStateException("Two modules add a command named '" + name + "'. Keep one of them.");
+        }
+        return this;
+    }
+
+    /**
      * Serves {@code protocol} beside HTTP, such as gRPC (ADR 0037). Features call this from
      * {@code install}; the engine refuses to start if it can't serve it.
      *
@@ -615,6 +652,11 @@ public final class MarlinApp {
             } catch (Exception e) {
                 throw new IllegalStateException("Startup task '" + task.getKey() + "' failed: " + e.getMessage(), e);
             }
+        }
+        java.util.Optional<String> oneOff = OneOff.requested(config);
+        if (oneOff.isPresent()) {
+            OneOff.run(oneOff.get(), commands);
+            return null;
         }
 
         authenticators = distinct(dev.blackmarlin.core.access.Authenticator.class);

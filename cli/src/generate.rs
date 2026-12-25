@@ -113,6 +113,7 @@ pub enum Kind {
     Consumer,
     Grpc,
     GrpcClient,
+    Seed,
 }
 
 impl Kind {
@@ -138,10 +139,11 @@ impl Kind {
             "consumer" | "cons" => Kind::Consumer,
             "grpc" => Kind::Grpc,
             "grpc-client" => Kind::GrpcClient,
+            "seed" | "seeder" => Kind::Seed,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co, c), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client or test."
+                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed or test."
             ),
         })
     }
@@ -161,6 +163,7 @@ impl Kind {
             Kind::Consumer => "Consumer",
             Kind::Grpc => "GrpcService",
             Kind::GrpcClient => "GrpcClientModule",
+            Kind::Seed => "Seeder",
             _ => "",
         }
     }
@@ -191,6 +194,7 @@ impl Kind {
             // A gRPC service answers calls from outside, like a controller, and sits with them.
             Kind::Grpc => Role::Controller,
             Kind::GrpcClient => Role::Client,
+            Kind::Seed => Role::Service,
         }
     }
 }
@@ -242,6 +246,9 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
     if kind == Kind::MongoMigration && !uses_mongo(project) {
         added = Some(("mongo", crate::capabilities::add(project, "mongo", args.dry_run)?));
+    }
+    if kind == Kind::Seed && !has_postgres(project) {
+        bail!("a seeder writes rows with Db, from marlin-data. Run `marlin add postgres` first, then `marlin g seed {}`.", args.name);
     }
     if matches!(kind, Kind::Grpc | Kind::GrpcClient) && !uses_grpc(project) {
         added = Some(("grpc", crate::capabilities::add(project, "grpc", args.dry_run)?));
@@ -468,6 +475,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Exception => t::EXCEPTION,
         Kind::Validator => t::VALIDATOR,
         Kind::Client => t::CLIENT,
+        Kind::Seed => t::SEEDER,
         Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
     };
     let secured = has_security(project);
@@ -495,7 +503,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     let key = match kind {
         Kind::Module => Some("imports"),
         Kind::Controller => Some("controllers"),
-        Kind::Service | Kind::Repository | Kind::Guard | Kind::Validator | Kind::Client => Some("providers"),
+        Kind::Service | Kind::Repository | Kind::Guard | Kind::Validator | Kind::Client | Kind::Seed => Some("providers"),
         _ => None,
     };
     if let Some(key) = key {
@@ -510,6 +518,24 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
             }),
             None => plan.notes.push(format!("no module found above {}; add {class} to a module's {key} by hand", project.relative(&dir))),
         }
+    }
+    if kind == Kind::Seed && !has_module(&dir) {
+        // Seeders write through Db, which the root module doesn't import: they get a module that does.
+        plan.registrations.retain(|r| r.class_simple != class);
+        let (db_class, db_import) = crate::capabilities::database_module(project, &mut plan.files);
+        let mut imports = vec![db_import.trim_end().to_string(), "import dev.blackmarlin.annotations.Module;".to_string()];
+        imports.sort();
+        plan.files.push((dir.join("SeedModule.java"), format!(
+            "package {pkg};\n\n{}\n\n/** The seeders `marlin seed` runs, lowest order() first, and the Db they write through. */\n\
+             @Module(imports = {db_class}.class, providers = {class}.class)\npublic final class SeedModule {{\n}}\n",
+            imports.join("\n")
+        )));
+        plan.registrations.push(Registration {
+            module_file: project.root_module_file(),
+            key: "imports",
+            class_simple: "SeedModule".into(),
+            class_fqn: format!("{pkg}.SeedModule"),
+        });
     }
     if matches!(kind, Kind::Interceptor | Kind::Middleware) {
         plan.notes.push(format!("register it in Main with .use(new {class}())"));
@@ -1124,6 +1150,9 @@ fn target_dir(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Path
         resolve_path(project, p)?
     } else if let Some(current) = current_package_dir(project) {
         current
+    } else if kind == Kind::Seed {
+        // Seeders sit together: they're data, not a feature.
+        return Ok(project.base_dir().join("seed"));
     } else if args.flat || kind.is_part() {
         project.base_dir()
     } else {
@@ -1232,6 +1261,16 @@ fn current_package_dir(project: &Project) -> Option<PathBuf> {
 }
 
 /// The nearest `*Module.java` with `@Module`, from `start` up to the base package, else AppModule.
+/// Whether `dir` itself holds a @Module class.
+fn has_module(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().map(|e| e.path()).any(|p| {
+            p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("Module.java"))
+                && std::fs::read_to_string(&p).is_ok_and(|s| s.contains("@Module"))
+        })
+    })
+}
+
 fn nearest_module(project: &Project, start: &Path) -> Option<PathBuf> {
     let base = project.base_dir();
     let mut dir = Some(start.to_path_buf());
@@ -1900,6 +1939,32 @@ mod tests {
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
         GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None, workspace: Default::default() }
+    }
+
+    #[test]
+    fn seeders_sit_together_and_register_as_providers() {
+        let p = project_in("layer", "-seed");
+        let planned = super::plan(&p, Kind::Seed, &args("admin-account", None)).unwrap();
+        let source = file(&planned, &p, "seed/AdminAccountSeeder.java");
+        assert!(source.contains("package com.acme.shop.seed;") && source.contains("public class AdminAccountSeeder implements Seeder"), "{source}");
+        assert!(source.contains("public void seed()") && source.contains("on conflict do nothing"), "{source}");
+        // The first seeder gets a module that imports the Db, and the root module imports that.
+        let module = file(&planned, &p, "seed/SeedModule.java");
+        assert!(module.contains("import com.acme.shop.database.DatabaseModule;\nimport dev.blackmarlin.annotations.Module;"), "{module}");
+        assert!(module.contains("@Module(imports = DatabaseModule.class, providers = AdminAccountSeeder.class)"), "{module}");
+        let registration = planned.registrations.first().expect("registered");
+        assert_eq!((registration.key, registration.class_simple.as_str()), ("imports", "SeedModule"));
+        assert!(registration.module_file.ends_with("AppModule.java"));
+        // Later seeders go in that module.
+        std::fs::create_dir_all(p.base_dir().join("seed")).unwrap();
+        std::fs::write(p.base_dir().join("seed/SeedModule.java"), &module).unwrap();
+        let planned = super::plan(&p, Kind::Seed, &args("catalogue", None)).unwrap();
+        file(&planned, &p, "seed/CatalogueSeeder.java");
+        assert!(!planned.files.iter().any(|(f, _)| f.ends_with("SeedModule.java")));
+        let registration = planned.registrations.first().expect("registered");
+        assert_eq!((registration.key, registration.class_simple.as_str()), ("providers", "CatalogueSeeder"));
+        assert!(registration.module_file.ends_with("seed/SeedModule.java"));
+        assert_eq!(Kind::parse("seeder").unwrap(), Kind::Seed);
     }
 
     #[test]

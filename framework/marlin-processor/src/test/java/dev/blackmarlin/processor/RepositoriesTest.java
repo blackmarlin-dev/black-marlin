@@ -394,6 +394,14 @@ class RepositoriesTest {
     }
 
     @Test
+    void otherProvidersThatNeedADbAreNotCalledRepositories() {
+        compile(
+            "AppModule", "@Module(providers = RolesSeeder.class) public final class AppModule {}",
+            "RolesSeeder", "public class RolesSeeder implements Seeder { public RolesSeeder(Db db) {} public void seed() {} }")
+            .assertError("RolesSeeder needs a Db, but AppModule doesn't provide one", "marlin add postgres");
+    }
+
+    @Test
     void unlistedRepositoriesAreAWarning() {
         Compilation compilation = compile(
             "AppModule", "@Module public final class AppModule {}",

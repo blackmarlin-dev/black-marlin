@@ -29,6 +29,7 @@ mod rename_package;
 mod run;
 mod secrets;
 mod security;
+mod seed;
 mod services;
 mod scaffold;
 mod style;
@@ -237,6 +238,10 @@ enum Command {
         #[command(subcommand)]
         action: ContractsAction,
     },
+
+    /// Fill the dev database with made-up rows from the @Table records, after the app's seeders
+    /// (`marlin g seed <name>`). Refuses the prod profile.
+    Seed(seed::SeedArgs),
 
     /// Database tools: `marlin db sync` writes db/schema.json, which the build checks entities against.
     Db {
@@ -737,6 +742,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 contracts::publish(&project, repository.as_deref(), version.as_deref(), breaking.as_deref()).map(Some)
             }
         },
+        Command::Seed(args) => {
+            let project = project::Project::find(dir.as_deref())?;
+            seed::run(&project, &args).map(Some)
+        }
         Command::Db { action } => {
             let project = project::Project::find(dir.as_deref())?;
             match action {
