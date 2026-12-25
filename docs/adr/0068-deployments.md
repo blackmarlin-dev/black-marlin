@@ -1,6 +1,6 @@
 # 0068. Deployments: from an image to staging and production, in one repository or many
 
-**Status:** accepted (phase 1 before launch; phases 2–6 after) · **Date:** 2026-12-25 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0056](0056-workspaces-and-libraries.md), [0024](0024-typed-config-live-values-and-secrets.md)
+**Status:** accepted (phase 1 and the branch flow before launch; phases 2–6 after) · **Date:** 2026-12-25, amended 2026-12-25 (branches per environment) · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0056](0056-workspaces-and-libraries.md), [0024](0024-typed-config-live-values-and-secrets.md)
 
 ## Context
 `marlin add docker`, `kubernetes`, `github-actions` and `gitlab-ci` write the files that build an
@@ -37,23 +37,54 @@ the common answer work out of the box and keep the others one flag away.
 `marlin add deployment` puts the default choices together. The commands that exist stay as
 building blocks: `marlin add docker` and `marlin add kubernetes` work on their own, as before.
 
-### Environments
-| | Where | What runs the services | How it's deployed |
-| --- | --- | --- | --- |
-| dev | your machine | compose.yaml, or `k8s/overlays/dev` in a local cluster | by hand |
-| staging | a cluster | your managed or shared services | every push to main |
-| prod | a cluster | your managed services | a `v*` tag, after approval |
+### Environments, one branch each
+By default each environment follows a branch, and a change reaches production by being merged
+from one to the next:
 
+```
+feature/*  ──merge──►  develop  ──merge──►  staging  ──merge──►  main
+                          │                    │                   │
+                       dev env            staging env          prod env
+```
+
+| | Branch (default) | What runs the services | Deployed |
+| --- | --- | --- | --- |
+| local | any | compose.yaml, or `k8s/overlays/dev` in a local cluster | by hand |
+| dev | `develop` | the services in `k8s/overlays/dev` (in a workspace, the root `k8s/dev`): throwaway, in the cluster | every push to the branch |
+| staging | `staging` | your managed or shared services | every push to the branch |
+| prod | `main` | your managed services | every push to the branch, after approval |
+
+- **Feature branches and pull requests build and test only.** Merging a pull request into
+  `develop` deploys dev; merging `develop` into `staging` deploys staging; merging `staging` into
+  `main` deploys prod.
+- **Branch names are settings.** `marlin add deployment --dev-branch dev --staging-branch release
+  --prod-branch master` (or `development`, and so on) records them in marlin.yml as `deploy-branches:
+  dev release master`, and the pipeline is written with them. `marlin add deployment` creates the
+  missing branches locally from the current commit and prints the `git push` that publishes them;
+  it never pushes.
+- **dev runs the prod profile too,** with its overlay's in-cluster Postgres, Redis, Kafka or
+  MongoDB, so it needs no managed services and exposes no Dev UI. Its settings are dev defaults,
+  so `APP_SECRETS` is optional there: without it, `secrets.env.example`'s values are used.
 - **staging is shaped like prod, not like dev.** Its overlay runs one replica with no
   PodDisruptionBudget; everything else is the base, the same as prod. It runs the `prod`
   profile: staging differs from prod in its values (URLs, passwords), which come from its
   `secrets.env`, not in a profile of its own.
-- **Production gets the image staging tested.** The image is built once, on main. staging deploys
-  it by digest; a `v*` tag on that commit deploys the same digest to prod. Tagging a commit main
-  never built fails and says so: nothing is rebuilt for production.
+- **Production gets the image staging tested.** Images are tagged with the commit and with its
+  source tree (`git rev-parse HEAD^{tree}`). Merging `staging` into `main` without other changes
+  gives `main` the same tree, so the prod job finds the image staging ran and deploys that digest
+  instead of building again. When the trees differ (a hotfix merged straight into `main`), the job
+  builds the image and says that prod is running a build staging didn't.
 - **Approval** for prod uses the CI's own controls: a GitHub environment named `prod` with
   required reviewers, or a manual job on GitLab (protected environments add approvers on paid
-  tiers).
+  tiers). staging can be given reviewers the same way.
+- **Hotfixes** go from a branch off `main` into `main`; then `main` is merged back into `staging`
+  and `develop`. The deployment guide shows the commands.
+- **Trunk-based teams** keep the flow phase 1 built with `--flow trunk`: every push to main
+  deploys staging, and a `v*` tag on a commit main built deploys the same digest to prod. dev is
+  then local only.
+
+Environments may share one cluster in separate namespaces (`KUBE_NAMESPACE` per environment) or
+use a cluster each (`KUBE_CONFIG` per environment).
 
 ### A workspace's dev overlay runs each service once
 In a workspace, an app's `k8s/overlays/dev` holds only the app: one replica, its secrets, the
@@ -85,7 +116,8 @@ marlin new shop --deploy kubernetes --ci github
 marlin remove deployment           # the pipeline stops deploying; Docker and k8s files stay
 ```
 It writes what's missing (the Dockerfile, the `k8s/` files, the pipeline), records
-`deploy: kubernetes` in marlin.yml, and adds two deploy jobs to the pipeline. In a workspace,
+`deploy: kubernetes` in marlin.yml, and adds the deploy jobs to the pipeline: dev, staging and
+prod (staging and prod with `--flow trunk`). In a workspace,
 `deploy:` goes in the workspace's marlin.yml, and the one pipeline deploys every app that has a
 Dockerfile and a staging overlay. Run in one app, it adds that app; run at the root, every app.
 
@@ -102,12 +134,13 @@ steps are the same in GitHub Actions, in GitLab CI and on your machine:
    as `ORDERS_SECRETS`), then **checks it has every key `secrets.env.example` lists**. A missing
    key fails the deployment and names the key and where to set it; an empty one is a warning.
 3. Applies the overlay through a temporary kustomization that sets the image to the digest, and
-   the namespace when `KUBE_NAMESPACE` is set.
+   the namespace when `KUBE_NAMESPACE` is set. A workspace's dev applies the root `k8s/dev` once,
+   with every app's image (`orders=<image>@<digest> billing=...`), since its services are shared.
 4. Waits for the rollout. **When it fails, it rolls back** (`kubectl rollout undo`) and fails the
    job.
 
-Values are CI secrets scoped to each environment: GitHub environment secrets in `staging` and
-`prod`, or GitLab CI/CD variables scoped to those environments. Nothing secret is committed;
+Values are CI secrets scoped to each environment: GitHub environment secrets in `dev`, `staging`
+and `prod`, or GitLab CI/CD variables scoped to those environments. Nothing secret is committed;
 `secrets.env` stays git-ignored, as now.
 
 A rollback after a good rollout is the previous deployment again: re-run an earlier deploy job,
@@ -145,10 +178,13 @@ nothing special in phase 1. Its one real difference, a separate GitOps environme
 comes with Argo CD.
 
 ## Phases
+
 1. **Before launch:** the staging overlay; the workspace's `k8s/dev`; `marlin add deployment`,
    `marlin remove deployment` and `marlin new --deploy kubernetes`; push delivery from GitHub
    Actions and GitLab CI with promotion by digest, the secrets check and rollback on a failed
-   rollout.
+   rollout. Then, also before launch, **the branch flow**: `develop` → dev, `staging` → staging,
+   `main` → prod, with configurable branch names, promotion by source tree, dev deployments of
+   the dev overlay (a workspace's root `k8s/dev`), and the phase-1 flow kept as `--flow trunk`.
 2. **Argo CD:** `--delivery argocd` writes Application or ApplicationSet files; the pipeline's
    last step updates the image in git instead of applying it; `--gitops-repo` for a separate
    environment repository.
@@ -164,7 +200,8 @@ comes with Argo CD.
    asked for.
 
 Also after launch: deploying only the apps a commit changed (with the apps that use a changed
-library), which needs reproducible images first.
+library), which needs reproducible images first; and preview environments, a namespace per open
+pull request that's removed when it closes.
 
 ## Not doing
 - **Three compose files for dev, staging and prod.** Compose is how the apps run on your machine.
@@ -178,8 +215,8 @@ library), which needs reproducible images first.
   the same steps by hand when needed.
 
 ## Consequences
-- A new app can go from `marlin new --deploy kubernetes` to staging on its first push to main,
-  once `KUBE_CONFIG` and `APP_SECRETS` are set.
+- A new app can go from `marlin new --deploy kubernetes` to dev on its first push to `develop`,
+  once `KUBE_CONFIG` is set; staging and prod follow as it's merged, once their secrets are set.
 - The prod overlay no longer names a placeholder registry: the image is set at deploy time.
   Applying it by hand takes `kustomize edit set image` or `k8s/deploy.sh`.
 - A workspace's dev cluster gets one database server and a database per app, like its compose.yaml.
