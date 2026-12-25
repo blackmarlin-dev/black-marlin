@@ -106,6 +106,14 @@ this programme measures a path that's already safe.
   another and the later ones met a slower CPU. Allocation figures don't depend on the clock, so
   JMH's still stand. Comparisons between frameworks need a machine that holds its clock for an
   hour, or the frameworks suite waiting for the CPU to cool before each app.
+- **The cool-down before each app** (after the first run): the frameworks suite calls
+  `guard_settle` before each app. It waits up to 600 seconds (`--cool`) for `pmset` to show full
+  speed again and the load average to settle, then measures startup and load; `guard_part_end`
+  checks again after the app's load. An app still throttled after the wait stops the run, or with
+  `--force` goes on and marks the report naming the app. A "Machine per app" table shows each
+  app's state, so a reader sees which apps compare. Busy processes aren't checked between apps,
+  since the suite's own Postgres counts as one. The other suites run one program each and keep
+  the single check after the load.
 - **First finding, to be confirmed by a guarded run:** `Router.match` splits every route's path
   on every request, so a lookup allocates in proportion to the number of routes. It's the first
   candidate for phase 2.

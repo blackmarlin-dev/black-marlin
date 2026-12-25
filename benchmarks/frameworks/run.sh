@@ -9,6 +9,7 @@
 #   benchmarks/frameworks/run.sh --skip-build             # reuse the last build of each app
 #   benchmarks/frameworks/run.sh --smoke                  # builds, starts and checks every app; no load
 #   benchmarks/frameworks/run.sh --force                  # record even if the machine check fails (marked forced)
+#   benchmarks/frameworks/run.sh --cool 900               # wait up to 900 s for full CPU speed before each app (default 600)
 #
 # Needs a JDK 25, Node 20+, Python 3.10+, Docker and oha (brew install oha). Laptop numbers compare
 # frameworks on one machine; publish only runs on documented hardware (benchmarks/README.md).
@@ -28,6 +29,7 @@ port=18490
 build=true
 smoke=false
 force=false
+cool=600
 image="postgres:17-alpine"
 jvm_opts="-Xmx512m -XX:+UseCompactObjectHeaders"
 
@@ -44,7 +46,8 @@ while [ $# -gt 0 ]; do
     --skip-build) build=false; shift ;;
     --smoke) smoke=true; starts=1; shift ;;
     --force) force=true; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --cool) cool="$2"; shift 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
 done
@@ -214,6 +217,7 @@ db_port="$(docker port "$container" 5432/tcp | head -1 | sed 's/.*://')"
 # shellcheck source=../guard.sh
 guard_force=$force
 guard_skip=$smoke
+guard_cool=$cool
 . "$root/benchmarks/guard.sh"
 guard_check
 
@@ -263,6 +267,7 @@ stamp="$(date +%Y-%m-%d-%H%M)"
 report="$here/results/$stamp$($smoke && echo -smoke || true).md"
 startup_rows=""
 load_rows=""
+machine_rows=""
 versions=""
 header_rows=""
 pivot="$here/build/pivot-$$.tsv"
@@ -270,6 +275,8 @@ pivot="$here/build/pivot-$$.tsv"
 
 for f in $frameworks; do
   echo "==> $f"
+  # The app before heated the CPU: each app starts at full speed, or the comparison means nothing.
+  guard_settle "$f"
   firsts=""; dbs=""
   for run in $(seq 1 "$starts"); do
     start=$(now_ms)
@@ -331,6 +338,8 @@ EOF
   fi
 
   kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; sampler=""
+  $smoke || guard_part_end "$f"
+  machine_rows+="| $f | $guard_part_status |"$'\n'
   # Still the same answers after the load, not an error mode that answers fast.
   $smoke || check_app "$f"
   peak=$(cat "$peak_file")
@@ -340,7 +349,6 @@ EOF
   versions+="| $f | $(app_version "$f") |"$'\n'
   stop_app
 done
-guard_after
 
 {
   echo "# Framework benchmark, $stamp"
@@ -361,6 +369,17 @@ guard_after
   echo "| --- | --- |"
   printf '%s' "$versions"
   echo
+  if ! $smoke; then
+    echo "## Machine per app"
+    echo
+    echo "Before each app the run waits up to ${cool} s for the CPU to come back to full speed and the"
+    echo "load to settle, and checks again after the app's load. Compare only apps at full speed throughout."
+    echo
+    echo "| App | Machine |"
+    echo "| --- | --- |"
+    printf '%s' "$machine_rows"
+    echo
+  fi
   echo "## Work per request"
   echo
   echo "Every app passed the same checks before it was measured: the same bodies and content types,"

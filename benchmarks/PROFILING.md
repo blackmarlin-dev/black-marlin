@@ -22,7 +22,9 @@ gives a clear answer in a minute; a whole-app run takes twenty and shows noise f
 Every `run.sh` checks the machine before it records anything: the load average, other busy
 processes, thermal throttling, Low Power Mode and battery power on macOS, the CPU governor on
 Linux. A failed check stops the run; `--force` records anyway and marks the report. Compare only
-runs that passed the check, made on the same machine.
+runs that passed the check, made on the same machine. The frameworks suite checks again before
+each app and waits for the CPU to cool (`--cool <seconds>`, default 600), so every app starts on
+the same machine; its "Machine per app" table says whether each one kept full speed.
 
 Before a run: plug in a laptop, close the IDE and browser, wait for Spotlight or other indexing to
 finish, and let the machine cool down after a build.

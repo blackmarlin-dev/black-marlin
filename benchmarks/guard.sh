@@ -5,15 +5,21 @@
 #
 #   guard_check            # after the build, before load; sets guard_status and guard_failures
 #   guard_after            # after the load: notes throttling that started during the run
+#   guard_settle <part>    # before each part of a run (each app of a comparison): waits for full
+#                          # speed and a settled load; sets guard_part_status
+#   guard_part_end <part>  # after that part's load: notes throttling that started during it
 #   guard_rows             # Markdown table rows for the report: machine, memory, Java, the check
 #   guard_banner           # a line for the top of a forced report, or nothing
 #
 # Settings, from the calling script: guard_force (true|false), guard_skip (true for smoke runs,
-# whose numbers mean nothing), guard_wait (seconds to wait for the machine to settle, default 90).
+# whose numbers mean nothing), guard_wait (seconds to wait for the machine to settle, default 90),
+# guard_cool (seconds guard_settle waits for the CPU to cool before a part, default 600).
 
 guard_force="${guard_force:-false}"
 guard_skip="${guard_skip:-false}"
 guard_wait="${guard_wait:-90}"
+guard_cool="${guard_cool:-600}"
+guard_part_status=""
 guard_status=""
 guard_failures=()
 guard_late=()
@@ -92,7 +98,7 @@ guard_check() {
   local cores limit load waited=0 busy
   cores="$(guard_cores)"
   # A quarter of the cores, at least 1.5: a laptop's background work fits, a build or a video call doesn't.
-  limit="$(awk -v c="$cores" 'BEGIN { l = c / 4; if (l < 1.5) l = 1.5; print l }')"
+  limit="$(guard_limit)"
   load="$(guard_load)"
   busy="$(guard_busy | paste -sd ',' - | sed 's/,/, /g')"
   # The build just before this, and its Gradle daemon, stay busy for a while: CPU use is an
@@ -146,6 +152,63 @@ guard_after() {
   fi
 }
 
+# The load average above which the machine isn't settled: a quarter of the cores, at least 1.5.
+guard_limit() {
+  awk -v c="$(guard_cores)" 'BEGIN { l = c / 4; if (l < 1.5) l = 1.5; print l }'
+}
+
+# Before each part of a run that compares several apps: the part before heats the CPU, and a laptop
+# then slows down for minutes. Waits up to guard_cool seconds for full speed and a settled load, so
+# every app starts on the same machine. Still throttled after that: stops, or with --force marks the
+# report and goes on. Busy processes aren't checked: the run's own database counts as one.
+guard_settle() {
+  local part="$1" waited=0 throttle load limit
+  if $guard_skip; then
+    guard_part_status="not checked (smoke run)"
+    return 0
+  fi
+  limit="$(guard_limit)"
+  throttle="$(guard_throttle)"
+  load="$(guard_load)"
+  while { [ -n "$throttle" ] || awk -v l="$load" -v m="$limit" 'BEGIN { exit !(l > m) }'; } && [ "$waited" -lt "$guard_cool" ]; do
+    [ "$waited" -eq 0 ] && echo "==> Cooling down before $part, up to ${guard_cool}s ($(echo "${throttle:-load $load}" | head -1))"
+    sleep 10
+    waited=$((waited + 10))
+    throttle="$(guard_throttle)"
+    load="$(guard_load)"
+  done
+  if [ -z "$throttle" ]; then
+    guard_part_status="full speed, load $load$([ "$waited" -gt 0 ] && echo ", after ${waited}s")"
+    return 0
+  fi
+  throttle="$(echo "$throttle" | head -1)"
+  if $guard_force; then
+    guard_part_status="NOT full speed: $throttle"
+    guard_late+=("before $part: $throttle")
+    echo "==> $part starts below full speed; going on because of --force: $throttle" >&2
+    return 0
+  fi
+  echo "error: after ${guard_cool}s, $part would start below full speed: $throttle." >&2
+  echo "Give it longer with --cool <seconds>, or pass --force to record a result marked as forced." >&2
+  exit 1
+}
+
+# After one part's load: did the CPU slow down during it? Marks the report, naming the part.
+guard_part_end() {
+  $guard_skip && return 0
+  local part="$1" line late=""
+  while IFS= read -r line; do
+    [ -n "$line" ] && late+="${late:+; }$line"
+  done < <(guard_throttle)
+  if [ -n "$late" ]; then
+    guard_late+=("$part, by the end of its load: $late")
+    guard_part_status="${guard_part_status}; NOT full speed by the end: $late"
+    echo "==> $part wasn't at full speed by the end of its load: the report is marked" >&2
+  else
+    guard_part_status="${guard_part_status}; full speed at the end"
+  fi
+}
+
 guard_join() {
   local out="" f
   for f in "${guard_failures[@]}"; do
@@ -168,7 +231,7 @@ guard_banner() {
     echo
   fi
   if [ "${#guard_late[@]}" -gt 0 ]; then
-    echo "**The machine wasn't at full speed by the end of this run ($(printf '%s; ' "${guard_late[@]}" | sed 's/; $//')). Don't compare these numbers.**"
+    echo "**The machine wasn't at full speed throughout this run ($(printf '%s; ' "${guard_late[@]}" | sed 's/; $//')). Don't compare these numbers.**"
     echo
   fi
 }
