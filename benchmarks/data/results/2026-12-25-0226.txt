@@ -1,0 +1,665 @@
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.findById
+# Parameters: (stack = marlin)
+
+# Run progress: 0.00% complete, ETA 00:12:00
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 261.300 us/op
+# Warmup Iteration   2: 227.747 us/op
+# Warmup Iteration   3: 225.641 us/op
+Iteration   1: 246.861 us/op
+Iteration   2: 239.863 us/op
+Iteration   3: 224.320 us/op
+Iteration   4: 216.309 us/op
+Iteration   5: 227.309 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.findById":
+  230.932 ±(99.9%) 47.324 us/op [Average]
+  (min, avg, max) = (216.309, 230.932, 246.861), stdev = 12.290
+  CI (99.9%): [183.608, 278.256] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.findById
+# Parameters: (stack = jdbc)
+
+# Run progress: 5.56% complete, ETA 00:11:47
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 270.116 us/op
+# Warmup Iteration   2: 276.204 us/op
+# Warmup Iteration   3: 249.338 us/op
+Iteration   1: 243.673 us/op
+Iteration   2: 243.152 us/op
+Iteration   3: 241.319 us/op
+Iteration   4: 243.143 us/op
+Iteration   5: 242.299 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.findById":
+  242.717 ±(99.9%) 3.557 us/op [Average]
+  (min, avg, max) = (241.319, 242.717, 243.673), stdev = 0.924
+  CI (99.9%): [239.160, 246.275] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.findById
+# Parameters: (stack = jpa)
+
+# Run progress: 11.11% complete, ETA 00:10:59
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 749.512 us/op
+# Warmup Iteration   2: 566.551 us/op
+# Warmup Iteration   3: 537.333 us/op
+Iteration   1: 522.947 us/op
+Iteration   2: 521.919 us/op
+Iteration   3: 554.848 us/op
+Iteration   4: 538.930 us/op
+Iteration   5: 515.723 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.findById":
+  530.873 ±(99.9%) 61.254 us/op [Average]
+  (min, avg, max) = (515.723, 530.873, 554.848), stdev = 15.908
+  CI (99.9%): [469.619, 592.128] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.insertBatch1000
+# Parameters: (stack = marlin)
+
+# Run progress: 16.67% complete, ETA 00:10:30
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 16270.128 us/op
+# Warmup Iteration   2: 15656.694 us/op
+# Warmup Iteration   3: 16368.001 us/op
+Iteration   1: 16867.727 us/op
+Iteration   2: 17605.836 us/op
+Iteration   3: 16053.436 us/op
+Iteration   4: 14817.676 us/op
+Iteration   5: 16266.518 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.insertBatch1000":
+  16322.239 ±(99.9%) 3985.113 us/op [Average]
+  (min, avg, max) = (14817.676, 16322.239, 17605.836), stdev = 1034.921
+  CI (99.9%): [12337.126, 20307.352] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.insertBatch1000
+# Parameters: (stack = jdbc)
+
+# Run progress: 22.22% complete, ETA 00:09:44
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 16841.404 us/op
+# Warmup Iteration   2: 14564.074 us/op
+# Warmup Iteration   3: 13661.909 us/op
+Iteration   1: 16602.889 us/op
+Iteration   2: 14323.444 us/op
+Iteration   3: 13500.245 us/op
+Iteration   4: 13488.985 us/op
+Iteration   5: 13457.071 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.insertBatch1000":
+  14274.527 ±(99.9%) 5204.955 us/op [Average]
+  (min, avg, max) = (13457.071, 14274.527, 16602.889), stdev = 1351.710
+  CI (99.9%): [9069.571, 19479.482] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.insertBatch1000
+# Parameters: (stack = jpa)
+
+# Run progress: 27.78% complete, ETA 00:09:04
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 35341.673 us/op
+# Warmup Iteration   2: 26288.802 us/op
+# Warmup Iteration   3: 25774.633 us/op
+Iteration   1: 25156.625 us/op
+Iteration   2: 28301.416 us/op
+Iteration   3: 27236.019 us/op
+Iteration   4: 27034.751 us/op
+Iteration   5: 28025.004 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.insertBatch1000":
+  27150.763 ±(99.9%) 4749.584 us/op [Average]
+  (min, avg, max) = (25156.625, 27150.763, 28301.416), stdev = 1233.452
+  CI (99.9%): [22401.179, 31900.347] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.insertOne
+# Parameters: (stack = marlin)
+
+# Run progress: 33.33% complete, ETA 00:08:33
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 796.996 us/op
+# Warmup Iteration   2: 689.344 us/op
+# Warmup Iteration   3: 693.782 us/op
+Iteration   1: 811.538 us/op
+Iteration   2: 749.687 us/op
+Iteration   3: 686.566 us/op
+Iteration   4: 715.030 us/op
+Iteration   5: 708.576 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.insertOne":
+  734.279 ±(99.9%) 187.797 us/op [Average]
+  (min, avg, max) = (686.566, 734.279, 811.538), stdev = 48.770
+  CI (99.9%): [546.483, 922.076] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.insertOne
+# Parameters: (stack = jdbc)
+
+# Run progress: 38.89% complete, ETA 00:07:50
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 686.032 us/op
+# Warmup Iteration   2: 636.543 us/op
+# Warmup Iteration   3: 585.977 us/op
+Iteration   1: 518.652 us/op
+Iteration   2: 507.433 us/op
+Iteration   3: 502.347 us/op
+Iteration   4: 532.263 us/op
+Iteration   5: 833.690 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.insertOne":
+  578.877 ±(99.9%) 550.288 us/op [Average]
+  (min, avg, max) = (502.347, 578.877, 833.690), stdev = 142.908
+  CI (99.9%): [28.589, 1129.165] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.insertOne
+# Parameters: (stack = jpa)
+
+# Run progress: 44.44% complete, ETA 00:07:07
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1141.574 us/op
+# Warmup Iteration   2: 925.601 us/op
+# Warmup Iteration   3: 892.360 us/op
+Iteration   1: 860.045 us/op
+Iteration   2: 990.155 us/op
+Iteration   3: 1003.159 us/op
+Iteration   4: 873.607 us/op
+Iteration   5: 861.281 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.insertOne":
+  917.650 ±(99.9%) 279.035 us/op [Average]
+  (min, avg, max) = (860.045, 917.650, 1003.159), stdev = 72.465
+  CI (99.9%): [638.614, 1196.685] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.keysetTwoPages
+# Parameters: (stack = marlin)
+
+# Run progress: 50.00% complete, ETA 00:06:28
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1091.181 us/op
+# Warmup Iteration   2: 913.392 us/op
+# Warmup Iteration   3: 1136.137 us/op
+Iteration   1: 917.525 us/op
+Iteration   2: 910.499 us/op
+Iteration   3: 952.513 us/op
+Iteration   4: 946.238 us/op
+Iteration   5: 948.533 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.keysetTwoPages":
+  935.062 ±(99.9%) 75.107 us/op [Average]
+  (min, avg, max) = (910.499, 935.062, 952.513), stdev = 19.505
+  CI (99.9%): [859.954, 1010.169] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.keysetTwoPages
+# Parameters: (stack = jdbc)
+
+# Run progress: 55.56% complete, ETA 00:05:44
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 840.801 us/op
+# Warmup Iteration   2: 689.986 us/op
+# Warmup Iteration   3: 682.386 us/op
+Iteration   1: 686.466 us/op
+Iteration   2: 684.106 us/op
+Iteration   3: 757.991 us/op
+Iteration   4: 954.102 us/op
+Iteration   5: 844.064 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.keysetTwoPages":
+  785.346 ±(99.9%) 441.993 us/op [Average]
+  (min, avg, max) = (684.106, 785.346, 954.102), stdev = 114.784
+  CI (99.9%): [343.353, 1227.338] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.keysetTwoPages
+# Parameters: (stack = jpa)
+
+# Run progress: 61.11% complete, ETA 00:05:01
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 21605.870 us/op
+# Warmup Iteration   2: 14978.627 us/op
+# Warmup Iteration   3: 14544.528 us/op
+Iteration   1: 14935.582 us/op
+Iteration   2: 14952.553 us/op
+Iteration   3: 14554.323 us/op
+Iteration   4: 14077.497 us/op
+Iteration   5: 14100.728 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.keysetTwoPages":
+  14524.136 ±(99.9%) 1647.812 us/op [Average]
+  (min, avg, max) = (14077.497, 14524.136, 14952.553), stdev = 427.931
+  CI (99.9%): [12876.325, 16171.948] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.newest50
+# Parameters: (stack = marlin)
+
+# Run progress: 66.67% complete, ETA 00:04:20
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 403.497 us/op
+# Warmup Iteration   2: 409.747 us/op
+# Warmup Iteration   3: 345.824 us/op
+Iteration   1: 332.256 us/op
+Iteration   2: 349.094 us/op
+Iteration   3: 368.689 us/op
+Iteration   4: 373.815 us/op
+Iteration   5: 368.603 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.newest50":
+  358.491 ±(99.9%) 67.184 us/op [Average]
+  (min, avg, max) = (332.256, 358.491, 373.815), stdev = 17.447
+  CI (99.9%): [291.308, 425.675] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.newest50
+# Parameters: (stack = jdbc)
+
+# Run progress: 72.22% complete, ETA 00:03:36
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 443.991 us/op
+# Warmup Iteration   2: 379.380 us/op
+# Warmup Iteration   3: 369.195 us/op
+Iteration   1: 374.626 us/op
+Iteration   2: 376.633 us/op
+Iteration   3: 414.541 us/op
+Iteration   4: 375.807 us/op
+Iteration   5: 366.384 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.newest50":
+  381.598 ±(99.9%) 72.642 us/op [Average]
+  (min, avg, max) = (366.384, 381.598, 414.541), stdev = 18.865
+  CI (99.9%): [308.956, 454.240] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.newest50
+# Parameters: (stack = jpa)
+
+# Run progress: 77.78% complete, ETA 00:02:53
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 892.022 us/op
+# Warmup Iteration   2: 531.170 us/op
+# Warmup Iteration   3: 510.353 us/op
+Iteration   1: 546.034 us/op
+Iteration   2: 534.518 us/op
+Iteration   3: 543.380 us/op
+Iteration   4: 517.748 us/op
+Iteration   5: 518.684 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.newest50":
+  532.073 ±(99.9%) 51.418 us/op [Average]
+  (min, avg, max) = (517.748, 532.073, 546.034), stdev = 13.353
+  CI (99.9%): [480.655, 583.491] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.updateWithVersion
+# Parameters: (stack = marlin)
+
+# Run progress: 83.33% complete, ETA 00:02:10
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1430.823 us/op
+# Warmup Iteration   2: 859.033 us/op
+# Warmup Iteration   3: 854.988 us/op
+Iteration   1: 997.170 us/op
+Iteration   2: 906.830 us/op
+Iteration   3: 882.876 us/op
+Iteration   4: 980.324 us/op
+Iteration   5: 1088.903 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.updateWithVersion":
+  971.221 ±(99.9%) 313.753 us/op [Average]
+  (min, avg, max) = (882.876, 971.221, 1088.903), stdev = 81.481
+  CI (99.9%): [657.468, 1284.973] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.updateWithVersion
+# Parameters: (stack = jdbc)
+
+# Run progress: 88.89% complete, ETA 00:01:27
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1123.883 us/op
+# Warmup Iteration   2: 949.686 us/op
+# Warmup Iteration   3: 833.053 us/op
+Iteration   1: 821.067 us/op
+Iteration   2: 979.325 us/op
+Iteration   3: 818.670 us/op
+Iteration   4: 914.650 us/op
+Iteration   5: 907.440 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.updateWithVersion":
+  888.230 ±(99.9%) 263.387 us/op [Average]
+  (min, avg, max) = (818.670, 888.230, 979.325), stdev = 68.401
+  CI (99.9%): [624.843, 1151.618] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 5 s each
+# Measurement: 5 iterations, 5 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.data.DataBenchmark.updateWithVersion
+# Parameters: (stack = jpa)
+
+# Run progress: 94.44% complete, ETA 00:00:43
+# Fork: 1 of 1
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/build/install/data/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1927.694 us/op
+# Warmup Iteration   2: 1462.601 us/op
+# Warmup Iteration   3: 1655.267 us/op
+Iteration   1: 1313.722 us/op
+Iteration   2: 1274.746 us/op
+Iteration   3: 1196.174 us/op
+Iteration   4: 1133.554 us/op
+Iteration   5: 1210.540 us/op
+
+
+Result "dev.blackmarlin.bench.data.DataBenchmark.updateWithVersion":
+  1225.747 ±(99.9%) 270.546 us/op [Average]
+  (min, avg, max) = (1133.554, 1225.747, 1313.722), stdev = 70.260
+  CI (99.9%): [955.202, 1496.293] (assumes normal distribution)
+
+
+# Run complete. Total time: 00:13:04
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                        (stack)  Mode  Cnt      Score      Error  Units
+DataBenchmark.findById            marlin  avgt    5    230.932 ±   47.324  us/op
+DataBenchmark.findById              jdbc  avgt    5    242.717 ±    3.557  us/op
+DataBenchmark.findById               jpa  avgt    5    530.873 ±   61.254  us/op
+DataBenchmark.insertBatch1000     marlin  avgt    5  16322.239 ± 3985.113  us/op
+DataBenchmark.insertBatch1000       jdbc  avgt    5  14274.527 ± 5204.955  us/op
+DataBenchmark.insertBatch1000        jpa  avgt    5  27150.763 ± 4749.584  us/op
+DataBenchmark.insertOne           marlin  avgt    5    734.279 ±  187.797  us/op
+DataBenchmark.insertOne             jdbc  avgt    5    578.877 ±  550.288  us/op
+DataBenchmark.insertOne              jpa  avgt    5    917.650 ±  279.035  us/op
+DataBenchmark.keysetTwoPages      marlin  avgt    5    935.062 ±   75.107  us/op
+DataBenchmark.keysetTwoPages        jdbc  avgt    5    785.346 ±  441.993  us/op
+DataBenchmark.keysetTwoPages         jpa  avgt    5  14524.136 ± 1647.812  us/op
+DataBenchmark.newest50            marlin  avgt    5    358.491 ±   67.184  us/op
+DataBenchmark.newest50              jdbc  avgt    5    381.598 ±   72.642  us/op
+DataBenchmark.newest50               jpa  avgt    5    532.073 ±   51.418  us/op
+DataBenchmark.updateWithVersion   marlin  avgt    5    971.221 ±  313.753  us/op
+DataBenchmark.updateWithVersion     jdbc  avgt    5    888.230 ±  263.387  us/op
+DataBenchmark.updateWithVersion      jpa  avgt    5   1225.747 ±  270.546  us/op
+
+Benchmark result is saved to /Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/data/results/2026-12-25-0226.json
