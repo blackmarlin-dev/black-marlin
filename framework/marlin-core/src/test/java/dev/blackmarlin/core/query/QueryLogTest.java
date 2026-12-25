@@ -15,7 +15,11 @@ class QueryLogTest {
         QueryLog[] inner = new QueryLog[1];
         QueryLog.run(request, () -> {
             QueryLog.record("select 1", 1_000, 1);
-            LockSupport.parkNanos(2_000_000);
+            // parkNanos may return early, so wait until 2 ms have really passed.
+            long until = System.nanoTime() + 2_000_000;
+            while (System.nanoTime() < until) {
+                LockSupport.parkNanos(until - System.nanoTime());
+            }
             inner[0] = QueryLog.capture(() -> QueryLog.record("select 2", 500_000, -1));
         });
 
