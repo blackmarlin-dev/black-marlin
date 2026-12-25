@@ -33,6 +33,19 @@ db.inTransaction(tx -> {
 `OrderStatus_Stored.code(status)` and read with `OrderStatus_Stored.read(row, column)`; see
 [enums stored as codes](data.md#enums-stored-as-codes).
 
+**Nulls on hot paths.** A Java `null` reaches Postgres without a type, and Postgres' driver then
+asks the server to describe the statement. From then on, every run of that statement on the
+connection costs an extra round trip to the database, even with values. Generated repositories
+send each null with its column's type. In your own SQL, wrap a value that can be null with
+`Sql.typed`, naming its Postgres type:
+
+```java
+db.update("update orders set note = ?, shipped_at = ? where id = ?",
+    Sql.typed(note, "text"), Sql.typed(shippedAt, "timestamptz"), id);
+```
+
+`Sql.json(value)` and `Sql.array(type, values)` already carry their types.
+
 Inside a transaction, every call on the `Db` joins it. Usually you'll mark a service method
 `@Transactional` rather than call `inTransaction` yourself; see
 [transactions](interceptors.md#transactions).
