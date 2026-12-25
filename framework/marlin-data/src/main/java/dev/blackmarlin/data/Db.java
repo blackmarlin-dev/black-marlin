@@ -46,6 +46,8 @@ import java.util.function.Function;
 public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthCheck, dev.blackmarlin.core.metrics.MetricsSource {
 
     private final String url;
+    // Postgres' driver: JSON and nulls are bound with their types (PgTypes).
+    private final boolean postgres;
     // Swapped when the credentials rotate; connections opened before keep working until returned.
     private volatile Login login;
     private final Map<Connection, Integer> generations = new ConcurrentHashMap<>();
@@ -62,6 +64,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
 
     private Db(Builder b) {
         this.url = b.url;
+        this.postgres = b.url != null && b.url.startsWith("jdbc:postgresql:");
         this.login = new Login(b.user, b.password, 0);
         this.poolSize = b.poolSize;
         this.permits = new Semaphore(b.poolSize, true);
@@ -519,14 +522,24 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             return keys;
         }
 
-        /** Binds what the driver takes as is, plus Instants, enums, arrays, JSON and encrypted values. */
+        /**
+         * Binds what the driver takes as is, plus Instants, enums, arrays, JSON, encrypted values and
+         * typed nulls. On Postgres, JSON and nulls with a type are sent with it: a parameter without a
+         * type makes the driver describe the statement, and every later run of it on the connection
+         * then costs an extra round trip (ADR 0046, phase 4).
+         */
         private void bind(PreparedStatement statement, int index, Object value) throws SQLException {
             switch (value) {
                 case java.time.Instant instant -> statement.setObject(index, instant.atOffset(java.time.ZoneOffset.UTC));
                 case Enum<?> constant -> statement.setString(index, constant.name());
+                case Sql.NullValue typed when db.postgres -> PgTypes.bindNull(statement, index, typed.type());
+                case Sql.NullValue typed -> statement.setObject(index, null);
+                case Sql.ArrayValue array when array.values() == null && db.postgres ->
+                    PgTypes.bindNull(statement, index, array.type() + "[]");
                 case Sql.ArrayValue array when array.values() == null -> statement.setNull(index, java.sql.Types.ARRAY);
                 case Sql.ArrayValue array -> statement.setArray(index,
                     connection.createArrayOf(array.type(), array.values().stream().map(Db::arrayElement).toArray()));
+                case Sql.JsonValue json when db.postgres -> statement.setObject(index, PgTypes.object("jsonb", json.json()));
                 case Sql.JsonValue json when json.json() == null -> statement.setNull(index, java.sql.Types.OTHER);
                 case Sql.JsonValue json -> statement.setObject(index, json.json(), java.sql.Types.OTHER);
                 case Sql.EncryptedValue encrypted when encrypted.value() == null -> statement.setNull(index, java.sql.Types.BINARY);

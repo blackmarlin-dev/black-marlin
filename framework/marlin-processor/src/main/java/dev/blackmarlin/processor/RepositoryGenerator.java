@@ -1010,9 +1010,23 @@ final class RepositoryGenerator {
                 return "tenantFor(" + p.accessor(var) + ")";
             }
             if (p.actor()) {
-                return p.codec().write(actor(p, p.accessor(var)));
+                return typed(p, p.codec().write(actor(p, p.accessor(var))));
             }
-            return p.codec().write(p.accessor(var));
+            return typed(p, p.codec().write(p.accessor(var)));
+        }
+
+        /**
+         * {@code written} with its Postgres type for when it's null: a null without one makes the
+         * driver describe the statement, and every later run of it then costs an extra round trip.
+         * Primitives are never null; JSON, arrays and encrypted values are Sql values Db types itself.
+         */
+        private String typed(Prop p, String written) {
+            // @CreatedAt is only sent when the row has one (insertValues).
+            if (p.type().getKind().isPrimitive() || p.createdAt() || written.startsWith("dev.blackmarlin.data.Sql.")) {
+                return written;
+            }
+            String type = p.type().getKind() == TypeKind.ARRAY ? "bytea" : p.codec().sqlType();
+            return type == null ? written : "dev.blackmarlin.data.Sql.typed(" + written + ", " + q(type) + ")";
         }
 
         /** Who made the change, for a @CreatedBy or @UpdatedBy column: the principal, else {@code given}. */
@@ -1166,7 +1180,7 @@ final class RepositoryGenerator {
             String t = entityType();
             List<String> params = new ArrayList<>();
             for (Prop p : updatedProps()) {
-                params.add(p.codec().write(p.accessor("entity")));
+                params.add(typed(p, p.codec().write(p.accessor("entity"))));
             }
             for (Prop p : indexed()) {
                 params.add(indexOf(p, p.accessor("entity")));

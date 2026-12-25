@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **One round trip per statement with nulls and JSON (ADR 0046, phase 4):** a parameter without a
+  type (a Java `null`, or JSON sent as `OTHER`) made Postgres' driver describe the statement, and
+  from then on every run of it on that connection sent an extra `Sync` and waited for it: two
+  round trips instead of one, null or not. Every insert or update of an entity with a `@Json`
+  column paid it, and so did statements that ever bound a null. Generated repositories now send
+  each nullable column's null with its type, and `Db` sends `Sql.json` and null `Sql.array`
+  values typed. In your own SQL, `Sql.typed(value, "uuid")` does the same for a value that can be
+  null. `tests/data` counts the driver's round trips for updates alternating a null and JSON: 20
+  for 10 updates and 10 inserts, 40 before.
 - **Inserts without a null parameter (ADR 0046, phase 4):** generated repositories wrote
   `coalesce(?::timestamptz, now())` for a `@CreatedAt` column and bound a null when the row had
   no time, which made each insert slower than the same insert written by hand. A row without one

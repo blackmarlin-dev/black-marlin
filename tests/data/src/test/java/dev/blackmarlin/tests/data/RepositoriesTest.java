@@ -73,6 +73,55 @@ class RepositoriesTest {
     }
 
     @Test
+    void nullsAndJsonCostOneRoundTripEach(Orders orders) {
+        // A parameter without a type makes Postgres' driver describe the statement, and every later
+        // run of it then sends an extra Sync and waits for it (ADR 0046, phase 4).
+        Order order = orders.insert(Order.of("R-1", "ed@example.com", Status.NEW, "1.00"));
+        java.util.concurrent.atomic.AtomicInteger syncs = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.logging.Logger driver = java.util.logging.Logger.getLogger("org.postgresql");
+        java.util.logging.Level level = driver.getLevel();
+        java.util.logging.Handler counter = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                if (record.getMessage() != null && record.getMessage().contains("FE=> Sync")) {
+                    syncs.incrementAndGet();
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        // Warm up: the driver prepares a statement on the server after a few runs.
+        for (int i = 0; i < 6; i++) {
+            order = orders.update(i % 2 == 0 ? order.withTotal("2.00") : withShipTo(order));
+            orders.insert(Order.of("W-" + i, "ed@example.com", Status.NEW, "1.00"));
+        }
+        driver.addHandler(counter);
+        driver.setLevel(java.util.logging.Level.ALL);
+        try {
+            for (int i = 0; i < 10; i++) {
+                // ship_to alternates between null and JSON.
+                order = orders.update(i % 2 == 0 ? order.withTotal("3.00") : withShipTo(order));
+                orders.insert(Order.of("X-" + i, "ed@example.com", Status.NEW, "1.00"));
+            }
+        } finally {
+            driver.setLevel(level);
+            driver.removeHandler(counter);
+        }
+        assertEquals(20, syncs.get(), "10 updates and 10 inserts, one round trip each");
+    }
+
+    private static Order withShipTo(Order o) {
+        return new Order(o.id(), o.reference(), o.customerEmail(), o.status(), o.total(), o.tags(),
+            new Order.Address("1 Main St", "Lagos"), o.version(), o.createdAt(), o.updatedAt());
+    }
+
+    @Test
     void missingRowsAre404(Orders orders) {
         UUID id = UUID.randomUUID();
         HttpStatusException missing = assertThrows(HttpStatusException.class, () -> orders.getById(id));

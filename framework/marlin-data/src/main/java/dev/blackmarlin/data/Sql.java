@@ -44,8 +44,23 @@ public final class Sql {
         return new IndexValue(value instanceof JsonValue json ? json.json() : value, where);
     }
 
+    /**
+     * {@code value}, or when it's null a null of the Postgres {@code type} ({@code uuid},
+     * {@code timestamptz}, {@code text}...), so the driver knows its type. A null without one makes
+     * Postgres' driver describe the statement, and from then on every run of it costs an extra
+     * round trip to the database (ADR 0046, phase 4). Generated repositories use this for nullable
+     * columns; it's worth it in your own SQL on hot paths.
+     */
+    public static Object typed(Object value, String type) {
+        return value != null ? value : new NullValue(type);
+    }
+
     /** A parameter {@link Db} binds specially. */
-    public sealed interface Value permits ArrayValue, JsonValue, EncryptedValue, IndexValue {
+    public sealed interface Value permits ArrayValue, JsonValue, EncryptedValue, IndexValue, NullValue {
+    }
+
+    /** SQL null of a Postgres type. */
+    record NullValue(String type) implements Value {
     }
 
     record EncryptedValue(Object value, String where) implements Value {
