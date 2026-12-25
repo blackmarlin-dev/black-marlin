@@ -15,7 +15,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 - **Less work per request (ADR 0046, phase 2):** request IDs no longer go through
   `String.format`, ETags reuse one SHA-256 digest instead of looking one up per response, and a
   request no longer builds server-sent event state it never uses: about 600 bytes less allocated
-  per request (plaintext 4,488 → 3,903 bytes in JMH, in process).
+  per request (plaintext 4,488 → 3,903 bytes in JMH, in process). Response headers are no longer
+  copied before routing in case an error handler needs the earlier ones: about 250 bytes less
+  again (plaintext 3,643 bytes).
 - **413 on the JDK engine when the app closes the body:** a handler that reads the body in
   try-with-resources closed the JDK server's stream when the read hit the size limit, which
   stopped Marlin draining the rest, so a client still sending could get a connection reset instead

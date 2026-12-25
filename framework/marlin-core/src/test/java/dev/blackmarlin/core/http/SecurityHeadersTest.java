@@ -22,6 +22,12 @@ class SecurityHeadersTest {
         router.add(new Route(HttpMethod.GET, "/ok", List.of(), List.of(), ctx -> ctx.json(Map.of("ok", true)), "t", false));
         router.add(new Route(HttpMethod.GET, "/cached", List.of(), List.of(),
             ctx -> ctx.header("Cache-Control", "max-age=60").json(Map.of()), "t", false));
+        router.add(new Route(HttpMethod.GET, "/override-boom", List.of(), List.of(), ctx -> {
+            ctx.header("X-Content-Type-Options", "changed");
+            ctx.header("x-frame-options", "SAMEORIGIN");
+            ctx.header("X-Content-Type-Options", "changed again");
+            throw new IllegalStateException("boom");
+        }, "t", false));
         router.add(new Route(HttpMethod.GET, "/boom", List.of(), List.of(), ctx -> {
             ctx.header("X-Partial", "yes");
             throw new IllegalStateException("boom");
@@ -63,5 +69,15 @@ class SecurityHeadersTest {
         assertEquals("nosniff", handled.headers.get("X-Content-Type-Options"));
         assertEquals("application/json", handled.headers.get("Content-Type"));
         assertNull(handled.headers.get("X-Partial"), "headers the failed handler set are dropped");
+    }
+
+    @Test
+    void anErrorHandlerResponsePutsBackHeadersTheFailedHandlerChanged() {
+        FakeExchange handled = get("/override-boom", (error, ctx) -> ctx.status(503).json(Map.of("down", true)), config());
+        assertEquals(503, handled.status);
+        assertEquals("nosniff", handled.headers.get("X-Content-Type-Options"));
+        assertEquals(SecurityHeaders.DEFAULTS.get("X-Frame-Options"), handled.headers.get("X-Frame-Options"));
+        assertFalse(handled.headers.containsKey("x-frame-options"), "the other spelling the handler used is gone");
+        SecurityHeaders.DEFAULTS.forEach((name, value) -> assertEquals(value, handled.headers.get(name), name));
     }
 }
