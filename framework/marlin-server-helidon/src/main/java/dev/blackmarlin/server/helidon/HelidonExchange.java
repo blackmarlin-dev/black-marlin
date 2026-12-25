@@ -1,6 +1,7 @@
 package dev.blackmarlin.server.helidon;
 
 import dev.blackmarlin.core.spi.Exchange;
+import dev.blackmarlin.core.spi.ResponseHeaders;
 import io.helidon.http.HeaderNames;
 import io.helidon.http.Status;
 import io.helidon.webserver.http.ServerRequest;
@@ -11,7 +12,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.util.List;
-import java.util.Map;
 
 final class HelidonExchange implements Exchange {
 
@@ -64,21 +64,29 @@ final class HelidonExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, byte[] body) {
+    public void respond(int status, ResponseHeaders headers, byte[] body) {
         response.status(Status.create(status));
-        headers.forEach((name, values) -> response.header(HeaderNames.create(name), values.toArray(String[]::new)));
+        headers(headers);
         response.send(body);
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, long length, BodyWriter body) throws IOException {
+    public void respond(int status, ResponseHeaders headers, long length, BodyWriter body) throws IOException {
         response.status(Status.create(status));
-        headers.forEach((name, values) -> response.header(HeaderNames.create(name), values.toArray(String[]::new)));
+        headers(headers);
         if (length >= 0) {
             response.contentLength(length);
         }
         try (OutputStream out = response.outputStream()) {
             body.writeTo(out);
+        }
+    }
+
+    private void headers(ResponseHeaders headers) {
+        headers.forEach((name, value) -> response.header(HeaderNames.create(name), value));
+        List<String> cookies = headers.cookies();
+        if (!cookies.isEmpty()) {
+            response.header(HeaderNames.SET_COOKIE, cookies.toArray(String[]::new));
         }
     }
 }

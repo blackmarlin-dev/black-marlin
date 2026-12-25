@@ -18,6 +18,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   per request (plaintext 4,488 → 3,903 bytes in JMH, in process). Response headers are no longer
   copied before routing in case an error handler needs the earlier ones: about 250 bytes less
   again (plaintext 3,643 bytes).
+- **Engine SPI: `Exchange.respond` takes `ResponseHeaders`** instead of a map of lists, so the
+  headers Marlin built reach the engine without a copy: about 600 bytes less per request again
+  (plaintext 3,047 bytes in JMH, in process). An engine of your own needs the new signature: send
+  `headers.forEach(name, value)` as one line each and each of `headers.cookies()` as its own
+  `Set-Cookie` line.
 - **413 on the JDK engine when the app closes the body:** a handler that reads the body in
   try-with-resources closed the JDK server's stream when the read hit the size limit, which
   stopped Marlin draining the rest, so a client still sending could get a connection reset instead

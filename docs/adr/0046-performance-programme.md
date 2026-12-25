@@ -163,6 +163,16 @@ this programme measures a path that's already safe.
   per request in every scenario (plaintext 3,903 → 3,643 B). The test that a failed handler's
   changes are undone, including a header set again in another case, passes against the old copy
   too.
+- **No copy of the headers to send (2026-12-25).** `commit()` built a new map with a one-item list
+  per header for `Exchange.respond`, and the JDK engine copied each list again. The engine SPI now
+  takes `ResponseHeaders`: a view over Marlin's own single-value headers plus the `Set-Cookie`
+  lines, with `forEach`, `cookies()`, `get` and `toMap()` for tests. Compression edits the headers
+  in place, since nothing reads them after `commit()`. Engines written against the old
+  `respond(int, Map, byte[])` need the new signature. JMH `2026-12-25-0953` against `-0936`: 456
+  to 624 bytes less per request (plaintext 3,643 → 3,047 B).
+
+  Across phase 2 so far, a plain-text request in process went from 5,228 to 3,047 bytes (42%
+  less) and a 404 from 11,984 to 4,251 bytes (`-0159` against `-0953`).
 
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.

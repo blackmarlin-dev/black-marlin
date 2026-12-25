@@ -38,15 +38,15 @@ class CompressionTest {
         Compression compression = Compression.from(config("--marlin.server.compression.enabled=true",
             "--marlin.server.compression.min-size=10B", "--marlin.server.compression.types=text/csv"));
         byte[] csv = "a,b\n".repeat(50).getBytes();
-        Map<String, List<String>> headers = new LinkedHashMap<>(Map.of("Content-Type", List.of("text/csv; charset=utf-8")));
+        Map<String, String> headers = new LinkedHashMap<>(Map.of("Content-Type", "text/csv; charset=utf-8"));
         byte[] sent = compression.apply(200, headers, csv, List.of("gzip"), false, false);
         assertTrue(sent.length < csv.length);
-        assertEquals(List.of("gzip"), headers.get("Content-Encoding"));
+        assertEquals("gzip", headers.get("Content-Encoding"));
 
-        Map<String, List<String>> json = new LinkedHashMap<>(Map.of("Content-Type", List.of("application/json")));
+        Map<String, String> json = new LinkedHashMap<>(Map.of("Content-Type", "application/json"));
         assertEquals(csv, compression.apply(200, json, csv, List.of("gzip"), false, false), "not in the configured types");
         assertFalse(json.containsKey("Vary"), "the answer doesn't depend on Accept-Encoding");
-        Map<String, List<String>> tiny = new LinkedHashMap<>(Map.of("Content-Type", List.of("text/csv")));
+        Map<String, String> tiny = new LinkedHashMap<>(Map.of("Content-Type", "text/csv"));
         byte[] small = "a,b".getBytes();
         assertEquals(small, compression.apply(200, tiny, small, List.of("gzip"), false, false), "under min-size");
     }
