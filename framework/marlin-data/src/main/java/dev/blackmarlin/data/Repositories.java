@@ -122,9 +122,17 @@ public final class Repositories {
 
     /** The values of several rows in one array, in order. */
     public static Object[] flatten(List<Object[]> rows) {
-        List<Object> out = new ArrayList<>();
-        rows.forEach(r -> out.addAll(java.util.Arrays.asList(r)));
-        return out.toArray();
+        int size = 0;
+        for (Object[] row : rows) {
+            size += row.length;
+        }
+        Object[] out = new Object[size];
+        int at = 0;
+        for (Object[] row : rows) {
+            System.arraycopy(row, 0, out, at, row.length);
+            at += row.length;
+        }
+        return out;
     }
 
     /** {@code value} for a {@code like} pattern, with {@code %}, {@code _} and {@code \} matched literally. */
