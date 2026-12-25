@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,8 +32,17 @@ final class DefaultContext implements Context {
     private final Config config;
     private final TrustedProxies proxies;
     private String clientAddress;
-    /** The response headers when routing began, which {@link #reset()} restores. */
-    private Map<String, String> baseline;
+    /**
+     * Whether routing has begun: from then on, each change to the response headers is remembered
+     * so {@link #reset()} can put back the ones global middleware set (CORS, security headers).
+     */
+    private boolean baselineMarked;
+    /**
+     * The headers changed since routing began, oldest first: each name with its value before the
+     * first change, or null if it had none. Null until a change: cheaper than copying every header
+     * on each request when only an error needs them (ADR 0046).
+     */
+    private List<String[]> undo;
     private final HttpMethod method;
     private final String path;
     private Map<String, String> pathParams = Map.of();
@@ -128,7 +138,9 @@ final class DefaultContext implements Context {
     /** Sends the buffered response to the engine. */
     void commit() throws IOException {
         status = finalStatus();
-        responseHeaders.putIfAbsent(REQUEST_ID_HEADER, requestId());
+        if (!responseHeaders.containsKey(REQUEST_ID_HEADER)) {
+            putHeader(REQUEST_ID_HEADER, requestId());
+        }
         boolean noBody = method == HttpMethod.HEAD || status == 204 || status == 304;
         byte[] body = noBody ? new byte[0] : responseBody;
         Map<String, List<String>> headers = new LinkedHashMap<>();
@@ -170,7 +182,49 @@ final class DefaultContext implements Context {
 
     /** Remembers the headers global middleware set before routing, such as CORS and security headers. */
     void markBaseline() {
-        baseline = new LinkedHashMap<>(responseHeaders);
+        baselineMarked = true;
+        undo = null;
+    }
+
+    /** Sets a response header. */
+    private void putHeader(String name, String value) {
+        remember(name);
+        responseHeaders.put(name, value);
+    }
+
+    /** Before a header changes after routing began: keeps its value before the first change, for {@link #reset()}. */
+    private void remember(String name) {
+        if (!baselineMarked) {
+            return;
+        }
+        if (undo == null) {
+            undo = new ArrayList<>(4);
+        } else {
+            for (String[] change : undo) {
+                if (change[0].equals(name)) {
+                    return;
+                }
+            }
+        }
+        undo.add(new String[] {name, responseHeaders.get(name)});
+    }
+
+    /** Removes the response headers named {@code name} in any case, except {@code keep}, remembering them. */
+    private void removeHeaders(String name, String keep) {
+        String found;
+        do {
+            found = null;
+            for (String existing : responseHeaders.keySet()) {
+                if (existing.equalsIgnoreCase(name) && !existing.equals(keep)) {
+                    found = existing;
+                    break;
+                }
+            }
+            if (found != null) {
+                remember(found);
+                responseHeaders.remove(found);
+            }
+        } while (found != null);
     }
 
     /**
@@ -181,9 +235,16 @@ final class DefaultContext implements Context {
         jsonValue = null;
         versionedEtag = null;
         problemDetail = null;
-        if (baseline != null) {
-            responseHeaders.clear();
-            responseHeaders.putAll(baseline);
+        if (undo != null) {
+            for (int i = undo.size() - 1; i >= 0; i--) {
+                String[] change = undo.get(i);
+                if (change[1] == null) {
+                    responseHeaders.remove(change[0]);
+                } else {
+                    responseHeaders.put(change[0], change[1]);
+                }
+            }
+            undo = null;
         }
         responseHeaders.remove("Content-Type");
         cookies.clear();
@@ -413,8 +474,8 @@ final class DefaultContext implements Context {
         if (name.equalsIgnoreCase("Set-Cookie")) {
             throw new IllegalArgumentException("Set cookies with ctx.cookie(Cookie.of(name, value)), so several can be sent.");
         }
-        responseHeaders.keySet().removeIf(existing -> existing.equalsIgnoreCase(name) && !existing.equals(name));
-        responseHeaders.put(name, value);
+        removeHeaders(name, name);
+        putHeader(name, value);
         return this;
     }
 
@@ -562,7 +623,7 @@ final class DefaultContext implements Context {
         String name = responseHeaders.keySet().stream().filter(n -> n.equalsIgnoreCase("ETag")).findFirst().orElse(null);
         String etag = name != null ? responseHeaders.get(name) : versionedEtag != null ? versionedEtag : ETags.of(responseBody);
         if (name == null) {
-            responseHeaders.put("ETag", etag);
+            putHeader("ETag", etag);
         }
         if (clientHas(etag)) {
             status = 304;
@@ -581,7 +642,9 @@ final class DefaultContext implements Context {
 
     @Override
     public void bytes(byte[] body, String contentType) {
-        responseHeaders.putIfAbsent("Content-Type", contentType);
+        if (!responseHeaders.containsKey("Content-Type")) {
+            putHeader("Content-Type", contentType);
+        }
         responseBody = body;
         streamWriter = null;
         responded = true;
@@ -606,7 +669,7 @@ final class DefaultContext implements Context {
         if (view.statusCode() > 0) {
             status(view.statusCode());
         }
-        responseHeaders.keySet().removeIf("Content-Type"::equalsIgnoreCase);
+        removeHeaders("Content-Type", null);
         html(html);
     }
 

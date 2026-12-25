@@ -155,6 +155,14 @@ this programme measures a path that's already safe.
   less per request in every scenario (plaintext 4,488 → 3,903 B, path parameter 5,080 → 4,443 B,
   404 5,652 → 5,059 B). Still to look at: `commit()` copies the response headers into a new map
   with a list per header, and `markBaseline()` copies them again before routing.
+- **No copy of the headers before routing (2026-12-25).** `markBaseline()` copied every response
+  header on every request, so an error handler could put back the ones global middleware set.
+  Now each header changed after routing begins keeps its value before the first change, and
+  `reset()`, which only errors need, replays those backwards. A request that changes one or two
+  headers records just those. JMH `2026-12-25-0936` against `-0855`: about 240 to 300 bytes less
+  per request in every scenario (plaintext 3,903 → 3,643 B). The test that a failed handler's
+  changes are undone, including a header set again in another case, passes against the old copy
+  too.
 
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.
