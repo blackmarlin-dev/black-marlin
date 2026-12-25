@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **413 on the JDK engine when the app closes the body:** a handler that reads the body in
+  try-with-resources closed the JDK server's stream when the read hit the size limit, which
+  stopped Marlin draining the rest, so a client still sending could get a connection reset instead
+  of the 413. Closing the body no longer closes the JDK stream; the server does that when the
+  exchange ends.
 - **Measuring performance (ADR 0046, phase 1):** every benchmark's `run.sh` now checks the
   machine first and refuses to record on a busy, throttled, battery-powered or Low Power Mode
   machine unless `--force`, which marks the report. `benchmarks/jmh` adds JMH micro-benchmarks

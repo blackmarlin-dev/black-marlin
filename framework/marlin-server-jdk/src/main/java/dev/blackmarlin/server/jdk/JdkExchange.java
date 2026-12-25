@@ -2,6 +2,7 @@ package dev.blackmarlin.server.jdk;
 
 import com.sun.net.httpserver.HttpExchange;
 import dev.blackmarlin.core.spi.Exchange;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import dev.blackmarlin.core.http.BodyWriter;
 import java.io.InputStream;
@@ -54,7 +55,48 @@ final class JdkExchange implements Exchange {
 
     @Override
     public InputStream bodyStream() {
-        return exchange.getRequestBody();
+        // The app may close the body before the answer goes out (try-with-resources around a read
+        // that fails with 413). Closing the JDK stream drains 64 KB and stops there, so the drain
+        // before a 413 couldn't run and the client would get a reset. The JDK closes the real stream
+        // when the exchange ends.
+        return new FilterInputStream(exchange.getRequestBody()) {
+            private boolean closed;
+
+            @Override
+            public int read() throws IOException {
+                open();
+                return super.read();
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                open();
+                return super.read(buffer, offset, length);
+            }
+
+            @Override
+            public long skip(long n) throws IOException {
+                open();
+                return super.skip(n);
+            }
+
+            @Override
+            public int available() throws IOException {
+                open();
+                return super.available();
+            }
+
+            @Override
+            public void close() {
+                closed = true;
+            }
+
+            private void open() throws IOException {
+                if (closed) {
+                    throw new IOException("The request body stream is closed");
+                }
+            }
+        };
     }
 
     @Override
