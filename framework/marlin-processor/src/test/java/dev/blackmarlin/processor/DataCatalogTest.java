@@ -113,6 +113,27 @@ class DataCatalogTest {
     }
 
     @Test
+    void enumColumnsListWhatTheyHoldForMarlinSeed() {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.Ticket", IMPORTS + """
+            @Table("tickets")
+            public record Ticket(@Id UUID id, State state, Kind kind, String title) {
+                public enum State { @Stored("O") OPEN, @Stored("C") CLOSED }
+                public enum Kind { BUG, IDEA }
+            }
+            """);
+        sources.put("shop.Tickets", IMPORTS + """
+            @Repository
+            public interface Tickets extends CrudRepository<Ticket, UUID> {
+            }
+            """);
+        Map<?, ?> ticket = only(catalog(Compilation.compile(sources)).get("entities"));
+        assertEquals(List.of("O", "C"), named(ticket.get("columns"), "component", "state").get("values"), "the @Stored codes");
+        assertEquals(List.of("BUG", "IDEA"), named(ticket.get("columns"), "component", "kind").get("values"), "the constant names");
+        assertNull(named(ticket.get("columns"), "component", "title").get("values"));
+    }
+
+    @Test
     void repositoryMethodsNameTheSqlTheyRun() {
         Map<?, ?> orders = only(catalog(compile(List.of())).get("repositories"));
         assertEquals("Orders", orders.get("name"));

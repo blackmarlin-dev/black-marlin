@@ -15,6 +15,7 @@ templates! {
     CONTROLLER => "java/controller.java",
     CONTROLLER_TEST => "java/controller-test.java",
     SERVICE => "java/service.java",
+    SEEDER => "java/seeder.java",
     SERVICE_TEST => "java/service-test.java",
     REPOSITORY => "java/repository.java",
     GUARD => "java/guard.java",

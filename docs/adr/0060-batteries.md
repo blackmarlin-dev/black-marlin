@@ -160,6 +160,38 @@ ADR 0061 (audit logs) is built on its own, first after launch.
   and then the method's. As the app starts, it fails if any route uses `@Flag` without a `Flags`
   provider, and warns about flags nobody has set.
 
+## Phase 1 as built: seed
+- **A one-off command in core.** `MarlinApp.command(name, description, work)` adds a command, and
+  `--marlin.run=<name>` runs it: the app installs its features and runs its startup tasks
+  (migrations), then runs the command instead of authenticators, `onStart` and the port, and
+  exits with its code. An unknown name lists the commands and exits with 2. marlin-data adds
+  `seed` whether or not the Dev UI is on. This is the hook for other one-off work later.
+- **Where it runs.** `marlin seed` builds the distribution and starts it with `--profile=dev` (or
+  `--profile`), `--marlin.run=seed` and `--marlin.seed.*` (`count`, `seed`, `only`, `skip`,
+  `tenant`, `rows`). The app reads `.env` itself, so the database is the one `marlin dev` uses.
+  The prod profile is refused by the CLI and again by the command.
+- **What it knows.** The processor's `marlin-data.json` gained `values` per column: an enum's
+  `@Stored` codes, or its constant names. The rest comes from the database at run time:
+  `information_schema.columns` for types, sizes, nullability, defaults, identity and generated
+  columns; `pg_constraint` for foreign keys, including multi-column ones; `pg_index` for unique
+  sets; and `pg_enum` for Postgres enum labels. A table that a record names but the database lacks
+  is skipped with a note to add its migration.
+- **Order.** Tables with required keys to other chosen tables wait for them. A nullable key, or
+  a key to the table itself, doesn't make it wait. Many-to-many tables are tables without a record
+  that have keys to two chosen tables and nothing else required. A cycle of required keys stops
+  with a message pointing to a seeder and `--skip`. `marlin_*` tables and Flyway's history are
+  never filled.
+- **Values.** Each table has its own `Random`, seeded from `--seed` and the table's name, so
+  `--only` doesn't change the other tables' rows. A row clashing with a unique set, existing or
+  new, is made again; after three tries the clashing columns get a number added. Each row is
+  inserted on its own, outside a transaction, so a failure leaves the rows before it. Encrypted
+  columns go through `Sql.encrypt`, and their blind index through `Sql.index` with the same plain
+  value.
+- **Seeders.** `Seeder` (`seed()`, `order()`) is a provider like any other, found among the
+  container's instances and run before the generated rows. `marlin g seed <name>` writes one into
+  `seed/`, and the first time also `seed/SeedModule`, which imports the module providing the `Db`.
+  The root module imports `SeedModule`, since it doesn't import the database module itself.
+
 ## Not doing
 - A plugin marketplace or third-party plugin loading at runtime. A battery is a module the
   build wires, like any other. Third-party batteries are ordinary libraries (ADR 0056).

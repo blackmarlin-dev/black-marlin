@@ -6,7 +6,8 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Tenants;
 
-@Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Memos.class, Customers.class, Tickets.class},
+@Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Memos.class, Customers.class, Tickets.class,
+    TagSeeder.class},
     controllers = {NotesController.class, BooksController.class, MemosController.class, CustomersController.class})
 public final class DataTestModule {
 

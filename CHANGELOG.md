@@ -5,6 +5,16 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **marlin seed (ADR 0060, phase 1):** fills the dev database with made-up rows from the
+  `@Table` records: parents before the tables that point at them, many-to-many tables too, values
+  that fit each column's type and size, enum constants and `@Stored` codes, new values for unique
+  columns, and encrypted columns that decrypt. `--count` sets the rows per table and `--seed 42`
+  gives the same rows again. `marlin g seed <name>` writes a `Seeder` for rows the app needs by
+  name, which runs first. It refuses the prod profile. Apps can add their own one-off commands
+  the same way: `app.command(name, description, work)` runs with `--marlin.run=<name>` after the
+  migrations, instead of listening.
+- **Clearer error for a missing Db:** a provider other than a repository that needs a `Db` is no
+  longer called a `@Repository` in the build error.
 - **Building some apps of a workspace:** `marlin build --project orders` builds and tests one app
   and the libraries it uses; `--project orders,billing` builds several, as `marlin test`, `lint`
   and `clean` do.

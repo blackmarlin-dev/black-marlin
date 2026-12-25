@@ -765,6 +765,53 @@ step "marlin ts-client with accounts: tokens, a session, second factors and step
   grep -q "^ts-client auth OK" ts-auth.txt || { tail -50 app.log; echo "error: the TypeScript client's sign-in helpers failed" >&2; exit 1; }
 )
 
+step "marlin g seed and marlin seed: a seeder, then made-up rows in every table, on Postgres"
+(
+  cd agent-api
+  git add -A >/dev/null && git commit -qm "before seed" >/dev/null || true
+  "$marlin" g seed admin-orders >/dev/null
+  seeder="src/main/java/com/example/agentapi/seed/AdminOrdersSeeder.java"
+  [ -f "$seeder" ] && grep -q "imports = DatabaseModule.class, providers = AdminOrdersSeeder.class" \
+    src/main/java/com/example/agentapi/seed/SeedModule.java \
+    || { echo "error: marlin g seed didn't write the seeder and its SeedModule" >&2; exit 1; }
+  grep -q "SeedModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: marlin g seed didn't import SeedModule in AppModule" >&2; exit 1; }
+  python3 - "$seeder" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace('// db.update("insert into roles (name) values (?) on conflict do nothing", "admin");',
+              'db.update("insert into orders (id, name) values (gen_random_uuid(), \'From the seeder\')");')
+open(p, "w").write(s)
+PY
+  "$marlin" seed --profile prod >/dev/null 2>seed-prod.txt && { echo "error: marlin seed ran with the prod profile" >&2; exit 1; }
+  grep -q "refuses the prod profile" seed-prod.txt || { cat seed-prod.txt; echo "error: marlin seed --profile prod didn't say why" >&2; exit 1; }
+  db="marlin-db-sync-seed-$$"
+  docker run -d --rm --name "$db" --label dev.blackmarlin.db-sync=true -e POSTGRES_PASSWORD=postgres \
+    -e POSTGRES_DB=agentapi -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
+  trap 'docker rm -f "$db" >/dev/null 2>&1 || true' EXIT
+  for _ in $(seq 1 60); do
+    docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
+    sleep 1
+  done
+  db_port="$(docker port "$db" 5432/tcp | head -1 | sed 's/.*://')"
+  data_key="$(python3 -c 'import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+  jwt="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+  DB_URL="jdbc:postgresql://127.0.0.1:$db_port/agentapi" DB_USER=postgres DB_PASSWORD=postgres JWT_SECRET="$jwt" \
+    "$marlin" seed --count 3 --seed 42 -- --marlin.encryption.keys.k1="$data_key" --marlin.network.tor.enabled=false \
+    > seed.txt 2>&1 || { cat seed.txt; echo "error: marlin seed failed" >&2; exit 1; }
+  cat seed.txt
+  grep -q "^Ran AdminOrdersSeeder" seed.txt && grep -q "^Seed 42 (pass --seed 42" seed.txt \
+    && grep -qE "^  orders +3 rows" seed.txt \
+    || { echo "error: marlin seed didn't run the seeder and fill orders" >&2; exit 1; }
+  orders="$(docker exec "$db" psql -U postgres -d agentapi -tAc "select count(*) from orders")"
+  [ "$orders" = "4" ] || { echo "error: expected 4 orders (3 made up, 1 from the seeder), found $orders" >&2; exit 1; }
+  accounts="$(docker exec "$db" psql -U postgres -d agentapi -tAc "select count(*) from marlin_accounts" 2>/dev/null || echo 0)"
+  [ "$accounts" = "0" ] || { echo "error: marlin seed wrote rows into Marlin's own tables" >&2; exit 1; }
+  docker rm -f "$db" >/dev/null
+  trap - EXIT
+)
+
 step "marlin add scheduler: stacked schedules on one job, claimed once per run in Postgres"
 (
   cd agent-api

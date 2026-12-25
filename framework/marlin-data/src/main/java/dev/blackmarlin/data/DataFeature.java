@@ -36,14 +36,16 @@ public final class DataFeature implements Feature {
     @Override
     public void install(MarlinApp app) {
         Config config = app.config();
+        ClassLoader loader = Thread.currentThread().getContextClassLoader() != null
+            ? Thread.currentThread().getContextClassLoader() : DataFeature.class.getClassLoader();
+        // `marlin seed` (ADR 0060): registered whatever the Dev UI switches say; it runs only when asked.
+        app.command("seed", "fills the database with made-up rows", () -> Seed.run(app, loader));
         boolean devUi = config.getBoolean("marlin.dev.enabled", config.hasProfile("dev"));
         // Checked first: the console switched on outside dev stops the app, whatever else is off.
         boolean console = DataConsole.enabled(config, devUi && config.getBoolean("marlin.dev.data.enabled", true));
         if (!devUi || !config.getBoolean("marlin.dev.data.enabled", true)) {
             return;
         }
-        ClassLoader loader = Thread.currentThread().getContextClassLoader() != null
-            ? Thread.currentThread().getContextClassLoader() : DataFeature.class.getClassLoader();
         DataConsole.Settings settings = console ? DataConsole.Settings.of(config) : null;
         if (console) {
             new DataConsole(() -> app.container().find(Db.class).orElse(null), settings).install(app);

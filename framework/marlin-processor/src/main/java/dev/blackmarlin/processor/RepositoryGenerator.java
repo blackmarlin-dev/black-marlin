@@ -340,11 +340,21 @@ final class RepositoryGenerator {
                 markers.add("@Stored");
             }
             columns.add(new DataCatalog.Column(p.name(), shortType(p.type().toString()), p.column(),
-                c == null ? null : c.type(), c == null ? null : c.nullable(), c == null ? null : c.defaultValue(), markers));
+                c == null ? null : c.type(), c == null ? null : c.nullable(), c == null ? null : c.defaultValue(), markers,
+                enumValues(p.type())));
         }
         List<DataCatalog.Declared> indexes = declared.stream()
             .map(d -> new DataCatalog.Declared(d.name(), d.definition(), d.unique())).toList();
         return new DataCatalog.Entity(entity.simple(), entity.qualified(), entity.table(), columns, indexes, table);
+    }
+
+    /** What an enum column holds: its @Stored values, or its constants' names; null for other types. */
+    private List<String> enumValues(TypeMirror type) {
+        if (!(env.getTypeUtils().asElement(type) instanceof TypeElement element) || element.getKind() != ElementKind.ENUM) {
+            return null;
+        }
+        return StoredEnums.info(element).map(StoredEnums.Info::codes).orElseGet(() -> element.getEnclosedElements().stream()
+            .filter(e -> e.getKind() == ElementKind.ENUM_CONSTANT).map(e -> e.getSimpleName().toString()).toList());
     }
 
     /** {@code java.util.List<com.acme.Order>} as {@code List<Order>}. */

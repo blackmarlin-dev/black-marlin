@@ -1470,7 +1470,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                             + " `@Provides static MongoTenants mongoTenants() { return MongoTenants.fromClaim(\"tenant\"); }`"
                             + " to a module, naming the verified principal claim that holds the tenant id.");
                     } else if (dep.equals(RepositoryGenerator.DB)) {
-                        fail(node.origin(), simple(node.type()) + " is a @Repository, so it needs a Db, but " + module.getSimpleName()
+                        boolean repository = node.origin() != null && node.origin().getAnnotationMirrors().stream()
+                            .anyMatch(a -> a.getAnnotationType().toString().equals(RepositoryGenerator.REPOSITORY));
+                        fail(node.origin(), simple(node.type()) + (repository ? " is a @Repository, so it needs a Db" : " needs a Db")
+                            + ", but " + module.getSimpleName()
                             + " doesn't provide one and none of its imports export one. Import the module that provides your"
                             + " Db (marlin add postgres creates DatabaseModule).");
                     } else if (dep.equals(TransactionalSubclass.TRANSACTIONS)) {
