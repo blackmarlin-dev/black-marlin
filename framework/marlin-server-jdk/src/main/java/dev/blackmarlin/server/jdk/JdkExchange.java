@@ -2,13 +2,13 @@ package dev.blackmarlin.server.jdk;
 
 import com.sun.net.httpserver.HttpExchange;
 import dev.blackmarlin.core.spi.Exchange;
+import dev.blackmarlin.core.spi.ResponseHeaders;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import dev.blackmarlin.core.http.BodyWriter;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
-import java.util.Map;
 
 final class JdkExchange implements Exchange {
 
@@ -106,11 +106,11 @@ final class JdkExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, byte[] body) throws IOException {
+    public void respond(int status, ResponseHeaders headers, byte[] body) throws IOException {
         if (status == 413) {
             swallowBody();
         }
-        headers.forEach((name, values) -> exchange.getResponseHeaders().put(name, List.copyOf(values)));
+        headers(headers);
         exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
         if (body.length > 0) {
             try (OutputStream out = exchange.getResponseBody()) {
@@ -120,17 +120,25 @@ final class JdkExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, long length, BodyWriter body) throws IOException {
+    public void respond(int status, ResponseHeaders headers, long length, BodyWriter body) throws IOException {
         if (status == 413) {
             swallowBody();
         }
-        headers.forEach((name, values) -> exchange.getResponseHeaders().put(name, List.copyOf(values)));
+        headers(headers);
         // The JDK server reads 0 as "chunked" and -1 as "no body".
         exchange.sendResponseHeaders(status, length < 0 ? 0 : length == 0 ? -1 : length);
         if (length != 0) {
             try (OutputStream out = exchange.getResponseBody()) {
                 body.writeTo(out);
             }
+        }
+    }
+
+    private void headers(ResponseHeaders headers) {
+        var out = exchange.getResponseHeaders();
+        headers.forEach((name, value) -> out.put(name, List.of(value)));
+        if (!headers.cookies().isEmpty()) {
+            out.put("Set-Cookie", headers.cookies());
         }
     }
 

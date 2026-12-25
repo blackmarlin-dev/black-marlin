@@ -52,7 +52,7 @@ final class GrpcExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, byte[] body) {
+    public void respond(int status, dev.blackmarlin.core.spi.ResponseHeaders headers, byte[] body) {
         throw new UnsupportedOperationException("A gRPC call answers in gRPC, not with an HTTP response.");
     }
 }

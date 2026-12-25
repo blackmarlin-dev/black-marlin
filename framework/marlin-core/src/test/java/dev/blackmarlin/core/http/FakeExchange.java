@@ -68,11 +68,11 @@ final class FakeExchange implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, byte[] body) {
+    public void respond(int status, dev.blackmarlin.core.spi.ResponseHeaders headers, byte[] body) {
         this.status = status;
-        this.allHeaders = Map.copyOf(headers);
+        this.allHeaders = Map.copyOf(headers.toMap());
         Map<String, String> first = new java.util.LinkedHashMap<>();
-        headers.forEach((name, values) -> first.put(name, values.getFirst()));
+        this.allHeaders.forEach((name, values) -> first.put(name, values.getFirst()));
         this.headers = Map.copyOf(first);
         this.responseBody = body;
     }

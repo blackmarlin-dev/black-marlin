@@ -75,7 +75,7 @@ final class Compression {
      * @param setsCookie     whether the answer sets a cookie
      * @param optedOut       whether the route or handler asked for no compression
      */
-    byte[] apply(int status, Map<String, List<String>> headers, byte[] body, List<String> acceptEncoding,
+    byte[] apply(int status, Map<String, String> headers, byte[] body, List<String> acceptEncoding,
                  boolean setsCookie, boolean optedOut) {
         if (!enabled || optedOut || setsCookie || status == 206 || body.length == 0 || body.length < minSize
             || find(headers, "Content-Encoding") != null) {
@@ -94,12 +94,12 @@ final class Compression {
         if (compressed.length >= body.length) {
             return body;
         }
-        headers.put("Content-Encoding", List.of("gzip"));
+        headers.put("Content-Encoding", "gzip");
         String etagName = name(headers, "ETag");
         if (etagName != null) {
-            String etag = headers.get(etagName).getFirst();
+            String etag = headers.get(etagName);
             if (!etag.startsWith("W/")) {
-                headers.put(etagName, List.of("W/" + etag));
+                headers.put(etagName, "W/" + etag);
             }
         }
         return compressed;
@@ -215,26 +215,26 @@ final class Compression {
         return out.toByteArray();
     }
 
-    private static void vary(Map<String, List<String>> headers) {
+    private static void vary(Map<String, String> headers) {
         String name = name(headers, "Vary");
         if (name == null) {
-            headers.put("Vary", List.of("Accept-Encoding"));
+            headers.put("Vary", "Accept-Encoding");
             return;
         }
-        String vary = headers.get(name).getFirst();
+        String vary = headers.get(name);
         boolean listed = vary.strip().equals("*") || java.util.Arrays.stream(vary.split(","))
             .anyMatch(v -> v.strip().equalsIgnoreCase("Accept-Encoding"));
         if (!listed) {
-            headers.put(name, List.of(vary + ", Accept-Encoding"));
+            headers.put(name, vary + ", Accept-Encoding");
         }
     }
 
-    private static String find(Map<String, List<String>> headers, String wanted) {
+    private static String find(Map<String, String> headers, String wanted) {
         String name = name(headers, wanted);
-        return name == null || headers.get(name).isEmpty() ? null : headers.get(name).getFirst();
+        return name == null ? null : headers.get(name);
     }
 
-    private static String name(Map<String, List<String>> headers, String wanted) {
+    private static String name(Map<String, String> headers, String wanted) {
         for (String name : headers.keySet()) {
             if (name.equalsIgnoreCase(wanted)) {
                 return name;

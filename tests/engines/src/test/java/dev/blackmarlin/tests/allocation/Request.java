@@ -55,7 +55,7 @@ final class Request implements Exchange {
     }
 
     @Override
-    public void respond(int status, Map<String, List<String>> headers, byte[] body) {
+    public void respond(int status, dev.blackmarlin.core.spi.ResponseHeaders headers, byte[] body) {
         this.status = status;
     }
 }

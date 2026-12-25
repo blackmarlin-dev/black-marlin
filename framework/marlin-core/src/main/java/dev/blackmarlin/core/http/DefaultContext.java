@@ -4,6 +4,7 @@ import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.core.json.JsonException;
 import dev.blackmarlin.core.spi.Exchange;
+import dev.blackmarlin.core.spi.ResponseHeaders;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -82,8 +83,7 @@ final class DefaultContext implements Context {
     private String offeredVersion;
     private String versionedEtag;
 
-    /** Where event streams subscribe; set by the pipeline. */
-    /** The app's channels, set by the pipeline for every request. */
+    /** Where event streams subscribe; set by the pipeline for every request. */
     EventChannels eventChannels;
 
     /** Set by {@link #noCompression()}. */
@@ -143,18 +143,15 @@ final class DefaultContext implements Context {
         }
         boolean noBody = method == HttpMethod.HEAD || status == 204 || status == 304;
         byte[] body = noBody ? new byte[0] : responseBody;
-        Map<String, List<String>> headers = new LinkedHashMap<>();
-        responseHeaders.forEach((name, value) -> headers.put(name, List.of(value)));
-        if (!cookies.isEmpty()) {
-            headers.put("Set-Cookie", cookies.values().stream().map(Cookie::toHeader).toList());
-        }
+        // The engine reads Marlin's own headers: nothing reads or changes them after this.
+        List<String> setCookies = cookies.isEmpty() ? List.of() : cookies.values().stream().map(Cookie::toHeader).toList();
         if (streamWriter != null && !noBody) {
-            exchange.respond(status, headers, streamLength, streamWriter);
+            exchange.respond(status, new ResponseHeaders(responseHeaders, setCookies), streamLength, streamWriter);
         } else {
             if (!noBody) {
-                body = compression.apply(status, headers, body, exchange.header("Accept-Encoding"), !cookies.isEmpty(), noCompression);
+                body = compression.apply(status, responseHeaders, body, exchange.header("Accept-Encoding"), !cookies.isEmpty(), noCompression);
             }
-            exchange.respond(status, headers, body);
+            exchange.respond(status, new ResponseHeaders(responseHeaders, setCookies), body);
         }
     }
 

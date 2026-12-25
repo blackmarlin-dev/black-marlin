@@ -6,7 +6,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
-import java.util.Map;
 
 /** One HTTP request/response as an engine sees it. Engines implement this; applications don't. */
 public interface Exchange {
@@ -36,19 +35,19 @@ public interface Exchange {
     String remoteAddress();
 
     /**
-     * Sends the response. Called exactly once per exchange. A header with several values, such as
-     * {@code Set-Cookie}, is sent as that many header lines.
+     * Sends the response. Called exactly once per exchange. Each of {@link ResponseHeaders#cookies()}
+     * is sent as its own {@code Set-Cookie} line.
      */
-    void respond(int status, Map<String, List<String>> headers, byte[] body) throws IOException;
+    void respond(int status, ResponseHeaders headers, byte[] body) throws IOException;
 
     /**
      * Sends a response whose body is written as it goes, such as a file download. Called instead
-     * of {@link #respond(int, Map, byte[])}, exactly once. Engines override this to stream; the
+     * of {@link #respond(int, ResponseHeaders, byte[])}, exactly once. Engines override this to stream; the
      * default collects the body first.
      *
      * @param length the body's size in bytes, or {@code -1} when unknown (sent chunked)
      */
-    default void respond(int status, Map<String, List<String>> headers, long length, BodyWriter body) throws IOException {
+    default void respond(int status, ResponseHeaders headers, long length, BodyWriter body) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         body.writeTo(out);
         respond(status, headers, out.toByteArray());
