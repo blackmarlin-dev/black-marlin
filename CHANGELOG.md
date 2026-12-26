@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **MongoDB repositories allocate less per document (ADR 0046, phase 4):** each write looked up
+  its `@CreatedAt`, `@UpdatedAt`, `@Version` and other fields with a stream over the document's
+  fields, several times per document, and each read built a map of references for documents that
+  have none. Inserting 1,000 documents allocated 3.7 MB, against 2.3 MB with the driver by hand;
+  it now allocates 2.5 MB, and reading one document allocates what the driver does.
 - **MongoDB updates take one round trip (ADR 0046, phase 4):** `update` read the stored document
   before replacing it, to keep its creation fields and check its version. The write now does both:
   its filter holds the version you read and the tenant, and documents with `@CreatedAt` or

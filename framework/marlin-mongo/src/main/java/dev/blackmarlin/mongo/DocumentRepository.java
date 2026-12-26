@@ -33,7 +33,8 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     private final DocumentMapper<T> mapper;
     private final Map<String, String> fields;
     private final Map<String, List<String>> uniqueIndexes;
-    private final List<DocumentField> metadata;
+    /** The first field of each kind, looked up on every write. */
+    private final Map<DocumentField.Kind, DocumentField> byKind = new java.util.EnumMap<>(DocumentField.Kind.class);
     private final MongoTenants tenants;
     private final String entity;
     private final List<EncryptedField> encrypted;
@@ -50,7 +51,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         this.mongo = java.util.Objects.requireNonNull(mongo);
         this.mapper = java.util.Objects.requireNonNull(mapper);
         this.fields = Map.copyOf(fields);
-        this.metadata = List.copyOf(metadata);
+        for (DocumentField field : metadata) byKind.putIfAbsent(field.kind(), field);
         this.tenants = tenants;
         this.uniqueIndexes = uniqueIndexes(indexes, fields);
         this.entity = mapper.getEncoderClass().getSimpleName();
@@ -397,7 +398,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     }
 
     private DocumentField field(DocumentField.Kind kind) {
-        return metadata.stream().filter(candidate -> candidate.kind() == kind).findFirst().orElse(null);
+        return byKind.get(kind);
     }
 
     /** Documents as records, with the Mongo's keys bound so @Encrypt fields decrypt. */
@@ -407,6 +408,11 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     }
 
     private List<T> decode(List<Document> documents) {
+        if (mapper.references().isEmpty()) {
+            List<T> values = new ArrayList<>(documents.size());
+            for (Document doc : documents) values.add(mapper.fromDocument(doc));
+            return List.copyOf(values);
+        }
         Map<String, Map<Object, Object>> resolved = new HashMap<>();
         for (ReferenceSpec reference : mapper.references()) {
             List<Object> ids = documents.stream().map(doc -> doc.get(reference.stored())).filter(java.util.Objects::nonNull).distinct().toList();
