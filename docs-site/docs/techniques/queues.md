@@ -1,8 +1,8 @@
 ---
-title: Background jobs
+title: Background jobs and queues
 ---
 
-# Background jobs
+# Background jobs and queues
 
 marlin-queue runs work outside the request: sending email, rendering invoices, calling slow
 services. A service adds a job to a named queue, and a `@Worker` method runs it, on this instance

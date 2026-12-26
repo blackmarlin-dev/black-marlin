@@ -1,8 +1,9 @@
 ---
-title: Signing callers in
+title: "Authentication: JWT and API keys"
+sidebar_label: Authentication
 ---
 
-# Signing callers in
+# Authentication: JWT and API keys
 
 An `Authenticator` provider recognises callers. `marlin add security` adds `marlin-security`
 and an `auth/AuthModule` that provides a `JwtAuthenticator` from config:

@@ -1,8 +1,8 @@
 ---
-title: Frontend client
+title: TypeScript client
 ---
 
-# Frontend client
+# TypeScript client
 
 `marlin ts-client` writes a TypeScript client for your API into a frontend. Every route becomes a
 typed call. Every record becomes a type, with a validator that checks it the way the server does.
@@ -155,7 +155,7 @@ frontend's build, not in front of users.
 For teams that keep requested contracts and published clients in a shared Git repository, generate
 from its published client metadata with
 `marlin ts-client --from <repository>#<api> --out src/api.ts`. See
-[API contracts and scaffolding](openapi.md#share-contracts-with-a-git-repository) for
+[OpenAPI contracts](openapi.md#share-contracts-with-a-git-repository) for
 repository setup and versioned references.
 
 ## Calls

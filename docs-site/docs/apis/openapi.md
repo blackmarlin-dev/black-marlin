@@ -1,8 +1,9 @@
 ---
-title: API contracts and scaffolding
+title: "OpenAPI: contracts and scaffolding"
+sidebar_label: OpenAPI
 ---
 
-# API contracts and scaffolding
+# OpenAPI: contracts and scaffolding
 
 Black Marlin can scaffold a backend from an OpenAPI 3.1 contract, compare a compiled backend with
 the frontend's requested API, and share published API metadata through a Git repository. This is

@@ -1,8 +1,9 @@
 ---
-title: SQL with Db
+title: Raw SQL with Db
+sidebar_label: Raw SQL
 ---
 
-# SQL with Db
+# Raw SQL with Db
 
 `marlin add postgres` adds `marlin-data`, the driver and `db.*` keys. Most data access goes
 through generated [repositories](entities.md); `Db` is the raw-SQL layer underneath them, for the

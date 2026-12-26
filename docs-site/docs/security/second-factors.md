@@ -1,10 +1,12 @@
 ---
-title: Second factors
+title: Multi-factor authentication (MFA, 2FA)
+sidebar_label: MFA and 2FA
 ---
 
-# Second factors
+# Multi-factor authentication (MFA, 2FA)
 
-`marlin add mfa` (after `marlin add accounts`) adds second factors. It writes `mfa/MfaModule`, an
+`marlin add mfa` (after `marlin add accounts`) adds multi-factor authentication: a second factor,
+such as a code from an authenticator app, after the password. It writes `mfa/MfaModule`, an
 `MfaController` where the layout puts controllers, its test, and a migration with the
 `marlin_second_factors` and `marlin_recovery_codes` tables (and `marlin_one_time_codes` if it isn't
 there yet). `MfaModule` provides a `SecondFactorSetup`, which marlin-accounts connects to `Accounts`

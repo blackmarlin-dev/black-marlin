@@ -1,8 +1,9 @@
 ---
-title: One-time codes
+title: One-time passwords (OTP)
+sidebar_label: OTP (one-time codes)
 ---
 
-# One-time codes
+# One-time passwords (OTP)
 
 `OneTimeCodes` (marlin-otp) is the same machinery for your own flows, such as confirming an
 email address or a payment. `marlin add otp` (after `marlin add postgres`; accounts aren't needed)

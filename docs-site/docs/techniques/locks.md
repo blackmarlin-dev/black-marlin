@@ -1,8 +1,8 @@
 ---
-title: Locks
+title: Distributed locks
 ---
 
-# Locks
+# Distributed locks
 
 marlin-locks makes sure only one instance of the app does something at a time. Examples are
 rebuilding a search index, charging an order, or reading an external feed. The locks are kept in

@@ -1,8 +1,9 @@
 ---
-title: Sign-in with Google, GitHub and others
+title: OAuth2 and OpenID Connect sign-in
+sidebar_label: OAuth2 and OIDC sign-in
 ---
 
-# Sign-in with Google, GitHub and others
+# OAuth2 and OpenID Connect sign-in
 
 `marlin add oauth2` (after `marlin add accounts`) adds `marlin-oauth2`: users sign in with an
 identity provider and get an ordinary marlin-accounts sign-in. Turn a provider on by setting its
