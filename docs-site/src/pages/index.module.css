@@ -159,14 +159,51 @@
 }
 
 .terminalBar {
-  padding: 0.55rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.3rem 0.5rem 0.3rem 1rem;
   border-bottom: 1px solid #1f2a3d;
   font-size: 0.8125rem;
   color: #9aa5b5;
   font-family: var(--ifm-font-family-monospace);
 }
 
+.terminalButton {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: 0 0.75rem;
+  border: none;
+  background: transparent;
+  color: #9aa5b5;
+  font: inherit;
+  cursor: pointer;
+  border-radius: var(--marlin-radius);
+}
+
+.terminalButton:hover {
+  color: #e6ebf2;
+  background: #111a2b;
+}
+
+.caret {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.1em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: #6e9bff;
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
 .terminalBody {
+  box-sizing: border-box;
   margin: 0;
   max-height: none;
   padding: 1.1rem 1.25rem 0.4rem;
@@ -241,6 +278,79 @@
 
 .more a::after {
   content: ' →';
+}
+
+/* ------------------------------------------------------------------ screenshot */
+
+.screenshot {
+  margin: 0;
+  border: 1px solid var(--marlin-hairline);
+  border-radius: var(--marlin-radius);
+  overflow: hidden;
+  background: var(--marlin-surface);
+}
+
+.screenshot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* ------------------------------------------------------------------ open source */
+
+.open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 3rem;
+  align-items: start;
+}
+
+.open h2 {
+  margin-bottom: 0.75rem;
+}
+
+.open p {
+  color: var(--marlin-text-muted);
+  margin: 0;
+  max-width: 34rem;
+}
+
+.openLinks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--marlin-hairline);
+}
+
+.openLinks li {
+  border-bottom: 1px solid var(--marlin-hairline);
+}
+
+.openLinks a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  font-weight: 500;
+  color: var(--marlin-text);
+}
+
+.openLinks a::after {
+  content: '→';
+  color: var(--ifm-color-primary);
+}
+
+.openLinks a:hover {
+  color: var(--ifm-color-primary);
+  text-decoration: none;
+}
+
+@media (max-width: 996px) {
+  .open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
 }
 
 /* ------------------------------------------------------------------ batteries */

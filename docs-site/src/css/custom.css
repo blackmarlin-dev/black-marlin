@@ -320,6 +320,15 @@ html[data-theme='dark'] .alert--danger { border-left-color: #f87171; }
   font-size: 0.9375rem;
 }
 
+/* Infima's .footer--dark sets its own slate background on the element, over the :root value. */
+.footer--dark {
+  --ifm-footer-background-color: var(--marlin-ink);
+}
+
+html[data-theme='dark'] .footer--dark {
+  --ifm-footer-background-color: #060a12;
+}
+
 .footer__title {
   font-size: 0.75rem;
   letter-spacing: 0.06em;

@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import Layout from '@theme/Layout';
 import Link from '@docusaurus/Link';
 import CodeBlock from '@theme/CodeBlock';
@@ -102,25 +102,103 @@ function Install() {
   );
 }
 
+// The session's frames: how much of each command is typed, and how many of its lines are shown.
+const FULL = {step: session.length, chars: 0, lines: 0};
+const TYPE_MS = 45;
+const LINE_MS = 70;
+const PAUSE_MS = 550;
+
+function nextFrame({step, chars, lines}) {
+  const current = session[step];
+  if (chars < current.cmd.length) {
+    return [{step, chars: chars + 1, lines}, TYPE_MS];
+  }
+  if (lines < current.out.length) {
+    return [{step, chars, lines: lines + 1}, lines === 0 ? PAUSE_MS / 2 : LINE_MS];
+  }
+  return [step + 1 < session.length ? {step: step + 1, chars: 0, lines: 0} : FULL, PAUSE_MS];
+}
+
 function Terminal() {
+  // Rendered whole first, so readers without JavaScript (and the first paint) get every line.
+  const [frame, setFrame] = useState(FULL);
+  const [height, setHeight] = useState(undefined);
+  const body = useRef(null);
+  const timer = useRef(null);
+  const playing = frame.step < session.length;
+
+  const play = () => {
+    clearTimeout(timer.current);
+    setHeight(body.current?.offsetHeight); // keep the box its full size while lines appear
+    setFrame({step: 0, chars: 0, lines: 0});
+  };
+  const skip = () => {
+    clearTimeout(timer.current);
+    setFrame(FULL);
+  };
+
+  // Plays once when the terminal first comes into view, unless the reader prefers less motion.
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        observer.disconnect();
+        play();
+      }
+    }, {threshold: 0.4});
+    observer.observe(body.current);
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!playing) {
+      return undefined;
+    }
+    const [next, delay] = nextFrame(frame);
+    timer.current = setTimeout(() => setFrame(next), delay);
+    return () => clearTimeout(timer.current);
+  }, [frame, playing]);
+
   return (
     <figure className={styles.terminal}>
       <figcaption className={styles.terminalBar}>
         <span className={styles.terminalTitle}>Terminal</span>
+        <button type="button" className={styles.terminalButton} onClick={playing ? skip : play}>
+          {playing ? 'Skip' : 'Replay'}
+        </button>
       </figcaption>
-      <pre className={styles.terminalBody} aria-label="A terminal session: creating an app, adding Postgres, generating a resource and listing its routes">
-        {session.map((step) => (
-          <React.Fragment key={step.cmd}>
-            <span className={styles.prompt} aria-hidden="true">$ </span>
-            <span className={styles.command}>{step.cmd}</span>
-            {'\n'}
-            {step.out.map((line) => (
-              <span key={line} className={styles.output}>{line}{'\n'}</span>
-            ))}
-            {'\n'}
-          </React.Fragment>
-        ))}
+      <pre ref={body} className={styles.terminalBody} style={playing ? {height} : undefined} aria-hidden="true">
+        {session.map((step, i) => {
+          if (i > frame.step) {
+            return null;
+          }
+          const current = i === frame.step;
+          const typed = current ? step.cmd.slice(0, frame.chars) : step.cmd;
+          const shown = current ? step.out.slice(0, frame.lines) : step.out;
+          const typing = current && frame.chars < step.cmd.length;
+          return (
+            <React.Fragment key={step.cmd}>
+              <span className={styles.prompt}>$ </span>
+              <span className={styles.command}>{typed}</span>
+              {typing && <span className={styles.caret} />}
+              {'\n'}
+              {shown.map((line) => (
+                <span key={line} className={styles.output}>{line}{'\n'}</span>
+              ))}
+              {!current && '\n'}
+            </React.Fragment>
+          );
+        })}
       </pre>
+      <div className={styles.srOnly}>
+        A terminal session:{' '}
+        {session.map((step) => `${step.cmd}, which prints: ${step.out.join('; ')}.`).join(' ')}
+      </div>
     </figure>
   );
 }
@@ -191,7 +269,33 @@ export default function Home() {
           </div>
         </section>
 
-        <section className={styles.section} aria-labelledby="batteries">
+        <section className={styles.section} aria-labelledby="dev-ui">
+          <div className="container">
+            <div className={styles.sectionHead}>
+              <h2 id="dev-ui">Your app, explained while it runs</h2>
+              <p>
+                In development, the Dev UI at <code>/_marlin</code> shows what the build recorded: every route and
+                who may call it, the modules and what each provides, the SQL each request ran with loops
+                marked, logs, health and typed config.
+              </p>
+            </div>
+            <figure className={styles.screenshot}>
+              <img
+                src={useBaseUrl('img/dev-ui-routes.webp')}
+                width="1200"
+                height="603"
+                loading="lazy"
+                decoding="async"
+                alt="The Dev UI's Routes view for a shop app: each route with its handler and who may call it, from public and signed in to role ADMIN, or roles ADMIN or SUPPORT."
+              />
+            </figure>
+            <p className={styles.more}>
+              <Link to="/docs/fundamentals/dev-mode">What the Dev UI shows</Link>
+            </p>
+          </div>
+        </section>
+
+        <section className={`${styles.section} ${styles.sectionAlt}`} aria-labelledby="batteries">
           <div className="container">
             <div className={styles.sectionHead}>
               <h2 id="batteries">One command for each capability</h2>
@@ -220,6 +324,25 @@ export default function Home() {
             <p className={styles.more}>
               <Link to="/docs/cli/overview">Every command in the CLI</Link>
             </p>
+          </div>
+        </section>
+
+        <section className={styles.section} aria-labelledby="open">
+          <div className={`container ${styles.open}`}>
+            <div>
+              <h2 id="open">Open source, decided in the open</h2>
+              <p>
+                Black Marlin is Apache 2.0. Every feature starts as a written decision you can read and
+                question before it&apos;s built, and the roadmap says what comes next.
+              </p>
+            </div>
+            <ul className={styles.openLinks}>
+              <li><Link to="https://github.com/blackmarlin-dev/black-marlin">The code on GitHub</Link></li>
+              <li><Link to="https://github.com/blackmarlin-dev/black-marlin/tree/main/docs/adr">The decisions behind each feature</Link></li>
+              <li><Link to="https://github.com/blackmarlin-dev/black-marlin/blob/main/CONTRIBUTING.md">How to contribute</Link></li>
+              <li><Link to="/docs/project/roadmap">The roadmap</Link></li>
+              <li><Link to="/docs/project/companies">Black Marlin for companies</Link></li>
+            </ul>
           </div>
         </section>
 
