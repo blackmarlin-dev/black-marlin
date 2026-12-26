@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A failed check no longer blames a library:** when a module of the app failed a check, the
+  build also warned that it "comes from a library built without this version of the processor".
+  The app's own modules are now never taken for a library's.
 - **The SQL workspace edits rows, completes names and draws plans (ADR 0074, W2):** with writes
   on, table tabs edit a cell in place, add a row, duplicate one and delete one. Each change targets
   its row by the whole primary key and waits in the open transaction for Commit; **Uncommitted

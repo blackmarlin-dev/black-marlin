@@ -187,4 +187,31 @@ class LibrariesTest {
             "auth is embedded once, not again inside billing: " + libs);
         assertTrue(app.resource("shop/AppModule.marlin.json").startsWith("{"));
     }
+
+    @Test
+    void aModuleThatFailsACheckIsntTakenForALibrary() {
+        Compilation app = Compilation.compile(Map.of(
+            "shop.Orders", """
+                package shop;
+                import dev.blackmarlin.annotations.*;
+                @Controller("/orders")
+                public class Orders {
+                    @Get public String list() { return "none"; }
+                }
+                """,
+            "shop.OrdersModule", """
+                package shop;
+                import dev.blackmarlin.annotations.Module;
+                @Module(controllers = Orders.class)
+                public final class OrdersModule {}
+                """,
+            "shop.AppModule", """
+                package shop;
+                import dev.blackmarlin.annotations.Module;
+                @Module(imports = OrdersModule.class)
+                public final class AppModule {}
+                """));
+        app.assertError("Orders.list");
+        assertTrue(app.warnings().stream().noneMatch(w -> w.contains("comes from a library")), app.warnings().toString());
+    }
 }
