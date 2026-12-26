@@ -660,6 +660,10 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if let Some(note) = ops_token.as_ref().and_then(OpsDevToken::note) {
         text.push_str(&format!("{note}\n"));
     }
+    // The build checks @Table records against db/schema.json, which doesn't know the new tables yet.
+    if changed.iter().any(|c| c.contains("db/migration/")) && project.root.join("db/schema.json").exists() {
+        text.push_str("db/schema.json doesn't have the new migrations yet: run `marlin db sync` and commit it, or the build stops and asks you to.\n");
+    }
     if name == "grpc" && build.contains("marlin-server-jdk") {
         text.push_str("marlin-grpc brings the Helidon engine, which serves gRPC and now serves the app's HTTP routes too. Remove \
                        marlin-server-jdk from build.gradle.kts, and marlin.server.engine: jdk from the configuration if it's set.\n");
@@ -2221,6 +2225,21 @@ mod tests {
             assert!(controller.contains(sign_out_others), "marlin add mfa puts the check back: {controller}");
             std::fs::remove_dir_all(&project.root).unwrap();
         }
+    }
+
+    #[test]
+    fn new_migrations_ask_for_a_db_sync_when_the_build_checks_the_schema() {
+        let project = app_in("network-sync", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        let quiet = super::add(&project, "network", false).unwrap();
+        assert!(!quiet.text.contains("marlin db sync"), "no db/schema.json, nothing to sync: {}", quiet.text);
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        let project = app_in("network-sync-2", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        std::fs::create_dir_all(project.root.join("db")).unwrap();
+        std::fs::write(project.root.join("db/schema.json"), "{}").unwrap();
+        let out = super::add(&project, "network", false).unwrap();
+        assert!(out.text.contains("run `marlin db sync`"), "{}", out.text);
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
