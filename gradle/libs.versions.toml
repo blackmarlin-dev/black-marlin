@@ -11,7 +11,7 @@ kafka = "4.4.0"
 postgresql = "42.7.7"
 mongodb = "5.8.1"
 # Helidon 27 needs Java 27; the 4.5 line targets Java 21 and runs on Marlin's Java 25 baseline.
-helidon = "4.5.8"
+helidon = "27.0.3"
 # gRPC (marlin-grpc, ADR 0037): the grpc-java and protobuf versions Helidon 4.5.8 is built with.
 grpc = "1.73.0"
 protobuf = "4.36.0"
