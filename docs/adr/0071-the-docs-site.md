@@ -69,10 +69,14 @@ A topic page follows one outline. A section can be left out when it has nothing 
 2. **Quick start.** The `marlin add` or `marlin g` command and the smallest code that works.
 3. **The concepts.** One section per idea, each with complete code that compiles: imports
    included, no `...` in the middle.
+
+   The first example that uses an injected object, such as `DeviceContext` or `Mailer`, shows
+   where it comes from: the class, with the field and the constructor that receive it. Later
+   examples on the page can use it as a fragment.
 4. **Configuration.** A table of keys, with their defaults and what each does.
 5. **Testing.** How to test code that uses the feature.
 6. **Coming from Spring Boot / NestJS.** A short box that maps their names to Marlin's
-   (`@Injectable` → `@Provider`, `@ControllerAdvice` → ...).
+   (`@Service` → `@Injectable`, `@ControllerAdvice` → ...).
 7. **When it fails.** The error messages a reader is likely to meet, each with its fix.
 8. **Related pages.**
 

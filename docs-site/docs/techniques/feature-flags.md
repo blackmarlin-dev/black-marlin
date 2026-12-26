@@ -23,10 +23,26 @@ marlin add flags
 Inject `Flags` and ask whether a flag is on for the current caller:
 
 ```java
-if (flags.on("new-checkout")) {
-    return newCheckout.price(cart);
+@Injectable
+public class Pricing {
+
+    private final Flags flags;
+    private final Checkout checkout;          // today's pricing
+    private final NewCheckout newCheckout;    // the pricing behind the flag
+
+    public Pricing(Flags flags, Checkout checkout, NewCheckout newCheckout) {
+        this.flags = flags;
+        this.checkout = checkout;
+        this.newCheckout = newCheckout;
+    }
+
+    public Price price(Cart cart) {
+        if (flags.on("new-checkout")) {
+            return newCheckout.price(cart);
+        }
+        return checkout.price(cart);
+    }
 }
-return checkout.price(cart);
 ```
 
 A flag is decided once per request. If you ask again during the same request, you get the same

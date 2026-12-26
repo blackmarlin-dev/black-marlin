@@ -83,6 +83,7 @@ The processor generates an `Order_` metamodel from the record. Its properties ac
 Java type, so a field name or value type mistake fails compilation:
 
 ```java
+// orders is the Orders repository above, injected where you use it
 List<Order> open = orders.select()
     .where(Order_.status.eq(Status.OPEN))
     .orderBy(Order_.createdAt.desc())
@@ -268,6 +269,7 @@ Add the new key, make it primary (`marlin.encryption.primary: k2`) and restart. 
 and old ones still decrypt. Then move the old values, in a migration or a one-off job:
 
 ```java
+// mongo is the Mongo that MongoModule provides, injected into the job
 mongo.withKeys(() -> MongoEncryption.reencrypt(mongo.database().getCollection("patients"), "nationalId"));
 ```
 

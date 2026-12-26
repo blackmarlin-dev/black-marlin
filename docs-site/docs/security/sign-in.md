@@ -82,6 +82,12 @@ wrong:
 @Injectable
 public class DeviceAuthenticator implements Authenticator {
 
+    private final DeviceTokens devices;   // your own lookup of device tokens
+
+    public DeviceAuthenticator(DeviceTokens devices) {
+        this.devices = devices;
+    }
+
     @Override
     public Optional<Principal> authenticate(Context ctx) {
         Optional<String> token = ctx.header("X-Device-Token");

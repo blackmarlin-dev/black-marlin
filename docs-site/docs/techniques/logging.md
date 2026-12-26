@@ -80,8 +80,14 @@ public class OrdersService {
 
     private static final Logger log = LoggerFactory.getLogger(OrdersService.class);
 
+    private final Orders orders;   // the orders repository
+
+    public OrdersService(Orders orders) {
+        this.orders = orders;
+    }
+
     public Order place(PlaceOrderRequest request) {
-        Order order = repository.save(...);
+        Order order = orders.insert(...);
         log.info("Placed order {}", order.id());
         // Key-value pairs print after the message: total=1200
         log.atInfo().addKeyValue("total", order.total()).log("Placed order {}", order.id());

@@ -146,6 +146,7 @@ rule with a public no-argument constructor needs no provider.
 Rules run after the parameters are bound and validated, and the generated code is plain Java:
 
 ```java
+// generated: ctx is the request, id the bound parameter, ownsOrder the OwnsOrder provider
 var caller = dev.blackmarlin.core.access.Principal.current(ctx).orElseThrow();
 if (!(caller.hasPermission("orders:read-any")
     || ownsOrder.allows(caller, id))) {
@@ -238,7 +239,24 @@ instead. It adds `marlin-access`, a migration with the `marlin_*` tables, and an
 Grant access with `AccessAdmin`, which the module exports, or with SQL in a migration:
 
 ```java
-admin.grantRole("user-42", "SUPPORT");
+@Injectable
+public class SupportTeam {
+
+    private final AccessAdmin admin;
+
+    public SupportTeam(AccessAdmin admin) {
+        this.admin = admin;
+    }
+
+    public void join(String userId) {
+        admin.grantRole(userId, "SUPPORT");
+    }
+}
+```
+
+Its other calls change roles, permissions and groups:
+
+```java
 admin.grantPermission("SUPPORT", "orders:refund");
 admin.inherit("ADMIN", "SUPPORT");
 admin.grantPermissionGroup("WRITER", "EDITOR");

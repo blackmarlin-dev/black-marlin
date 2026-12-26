@@ -8,9 +8,21 @@ marlin-mail sends emails: welcome messages, receipts, password resets, sign-in c
 `Email`, and `Mailer` renders it and sends it, now or through the queue.
 
 ```java
-mailer.queue(Email.to(user.email())
-    .subject("Welcome to Acme")
-    .template("emails/welcome", Map.of("name", user.name(), "verifyUrl", link)));
+@Injectable
+public class WelcomeEmails {
+
+    private final Mailer mailer;
+
+    public WelcomeEmails(Mailer mailer) {
+        this.mailer = mailer;
+    }
+
+    public void send(User user, String link) {
+        mailer.queue(Email.to(user.email())
+            .subject("Welcome to Acme")
+            .template("emails/welcome", Map.of("name", user.name(), "verifyUrl", link)));
+    }
+}
 ```
 
 - **Templates.** HTML bodies come from the app's [templates](templates.md), jte or Handlebars.

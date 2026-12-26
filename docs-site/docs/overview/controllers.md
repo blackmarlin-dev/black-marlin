@@ -60,6 +60,10 @@ marlin g co users
 
 The `@Get` annotation before `findAll()` tells Black Marlin to create a handler for `GET /users`. If you pass a path to `@Get`, such as `@Get("/active")`, the route maps to `GET /users/active`.
 
+The examples below are methods of controllers like this one. The service each calls (`users`,
+`orders`, `profiles`) is a field its controller receives in its constructor, as `UsersController`
+receives `UsersService`.
+
 ### HTTP method annotations
 
 Black Marlin provides annotations for all standard HTTP methods:
@@ -221,8 +225,8 @@ import static dev.blackmarlin.core.async.Async.*;
 @Get("/{id}/profile")
 public Profile profile(@Param UUID id) {
     Promise<User> user = async(() -> users.find(id));
-    Promise<List<Order>> orders = async(() -> orderService.forUser(id));
-    return new Profile(await(user), await(orders));
+    Promise<List<Order>> recent = async(() -> orders.forUser(id));
+    return new Profile(await(user), await(recent));
 }
 ```
 

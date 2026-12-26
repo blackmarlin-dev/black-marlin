@@ -60,15 +60,36 @@ Devices unseen for `marlin.devices.retention` (90 days) are deleted.
 
 ### The caller's device in business logic
 
-Inject `DeviceContext` to decide on the caller's device anywhere in a request:
+Inject `DeviceContext` into a controller or provider, like any other dependency, and ask it about
+the caller's device while a request is served. One instance serves every request and reads the
+one being served, so a singleton can hold it:
 
 ```java
-@Post("/payouts")
-public Payout create(@Body NewPayout request) {
-    if (device.isNew() && request.amount().compareTo(LIMIT) > 0) {
-        throw new HttpStatusException(403, "Large payouts can't be made from a new device for a day. Try again tomorrow.");
+import dev.blackmarlin.core.client.DeviceContext;
+
+@Authenticated
+@Controller("/payouts")
+public class PayoutsController {
+
+    private static final BigDecimal LIMIT = new BigDecimal("500.00");
+
+    private final PayoutService payouts;   // your own service
+    private final DeviceContext device;    // provided by Black Marlin
+
+    public PayoutsController(PayoutService payouts, DeviceContext device) {
+        this.payouts = payouts;
+        this.device = device;
     }
-    return payouts.create(request);
+
+    @Post
+    public Payout create(@Body NewPayout request) {
+        if (device.isNew() && request.amount().compareTo(LIMIT) > 0) {
+            throw new HttpStatusException(403,
+                "Large payouts can't be made from a new device for a day. "
+                    + "Try again tomorrow.");
+        }
+        return payouts.create(request);
+    }
 }
 ```
 
@@ -84,11 +105,27 @@ work with `snapshot()` and `restore(...)`.
 ## Networks
 
 `marlin add network` adds `marlin-network`, which says what network each caller comes from, for
-business logic and, later, risk checks. Inject `NetworkContext`:
+business logic and, later, risk checks. Inject `NetworkContext` the same way as `DeviceContext`:
 
 ```java
-if (network.isTor().confirmed() || (network.isNewForAccount() && !network.country().equals(Optional.of("NG")))) {
-    return review(transfer, "a transfer from Tor or from a new address abroad");
+import dev.blackmarlin.core.client.NetworkContext;
+
+@Injectable
+public class Transfers {
+
+    private final NetworkContext network;
+
+    public Transfers(NetworkContext network) {
+        this.network = network;
+    }
+
+    public Transfer submit(Transfer transfer) {
+        boolean abroad = !network.country().equals(Optional.of("NG"));
+        if (network.isTor().confirmed() || (network.isNewForAccount() && abroad)) {
+            return review(transfer, "a transfer from Tor or from a new address abroad");
+        }
+        return send(transfer);
+    }
 }
 ```
 

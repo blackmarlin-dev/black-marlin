@@ -79,6 +79,7 @@ The build writes `OrderStatus_Stored` next to the enum (`Order_Status_Stored` fo
 `Order`), and the generated repository uses it everywhere it reads or sends the column:
 
 ```java
+// orders is an injected Orders repository (see Repositories)
 orders.insert(new Order(null, OrderStatus.PENDING, "ada@example.com"));   // status = 'P'
 orders.findByStatus(OrderStatus.SHIPPED);                                 // where status = 'S'
 orders.findByStatusIn(List.of(OrderStatus.PENDING, OrderStatus.SHIPPED)); // status = any(?), sent as {P,S}
@@ -102,6 +103,7 @@ API should show the code as well.
 without reflection. Pass the code and read the column through the generated class:
 
 ```java
+// db is the injected Db (see Raw SQL with Db)
 List<OrderStatus> statuses = db.query(
     "select status from orders where customer_email = ? and status <> ?",
     row -> OrderStatus_Stored.read(row, 1),
