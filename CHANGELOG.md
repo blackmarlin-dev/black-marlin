@@ -5,6 +5,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Redis's "can't reach" message ends with one full stop:** the driver's reason ended with its own,
+  so the message read "localhost:6390..".
 - **A drafted migration's header says what it drafts:** it said foreign keys and indexes weren't
   drafted, but the draft writes the keys result shapes follow and the declared indexes.
 - **`marlin g en` and `marlin g repo` write data classes in a Postgres app:** `g en` writes a

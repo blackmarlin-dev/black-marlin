@@ -250,7 +250,8 @@ public final class Redis implements Lifecycle, HealthCheck, Broadcast, AutoClose
         try {
             return command.get();
         } catch (redis.clients.jedis.exceptions.JedisConnectionException e) {
-            throw new RedisException("Can't reach Redis at " + where + ": " + e.getMessage() + ". Start it (docker run -p 6379:6379"
+            String reason = e.getMessage() == null ? "no answer" : e.getMessage().replaceAll("\\.+$", "");
+            throw new RedisException("Can't reach Redis at " + where + ": " + reason + ". Start it (docker run -p 6379:6379"
                 + " redis:8-alpine), or set REDIS_URL / marlin.redis.url.", e);
         } catch (JedisException e) {
             throw new RedisException("Redis failed: " + e.getMessage(), e);
