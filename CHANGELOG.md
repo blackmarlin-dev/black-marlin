@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`benchmarks/data/run.sh --mongo`** compares marlin-mongo's generated repository and codec
+  with the MongoDB Java driver by hand, on the same five operations against its own MongoDB
+  container.
 - **One round trip per statement with nulls and JSON (ADR 0046, phase 4):** a parameter without a
   type (a Java `null`, or JSON sent as `OTHER`) made Postgres' driver describe the statement, and
   from then on every run of it on that connection sent an extra `Sync` and waited for it: two
