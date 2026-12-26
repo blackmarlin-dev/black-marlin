@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The docs site has a theme of its own and a new landing page (ADR 0071, phase 2):** the
+  logo's ink and one blue, IBM Plex Sans and JetBrains Mono (self-hosted), and light and dark
+  themes that meet WCAG AA. The landing page shows a real `marlin` session, a module beside the
+  wiring the build writes for it, and a real compile error with its fix.
 - **The docs site is reorganised (ADR 0071, phase 1):** sections in the order you learn them
   (Introduction, Overview, Fundamentals, Data, Security, Techniques, Microservices, APIs and
   clients, CLI, Deployment), with search. The long security, data and deployment pages are split

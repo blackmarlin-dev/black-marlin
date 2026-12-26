@@ -1,4 +1,27 @@
+/*
+ * Black Marlin docs theme (ADR 0071, phase 2). Docusaurus' structure, Marlin's tokens: the logo's
+ * ink and blue, IBM Plex Sans for text and JetBrains Mono for code, both served from the site.
+ * Every text colour pair below meets WCAG AA (4.5:1) on the backgrounds it's used on; borders
+ * that carry meaning (inputs) meet 3:1.
+ */
+@import '@fontsource-variable/ibm-plex-sans/index.css';
+@import '@fontsource-variable/jetbrains-mono/index.css';
+
 :root {
+  /* Brand */
+  --marlin-ink: #0a0f1a;
+  --marlin-blue: #1d4ed8;
+
+  /* Surfaces and text */
+  --marlin-bg: #ffffff;
+  --marlin-surface: #f5f7fa;
+  --marlin-surface-raised: #ffffff;
+  --marlin-text: #0a0f1a;
+  --marlin-text-muted: #4b5565;
+  --marlin-hairline: #e3e7ee;
+  --marlin-control-border: #8a94a6;
+  --marlin-code-inline: #eef1f6;
+
   --ifm-color-primary: #1d4ed8;
   --ifm-color-primary-dark: #1a46c2;
   --ifm-color-primary-darker: #1942b8;
@@ -6,45 +29,318 @@
   --ifm-color-primary-light: #2f5ce4;
   --ifm-color-primary-lighter: #3a64e6;
   --ifm-color-primary-lightest: #5b7eea;
-  --ifm-background-color: #ffffff;
-  --ifm-code-font-size: 92%;
-  --ifm-font-family-base: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --ifm-heading-font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
-  --ifm-font-family-monospace: 'JetBrains Mono', ui-monospace, monospace;
-  --marlin-ink: #0a0f1a;
-  --marlin-ground: #f5f7fa;
+
+  --ifm-background-color: var(--marlin-bg);
+  --ifm-background-surface-color: var(--marlin-bg);
+  --ifm-font-color-base: var(--marlin-text);
+  --ifm-color-emphasis-600: var(--marlin-text-muted);
+  --ifm-toc-border-color: var(--marlin-hairline);
+  --ifm-color-emphasis-300: var(--marlin-hairline);
+  --ifm-hr-border-color: var(--marlin-hairline);
+  --ifm-table-head-background: transparent;
+  --ifm-table-stripe-background: transparent;
+
+  /* Type */
+  --ifm-font-family-base: 'IBM Plex Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ifm-heading-font-family: var(--ifm-font-family-base);
+  --ifm-font-family-monospace: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --ifm-font-size-base: 100%;
+  --ifm-line-height-base: 1.65;
+  --ifm-heading-font-weight: 600;
+  --ifm-h1-font-size: 2.25rem;
+  --ifm-h2-font-size: 1.6rem;
+  --ifm-h3-font-size: 1.25rem;
+  --ifm-code-font-size: 88%;
+
+  /* Shape: one radius for everything, small. */
+  --marlin-radius: 6px;
+  --ifm-code-border-radius: var(--marlin-radius);
+  --ifm-global-radius: var(--marlin-radius);
+  --ifm-pre-padding: 1rem;
+
+  /* Chrome */
+  --ifm-navbar-height: 3.75rem;
+  --ifm-navbar-shadow: none;
+  --ifm-navbar-background-color: var(--marlin-bg);
+  --ifm-footer-background-color: var(--marlin-ink);
+  --docusaurus-highlighted-code-line-bg: rgba(29, 78, 216, 0.08);
+
+  --marlin-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
-[data-theme='dark'] {
-  --ifm-color-primary: #5b8cff;
-  --ifm-color-primary-dark: #3d76ff;
-  --ifm-color-primary-darker: #2e6bff;
-  --ifm-color-primary-darkest: #004ef0;
-  --ifm-color-primary-light: #79a2ff;
-  --ifm-color-primary-lighter: #88adff;
-  --ifm-color-primary-lightest: #b5cdff;
-  --ifm-background-color: #0a0f1a;
+html[data-theme='dark'] {
+  --marlin-bg: #0a0f1a;
+  --marlin-surface: #111a2b;
+  --marlin-surface-raised: #111a2b;
+  --marlin-text: #e6ebf2;
+  --marlin-text-muted: #9aa5b5;
+  --marlin-hairline: #1f2a3d;
+  --marlin-control-border: #5d6b82;
+  --marlin-code-inline: #1a2436;
+
+  /* Docusaurus sets these again for dark, so they're set here too. */
+  --ifm-background-color: var(--marlin-bg);
+  --ifm-background-surface-color: var(--marlin-bg);
+  --ifm-navbar-background-color: var(--marlin-bg);
+  --ifm-font-color-base: var(--marlin-text);
+  --ifm-color-emphasis-600: var(--marlin-text-muted);
+  --ifm-toc-border-color: var(--marlin-hairline);
+  --ifm-color-emphasis-300: var(--marlin-hairline);
+  --ifm-hr-border-color: var(--marlin-hairline);
+  --ifm-table-head-background: transparent;
+
+  --ifm-color-primary: #6e9bff;
+  --ifm-color-primary-dark: #4f85ff;
+  --ifm-color-primary-darker: #3f7aff;
+  --ifm-color-primary-darkest: #0f58ff;
+  --ifm-color-primary-light: #8daffe;
+  --ifm-color-primary-lighter: #9cb9ff;
+  --ifm-color-primary-lightest: #c6d6ff;
+  --ifm-footer-background-color: #060a12;
+  --docusaurus-highlighted-code-line-bg: rgba(110, 155, 255, 0.12);
 }
 
-.hero--marlin {
-  background: var(--marlin-ink);
-  color: #fff;
-  padding: 4rem 0 3.5rem;
+/* ------------------------------------------------------------------ type */
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-.hero--marlin .hero__subtitle {
-  color: #c7d2fe;
+h1, h2, h3, h4 {
+  letter-spacing: -0.015em;
+}
+
+.markdown h1:first-child {
+  --ifm-h1-font-size: 2.25rem;
+  margin-bottom: 1rem;
+}
+
+.markdown h2 {
+  margin-top: 2.75rem;
+  padding-top: 0.25rem;
+}
+
+.markdown h3 {
+  margin-top: 2rem;
+}
+
+.markdown > p,
+.markdown > ul,
+.markdown > ol {
   max-width: 46rem;
-  margin: 0 auto 1.5rem;
 }
 
-.features {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: 1.5rem;
-  padding: 3rem 0;
+/* ------------------------------------------------------------------ focus */
+
+:focus-visible {
+  outline: 2px solid var(--ifm-color-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
-.feature h3 {
-  margin-bottom: 0.4rem;
+/* Ink surfaces (the footer, the landing hero) take the dark theme's blue in both themes:
+   the light theme's blue is under 3:1 on ink. */
+.footer :focus-visible {
+  outline-color: #6e9bff;
+}
+
+/* ------------------------------------------------------------------ navbar */
+
+.navbar {
+  border-bottom: 1px solid var(--marlin-hairline);
+}
+
+.navbar__title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.navbar__link {
+  font-weight: 500;
+  font-size: 0.9375rem;
+}
+
+/* Search box: a visible edge, so it reads as a field in both themes. */
+.navbar__search-input,
+[class*='searchBar'] input {
+  border: 1px solid var(--marlin-control-border);
+  background: var(--marlin-bg);
+}
+
+/* ------------------------------------------------------------------ sidebar */
+
+.theme-doc-sidebar-container {
+  border-right: 1px solid var(--marlin-hairline) !important;
+}
+
+.menu {
+  font-size: 0.9375rem;
+  padding: 1rem 0.75rem 2rem;
+}
+
+/* Section titles: small caps-style labels, so sections read as groups, not links. */
+.theme-doc-sidebar-item-category-level-1 > .menu__list-item-collapsible > .menu__link {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marlin-text-muted);
+}
+
+.theme-doc-sidebar-item-category-level-1 {
+  margin-top: 0.5rem;
+}
+
+.menu__link {
+  border-radius: var(--marlin-radius);
+  transition: background-color 150ms var(--marlin-ease), color 150ms var(--marlin-ease);
+}
+
+.menu__link--active:not(.menu__link--sublist) {
+  font-weight: 600;
+  background: var(--marlin-surface);
+  box-shadow: inset 2px 0 0 var(--ifm-color-primary);
+}
+
+/* ------------------------------------------------------------------ code */
+
+code {
+  border: none;
+  background: var(--marlin-code-inline);
+  padding: 0.1rem 0.3rem;
+}
+
+.theme-code-block {
+  border: 1px solid var(--marlin-hairline);
+  box-shadow: none !important;
+}
+
+html[data-theme='dark'] .theme-code-block {
+  border-color: #1f2a3d;
+}
+
+.theme-code-block [class*='codeBlockTitle'] {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border-bottom: 1px solid var(--marlin-hairline);
+}
+
+/* ------------------------------------------------------------------ tables */
+
+.markdown table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 996px) {
+  .markdown table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+.markdown table thead {
+  background: transparent;
+}
+
+.markdown table thead tr {
+  border-bottom: 1px solid var(--marlin-control-border);
+}
+
+.markdown table th {
+  text-align: left;
+  font-weight: 600;
+  background: transparent;
+}
+
+.markdown table th,
+.markdown table td {
+  border: none;
+  border-bottom: 1px solid var(--marlin-hairline);
+  padding: 0.6rem 0.9rem 0.6rem 0;
+  vertical-align: top;
+}
+
+.markdown table tr {
+  background: transparent !important;
+}
+
+/* ------------------------------------------------------------------ admonitions */
+
+.theme-admonition {
+  border: 1px solid var(--marlin-hairline);
+  border-left-width: 3px;
+  box-shadow: none;
+  background: var(--marlin-surface);
+  color: var(--marlin-text);
+}
+
+.theme-admonition a {
+  color: var(--ifm-color-primary);
+  text-decoration: underline;
+}
+
+.alert--info { border-left-color: var(--ifm-color-primary); }
+.alert--success { border-left-color: #15803d; }
+.alert--warning { border-left-color: #b45309; }
+.alert--danger { border-left-color: #b91c1c; }
+.alert--secondary { border-left-color: var(--marlin-control-border); }
+
+html[data-theme='dark'] .alert--success { border-left-color: #4ade80; }
+html[data-theme='dark'] .alert--warning { border-left-color: #fbbf24; }
+html[data-theme='dark'] .alert--danger { border-left-color: #f87171; }
+
+/* ------------------------------------------------------------------ table of contents */
+
+.table-of-contents {
+  font-size: 0.8125rem;
+}
+
+.table-of-contents__link--active {
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ pager and footer */
+
+.pagination-nav__link {
+  border-color: var(--marlin-hairline);
+  transition: border-color 150ms var(--marlin-ease);
+}
+
+.pagination-nav__link:hover {
+  border-color: var(--ifm-color-primary);
+}
+
+.footer {
+  font-size: 0.9375rem;
+}
+
+.footer__title {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #aab6c8;
+}
+
+.footer__link-item {
+  color: #e6ebf2;
+}
+
+.footer__copyright {
+  color: #aab6c8;
+}
+
+/* ------------------------------------------------------------------ motion */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

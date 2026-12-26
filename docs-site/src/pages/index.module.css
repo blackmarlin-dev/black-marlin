@@ -1,0 +1,371 @@
+/* Landing page. The hero is ink in both themes (the logo's ground); the rest follows the theme. */
+
+.hero {
+  background: var(--marlin-ink);
+  color: #e6ebf2;
+  padding: 4.5rem 0 4rem;
+  border-bottom: 1px solid #1f2a3d;
+}
+
+.hero :focus-visible {
+  outline-color: #6e9bff;
+}
+
+.heroGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 3.5rem;
+  align-items: center;
+}
+
+.heroLogo {
+  display: block;
+  margin-bottom: 1.25rem;
+}
+
+.heroTitle {
+  font-size: clamp(2.1rem, 4.2vw, 3.1rem);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+  color: #ffffff;
+  margin: 0 0 1.25rem;
+  text-wrap: balance;
+}
+
+.heroLead {
+  font-size: 1.125rem;
+  line-height: 1.65;
+  color: #aab6c8;
+  max-width: 36rem;
+  margin-bottom: 2rem;
+}
+
+.heroLead code {
+  background: #1a2436;
+  color: #e6ebf2;
+}
+
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.75rem;
+}
+
+.primary {
+  background: #6e9bff;
+  border: none;
+  color: var(--marlin-ink);
+  font-weight: 600;
+  min-height: 44px;
+  transition: background-color 150ms var(--marlin-ease);
+}
+
+.primary:hover {
+  background: #8daffe;
+  color: var(--marlin-ink);
+}
+
+.secondary {
+  color: #e6ebf2;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: #5d6b82;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.secondary:hover {
+  color: #ffffff;
+  text-decoration-color: #e6ebf2;
+}
+
+.install {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 30rem;
+  padding: 0.35rem 0.35rem 0.35rem 1rem;
+  border: 1px solid #2a3650;
+  border-radius: var(--marlin-radius);
+  background: #060a12;
+}
+
+.installCommand {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  background: transparent;
+  color: #e6ebf2;
+  padding: 0;
+  font-size: 0.875rem;
+}
+
+.copy {
+  flex: none;
+  min-width: 4.5rem;
+  min-height: 36px;
+  padding: 0 0.85rem;
+  border: 1px solid #5d6b82;
+  border-radius: var(--marlin-radius);
+  background: transparent;
+  color: #e6ebf2;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease);
+}
+
+.copy:hover {
+  border-color: #e6ebf2;
+  background: #111a2b;
+}
+
+.installMore {
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+  color: #aab6c8;
+}
+
+.installMore a {
+  color: #e6ebf2;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ terminal */
+
+.terminal {
+  margin: 0;
+  border: 1px solid #1f2a3d;
+  border-radius: var(--marlin-radius);
+  background: #060a12;
+  overflow: hidden;
+}
+
+.terminalBar {
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid #1f2a3d;
+  font-size: 0.8125rem;
+  color: #9aa5b5;
+  font-family: var(--ifm-font-family-monospace);
+}
+
+.terminalBody {
+  margin: 0;
+  max-height: none;
+  padding: 1.1rem 1.25rem 0.4rem;
+  background: transparent;
+  border-radius: 0;
+  font-size: 0.8125rem;
+  line-height: 1.7;
+  color: #e6ebf2;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.prompt {
+  color: #6e9bff;
+  user-select: none;
+}
+
+.command {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.output {
+  color: #9aa5b5;
+}
+
+/* ------------------------------------------------------------------ sections */
+
+.section {
+  padding: 4.5rem 0;
+}
+
+.sectionAlt {
+  background: var(--marlin-surface);
+  border-top: 1px solid var(--marlin-hairline);
+  border-bottom: 1px solid var(--marlin-hairline);
+}
+
+.sectionHead {
+  max-width: 44rem;
+  margin-bottom: 2rem;
+}
+
+.sectionHead h2 {
+  font-size: clamp(1.5rem, 2.6vw, 1.9rem);
+  line-height: 1.2;
+  margin-bottom: 0.75rem;
+  text-wrap: balance;
+}
+
+.sectionHead p {
+  color: var(--marlin-text-muted);
+  font-size: 1.0625rem;
+  margin: 0;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.pair :global(.theme-code-block) {
+  margin: 0;
+}
+
+.more {
+  margin: 1.25rem 0 0;
+  font-weight: 500;
+}
+
+.more a::after {
+  content: ' →';
+}
+
+/* ------------------------------------------------------------------ batteries */
+
+.batteries {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2rem;
+}
+
+.batteryGroup {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marlin-text-muted);
+  margin-bottom: 0.75rem;
+}
+
+.batteryList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--marlin-hairline);
+}
+
+.batteryList li {
+  border-bottom: 1px solid var(--marlin-hairline);
+}
+
+.battery {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.8rem 0;
+  min-height: 44px;
+  color: var(--marlin-text);
+  text-decoration: none;
+}
+
+.battery code {
+  align-self: flex-start;
+  font-size: 0.8125rem;
+  color: var(--ifm-color-primary);
+  background: transparent;
+  padding: 0;
+}
+
+.battery span {
+  font-size: 0.9375rem;
+  color: var(--marlin-text-muted);
+}
+
+.battery:hover {
+  text-decoration: none;
+}
+
+.battery:hover code {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ------------------------------------------------------------------ next */
+
+.nextTitle {
+  font-size: 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.next {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2rem;
+}
+
+.next li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.next a {
+  font-weight: 600;
+  font-size: 1.0625rem;
+}
+
+.next span {
+  color: var(--marlin-text-muted);
+}
+
+/* ------------------------------------------------------------------ responsive */
+
+@media (max-width: 996px) {
+  .heroGrid,
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .heroGrid {
+    gap: 2.5rem;
+  }
+
+  .batteries {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .next {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .hero {
+    padding: 3rem 0;
+  }
+
+  .section {
+    padding: 3rem 0;
+  }
+
+  .batteries {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

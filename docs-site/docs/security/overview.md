@@ -10,7 +10,8 @@ build fails for a route that says nothing:
 ```
 error: GET /orders/export (OrdersController.export) doesn't say who may call it, and routes are
   denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...) to the method
-  or to OrdersController.
+  or to OrdersController, or @Authenticated to the root module to make signed-in callers the
+  app's default.
 ```
 
 ## The caller in a handler
