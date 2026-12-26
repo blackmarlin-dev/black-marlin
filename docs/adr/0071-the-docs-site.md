@@ -232,7 +232,18 @@ These already run in CI's docs job and stay: the build, broken links and broken 
 - **Coming from Spring Boot, NestJS and Express** are three pages after First steps. Each shows
   the same small feature in both frameworks side by side, then a table of names, the
   differences that matter, and what isn't here yet.
-- **Next in this phase:** pages brought to the outline, recipes and the FAQ.
+- **The ten Overview pages follow the outline.** Each gained what it lacked: a quick start
+  with the `marlin g` command and its captured output, a Testing section, a table for readers
+  coming from Spring Boot or NestJS, "When it fails" and related pages.
+  - The tests on the pages were run as written against the First steps app.
+  - The messages in "When it fails" were captured by breaking that app on purpose, one mistake
+    at a time, and building it.
+  - Breaking it found four faults, each fixed in its own commit: a missing provider's message
+    didn't name the module to export it from or import; a provider with two constructors was
+    reported three times; tests couldn't add `Main`'s middleware (now
+    `TestApp.builder(...).configure(...)`); `marlin g itc` wrote a middleware, and the test
+    `marlin g test` wrote for an interceptor didn't compile.
+- **Next in this phase:** the Security, Data and Techniques pages, then recipes and the FAQ.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

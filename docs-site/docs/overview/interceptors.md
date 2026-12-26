@@ -31,6 +31,20 @@ module's `providers` (or import a module that exports it):
 public class OrdersController { ... }
 ```
 
+`marlin g itc` writes an interceptor that passes the handler's value through, ready to fill in,
+and lists it in the root module's `providers`:
+
+```bash
+marlin g itc timing
+```
+
+```text
+Created src/main/java/com/example/shelf/timing/interceptor/TimingInterceptor.java
+Registered TimingInterceptor in src/main/java/com/example/shelf/AppModule.java (providers)
+Note: put @UseInterceptors(TimingInterceptor.class) on a controller or route, or add it to
+  every route in Main with .useInterceptor(new TimingInterceptor())
+```
+
 For every application route, add it in `Main`. Health, docs and the Dev UI aren't affected.
 
 ```java
@@ -234,3 +248,69 @@ would end before the async work runs.
 
 A transaction belongs to the thread that started it. Work handed to `async(...)` runs in its own
 transactions.
+
+## Testing
+
+Call a route the interceptor wraps and check what it changed. This controller has
+`@UseInterceptors(TimingInterceptor.class)`, and `TimingInterceptor` (the one in
+[Interceptors](#interceptors)) adds a `Server-Timing` header:
+
+```java
+package com.example.shelf.reports;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(value = ReportsModule.class, properties = "reports.api-key=test-key")
+class ReportsTimingTest {
+
+    @Test
+    void theResponseSaysHowLongItTook(TestClient client) {
+        var response = client.withHeader("X-Api-Key", "test-key").get("/reports/daily");
+        assertEquals(200, response.status());
+        assertTrue(response.header("Server-Timing").orElseThrow().startsWith("app;dur="));
+    }
+}
+```
+
+An interceptor added to every route in `Main` with `.useInterceptor(...)` isn't in a test app
+started from a module. Add it with `TestApp.builder(AppModule.class).configure(app ->
+app.useInterceptor(new TimingInterceptor()))`, as for [middleware](middleware.md#testing).
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `HandlerInterceptor`, `ResponseBodyAdvice`, an `@Around` aspect | `NestInterceptor` | `Interceptor` |
+| Registered in `WebMvcConfigurer.addInterceptors` | `@UseInterceptors(X)` | `@UseInterceptors(X.class)` |
+| | `app.useGlobalInterceptors(new X())` | `.useInterceptor(new X())` in `Main` |
+| `@Transactional` (a proxy) | `dataSource.transaction(...)` with TypeORM | `@Transactional`, compiled into a subclass |
+| Nothing built in | Nothing built in | `@Idempotent` |
+| Bucket4j or Resilience4j `@RateLimiter` | `@nestjs/throttler` | `@RateLimit` |
+
+## When it fails
+
+**The interceptor isn't in the module's providers**, nor exported by a module it imports:
+
+```text
+HelloController.java:14: error: Interceptor Timing isn't available in HelloModule. Add it
+  to providers, or import a module that exports it.
+```
+
+**`@Idempotent` is on a method that isn't a route:**
+
+```text
+BookmarksService.java:42: error: @Idempotent goes on a route method. Add @Post, @Put,
+  @Patch or @Delete to delete, or remove @Idempotent.
+```
+
+## Related pages
+
+- [Guards](guards.md) and [middleware](middleware.md): the steps before interceptors
+- [Request lifecycle](../fundamentals/request-lifecycle.md): the order everything runs in
+- [Redis](../data/redis.md): idempotency keys and rate limits shared by several instances
+- [Repositories and transactions](../data/repositories.md): `@Transactional` with `Db`

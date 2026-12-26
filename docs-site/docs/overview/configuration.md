@@ -460,6 +460,25 @@ int retries = config.require("payments.retries", int.class);
 
 Prefer a record: direct reads aren't listed by `marlin config`, and their typos aren't caught.
 
+## Testing
+
+Tests run with the `test` profile, so `application-test.yml` holds settings for every test. Set
+a value for one test class with `properties`, or for one test with the builder:
+
+```java
+@MarlinTest(value = AppModule.class, properties = "payments.currency=EUR")
+class EuroPaymentsTest { }
+```
+
+```java
+try (TestApp app = TestApp.builder(AppModule.class).property("payments.currency", "EUR").start()) {
+    assertEquals(201, app.client().post("/payments", Map.of("name", "First")).status());
+}
+```
+
+These have the highest precedence. Since tests start the app, a typo in `application.yml` or
+`application-test.yml` fails them, as it would fail startup.
+
 ## Coming from NestJS
 
 | NestJS | Marlin |
@@ -477,3 +496,35 @@ Prefer a record: direct reads aren't listed by `marlin config`, and their typos 
 
 A factory that computes values, as `load: [() => ({...})]` does, is a record's compact constructor
 or an `@Provides` method that builds something from a record.
+
+## Coming from Spring Boot
+
+| Spring Boot | Black Marlin |
+| --- | --- |
+| `@ConfigurationProperties("payments")` on a class or record | A [`@Config("payments")` record](#typed-config-records) |
+| `@Value("${payments.url}")` | `config.require("payments.url", String.class)`; prefer a record |
+| `application-{profile}.yml` | The same |
+| `spring.profiles.active`, `SPRING_PROFILES_ACTIVE` | `--profile=prod`, `MARLIN_PROFILE` |
+| Relaxed binding: `PAYMENTS_GATEWAYURL` | `PAYMENTS_GATEWAY_URL` for `payments.gateway-url` |
+| `@RefreshScope` with Spring Cloud | [`Live<T>`](#changing-values-while-the-app-runs) |
+| Spring Cloud Vault or Config Server | [Secret stores](#secret-stores) |
+
+## When it fails
+
+**A key the app reads directly is missing.** Startup stops with the key and its environment
+variable:
+
+```text
+ConfigException: Missing required config key 'reports.api-key'. Set it in application.yml
+  or as the environment variable REPORTS_API_KEY.
+```
+
+**A record's keys are missing, misspelt or can't be converted.** Every problem is listed at
+once; see [Mistakes stop startup, all at once](#mistakes-stop-startup-all-at-once).
+
+## Related pages
+
+- [Providers](providers.md): config records are injected like providers
+- [Modules](modules.md#module-scoped-configuration): scoping a record to a module
+- [Health and shutdown](../fundamentals/health-and-shutdown.md): settings for draining and probes
+- [Deployment](../deployment/overview.md): setting values for each environment

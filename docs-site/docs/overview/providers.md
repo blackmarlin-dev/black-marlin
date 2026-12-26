@@ -16,6 +16,28 @@ flowchart BT
 
 Unlike frameworks that rely on runtime reflection or classpath scanning, Black Marlin resolves the entire dependency graph **at compile time** and generates plain Java constructor calls in `<Module>_Wiring.java`.
 
+## Quick start
+
+`marlin g s` writes a service and a test for it, and lists the service in its module's
+`providers`. Here a `tags` module comes first, so the service goes in it:
+
+```bash
+marlin g m tags
+git commit -am "Tags module"   # marlin g asks for a clean git tree, or --force
+marlin g s tags
+```
+
+```text
+Created src/main/java/com/example/shelf/tags/TagsModule.java
+Registered TagsModule in src/main/java/com/example/shelf/AppModule.java (imports)
+Created src/main/java/com/example/shelf/tags/service/TagsService.java
+Created src/test/java/com/example/shelf/tags/service/TagsServiceTest.java
+Registered TagsService in src/main/java/com/example/shelf/tags/TagsModule.java (providers)
+```
+
+Without a module of that name, the service goes in the root module's `providers`. What the
+service needs, it asks for in its constructor.
+
 ## Services (`@Injectable`)
 
 A service encapsulates business logic and data access orchestration. Mark a provider class with `@Injectable` (or `jakarta.inject.Singleton`) and list it in a module's `providers`:
@@ -141,7 +163,39 @@ public class BrokerClient implements Lifecycle {
 
 See [Health & graceful shutdown](../fundamentals/health-and-shutdown.md) for how `onStop()` integrates with request draining.
 
-## Overriding providers in tests
+## Testing
+
+A provider is a plain class, so a unit test can create it with `new` and pass fakes to its
+constructor. To test it with the rest of the app, ask for it as a test parameter: `@MarlinTest`
+passes the app's own instance. From the
+[First steps](../introduction/first-steps/authentication-and-authorization.md) app, where a
+bookmark belongs to its owner:
+
+```java
+package com.example.shelf.bookmarks.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.exception.BookmarkNotFoundException;
+import dev.blackmarlin.testing.MarlinTest;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class BookmarksServiceTest {
+
+    @Test
+    void anUnknownBookmarkIsNotFound(BookmarksService bookmarks) {
+        var error = assertThrows(BookmarkNotFoundException.class, () -> bookmarks.findById("ada", UUID.randomUUID()));
+        assertEquals(404, error.status());
+    }
+}
+```
+
+### Replacing a provider with a fake
+
 
 Because every provider in `<Module>_Wiring.java` is registered through `c.provide(Type.class, () -> new Type(...))`, you can swap any provider—or its interface—with a fake in tests without reflection or mocking frameworks:
 
@@ -154,3 +208,71 @@ try (TestApp app = TestApp.builder(AppModule.class)
 ```
 
 See [Compile-time wiring & DI](../fundamentals/compile-time-wiring.md) and [Testing guide](testing.md) for details.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@Service`, `@Component` | `@Injectable()` | `@Injectable` |
+| `@Bean` methods in a `@Configuration` class | A `useFactory` provider | A `@Provides static` method in a `@Module` |
+| `@Autowired`, or a constructor | A constructor | A constructor, the only way |
+| `@Primary`, `@Qualifier` | Injection tokens and `@Inject('TOKEN')` | Ask for the class you want; two candidates fail the build |
+| `@PostConstruct`, `@PreDestroy`, `SmartLifecycle` | `onModuleInit`, `onModuleDestroy` | `Lifecycle`: `onStart`, `onStop` |
+| `@MockBean` | `overrideProvider(X).useValue(fake)` | `TestApp.builder(...).override(X.class, fake)` |
+
+## When it fails
+
+The dependency graph is checked while the code compiles. Each message names the class that
+asked, the module it's in and the change to make.
+
+**Nothing in the module provides it.** Add it to `providers`, or import a module that exports
+it:
+
+```text
+BookmarksService.java:15: error: BookmarksService needs BookmarksRepository, but
+  BookmarksModule doesn't provide it and none of its imports export it. Add
+  BookmarksRepository to providers, or import a module that exports it.
+```
+
+**Another module exports it, but this module doesn't import that module:**
+
+```text
+HelloController.java:14: error: HelloController needs BookmarksService, but HelloModule
+  doesn't provide it and none of its imports export it. Import BookmarksModule, which
+  exports it, into HelloModule.
+```
+
+**The module that provides it keeps it private.** A provider is private to its module until the
+module lists it in `exports`:
+
+```text
+HelloController.java:14: error: HelloController needs BookmarksService, but HelloModule
+  doesn't provide it and none of its imports export it. BookmarksModule provides
+  BookmarksService but keeps it private: add BookmarksService to BookmarksModule's
+  exports.
+```
+
+**Two providers need each other.** Move what they share into a third provider that both use:
+
+```text
+Clock.java:6: error: Dependency cycle: Clock -> Greeter -> Clock. Break it by moving
+  shared logic into a third provider.
+```
+
+**A provider has more than one public constructor:**
+
+```text
+BookmarksService.java:15: error: BookmarksService has 2 public constructors. Keep exactly
+  one: Black Marlin injects through it.
+```
+
+Two providers that implement the same interface fail the build when something asks for the
+interface; see [Interface binding](#interface-binding).
+
+## Related pages
+
+- [Modules](modules.md): `providers`, `exports` and `imports`
+- [Compile-time wiring](../fundamentals/compile-time-wiring.md): the wiring the processor writes
+- [Configuration](configuration.md): `@Config` records, injected like providers
+- [Testing](testing.md): replacing providers with fakes
+- [Health and shutdown](../fundamentals/health-and-shutdown.md): what `Lifecycle.onStop` takes part in

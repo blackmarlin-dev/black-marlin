@@ -16,6 +16,33 @@ flowchart TD
   Users --> Db
 ```
 
+## Quick start
+
+`marlin g m` writes a module and adds it to the root module's `imports`:
+
+```bash
+marlin g m tags
+```
+
+```text
+Created src/main/java/com/example/shelf/tags/TagsModule.java
+Registered TagsModule in src/main/java/com/example/shelf/AppModule.java (imports)
+```
+
+```java
+package com.example.shelf.tags;
+
+import dev.blackmarlin.annotations.Module;
+
+/** Tags module. Add its controllers, providers and exports here. */
+@Module
+public final class TagsModule {
+}
+```
+
+Controllers, services and repositories generated with the same name, such as `marlin g s tags`,
+are listed in it. `marlin g res tags` writes the module and all of them at once.
+
 ## Defining a module
 
 ```java
@@ -119,8 +146,10 @@ Only providers inside `PaymentsModule` can inject `PaymentsConfig` (unless `Paym
 Black Marlin **disallows circular imports** between modules (and circular dependencies between providers) at compile time—there is no `forwardRef` workaround.
 
 ```text
-Module import cycle: OrdersModule -> PaymentsModule -> OrdersModule.
-Move the providers they share into a module both import, and drop one of the imports.
+BookmarksModule.java:15: error: Module import cycle: BookmarksModule -> HelloModule ->
+  BookmarksModule. Each module is wired after the ones it imports, so one of them would
+  start before what it needs. Move the providers they share into a module both import, and
+  drop one of the imports.
 ```
 
 When two modules need each other, extract the shared domain logic or port interface into a third module that both import.
@@ -137,6 +166,52 @@ public final class AppModule {}
 The library's jar carries its own generated wiring, so nothing is scanned at startup. The same rules hold as for your own modules: you can inject only what the library's module `exports`, its routes keep their own access rules, and its `@Config` records read your app's configuration. An `@Authenticated` app default on your root module doesn't reach a library's routes, because their wiring was generated when the library was built. `marlin routes`, `marlin contract`, `/openapi.json`, the Dev UI and the TypeScript client list the library's routes with your app's.
 
 To keep apps and their libraries in one repository and one build, use a [workspace](../fundamentals/workspaces.md): `marlin g library auth --into apps/orders` writes the library and imports its module for you.
+
+## Coming from Spring Boot or NestJS
+
+NestJS modules work the same way: `imports`, `controllers`, `providers` and `exports` mean what
+they mean there.
+
+| NestJS | Black Marlin |
+| --- | --- |
+| `@Module({ imports, controllers, providers, exports })` | `@Module(imports = ..., controllers = ..., providers = ..., exports = ...)` |
+| `@Global()` | [`@Global`](#global-modules) |
+| `forRoot()`, `forFeature()`, dynamic modules | `@Provides` methods that read config, and [`config`](#module-scoped-configuration) records scoped to the module |
+| `forwardRef(() => OtherModule)` | Not available: cycles fail the build, so move what both need into a third module |
+
+Spring Boot has no modules in this sense: every bean is visible to every other. A module here is
+closer to a package with an enforced public API, as Spring Modulith checks in tests. The checks
+here run while the code compiles.
+
+## When it fails
+
+**Two modules import each other**, directly or through others:
+
+```text
+BookmarksModule.java:15: error: Module import cycle: BookmarksModule -> HelloModule ->
+  BookmarksModule. Each module is wired after the ones it imports, so one of them would
+  start before what it needs. Move the providers they share into a module both import, and
+  drop one of the imports.
+```
+
+**A module exports a class it doesn't provide:**
+
+```text
+BookmarksModule.java:15: error: BookmarksModule exports BookmarksController, but neither
+  provides it nor imports a module that exports it. Add BookmarksController to providers,
+  or remove it from exports.
+```
+
+**A provider asks for a class another module keeps private:**
+
+```text
+HelloController.java:14: error: HelloController needs BookmarksService, but HelloModule
+  doesn't provide it and none of its imports export it. BookmarksModule provides
+  BookmarksService but keeps it private: add BookmarksService to BookmarksModule's
+  exports.
+```
+
+The other dependency errors are on the [Providers](providers.md#when-it-fails) page.
 
 ## Related pages
 
