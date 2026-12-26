@@ -32,6 +32,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import javax.tools.FileObject;
 import javax.tools.StandardLocation;
@@ -3365,6 +3366,15 @@ public final class MarlinProcessor extends AbstractProcessor {
         schemaJson.put(name, "[" + String.join(",", fields) + "]");
     }
 
+    /** Whether {@code method} declares an exception the compiler makes callers catch or declare. */
+    private boolean throwsChecked(ExecutableElement method) {
+        Types types = processingEnv.getTypeUtils();
+        TypeMirror runtime = processingEnv.getElementUtils().getTypeElement("java.lang.RuntimeException").asType();
+        TypeMirror error = processingEnv.getElementUtils().getTypeElement("java.lang.Error").asType();
+        return method.getThrownTypes().stream()
+            .anyMatch(thrown -> !types.isAssignable(thrown, runtime) && !types.isAssignable(thrown, error));
+    }
+
     /**
      * A provider class's public instance methods, with the schemas of their parameters, so
      * {@code marlin g test s} can call them. Interfaces (repositories, clients) and annotation-only
@@ -3387,8 +3397,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                 params.add("{\"name\":" + q(parameter.getSimpleName().toString()) + ",\"type\":" + q(parameter.asType().toString()) + "}");
                 collectSchema(parameter.asType());
             }
+            // A test that calls a method declaring a checked exception must declare it too.
             methods.add("{\"name\":" + q(method.getSimpleName().toString()) + ",\"params\":[" + String.join(",", params)
-                + "],\"returns\":" + q(method.getReturnType().toString()) + "}");
+                + "],\"returns\":" + q(method.getReturnType().toString()) + (throwsChecked(method) ? ",\"throws\":true" : "") + "}");
         }
         serviceJson.put(name, "[" + String.join(",", methods) + "]");
     }

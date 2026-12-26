@@ -259,6 +259,11 @@ impl TestClass {
 
     /// Adds a test, renaming it when another has the same name.
     fn add(&mut self, name: String, params: &str, body: &str, disabled: Option<&str>) {
+        self.add_throwing(name, params, body, disabled, false);
+    }
+
+    /// Like `add`, with `throws Exception` when the code calls a method that declares a checked exception.
+    fn add_throwing(&mut self, name: String, params: &str, body: &str, disabled: Option<&str>, throws: bool) {
         let mut unique = name.clone();
         let mut n = 2;
         while self.methods.iter().any(|m| m.name == unique) {
@@ -270,7 +275,8 @@ impl TestClass {
             self.imports.insert("org.junit.jupiter.api.Disabled".into());
             code.push_str(&format!("    @Disabled({})\n", java_string(reason)));
         }
-        code.push_str(&format!("    void {unique}({params}) {{\n{body}    }}\n"));
+        let throws = if throws { " throws Exception" } else { "" };
+        code.push_str(&format!("    void {unique}({params}){throws} {{\n{body}    }}\n"));
         self.methods.push(Method { name: unique, code, disabled: disabled.is_some() });
     }
 }
@@ -1220,6 +1226,7 @@ fn service_tests(meta: &Value, service: &str, notes: &mut Vec<String>) -> Result
         let mut blocker = None;
         let mut args = Vec::new();
         let mut setup = String::new();
+        let mut setup_throws = false;
         for p in m["params"].as_array().cloned().unwrap_or_default() {
             let pname = p["name"].as_str().unwrap_or("value");
             let ty = p["type"].as_str().unwrap_or_default();
@@ -1228,6 +1235,8 @@ fn service_tests(meta: &Value, service: &str, notes: &mut Vec<String>) -> Result
                 // Made by another method of the service, when one returns a record with this field.
                 match service_creator(meta, &methods, name, pname, &mut imports) {
                     Some(call) if setup.is_empty() => {
+                        let creator = call.split('(').next().unwrap_or_default();
+                        setup_throws = methods.iter().any(|o| o["name"].as_str() == Some(creator) && o["throws"].as_bool().unwrap_or(false));
                         setup = format!("        var created = {variable}.{call};\n");
                         args.push(format!("created.{pname}()"));
                         continue;
@@ -1254,7 +1263,9 @@ fn service_tests(meta: &Value, service: &str, notes: &mut Vec<String>) -> Result
             format!("        var result = {call};\n        assertNotNull(result);\n")
         };
         class.imports.extend(imports);
-        class.add(name.to_string(), &format!("{simple_name} {variable}"), &code, blocker.as_deref());
+        // The metadata says when the method, or the one that makes its argument, declares a checked exception.
+        let throws = m["throws"].as_bool().unwrap_or(false) || setup_throws;
+        class.add_throwing(name.to_string(), &format!("{simple_name} {variable}"), &code, blocker.as_deref(), throws);
     }
     let _ = notes;
     Ok(class)
@@ -1416,6 +1427,24 @@ mod tests {
         assert!(source.contains("        var result = ordersService.ship(created.id());\n"), "{source}");
         // cancel takes an orderId, and create returns an Order whose field is id, not orderId.
         assert!(source.contains("@Disabled(\"it needs an existing orderId: create one first and pass it here\")\n    void cancel(OrdersService ordersService) {\n        ordersService.cancel(UUID.randomUUID());\n"), "{source}");
+    }
+
+    #[test]
+    fn a_method_with_a_checked_exception_gets_a_test_that_declares_it() {
+        let mut m = meta();
+        m["services"]["com.acme.timing.TimingInterceptor"] = json!([
+            { "name": "intercept", "params": [{ "name": "invocation", "type": "dev.blackmarlin.core.http.Invocation" }],
+              "returns": "java.lang.Object", "throws": true },
+            { "name": "reset", "params": [], "returns": "void" }
+        ]);
+        let source = render(&service_tests(&m, "com.acme.timing.TimingInterceptor", &mut Vec::new()).unwrap());
+        assert!(source.contains("void intercept(TimingInterceptor timingInterceptor) throws Exception {"), "{source}");
+        assert!(source.contains("void reset(TimingInterceptor timingInterceptor) {"), "{source}");
+
+        // A test whose setup calls a throwing create declares it too.
+        m["services"]["com.acme.orders.service.OrdersService"][0]["throws"] = json!(true);
+        let source = render(&service_tests(&m, "com.acme.orders.service.OrdersService", &mut Vec::new()).unwrap());
+        assert!(source.contains("void ship(OrdersService ordersService) throws Exception {"), "{source}");
     }
 
     #[test]
