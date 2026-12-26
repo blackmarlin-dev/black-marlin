@@ -485,6 +485,10 @@ grep -q 'public interface InvoicesRepository extends CrudRepository<Invoice, UUI
   && grep -q 'imports = DatabaseModule.class' "$(find agent-api/src/main/java -name InvoicesModule.java)" \
   && find agent-api/build/generated -name InvoicesRepository_Impl.java | has . \
   || { echo "error: marlin g en and g repo didn't write a @Table record and a generated repository" >&2; exit 1; }
+# The invoices table doesn't exist, so the module goes again before db sync checks the entities.
+(cd agent-api && "$marlin" remove m invoices --force --yes --no-check >/dev/null)
+[ -z "$(find agent-api/src/main/java -path '*invoices*' -name '*.java')" ] \
+  || { echo "error: marlin remove m invoices left files behind" >&2; exit 1; }
 # The Dev UI's Data section reads marlin-data.json: the entity and its repository's SQL.
 grep -q '"name": "Order", "type": "com.example.agentapi.orders.entity.Order", "table": "orders"' \
   agent-api/build/classes/java/main/META-INF/marlin/marlin-data.json \
