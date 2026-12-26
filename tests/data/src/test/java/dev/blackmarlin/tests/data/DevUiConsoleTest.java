@@ -85,6 +85,97 @@ class DevUiConsoleTest {
         }
 
         @Test
+        void anErrorSaysWhereAndWhy(TestClient client) {
+            Map<String, Object> answer = query(client, "select totl from orders", List.of(), false);
+            assertEquals("42703", answer.get("sqlState"), String.valueOf(answer));
+            assertEquals(8, ((Number) answer.get("position")).intValue(), "1-based, at totl");
+            assertEquals("column \"totl\" does not exist", answer.get("error"));
+
+            Map<String, Object> explained = query(client, "select totl from orders", List.of(), true);
+            assertEquals(8, ((Number) explained.get("position")).intValue(), "the explain prefix isn't counted");
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void theSchemaListsEveryTableWithItsKeysAndIndexes(TestClient client) {
+            Map<String, Object> schema = (Map<String, Object>) client.withHeader("X-Marlin-Dev", "1").get("/_marlin/api/data/schema").json();
+            Map<String, Object> connection = (Map<String, Object>) schema.get("connection");
+            assertEquals("public", connection.get("schema"));
+            assertTrue(String.valueOf(connection.get("version")).matches("\\d+(\\.\\d+)?"), String.valueOf(connection));
+            assertEquals(false, connection.get("writes"));
+            Map<String, Object> pub = ((List<Map<String, Object>>) schema.get("schemas")).stream()
+                .filter(s -> s.get("name").equals("public")).findFirst().orElseThrow();
+            Map<String, Map<String, Object>> tables = new java.util.HashMap<>();
+            ((List<Map<String, Object>>) pub.get("tables")).forEach(t -> tables.put((String) t.get("name"), t));
+            Map<String, Object> orders = tables.get("orders");
+            assertEquals("table", orders.get("kind"));
+            assertEquals(List.of("id"), orders.get("primaryKey"));
+            Map<String, Object> total = ((List<Map<String, Object>>) orders.get("columns")).stream()
+                .filter(c -> c.get("name").equals("total")).findFirst().orElseThrow();
+            assertEquals("numeric(12,2)", total.get("type"));
+            assertEquals(false, total.get("nullable"));
+            assertTrue(String.valueOf(orders.get("indexes")).contains("orders_reference_key"), String.valueOf(orders.get("indexes")));
+            Map<String, Object> fk = ((List<Map<String, Object>>) tables.get("books").get("foreignKeys")).stream()
+                .filter(f -> f.get("columns").equals(List.of("author_id"))).findFirst().orElseThrow();
+            assertEquals("authors", fk.get("table"));
+            assertEquals(List.of("id"), fk.get("references"));
+            Map<String, Object> events = tables.get("events");
+            assertEquals("by default", ((List<Map<String, Object>>) events.get("columns")).getFirst().get("identity"));
+        }
+
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> rows(TestClient client, Map<String, Object> ask) {
+            TestResponse response = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/rows", ask);
+            assertEquals(200, response.status(), response.body());
+            return (Map<String, Object>) response.json();
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void aTablePageIsFilteredSortedAndCounted(TestClient client, Db db) {
+            db.update("delete from tags");
+            for (String label : List.of("ada", "bea", "cid", "dan_x", "dana")) {
+                db.update("insert into tags (id, label) values (?, ?)", UUID.randomUUID(), label);
+            }
+            // max-rows is 2 here, so a page holds two rows at most.
+            Map<String, Object> first = rows(client, Map.of("schema", "public", "table", "tags", "limit", 50,
+                "sort", List.of(Map.of("column", "label", "desc", true))));
+            assertEquals("[[dana], [dan_x]]", String.valueOf(((List<List<Object>>) first.get("rows")).stream().map(r -> r.subList(1, 2)).toList()));
+            assertEquals(5, ((Number) first.get("total")).intValue());
+            assertEquals(true, first.get("totalExact"));
+            assertEquals(List.of("id"), first.get("key"));
+            assertTrue(String.valueOf(first.get("sql")).startsWith("select * from \"public\".\"tags\" order by \"label\" desc, \"id\" limit 2"),
+                String.valueOf(first.get("sql")));
+
+            Map<String, Object> next = rows(client, Map.of("schema", "public", "table", "tags", "offset", 2,
+                "sort", List.of(Map.of("column", "label", "desc", true))));
+            assertEquals("cid", ((List<List<Object>>) next.get("rows")).getFirst().get(1));
+
+            // _ is a character to match, not a wildcard.
+            Map<String, Object> filtered = rows(client, Map.of("schema", "public", "table", "tags",
+                "filters", List.of(Map.of("column", "label", "op", "contains", "value", "N_"))));
+            assertEquals(1, ((Number) filtered.get("total")).intValue(), String.valueOf(filtered));
+            Map<String, Object> exact = rows(client, Map.of("schema", "public", "table", "tags",
+                "filters", List.of(Map.of("column", "label", "op", "=", "value", "bea"))));
+            assertEquals(List.of("bea"), exact.get("params"));
+            assertEquals(1, ((Number) exact.get("total")).intValue());
+        }
+
+        @Test
+        void aTablePageNamesWhatIsWrong(TestClient client) {
+            TestResponse table = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/rows", Map.of("schema", "public", "table", "nope"));
+            assertEquals(404, table.status());
+            assertTrue(table.body().contains("refresh the schema"), table.body());
+            TestResponse column = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/rows", Map.of("schema", "public", "table", "tags",
+                "sort", List.of(Map.of("column", "label; drop table tags"))));
+            assertEquals(400, column.status());
+            assertTrue(column.body().contains("has no column"), column.body());
+            Map<String, Object> badValue = rows(client, Map.of("schema", "public", "table", "events",
+                "filters", List.of(Map.of("column", "weight", "op", ">", "value", "heavy"))));
+            assertEquals("22P02", badValue.get("sqlState"), String.valueOf(badValue));
+        }
+
+        @Test
         void actionsNeedTheDevHeader(TestClient client) {
             assertEquals(403, client.post("/_marlin/api/data/query", Map.of("sql", "select 1")).status());
         }
@@ -138,6 +229,24 @@ class DevUiConsoleTest {
             assertTrue(String.valueOf(failed.get("note")).contains("rolled back"), String.valueOf(failed));
             assertEquals(409, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
             assertEquals(0, count(db, "gus"));
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void browsingSeesUncommittedChangesAndAFailedPageKeepsThem(TestClient client, Db db) {
+            db.update("delete from tags");
+            query(client, "insert into tags (id, label) values (gen_random_uuid(), 'ivy')", List.of(), false);
+            TestResponse page = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/rows", Map.of("schema", "public", "table", "tags"));
+            Map<String, Object> rows = (Map<String, Object>) page.json();
+            assertEquals(1, ((Number) rows.get("total")).intValue(), String.valueOf(rows));
+            assertEquals(true, rows.get("pending"));
+
+            Map<String, Object> failed = (Map<String, Object>) client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/rows",
+                Map.of("schema", "public", "table", "events", "filters", List.of(Map.of("column", "weight", "op", "=", "value", "x")))).json();
+            assertEquals("22P02", failed.get("sqlState"));
+            assertEquals(true, failed.get("pending"), "the changes still wait");
+            assertEquals(200, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
+            assertEquals(1, count(db, "ivy"));
         }
 
         @Test

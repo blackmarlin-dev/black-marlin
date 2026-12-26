@@ -10,9 +10,10 @@ final class DevUiPage {
      * The page. Java caps one string constant at 64 KB, so it's written in parts and joined
      * once, when the class loads.
      */
-    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, DevUiDocuments.STYLE, DevUiLocks.STYLE, DevUiClients.STYLE,
-        DevUiBatteries.STYLE, Parts.HEAD_END, Parts.PAGE, DevUiData.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, DevUiClients.MARKUP,
-        DevUiBatteries.MARKUP, Parts.SCRIPTS, Parts.SECTIONS, DevUiData.SCRIPT, DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, DevUiClients.SCRIPT,
+    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, DevUiSql.STYLE, DevUiDocuments.STYLE, DevUiLocks.STYLE, DevUiClients.STYLE,
+        DevUiBatteries.STYLE, Parts.HEAD_END, Parts.PAGE, DevUiData.MARKUP, DevUiSql.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, DevUiClients.MARKUP,
+        DevUiBatteries.MARKUP, Parts.SCRIPTS, Parts.SECTIONS, DevUiData.SCRIPT, DevUiSql.SCRIPT, DevUiSql.SCRIPT_GRID,
+        DevUiSql.SCRIPT_TABLES, DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, DevUiClients.SCRIPT,
         DevUiBatteries.SCRIPT, Parts.END);
 
     /**
@@ -44,40 +45,56 @@ final class DevUiPage {
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
               <title>Dev UI · Black Marlin</title>
+              <script>try { const t = localStorage.getItem("marlin.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* the system's theme */ }</script>
               <style>
-                :root { --ink: #0A0F1A; --blue: #1D4ED8; --ground: #F5F7FA; --line: #DDE3EC; --muted: #4A5568; --red: #B91C1C; --amber: #92400E; }
-                body { margin: 0; font-family: system-ui, sans-serif; background: var(--ground); color: var(--ink);
+                /* The docs' colours (ADR 0074): light or dark as the system is, unless the theme switch says otherwise. Every text pair meets WCAG AA. */
+                :root { color-scheme: light dark;
+                  --ink: light-dark(#0A0F1A, #E6EBF2); --muted: light-dark(#4B5565, #9AA5B5); --ground: light-dark(#F5F7FA, #0A0F1A);
+                  --surface: light-dark(#FFFFFF, #111A2B); --raised: light-dark(#FFFFFF, #172236); --line: light-dark(#E3E7EE, #1F2A3D); --control: light-dark(#8A94A6, #5D6B82);
+                  --hover: light-dark(#EEF1F6, #172236); --tint: light-dark(#EEF3FF, #16223D); --sel: light-dark(#C9D8FF, #2A3F6E);
+                  --blue: light-dark(#1D4ED8, #6E9BFF); --blue-strong: light-dark(#1E40AF, #9CB9FF); --on-blue: light-dark(#FFFFFF, #0A0F1A);
+                  --red: light-dark(#B91C1C, #FCA5A5); --amber: light-dark(#92400E, #FCD34D); --green: light-dark(#166534, #86EFAC); --teal: light-dark(#0F766E, #5EEAD4);
+                  --warn-bg: light-dark(#FFFBEB, #2B2110); --warn-line: light-dark(#F59E0B, #B7791F);
+                  --sx-kw: light-dark(#CF222E, #FF79C6); --sx-type: light-dark(#953800, #8BE9FD); --sx-fn: light-dark(#8250DF, #50FA7B); --sx-str: light-dark(#0A3069, #F1FA8C);
+                  --sx-num: light-dark(#0550AE, #BD93F9); --sx-com: light-dark(#59636E, #8A95AB); --sx-param: light-dark(#953800, #FFB86C);
+                  --side: light-dark(#0A0F1A, #060A12); --side-text: #C7D2FE; --side-hover: #172036; --side-current: #1E2A4A; --side-line: #222B3D;
+                  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+                :root[data-theme="light"] { color-scheme: light; }
+                :root[data-theme="dark"] { color-scheme: dark; }
+                body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--ground); color: var(--ink); -webkit-font-smoothing: antialiased;
                        display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
                 /* The sidebar stays put while a section scrolls; one section shows at a time. */
-                .side { position: sticky; top: 0; height: 100vh; box-sizing: border-box; overflow-y: auto; background: var(--ink); color: #fff;
+                .side { position: sticky; top: 0; height: 100vh; box-sizing: border-box; overflow-y: auto; background: var(--side); color: #fff; border-right: 1px solid var(--side-line);
                         display: flex; flex-direction: column; gap: 20px; padding: 20px 12px; }
                 .side h1 { margin: 0 10px; font-size: 17px; line-height: 1.3; }
-                .side h1 span { color: #C7D2FE; font-weight: 400; }
-                #info { margin: 8px 10px 0; color: #C7D2FE; font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+                .side h1 span { color: var(--side-text); font-weight: 400; }
+                #info { margin: 8px 10px 0; color: var(--side-text); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
                 #info span { display: block; }
                 .navs { display: flex; flex-direction: column; gap: 16px; flex: 1; }
                 .side nav { display: flex; flex-direction: column; gap: 2px; }
-                .side nav a { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 6px; color: #C7D2FE; font-size: 14px; text-decoration: none; white-space: nowrap; }
-                .side nav a:hover { background: #172036; color: #fff; }
-                .side nav a[aria-current="page"] { background: #1E2A4A; color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 #60A5FA; }
-                .side nav.links { margin-top: auto; padding-top: 12px; border-top: 1px solid #222B3D; }
-                .side nav.links a { min-height: 32px; font-size: 13px; }
+                .side nav a { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--side-text); font-size: 14px; text-decoration: none; white-space: nowrap; }
+                .side nav a:hover { background: var(--side-hover); color: #fff; }
+                .side nav a[aria-current="page"] { background: var(--side-current); color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 #60A5FA; }
+                .side nav.links { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--side-line); }
+                .side nav.links a, .side .theme { min-height: 32px; font-size: 13px; }
+                .side .theme { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--side-text); text-align: left; }
+                .side .theme:hover { background: var(--side-hover); color: #fff; }
                 .side :focus-visible { outline-color: #fff; outline-offset: -2px; }
                 main { width: 100%; max-width: 1200px; box-sizing: border-box; padding: 24px 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; }
                 main > section.away { display: none; }
-                section { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; overflow-x: auto; }
+                section { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; overflow-x: auto; }
                 h2 { margin: 0 0 12px; font-size: 18px; }
                 table { border-collapse: collapse; width: 100%; font-size: 14px; }
                 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
                 th { color: var(--muted); font-weight: 600; }
-                code { font-family: ui-monospace, monospace; font-size: 13px; }
+                code { font-family: var(--mono); font-size: 13px; }
                 .method { font-weight: 700; color: var(--blue); }
                 a { color: var(--blue); }
                 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
                 .head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; margin-bottom: 8px; }
                 .head h2 { margin-bottom: 4px; }
                 .hint { margin: 0; color: var(--muted); font-size: 14px; }
-                button { font: inherit; font-size: 14px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 0 14px; min-height: 40px; cursor: pointer; }
+                button { font: inherit; font-size: 14px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0 14px; min-height: 40px; cursor: pointer; }
                 button:hover { border-color: var(--blue); color: var(--blue); }
                 button:disabled, button[aria-disabled="true"] { color: var(--muted); border-color: var(--line); cursor: default; }
                 #queries-status:empty { display: none; }
@@ -95,7 +112,7 @@ final class DevUiPage {
                 .loop { color: var(--amber); font-weight: 600; white-space: nowrap; }
                 .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
                 .when { color: var(--muted); font-variant-numeric: tabular-nums; }
-                .status-ok { color: #166534; }
+                .status-ok { color: var(--green); }
                 .status-client { color: var(--amber); }
                 .status-error { color: var(--red); font-weight: 700; }
                 .detail { padding: 4px 4px 16px 30px; }
@@ -110,7 +127,7 @@ final class DevUiPage {
                 .track { position: relative; width: 160px; height: 10px; margin-top: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 2px; }
                 .bar { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--blue); }
                 .bar.repeated { background: var(--amber); }
-                .bar.call { background: #0F766E; }
+                .bar.call { background: var(--teal); }
                 h3.sub { margin: 18px 0 6px; font-size: 14px; font-weight: 600; }
                 .bar.failed { background: var(--red); }
                 .again { color: var(--amber); font-weight: 600; margin-right: 6px; }
@@ -188,7 +205,7 @@ final class DevUiPage {
                 .mails li + li { border-top: 1px solid var(--line); }
                 .mails button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 10px 10px; min-height: 56px; background: none; }
                 .mails button:hover { background: var(--ground); color: var(--ink); }
-                .mails button[aria-current="true"] { background: var(--ground); box-shadow: inset 3px 0 0 var(--blue); }
+                .mails button[aria-current="true"] { background: var(--tint); box-shadow: inset 3px 0 0 var(--blue); }
                 .mails .subject { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                 .mails .to, .mails .files { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                 .mails time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -206,7 +223,7 @@ final class DevUiPage {
                 .mail-files li, .mail-links li { margin: 4px 0; overflow-wrap: anywhere; }
                 .mail-files .facts { color: var(--muted); }
                 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 12px 0 0; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-                .figures div { background: #fff; padding: 12px 14px; }
+                .figures div { background: var(--surface); padding: 12px 14px; }
                 .figures dt { color: var(--muted); font-size: 13px; font-weight: 600; }
                 .figures dd { margin: 4px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
                 .figures dd small { font-size: 13px; font-weight: 400; color: var(--muted); }
@@ -220,7 +237,7 @@ final class DevUiPage {
                 .hint.error { color: var(--red); }
                 .filters { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; margin: 12px 0; }
                 .filters label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
-                .filters select, .filters input { font: inherit; font-size: 14px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; min-height: 40px; padding: 0 10px; }
+                .filters select, .filters input { font: inherit; font-size: 14px; color: var(--ink); background: var(--surface); border: 1px solid var(--control); border-radius: 8px; min-height: 40px; padding: 0 10px; }
                 .filters input { width: 14rem; font-family: ui-monospace, monospace; }
                 .filters select:hover, .filters input:hover { border-color: var(--muted); }
                 .logs { list-style: none; margin: 8px 0 0; padding: 0 4px 0 0; font-size: 13px; max-height: 640px; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
@@ -262,7 +279,8 @@ final class DevUiPage {
                   .side nav { flex-direction: row; }
                   .side nav a { min-height: 40px; }
                   .side nav a[aria-current="page"] { box-shadow: inset 0 -3px 0 #60A5FA; }
-                  .side nav.links { margin: 0; padding: 0 0 0 6px; border-top: 0; border-left: 1px solid #222B3D; }
+                  .side nav.links { margin: 0; padding: 0 0 0 6px; border-top: 0; border-left: 1px solid var(--side-line); }
+                  .side .theme { width: auto; white-space: nowrap; }
                 }
                 /* The events table stacks into cards before its buttons run out of room. */
                 @media (max-width: 900px) {
@@ -327,7 +345,7 @@ final class DevUiPage {
                 </div>
                 <div class="navs">
                   <nav id="sections" aria-label="Sections"></nav>
-                  <nav class="links" aria-label="Elsewhere"><a href="/docs">API docs</a><a href="/openapi.json">OpenAPI spec</a><a href="/health">Health check</a></nav>
+                  <nav class="links" aria-label="Elsewhere"><a href="/docs">API docs</a><a href="/openapi.json">OpenAPI spec</a><a href="/health">Health check</a><button type="button" class="theme" id="theme">Theme: System</button></nav>
                 </div>
               </aside>
               <main>
@@ -497,6 +515,20 @@ final class DevUiPage {
                 const cell = (text, cls) => { const td = document.createElement("td"); const c = document.createElement("code"); c.textContent = text; if (cls) c.className = cls; td.append(c); return td; };
                 const el = (tag, props, ...children) => { const e = document.createElement(tag); Object.assign(e, props || {}); e.append(...children.filter(c => c !== null && c !== undefined)); return e; };
                 const ms = v => (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toString()) + " ms";
+                // The theme: the system's, or light or dark as chosen here; kept in this browser.
+                const themeButton = document.getElementById("theme");
+                function showTheme() {
+                  const t = document.documentElement.dataset.theme || "system";
+                  themeButton.textContent = "Theme: " + t[0].toUpperCase() + t.slice(1);
+                  themeButton.setAttribute("aria-label", "Theme: " + t + ". Switch to " + { system: "light", light: "dark", dark: "the system's" }[t]);
+                }
+                themeButton.addEventListener("click", () => {
+                  const next = { system: "light", light: "dark", dark: "system" }[document.documentElement.dataset.theme || "system"];
+                  if (next === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
+                  try { localStorage.setItem("marlin.theme", next); } catch { /* not kept */ }
+                  showTheme();
+                });
+                showTheme();
                 const open = new Set();
                 const statusClass = s => s >= 500 ? "status-error" : s >= 400 ? "status-client" : "status-ok";
                 function request(r) {
@@ -556,10 +588,10 @@ final class DevUiPage {
                   return el("div", { className: "scroll" }, el("table", { className: "statements", role: "table" },
                     el("thead", {}, el("tr", { role: "row" }, th("#", "num"), th("Timeline"), th("Time", "num"), th("Rows", "num"), th("SQL"))), body));
                 }
-                // With the Data section's console on, a statement opens there to run or explain again.
+                // With the SQL workspace on, a statement opens there to run or explain again.
                 function toConsole(sql) {
                   if (!window.openInConsole) return null;
-                  const b = el("button", { type: "button", className: "link open-console", textContent: "Open in console" });
+                  const b = el("button", { type: "button", className: "link open-console", textContent: "Open in SQL" });
                   b.addEventListener("click", () => window.openInConsole(sql, false));
                   return el("div", {}, b);
                 }
@@ -1076,7 +1108,7 @@ final class DevUiPage {
 
         /** The overview, logs, caches, health and modules sections, and the section links. */
         static final String SECTIONS = """
-                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["webhooks-section", "Webhooks"], ["flags-section", "Flags"], ["events", "Events"], ["mail", "Mail"],
+                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["sql-section", "SQL"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["webhooks-section", "Webhooks"], ["flags-section", "Flags"], ["events", "Events"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
                 // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
                 const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);

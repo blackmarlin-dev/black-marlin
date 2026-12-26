@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Dev UI has an SQL workspace, and a dark theme (ADR 0074, W1):** a new **SQL** section
+  lists every schema, table and view beside an editor, like a database client. Tables open in tabs
+  a page at a time, sorted and filtered by Postgres from a filter row under the headers, with a
+  Structure view. The editor highlights SQL, runs the statement at the caret (Ctrl/⌘+Enter), all of
+  them, or explains one, and keeps tabs and history in the browser. Results show column types,
+  sort, resize, copy a cell or the rows as CSV, TSV, JSON or inserts, and open long values in full;
+  errors underline where Postgres stopped. The whole Dev UI takes the docs' colours, follows the
+  system's light or dark theme, and has a switch. The SQL console's safety rules are unchanged.
 - **The landing page shows more of the real thing:** the terminal types out the `marlin` session
   (once, skippable, still with reduced motion), a screenshot of the Dev UI's Routes view shows who
   may call each route, and a section links to the code, the decisions behind each feature, the

@@ -810,7 +810,7 @@ fn ops_dev_token(project: &Project, build: &str) -> OpsDevToken {
 /// profile, written out so they can be found and turned off.
 fn dev_config(name: &str) -> &'static str {
     match name {
-        "dev-ui" => "marlin:\n  dev:\n    # The Dev UI at /_marlin. On in this profile; off in others unless set to true.\n    enabled: true\n    data:\n      # Its Data section: the @Table records and repositories, read from the build. No database access.\n      enabled: true\n    console:\n      # The SQL console in the Data section: this machine only. It never runs outside dev.\n      enabled: true\n      # true: insert, update, delete and DDL run too, and wait for you to commit or roll them back.\n      writes: false\n",
+        "dev-ui" => "marlin:\n  dev:\n    # The Dev UI at /_marlin. On in this profile; off in others unless set to true.\n    enabled: true\n    data:\n      # Its Data section: the @Table records and repositories, read from the build. No database access.\n      enabled: true\n    console:\n      # The SQL section: every table and an SQL editor, for this machine only. It never runs outside dev.\n      enabled: true\n      # true: insert, update, delete and DDL run too, and wait for you to commit or roll them back.\n      writes: false\n",
         "openapi" => "marlin:\n  openapi:\n    # /openapi.json, and Swagger UI at /docs. On in this profile; off in others unless set to true.\n    enabled: true\n    ui: true\n",
         _ => "",
     }
