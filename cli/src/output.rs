@@ -2,6 +2,7 @@
 //! The text is painted (see `style`) only when it goes to a terminal that takes colour.
 
 use serde_json::Value;
+use std::io::Write as _;
 
 pub struct Output {
     pub json: Value,
@@ -22,7 +23,8 @@ impl Output {
 
     pub fn print(&self, as_json: bool) {
         if as_json {
-            println!("{}", serde_json::to_string_pretty(&self.json).unwrap_or_default());
+            // A reader that closes the pipe early ends the output, not the command (see style::print_out).
+            let _ = writeln!(std::io::stdout().lock(), "{}", serde_json::to_string_pretty(&self.json).unwrap_or_default());
         } else if !self.text.is_empty() {
             crate::style::print_out(self.text.trim_end());
         }
