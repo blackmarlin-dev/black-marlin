@@ -191,6 +191,15 @@ class SchemaCheckTest {
     }
 
     @Test
+    void anEncryptedComponentOnATextColumnAsksForBytea() {
+        Compilation c = compile(project(table("orders", ORDERS_COLUMNS, "id")),
+            ORDER.replace("String note,", "@Encrypt String note,"));
+        c.assertError("Order.note is stored encrypted, as bytea, but orders.note is text.",
+            "Change the column to bytea", "or remove @Encrypt.");
+        assertTrue(c.errors().stream().noneMatch(e -> e.contains("Make the component")), String.valueOf(c.errors()));
+    }
+
+    @Test
     void aPrimitiveOnANullableColumnFails() {
         String order = ORDER.replace("String note,", "int note,");
         compile(project(table("orders", with(ORDERS_COLUMNS, "note", column("note", "integer", true, null)), "id")), order)

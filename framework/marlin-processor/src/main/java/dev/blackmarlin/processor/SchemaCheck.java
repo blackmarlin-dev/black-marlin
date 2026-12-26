@@ -45,7 +45,12 @@ final class SchemaCheck {
 
     /** One record component as the repository maps it. */
     record Mapped(String component, String column, TypeMirror type, boolean json, boolean id, boolean version,
-                  Element element) {
+                  Element element, boolean encrypted) {
+
+        Mapped(String component, String column, TypeMirror type, boolean json, boolean id, boolean version,
+               Element element) {
+            this(component, column, type, json, id, version, element, false);
+        }
     }
 
     /** A bound parameter: its name in the SQL and the type Postgres sees for it. */
@@ -490,6 +495,12 @@ final class SchemaCheck {
                     : where + " is a " + name + ", whose @Stored values are text (" + String.join(", ", info.literals()) + "), but "
                         + place + " is " + column.type() + ". Store numbers, such as @Stored(\"1\"), or change the column to"
                         + " text in a new migration.");
+                ok = false;
+                continue;
+            }
+            if (!accepted.contains(base) && m.encrypted()) {
+                fail.accept(m.element(), where + " is stored encrypted, as bytea, but " + place + " is " + column.type()
+                    + ". Change the column to bytea in a new migration (`marlin g migration` drafts it), or remove @Encrypt.");
                 ok = false;
                 continue;
             }

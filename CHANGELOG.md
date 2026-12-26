@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`@Encrypt` on a text column names the fix:** the build called the component a `byte[]` and
+  asked to make it a String, which it already was. It now says the value is stored encrypted, as
+  `bytea`, and to change the column or remove `@Encrypt`.
 - **The Security pages follow the docs outline (ADR 0071, phase 3):** each has a quick start,
   testing, a table for readers coming from Spring Boot or NestJS, and the real messages for
   common mistakes. The example `@Provides Encryptor` method is now static, as modules need.

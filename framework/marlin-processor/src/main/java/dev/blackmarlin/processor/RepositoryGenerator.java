@@ -293,10 +293,10 @@ final class RepositoryGenerator {
                 .<SchemaCheck.Mapped>mapMulti((p, out) -> {
                     // Encrypted values and their blind index are bytea, whatever the component's type.
                     out.accept(new SchemaCheck.Mapped(p.name(), p.column(), p.encrypted() ? bytes() : p.type(),
-                        p.json() && !p.encrypted(), p.id(), p.version(), p.element()));
+                        p.json() && !p.encrypted(), p.id(), p.version(), p.element(), p.encrypted()));
                     if (p.index() != null) {
                         out.accept(new SchemaCheck.Mapped(p.name() + " (blind index)", p.index(), bytes(), false, false, false,
-                            p.element()));
+                            p.element(), true));
                     }
                 })
                 .toList(), entity.generatedId(), fail);
