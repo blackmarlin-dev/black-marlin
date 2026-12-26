@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A missing provider names the module to change:** when an imported module provides a class
+  but doesn't export it, the build says to add it to that module's exports; when another module
+  exports it, the build says to import that module. A provider with several public constructors
+  is now reported once, not again by everything that injects or exports it.
 - **Coming from Spring Boot, NestJS and Express (ADR 0071, phase 3):** three pages that put the
   same feature side by side in both frameworks, map the names you know to Marlin's, and say
   what works differently and what isn't here yet.
