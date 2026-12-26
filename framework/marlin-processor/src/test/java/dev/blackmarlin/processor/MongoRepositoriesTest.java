@@ -36,7 +36,7 @@ class MongoRepositoriesTest {
             import java.util.List;
             import org.bson.types.ObjectId;
             @Document("orders")
-            @Index(value = {"status", "createdAt desc"}, name = "status_created")
+            @Index(value = {"status", "createdAt desc", "id desc"}, name = "status_created")
             public record Order(@Id ObjectId id, @Unique @NotBlank String email, State status,
                                 Instant createdAt, Address shipping, @Size(max = 3) List<String> tags) {}
             """);
@@ -116,7 +116,7 @@ class MongoRepositoriesTest {
         List<?> indexes = (List<?>) order.get("indexes");
         Map<?, ?> compound = indexes.stream().map(x -> (Map<?, ?>) x)
             .filter(x -> "status_created".equals(x.get("name"))).findFirst().orElseThrow();
-        assertEquals("{\"status\": 1, \"createdAt\": -1}", compound.get("keys"));
+        assertEquals("{\"status\": 1, \"createdAt\": -1, \"_id\": -1}", compound.get("keys"));
         assertEquals(false, compound.get("unique"));
         assertTrue(indexes.toString().contains("email_uniq"), indexes.toString());
         assertTrue(((String) order.get("schema")).contains("\"bsonType\""), order.toString());

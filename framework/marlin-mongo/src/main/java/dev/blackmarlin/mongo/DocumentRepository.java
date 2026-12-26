@@ -230,7 +230,9 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         if (offset > Integer.MAX_VALUE) throw new IllegalArgumentException("The requested page is too far away. Request a smaller page number.");
         Document stable = sort instanceof Document d ? new Document(d) : new Document();
         for (Sort.Order order : page.sort().orders()) stable.put(storedField(order.property()), order.ascending() ? 1 : -1);
-        stable.putIfAbsent("_id", 1);
+        // _id last, in the last key's direction, so an index ending in the same keys and _id serves the page.
+        int last = stable.isEmpty() ? 1 : ((Number) stable.values().toArray()[stable.size() - 1]).intValue();
+        stable.putIfAbsent("_id", last);
         Bson query = scoped(filter, withDeleted, false);
         List<T> items = selectList(query, stable, (int) offset, page.size(), withDeleted);
         return new Page<>(items, page.page(), page.size(), selectCount(query, withDeleted));

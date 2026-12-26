@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **MongoDB lists use your index again (ADR 0046, phase 4):** `select().orderBy(...)` added
+  `_id` to the sort, which no index built for the sort you asked for can serve. MongoDB then read
+  and sorted every match to return a few: the 50 newest of 25,000 matching orders examined
+  25,000 documents instead of 50. `list()` and `first()` now sort by exactly the keys you give.
+  Pages still add `_id` so their order is stable, now in the last key's direction, so an index
+  that ends with `"id desc"` serves them; the MongoDB guide says when to add it.
 - **`benchmarks/data/run.sh --mongo`** compares marlin-mongo's generated repository and codec
   with the MongoDB Java driver by hand, on the same five operations against its own MongoDB
   container.

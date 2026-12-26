@@ -70,6 +70,13 @@ Derived finders support exact matches, multiple `And` conditions, `After`, `Befo
 `Page<T>`. Unknown component names, wrong parameter types and unsupported return types fail the
 build. `PageRequest` can sort by a record component name; pages use `_id` as a stable tie-breaker.
 
+An index serves a sort only if it holds the same keys in the same order. A list sorts by exactly
+the keys you give `orderBy`, so `@Index({"status", "createdAt desc"})` serves
+`where(status).orderBy(createdAt.desc())`. A page adds `_id` after your keys, in the last key's
+direction, so that every page sees the same order. For pages that stay fast on a large
+collection, end the index with the id: `@Index({"status", "createdAt desc", "id desc"})`.
+Without it, MongoDB reads and sorts every match to return one page.
+
 ## Typed filters and queries
 
 The processor generates an `Order_` metamodel from the record. Its properties accept the declared

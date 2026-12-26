@@ -66,10 +66,14 @@ public final class MongoSelect<T, ID> {
 
     private Bson sort() { return toSort(order); }
 
+    /**
+     * Exactly the keys asked for: an index serves only the sort it was built for, so adding
+     * {@code _id} here made MongoDB read and sort every match to return a few. Pages add it
+     * themselves, for a stable order across pages.
+     */
     private Bson toSort(List<MongoOrder<T>> keys) {
         Document result = new Document();
         keys.forEach(key -> result.put(key.field(), key.ascending() ? 1 : -1));
-        if (!keys.isEmpty()) result.putIfAbsent("_id", 1);
         return result.isEmpty() ? null : result;
     }
 }
