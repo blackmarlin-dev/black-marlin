@@ -42,6 +42,7 @@ plain text.
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
 | `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |
+| `marlin java` / `java install [25] [--with sdkman\|brew\|winget] [--yes]` / `java use 25 [--global]` | The Java Gradle and your IDE will use, and whether it's new enough; install Java 25 (Temurin) through SDKMAN, Homebrew or winget, offering SDKMAN when there's none; pin a version for the project in `.sdkmanrc`, or make it the default everywhere ([install Java](../introduction/getting-started.md#install-java)) |
 | `marlin config [profile]` | Effective config with sources, and each `@Config` record's keys |
 | `marlin config check [--profile p] [--strict] [--env-file f]` | Unknown keys and values that don't convert, for a profile; with `--strict`, also starts the app in check-only mode, reading secret stores, encrypted secrets and every `@Config` record, then exits before migrations and the port ([checking other profiles](../overview/configuration.md#checking-other-profiles)) |
 | `marlin secrets init\|set\|list\|remove\|add-recipient --profile p` | Secrets kept in git, encrypted with age in `secrets-<profile>.yml` ([secrets](../overview/configuration.md#secrets)); `set <key> --generate` stores 32 random bytes in base64, such as a [column encryption key](../data/encrypted-columns.md) |

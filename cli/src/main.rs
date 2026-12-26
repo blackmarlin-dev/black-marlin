@@ -16,6 +16,7 @@ mod deploy;
 mod deployment;
 mod doctor;
 mod generate;
+mod java;
 mod keys;
 mod mcp;
 mod metadata;
@@ -300,6 +301,13 @@ enum Command {
     /// Check the JDK, the build, config, metadata freshness and .env safety.
     Doctor,
 
+    /// Show the Java Gradle and your IDE will use; `marlin java install` installs Java 25 through
+    /// SDKMAN, Homebrew or winget, and `marlin java use 25` picks it for a project or everywhere.
+    Java {
+        #[command(subcommand)]
+        action: Option<JavaAction>,
+    },
+
     /// Show which config files a profile loads, their values, and the @Config records' keys.
     #[command(args_conflicts_with_subcommands = true)]
     Config {
@@ -323,6 +331,31 @@ enum Command {
 
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum JavaAction {
+    /// Install a JDK (Temurin), Java 25 unless you name another, through the installer found:
+    /// SDKMAN, then Homebrew (macOS) or winget (Windows). Offers SDKMAN when there's none.
+    Install {
+        /// The Java version, such as 25.
+        #[arg(default_value_t = java::WANTED)]
+        version: u32,
+        /// Use this installer: sdkman, brew or winget.
+        #[arg(long, value_name = "INSTALLER")]
+        with: Option<String>,
+        /// Run the installer's commands without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Use a Java version for this project (writes .sdkmanrc), or everywhere with --global.
+    Use {
+        /// The Java version, such as 25.
+        version: u32,
+        /// Make it the default for every terminal, not just this project.
+        #[arg(long)]
+        global: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -518,7 +551,17 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
     let cwd = std::env::current_dir()?;
     let dir = cli.project.as_deref().map(|d| workspace::resolve(d, &cwd));
     match cli.command {
-        Command::New(args) => new_project::run(args).map(Some),
+        Command::New(args) => {
+            let mut created = new_project::run(args)?;
+            // The project doesn't need Java until its first build, so a missing one is a note, not an error.
+            if let Some(note) = java::new_project_note(java::current().as_ref()) {
+                created.text = format!("{}\n\n{note}\n", created.text.trim_end());
+                if let Some(obj) = created.json.as_object_mut() {
+                    obj.insert("java".into(), serde_json::Value::String(note));
+                }
+            }
+            Ok(Some(created))
+        }
         Command::Generate(args) => {
             if workspace::is_project_kind(&args.kind) {
                 return workspace::generate(&start_dir(&dir)?, &args).map(Some);
@@ -806,6 +849,13 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             doctor::run(&project).map(Some)
         }
+        Command::Java { action } => match action {
+            None => java::status().map(Some),
+            Some(JavaAction::Install { version, with, yes }) => {
+                java::install(&java::InstallArgs { version, with: with.as_deref(), yes }).map(Some)
+            }
+            Some(JavaAction::Use { version, global }) => java::use_version(version, global, &start_dir(&dir)?).map(Some),
+        },
         Command::Config { action, profile } => {
             let project = project::Project::find(dir.as_deref())?;
             match action {

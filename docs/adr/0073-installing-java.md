@@ -1,6 +1,6 @@
 # 0073. Installing Java: `marlin java`
 
-**Status:** proposed · **Date:** 2026-12-26 · **Builds on:** [0071](0071-the-docs-site.md)
+**Status:** accepted, phases 1–2 built · **Date:** 2026-12-26 · **Builds on:** [0071](0071-the-docs-site.md)
 
 ## Context
 Many of the developers Black Marlin is for come from NestJS and Node. There, `nvm install 22` gets
@@ -77,6 +77,31 @@ says that Gradle and Maven don't need installing.
 2. `marlin java`, `java install` and `java use` with SDKMAN, Homebrew and winget; the check in
    `marlin new`. Before launch if time allows, otherwise 0.1.x.
 3. mise, `--vendor`, `java list`. After launch.
+
+## Phases 1 and 2 as built (2026-12-26)
+
+- **Getting started** has an Install Java section after the CLI. It has tabs for `marlin java
+  install`, SDKMAN, Homebrew and Windows, and a "Coming from Node" table. The CLI page lists
+  `marlin java`.
+- **`marlin java`** reads `java -XshowSettings:properties -version` from `$JAVA_HOME/bin/java`, or
+  `java` on PATH, as Gradle does. It names the source by the folder (SDKMAN, mise), since SDKMAN
+  sets `JAVA_HOME` too. Java 25 is fine; Java 17 to 24 is a warning (Gradle starts and the
+  toolchain downloads 25, but `java` and the IDE use the old one); anything older, or none, exits
+  with status 1.
+- **`marlin java install`** stops early when SDKMAN already has any build of the version, such as
+  Corretto 25, instead of adding Temurin beside it. Otherwise it reads the newest `-tem` build
+  from `sdk list java` (tested against a saved copy of its output). Without a terminal, it refuses
+  unless `--yes` is given, and names the command it would have run.
+- **`marlin java use`** prefers Temurin among installed builds, then the newest by number.
+  Without SDKMAN, the project form explains that the toolchain already pins the build's Java.
+- **`marlin doctor`** uses the same detection and the same fixes.
+- **Changed from the plan:** `marlin new` doesn't stop when Java is missing. It creates the
+  project and ends with a note naming `marlin java install`, because nothing needs Java until the
+  first build, and stopping would get in the way of scripts and of developers who install Java
+  afterwards.
+- `--with` takes sdkman, brew and winget; mise and `--vendor` stay in phase 3. Winget's package
+  id follows Adoptium's pattern (`EclipseAdoptium.Temurin.25.JDK`) and hasn't been tried on
+  Windows here.
 
 ## Not doing
 - Downloading JDKs into a folder of marlin's own. SDKMAN, mise and the OS package managers do it
