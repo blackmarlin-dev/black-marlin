@@ -210,6 +210,28 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     table headers kept a fill, and a two-value `--ifm-pre-padding` moved code blocks' copy
     buttons below the block.
 
+## Phase 3 so far (2026-12-26)
+
+- **First steps** is seven pages under Introduction: an overview and six parts that build
+  **Shelf**, a bookmarks API. The parts are the six section 4 planned, with the resource on
+  Postgres in part 2 and validation in part 3.
+  - Every command was run, in order, on an app made with `marlin new`. Each part is a commit in
+    that app, and the code blocks are filled from those commits by a script, so a page shows the
+    code as it stood at that part.
+  - The outputs are captured, not written by hand. Times in the startup banner are left out,
+    since pages make no performance claims.
+  - `examples/first-steps` is the app as part 6 leaves it, with project dependencies like the
+    other examples. CI's `./gradlew build` runs its 19 tests against Postgres in Docker. Its
+    TypeScript script was run against the app twice, since running it again must work.
+- **What the walk-through found**, each fixed in its own commit:
+  - a failed check in a module also warned that the module "comes from a library", which isn't
+    true;
+  - the 401 message joined sign-in hints with "or", and the session's hint repeated the bearer
+    one;
+  - `marlin add accounts` copied migrations without saying `db/schema.json` was then out of date.
+- **Next in this phase:** the three "Coming from" pages, then pages brought to the outline,
+  recipes and the FAQ.
+
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.
 - Copying another project's docs: their structure is a model, the words are Marlin's.

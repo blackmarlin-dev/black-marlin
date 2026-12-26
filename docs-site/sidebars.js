@@ -11,6 +11,19 @@ module.exports = {
     section('Introduction', [
       'introduction/why-marlin',
       'introduction/getting-started',
+      {
+        type: 'category',
+        label: 'First steps',
+        link: {type: 'doc', id: 'introduction/first-steps/index'},
+        items: [
+          'introduction/first-steps/create-the-app',
+          'introduction/first-steps/bookmarks-in-postgres',
+          'introduction/first-steps/validation-and-errors',
+          'introduction/first-steps/authentication-and-authorization',
+          'introduction/first-steps/typescript-client',
+          'introduction/first-steps/deployment',
+        ],
+      },
     ], false),
     section('Overview', [
       'overview/controllers',

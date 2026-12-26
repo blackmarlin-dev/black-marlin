@@ -205,6 +205,8 @@ marlin test
 
 ## Where to go next
 
+- Build a whole app, step by step, in [First steps](first-steps/index.md): a bookmarks API with
+  Postgres, validation, accounts, a TypeScript client and a Docker image.
 - Learn how routes, parameters, and responses work in [Controllers](../overview/controllers.md).
 - Understand dependency injection and `@Provides` factories in [Providers](../overview/providers.md).
 - See how module boundaries are enforced at compile time in [Modules](../overview/modules.md).

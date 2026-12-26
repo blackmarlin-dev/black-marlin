@@ -1,0 +1,12 @@
+# Black Marlin project file. The marlin CLI reads it; the app doesn't.
+name: shelf
+base-package: com.example.shelf
+style: modules
+# Folder layout that `marlin g` follows: layer, feature, hexagonal or modular. Changing it doesn't
+# move existing files.
+architecture: layer
+framework-version: 0.1.0
+
+# Where `marlin ts-client` writes the TypeScript client; `marlin dev` keeps it current.
+ts-client:
+  out: web/src/api.ts
