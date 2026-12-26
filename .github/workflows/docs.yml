@@ -26,8 +26,8 @@ jobs:
       run:
         working-directory: docs-site
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -39,8 +39,8 @@ jobs:
           # DOCS_URL=https://blackmarlin.dev and DOCS_BASE_URL=/, and the custom domain in Pages.
           DOCS_URL: ${{ vars.DOCS_URL || 'https://blackmarlin-dev.github.io' }}
           DOCS_BASE_URL: ${{ vars.DOCS_BASE_URL || '/black-marlin/' }}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: docs-site/build
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
