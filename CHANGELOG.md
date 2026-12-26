@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin g test` declares `throws Exception` where it must:** a generated test that calls a
+  method declaring a checked exception, such as an interceptor's `intercept`, didn't compile. The
+  metadata now marks those methods with `"throws": true`.
 - **`marlin g itc` writes an interceptor:** it wrote a middleware class named `...Interceptor`.
   Now it implements `Interceptor`, is listed in the module's providers, and the note says to apply
   it with `@UseInterceptors` or `.useInterceptor(...)`.

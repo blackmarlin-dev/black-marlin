@@ -371,6 +371,25 @@ class MarlinProcessorTest {
     }
 
     @Test
+    void serviceMethodsThatThrowCheckedExceptionsSaySoInTheMetadata() {
+        Compilation compilation = compile(
+            "AppModule", "@Module(providers = Files.class) public final class AppModule {}",
+            "Files", """
+                public class Files {
+                    public Files() {}
+                    public String read() throws java.io.IOException { return ""; }
+                    public void check() throws IllegalStateException {}
+                    public Object around() throws Exception { return null; }
+                }
+                """);
+        compilation.assertSucceeded();
+        String metadata = compilation.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("{\"name\":\"read\",\"params\":[],\"returns\":\"java.lang.String\",\"throws\":true}"), metadata);
+        assertTrue(metadata.contains("{\"name\":\"check\",\"params\":[],\"returns\":\"void\"}"), metadata);
+        assertTrue(metadata.contains("{\"name\":\"around\",\"params\":[],\"returns\":\"java.lang.Object\",\"throws\":true}"), metadata);
+    }
+
+    @Test
     void aProviderWithSeveralConstructorsIsReportedOnce() {
         Compilation compilation = compile(
             "AppModule", "@Module(providers = {Service.class, Client.class}, exports = Service.class) public final class AppModule {}",
