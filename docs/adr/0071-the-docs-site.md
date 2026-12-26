@@ -1,0 +1,168 @@
+# 0071. The docs site: structure, depth and design
+
+**Status:** proposed · **Date:** 2026-12-26
+
+## Context
+The docs site (`docs-site/`, Docusaurus 3) has 48 pages and about 12,000 lines. The content is
+accurate and mostly current, but it's hard to use:
+
+- **The sidebar follows how the repo grew, not how a reader learns.** Four of the ten "Core
+  Concepts" pages live under `guides/`. "Integrations & Features" holds 19 unrelated pages: data,
+  mail, Kafka, logging and ops. Two categories ("gRPC & Messaging", "AI & Agentic") hold one page
+  each.
+- **Some pages are too long and some topics have no page.** `security.md` is 1,076 lines and
+  covers access rules, sign-in, accounts, CORS, headers, encryption and audit. `data.md` is 833
+  lines. Accounts, second factors, one-time codes, devices, the OAuth2 server, native images and
+  the AOT cache have no page of their own. There's no tutorial past "getting started", no recipes,
+  no FAQ, and no page for readers coming from Spring Boot or NestJS (there are a few short
+  sections inside other pages).
+- **There's no search.** Readers have to know which page holds a topic.
+- **The design is Docusaurus' default** with a few colours changed. The landing page is a title,
+  a tagline and three links.
+
+The standard to reach is NestJS's docs: the arrangement makes it clear where everything is, each
+topic is explained in depth with code, and the site looks and feels made for developers. NestJS's
+site is custom Angular. Docusaurus can reach the same standard: what's missing is structure,
+depth and design, not the tool. Spring's reference docs and Laravel's are the other models for
+depth; Laravel's is also a model for one clear page per topic.
+
+## Decision
+
+### 1. Stay on Docusaurus
+Docusaurus 3 already gives versioned docs, MDX, tabs, Mermaid, dark mode, edit links and broken-
+link checks. Moving to another tool would cost the launch week and fix none of the problems above.
+
+### 2. The structure
+Sections in the order a reader meets them. Each section is a sidebar category, and each topic gets
+one page.
+
+| Section | Pages |
+| --- | --- |
+| **Introduction** | Why Marlin · Installation · First steps (a full tutorial, below) · Coming from Spring Boot · Coming from NestJS · Coming from Express |
+| **Overview** (every app uses these) | Controllers · Providers · Modules · Middleware · Validation and binding · Errors · Guards · Interceptors · Configuration · Testing |
+| **Fundamentals** (how Marlin works) | Compile-time wiring · Request lifecycle · Styles: Express and modules · Servers and engines · Workspaces and libraries · Health and shutdown · Builders and withers · Dev mode and the Dev UI |
+| **Data** | Relational databases: entities · repositories · queries · relations · pagination · transactions · schema checks and migrations · seeding · multi-tenancy · encrypted columns. Then: MongoDB · Redis · Caching |
+| **Security** | Overview: deny by default · Route access rules · Signing callers in (JWT, identity providers, API keys) · Accounts and sessions · Second factors · One-time codes · OAuth2 server · Devices and risk · CORS and headers · Hashing and encryption · Masking · Audit events |
+| **Techniques** | Scheduler · Queues · Webhooks · Feature flags · Locks · Mail · Templates · Files · Server-sent events · HTTP client · Logging · Metrics and ops |
+| **Microservices** | Kafka · gRPC · Service discovery |
+| **APIs and clients** | OpenAPI contracts · TypeScript client |
+| **CLI** | Overview · one page per group of commands: creating (`new`, `package`, `defaults`) · generating (`g`, `scaffold`, `remove`) · capabilities (`add`, `remove`) · running (`start`, `dev`, `build`, `test`, `lint`, `format`) · inspecting (`routes`, `graph`, `explain`, `doctor`, `config`, `topics`, `services`) · contracts and clients (`ts-client`, `contract`, `contracts`) · data (`db`, `seed`) · security and secrets (`security`, `secrets`) · operations (`ops`) · agents (`mcp`) |
+| **Deployment** | Docker · Kubernetes · Pipelines and environments · Native images and the AOT cache · Performance and benchmarks |
+| **AI and agents** | Agentic development · MCP |
+| **Recipes** | Task-shaped pages that cross sections. For example: a multi-tenant SaaS API, sign-in with Auth0, uploads to S3, the outbox with Kafka, a workspace of three services |
+| **Reference** | Annotations · Configuration keys · CLI commands · Error messages · Changelog · Architecture decisions (ADR index) |
+| **Project** | Roadmap · Contributing · Companies using Marlin · FAQ |
+
+Rules for the structure:
+- **A page stays under about 500 lines.** Past that, it splits into pages under a category.
+  `security.md` and `data.md` split as the table shows.
+- **URLs follow the sections** (`/docs/security/second-factors`). Every old URL redirects to its
+  new place with `@docusaurus/plugin-client-redirects`, Docusaurus' own plugin, so links people
+  have shared keep working.
+- **The navbar** gives Docs, CLI, Recipes and Reference, plus the version picker, search and
+  GitHub.
+
+### 3. What every page holds
+A topic page follows one outline. A section can be left out when it has nothing to say:
+
+1. **What it is and when to use it.** Two or three sentences, before any code.
+2. **Quick start.** The `marlin add` or `marlin g` command and the smallest code that works.
+3. **The concepts.** One section per idea, each with complete code that compiles: imports
+   included, no `...` in the middle.
+4. **Configuration.** A table of keys, with their defaults and what each does.
+5. **Testing.** How to test code that uses the feature.
+6. **Coming from Spring Boot / NestJS.** A short box that maps their names to Marlin's
+   (`@Injectable` → `@Provider`, `@ControllerAdvice` → ...).
+7. **When it fails.** The error messages a reader is likely to meet, each with its fix.
+8. **Related pages.**
+
+Code comes in tabs where Marlin has two ways of doing something: Express style or modules style,
+`marlin` command or by hand, Gradle or Maven. The tab a reader picks is remembered across pages,
+with Docusaurus' `groupId`.
+
+### 4. First steps: one tutorial, end to end
+"First steps" builds one small app over several pages, each ending with code that runs:
+1. `marlin new`, the first route and a test;
+2. a resource with `marlin g res` and Postgres;
+3. validation and errors;
+4. accounts and access rules;
+5. the TypeScript client;
+6. deployment.
+
+Its code lives in `examples/first-steps` and is built and tested in CI, so the tutorial can't drift
+from the framework.
+
+### 5. Search
+Local search with `@easyops-cn/docusaurus-search-local` at launch. It builds the index at build
+time, needs no outside service and works offline. After launch, apply for Algolia DocSearch,
+which is free for open-source docs and better at ranking. Moving to it is a config change.
+
+### 6. Design
+- A theme of Marlin's own, built on Docusaurus' CSS variables and a few swizzled components (the
+  navbar, the doc footer, admonitions). Pages keep Docusaurus' structure, so upgrades stay easy.
+- The design system comes from the UI/UX Pro Max skill, with the brand's existing colours and logo:
+  - type scale, colours, spacing, code blocks;
+  - light and dark themes that both meet WCAG AA;
+  - focus states and keyboard navigation checked.
+- **The landing page** shows what Marlin is in the first screen:
+  - a real route, its test and the `marlin` commands that made them;
+  - then readable generated wiring, the CLI and the Dev UI, with real screenshots;
+  - then the batteries, and links into First steps.
+
+  No performance claims until a published benchmark run backs them (AGENTS.md).
+- Each phase is checked in a real browser at phone, tablet and desktop widths, in both themes,
+  before it's called done.
+
+### 7. Generated reference pages
+Pages that list things are generated, so they can't go stale:
+- **CLI commands:** from the CLI's own command definitions (clap), by a `marlin docs`-style
+  export.
+- **Configuration keys:** from the keys the framework reads, with their defaults. The typed config
+  records and features already declare them.
+- **Annotations:** from their javadoc.
+
+The docs build fails when a generated page is out of date.
+
+### 8. Versions
+The docs are versioned from 0.1.0 with Docusaurus' versioning. "Next" follows main. Each release
+freezes a copy, and the version picker switches between them.
+
+### 9. Checks
+These already run in CI's docs job and stay: the build, broken links and broken anchors. Added:
+- the First steps example builds and passes its tests;
+- the generated reference pages are current;
+- a link check for outside links, run weekly so a slow site can't block a merge.
+
+## Phases
+1. **Structure.**
+   - The new sections, moves and splits, with redirects from old URLs.
+   - Search.
+   - Pages for the modules that have none: accounts, second factors, one-time codes, devices,
+     the OAuth2 server, native images.
+
+   Before launch.
+2. **Design.** The theme, the landing page and the browser checks. Before launch.
+3. **Depth.**
+   - First steps and its example.
+   - The three "Coming from" pages.
+   - Every page brought to the outline in section 3.
+   - The first five recipes and the FAQ.
+
+   Starts before launch and continues after.
+4. **Reference and versions.** The generated reference pages, versioned docs from 0.1.0 and the
+   outside-link check. After launch.
+
+## Not doing
+- Moving off Docusaurus, or a custom site like NestJS's.
+- Copying another project's docs: their structure is a model, the words are Marlin's.
+- A blog, until there's someone to keep it current.
+- Translations, until readers ask for a language and someone can keep it current.
+
+## Consequences
+- Every page moves, so open pull requests that touch `docs-site/docs` need rebasing after phase 1.
+  The redirects keep outside links working.
+- Search adds one dependency to the docs site. It isn't in the framework or in generated apps.
+- New features have a fixed shape for their docs (section 3). A pull request that adds a module
+  adds its page in the right section.
+- The generated reference pages tie the CLI and the framework to the docs build: changing a
+  command or a config key without regenerating the page fails CI.
