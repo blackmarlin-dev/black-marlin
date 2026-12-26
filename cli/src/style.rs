@@ -12,6 +12,7 @@
 //! Colour never carries meaning alone: status lines get a symbol (✓ ! ✗) and labels keep their
 //! words.
 
+use std::io::Write as _;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
@@ -91,7 +92,9 @@ pub fn print_out(text: &str) {
     if enabled(std::io::stdout().is_terminal()) {
         anstream::println!("{}", paint(text, &painter()));
     } else {
-        println!("{text}");
+        // A reader that stops early, such as `marlin routes | head -1` or `grep -q`, closes the pipe:
+        // that ends the output, not the command.
+        let _ = writeln!(std::io::stdout().lock(), "{text}");
     }
 }
 

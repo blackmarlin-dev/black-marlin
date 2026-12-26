@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin` no longer crashes when its output is cut short:** piping a command into a reader that
+  stops early, such as `marlin routes | head -1` or `grep -q`, made it panic with "Broken pipe" and
+  exit with status 101. It now stops printing and exits normally.
 - **`marlin java` installs Java 25 (ADR 0073):** `marlin java` shows the Java Gradle and your IDE
   will use and whether it's new enough; `marlin java install` installs Eclipse Temurin 25 through
   SDKMAN, Homebrew or winget, offering SDKMAN when there's none, and shows each command before it

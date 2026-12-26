@@ -6,6 +6,10 @@
 #   scripts/e2e-generated-app.sh /tmp/e2e   # or a directory you choose (must not exist)
 set -euo pipefail
 
+# Like grep -q at the end of a pipe, but reads all of its input. grep -q stops at the first match and
+# closes the pipe; with pipefail, a command still printing then fails a check that matched.
+has() { grep "$@" > /dev/null; }
+
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work="${1:-$(mktemp -d)/marlin-e2e}"
 if [[ -e "$work" ]]; then
@@ -62,7 +66,7 @@ for arch in layer feature hexagonal modular; do
   # Tests for the resource from the compiled metadata, added to the test classes marlin g wrote;
   # a second run finds nothing missing.
   "$marlin" g test res PaymentsModule
-  "$marlin" g test res PaymentsModule | grep -q "PaymentsControllerTest.java already has every test" \
+  "$marlin" g test res PaymentsModule | has "PaymentsControllerTest.java already has every test" \
     || { echo "error: a second marlin g test in shop-$arch added tests again" >&2; exit 1; }
 
   if [ "$arch" = hexagonal ]; then
@@ -94,9 +98,9 @@ JAVA
       || { echo "error: marlin g builder --with didn't report adding both annotations" >&2; exit 1; }
     grep -q "public record Refund(String id, long cents, List<String> reasons) implements RefundWith {" "$(dirname "$service")/Refund.java" \
       || { echo "error: marlin g builder --with didn't add implements RefundWith" >&2; exit 1; }
-    "$marlin" g with Refund --force | grep -q "Refund already has @With" \
+    "$marlin" g with Refund --force | has "Refund already has @With" \
       || { echo "error: a second marlin g with changed Refund again" >&2; exit 1; }
-    "$marlin" remove with Refund --dry-run | grep -q "Would remove @With on Refund" \
+    "$marlin" remove with Refund --dry-run | has "Would remove @With on Refund" \
       || { echo "error: marlin remove with --dry-run didn't find @With on Refund" >&2; exit 1; }
     test_dir="src/test/java/${pkg//.//}"
     mkdir -p "$test_dir"
@@ -215,7 +219,7 @@ JAVA
     "$marlin" config | tee config.txt
     grep -qE "refunds.window-days +int +14 +\(src/main/resources/application.yml, live\)" config.txt \
       || { echo "error: marlin config doesn't show refunds.window-days from application.yml" >&2; exit 1; }
-    "$marlin" config check | grep -q "Checked 1 @Config record(s), 2 keys" \
+    "$marlin" config check | has "Checked 1 @Config record(s), 2 keys" \
       || { echo "error: marlin config check didn't check RefundsConfig" >&2; exit 1; }
     cp src/main/resources/application.yml application.yml.orig
     sed -i.bak 's/  window-days: 14/  window-day: 14/' src/main/resources/application.yml && rm -f src/main/resources/application.yml.bak
@@ -307,7 +311,7 @@ sed -i.bak 's|      url: ${PAYMENTS_URL:http://localhost:6276}|      service: sh
 "$marlin" services | tee services.txt
 grep -q "^4 services in " services.txt && grep -q "^  shop-feature .*shop-layer (client payments)" services.txt \
   || { echo "error: marlin services didn't list the shops and shop-feature's call" >&2; exit 1; }
-"$marlin" services --graph --project shop-layer | grep -q "shop_feature -->|payments| shop_layer" \
+"$marlin" services --graph --project shop-layer | has "shop_feature -->|payments| shop_layer" \
   || { echo "error: marlin services --graph didn't draw shop-feature calling shop-layer" >&2; exit 1; }
 
 step "marlin ts-client: a TypeScript client, type-checked and run against the app"
@@ -437,7 +441,7 @@ grep -q 'testcase name="createAnswers401WithoutCredentials(TestClient)"' agent-a
 # @Authenticated and its test signs in with @WithUser.
 [ -f agent-api/src/main/java/com/example/agentapi/auth/AuthModule.java ] \
   || { echo "error: marlin add security didn't write auth/AuthModule.java" >&2; exit 1; }
-(cd agent-api && "$marlin" routes) | grep -qE "^GET +/orders +signed in " \
+(cd agent-api && "$marlin" routes) | has -E "^GET +/orders +signed in " \
   || { echo "error: the secured app's generated /orders routes aren't @Authenticated" >&2; exit 1; }
 # The generated AccessTest calls every protected route as a stranger.
 grep -q "GET /orders answers 401 without credentials" agent-api/build/test-results/test/*AccessTest*.xml \
@@ -451,7 +455,7 @@ grep -q "Applied 1 migration" agent-api/build/test-results/test/*.xml \
 grep -q "public interface OrdersRepository extends CrudRepository<Order, UUID>" \
   "$(find agent-api/src/main/java -name OrdersRepository.java)" \
   || { echo "error: marlin g res didn't write a @Repository interface in the postgres app" >&2; exit 1; }
-find agent-api/build/generated -name OrdersRepository_Impl.java | grep -q . \
+find agent-api/build/generated -name OrdersRepository_Impl.java | has . \
   || { echo "error: the processor didn't generate OrdersRepository_Impl" >&2; exit 1; }
 # The Dev UI's Data section reads marlin-data.json: the entity and its repository's SQL.
 grep -q '"name": "Order", "type": "com.example.agentapi.orders.entity.Order", "table": "orders"' \
@@ -500,7 +504,7 @@ step "marlin new --auth-default: signed in by default, g co follows it, and the 
   ./gradlew --quiet build
   grep -q "GET /orders answers 401 without credentials" build/test-results/test/*AccessTest*.xml \
     || { echo "error: the generated AccessTest didn't check the route on the app default" >&2; exit 1; }
-  "$marlin" routes | grep -qE "^GET +/orders +signed in \(app default\)" \
+  "$marlin" routes | has -E "^GET +/orders +signed in \(app default\)" \
     || { echo "error: marlin routes didn't mark GET /orders as on the app default" >&2; exit 1; }
   # Lock it with a rule of its own, then take the rule away: the route falls back to the default.
   perl -pi -e 's/^\@Controller\("\/orders"\)$/\@Authenticated\n\@Controller("\/orders")/; s/^import dev\.blackmarlin\.annotations\.Controller;$/import dev.blackmarlin.annotations.Authenticated;\nimport dev.blackmarlin.annotations.Controller;/' "$controller"
@@ -606,9 +610,9 @@ JAVA
   "$marlin" build
   [ -x apps/orders/build/install/orders/bin/orders ] && [ -x apps/billing/build/install/billing/bin/billing ] \
     || { echo "error: marlin build at the workspace root didn't install both apps" >&2; exit 1; }
-  "$marlin" routes --project apps/orders | grep -q "^GET  *\/tokens  *PUBLIC  *TokensController" \
+  "$marlin" routes --project apps/orders | has "^GET  *\/tokens  *PUBLIC  *TokensController" \
     || { echo "error: marlin routes for orders didn't list the library's /tokens route" >&2; exit 1; }
-  ! "$marlin" routes --project apps/billing | grep -q "/tokens" \
+  ! "$marlin" routes --project apps/billing | has "/tokens" \
     || { echo "error: billing doesn't use auth, so it shouldn't serve /tokens" >&2; exit 1; }
   grep -q "COPY build/install/orders/ ./" apps/orders/Dockerfile \
     || { echo "error: a workspace app should start with a Dockerfile for its own install folder" >&2; exit 1; }
@@ -702,7 +706,7 @@ step "a library published from a workspace, used by an app in another repository
   "$marlin" build > "$work/shop-build.txt" 2>&1 || { cat "$work/shop-build.txt"; exit 1; }
   ! grep -q "built without this version" "$work/shop-build.txt" \
     || { cat "$work/shop-build.txt"; echo "error: the processor should find the library's metadata in its jar" >&2; exit 1; }
-  "$marlin" routes | grep -q "^GET  *\/tokens  *PUBLIC  *TokensController" \
+  "$marlin" routes | has "^GET  *\/tokens  *PUBLIC  *TokensController" \
     || { echo "error: marlin routes should list the published library's /tokens route" >&2; exit 1; }
   rm "$work/shop-build.txt"
 )
@@ -751,7 +755,7 @@ step "marlin add accounts: tokens and cookie sessions on Postgres, without secon
     || { echo "error: the generated accounts tests didn't write audit events to the JSON log" >&2; exit 1; }
   grep -rq "RateLimitInterceptor(app::rateLimitStore, 10" build/generated \
     || { echo "error: the sign-in routes aren't rate limited in the generated wiring" >&2; exit 1; }
-  "$marlin" routes | grep -q "RateLimit(10/PT1M per IP)" \
+  "$marlin" routes | has "RateLimit(10/PT1M per IP)" \
     || { echo "error: marlin routes doesn't show the sign-in rate limit" >&2; exit 1; }
 
   "$marlin" add cors >/dev/null
@@ -784,7 +788,7 @@ step "marlin add oauth2: sign-in with providers, tested against a stub OIDC prov
     || { echo "error: the generated OAuth2ControllerTest didn't run" >&2; exit 1; }
   grep -q 'testcase name="anAccountWithThatEmailIsNotTakenOver' build/test-results/test/*OAuth2ControllerTest*.xml \
     || { echo "error: the generated OAuth2ControllerTest doesn't check that accounts aren't linked by email" >&2; exit 1; }
-  "$marlin" routes | grep -q "/auth/oauth2/{provider}/callback" \
+  "$marlin" routes | has "/auth/oauth2/{provider}/callback" \
     || { echo "error: marlin routes doesn't list the provider callback" >&2; exit 1; }
 )
 
@@ -843,11 +847,11 @@ step "marlin add devices: the devices accounts sign in on, listed and renamed th
   ./gradlew --quiet build
   grep -q "Applied 8 migrations" build/test-results/test/*.xml \
     || { echo "error: the marlin-devices migration didn't run on the test database" >&2; exit 1; }
-  grep -B1 "public SignedOut signOutOthers" src/main/java/com/example/agentapi/devices/controller/DevicesController.java | grep -q "@SecondFactor" \
+  grep -B1 "public SignedOut signOutOthers" src/main/java/com/example/agentapi/devices/controller/DevicesController.java | has "@SecondFactor" \
     || { echo "error: with marlin add mfa, signing out the other devices doesn't ask for a second factor" >&2; exit 1; }
   grep -q 'testcase name="signingInRecordsTheDeviceAndItsOwnerSeesIt' build/test-results/test/*DevicesControllerTest*.xml \
     || { echo "error: the generated DevicesControllerTest didn't run" >&2; exit 1; }
-  "$marlin" routes | grep -q "/me/devices/sign-out-others" \
+  "$marlin" routes | has "/me/devices/sign-out-others" \
     || { echo "error: marlin routes doesn't list the devices routes" >&2; exit 1; }
 )
 
@@ -1215,7 +1219,7 @@ JAVA
     || { echo "error: GitHubHooksTest didn't run" >&2; exit 1; }
   grep -rq 'new dev.blackmarlin.webhooks.VerifyWebhookInterceptor(app, "github")' build/generated \
     || { echo "error: the @VerifyWebhook interceptor isn't in the generated wiring" >&2; exit 1; }
-  "$marlin" routes | grep -q "/webhooks/endpoints/{id}/rotate-secret" \
+  "$marlin" routes | has "/webhooks/endpoints/{id}/rotate-secret" \
     || { echo "error: marlin routes doesn't list the webhooks routes" >&2; exit 1; }
 )
 
@@ -1297,7 +1301,7 @@ JAVA
     || { echo "error: SearchControllerTest didn't run" >&2; exit 1; }
   grep -rq 'new dev.blackmarlin.flags.FlagInterceptor(app, "beta-search")' build/generated \
     || { echo "error: the @Flag interceptor isn't in the generated wiring" >&2; exit 1; }
-  "$marlin" routes | grep -q "/flags/rules" \
+  "$marlin" routes | has "/flags/rules" \
     || { echo "error: marlin routes doesn't list the flags routes" >&2; exit 1; }
 )
 
@@ -1534,7 +1538,7 @@ step "marlin add template: a jte page rendered from compiled templates, and a br
   [ -f src/main/jte/layout.jte ] && [ -f src/main/jte/welcome.jte ] \
     || { echo "error: marlin add template didn't write the sample templates" >&2; exit 1; }
   second=$("$marlin" add handlebars 2>&1 || true)
-  echo "$second" | grep -q "already renders templates with jte" \
+  echo "$second" | has "already renders templates with jte" \
     || { echo "error: marlin add handlebars didn't refuse a second engine: $second" >&2; exit 1; }
   "$marlin" g module pages --force >/dev/null
   module=$(find src/main/java -name PagesModule.java)
@@ -1622,7 +1626,7 @@ step "marlin add mail: a templated welcome email queued, rendered and read back 
   grep -q "transport: memory" src/main/resources/application-test.yml \
     || { echo "error: marlin add mail didn't keep test emails in memory" >&2; exit 1; }
   again=$("$marlin" add mail)
-  echo "$again" | grep -q "already added" || { echo "error: a second marlin add mail changed files: $again" >&2; exit 1; }
+  echo "$again" | has "already added" || { echo "error: a second marlin add mail changed files: $again" >&2; exit 1; }
   "$marlin" g module signups --force >/dev/null
   module=$(find src/main/java -name SignupsModule.java)
   dir=$(dirname "$module")
@@ -1893,7 +1897,7 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
     || { echo "error: compose.yaml doesn't run Consul for marlin-consul" >&2; exit 1; }
   # An edited file is kept; --force replaces it.
   echo "# mine" >> compose.yaml
-  "$marlin" add docker | grep -q "Kept compose.yaml" || { echo "error: marlin add docker replaced an edited compose.yaml" >&2; exit 1; }
+  "$marlin" add docker | has "Kept compose.yaml" || { echo "error: marlin add docker replaced an edited compose.yaml" >&2; exit 1; }
   "$marlin" add docker --force >/dev/null
   ! grep -q "# mine" compose.yaml || { echo "error: --force didn't replace compose.yaml" >&2; exit 1; }
   "$marlin" add kubernetes >/dev/null
@@ -1903,10 +1907,10 @@ step "marlin add docker, kubernetes and github-actions: deployment files from th
   grep -q "prometheus.io/path: /_marlin/ops/metrics" k8s/base/deployment.yaml \
     || { echo "error: the Deployment of an app with marlin-ops has no scrape annotations" >&2; exit 1; }
   if command -v kubectl >/dev/null; then
-    kubectl kustomize k8s/overlays/dev | grep -q "kind: StatefulSet" \
+    kubectl kustomize k8s/overlays/dev | has "kind: StatefulSet" \
       || { echo "error: the dev overlay doesn't render" >&2; exit 1; }
     cp k8s/overlays/prod/secrets.env.example k8s/overlays/prod/secrets.env
-    kubectl kustomize k8s/overlays/prod | grep -q "kind: PodDisruptionBudget" \
+    kubectl kustomize k8s/overlays/prod | has "kind: PodDisruptionBudget" \
       || { echo "error: the prod overlay doesn't render" >&2; exit 1; }
     rm k8s/overlays/prod/secrets.env
   fi
@@ -2067,7 +2071,7 @@ JAVA
   mv "$repository.orig" "$repository"
   rm "$dir/OrderItem.java" "$dir/OrderWithItems.java" "$drafted"
   "$marlin" db sync >/dev/null
-  "$marlin" g migration nothing_changed --force --dry-run | grep -q "nothing to draft" \
+  "$marlin" g migration nothing_changed --force --dry-run | has "nothing to draft" \
     || { echo "error: marlin g migration drafted something although the entities match the snapshot" >&2; exit 1; }
 
   # @Index is checked against the snapshot's indexes and drafted by marlin g migration; an index
@@ -2128,7 +2132,7 @@ cd "$work"
   done
   grep -q '"topic":"order.placed"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
     || { echo "error: the metadata doesn't list topic order.placed" >&2; exit 1; }
-  "$marlin" explain app | grep -q "order.placed (OrderPlaced) -> BillingConsumer.on, the app's group" \
+  "$marlin" explain app | has "order.placed (OrderPlaced) -> BillingConsumer.on, the app's group" \
     || { echo "error: marlin explain doesn't show what BillingConsumer consumes" >&2; "$marlin" explain app >&2; exit 1; }
   "$marlin" topics | grep -Eq "^order\.placed +OrderPlaced +id +BillingConsumer\.on" \
     || { echo "error: marlin topics doesn't list order.placed with BillingConsumer" >&2; "$marlin" topics >&2; exit 1; }
