@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Coming from Spring Boot, NestJS and Express (ADR 0071, phase 3):** three pages that put the
+  same feature side by side in both frameworks, map the names you know to Marlin's, and say
+  what works differently and what isn't here yet.
 - **First steps, a tutorial in six parts (ADR 0071, phase 3):** build Shelf, a bookmarks API,
   from `marlin new` to a production run in Docker: a Postgres resource, validation and unique
   values with schema checks, accounts with per-account queries, the TypeScript client, and the
