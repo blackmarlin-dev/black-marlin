@@ -127,7 +127,8 @@ removes the capability, and `marlin remove grpc Greeter` removes that service.
 | repository | `repo` | `providers` |
 | guard | `gu` | `providers` |
 | validator | `va` | `providers` |
-| interceptor, middleware | `itc`, `mi` | register with `.use(...)` in Main |
+| interceptor | `itc` | `providers`; apply it with `@UseInterceptors`, or to every route with `.useInterceptor(...)` in Main |
+| middleware | `mi` | register with `.use(...)` in Main |
 | seed | `seeder` | `providers` of `seed/SeedModule`, which the first seeder creates; [seeding](../data/seeding.md#seeders) |
 | entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
 | migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip); `marlin g migration --list-undeclared` lists the indexes no `@Index` or `@Unique` declares, and writes nothing |

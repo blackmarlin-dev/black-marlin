@@ -62,6 +62,23 @@ for arch in layer feature hexagonal modular; do
     || { echo "error: marlin g client didn't add marlin-client to shop-$arch's build" >&2; exit 1; }
   grep -q 'url: ${GITHUB_URL:http://localhost:6276}' src/main/resources/application.yml \
     || { echo "error: marlin g client didn't add marlin.clients.github to shop-$arch's application.yml" >&2; exit 1; }
+  # A guard and an interceptor are providers of the payments module in every layout.
+  "$marlin" g gu api-key -p payments --force >/dev/null
+  "$marlin" g itc timing -p payments --force | has "@UseInterceptors(TimingInterceptor.class)" \
+    || { echo "error: marlin g itc in shop-$arch didn't say how to apply the interceptor" >&2; exit 1; }
+  grep -rq "public class TimingInterceptor implements Interceptor" src/main/java \
+    || { echo "error: marlin g itc in shop-$arch didn't write an Interceptor" >&2; exit 1; }
+  if [ "$arch" = layer ]; then
+    # Applied to the controller, it runs around every payments route the generated tests call.
+    interceptor_pkg="$(sed -n 's/^package \(.*\);/\1/p' "$(find src/main/java -name TimingInterceptor.java)")"
+    python3 - "$(find src/main/java -name PaymentsController.java)" "$interceptor_pkg" <<'PY'
+import sys
+path, pkg = sys.argv[1], sys.argv[2]
+source = open(path).read()
+assert "\n@Controller(" in source, path
+open(path, "w").write(source.replace("\n@Controller(", "\n@dev.blackmarlin.annotations.UseInterceptors(" + pkg + ".TimingInterceptor.class)\n@Controller(", 1))
+PY
+  fi
   "$marlin" doctor
   # Tests for the resource from the compiled metadata, added to the test classes marlin g wrote;
   # a second run finds nothing missing.
@@ -129,6 +146,8 @@ JAVA
   if [ "$arch" = layer ]; then
     grep -q 'failures="0" errors="0"' build/test-results/test/*RefundBuilderTest.xml \
       || { echo "error: shop-layer's RefundBuilderTest failed or didn't run" >&2; exit 1; }
+    grep -rq "TimingInterceptor" build/generated/sources/annotationProcessor/java/main \
+      || { echo "error: shop-layer's wiring doesn't run TimingInterceptor around the payments routes" >&2; exit 1; }
   fi
   grep -q 'testcase name="createRejectsAnEmptyName(TestClient)"' build/test-results/test/*PaymentsControllerTest.xml \
     || { echo "error: the tests marlin g test wrote for shop-$arch didn't run" >&2; exit 1; }
