@@ -227,3 +227,82 @@ Marlin.create(AppModule.class, args)
 The order is: your exceptions' `ErrorMapper`s and `@ErrorStatus`, then `ValidationException`
 and `HttpStatusException`, then `onError`, then 500. Prefer `@ErrorStatus` or a mapper to
 `onError` for your own exceptions, since they also answer over gRPC.
+
+## Testing
+
+An error is a response like any other: check its status, its content type and the problem's
+fields. From the [First steps](../introduction/first-steps/bookmarks-in-postgres.md) app:
+
+```java
+package com.example.shelf.bookmarks.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class MissingBookmarkTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aMissingBookmarkIsAProblem(TestClient client) {
+        var response = client.as(TestUser.of("ada")).get("/bookmarks/0190a2b4-0000-7000-8000-000000000000");
+        assertEquals(404, response.status());
+        assertEquals("application/problem+json", response.header("Content-Type").orElseThrow().split(";")[0]);
+
+        var problem = (Map<String, Object>) response.json();
+        assertEquals(404, ((Number) problem.get("status")).intValue());
+    }
+}
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "Bookmark 0190a2b4-0000-7000-8000-000000000000 not found"
+}
+```
+
+Code that throws can be tested without HTTP too: an `HttpStatusException` and an exception with
+`@ErrorStatus` are ordinary exceptions, and `HttpStatusException.status()` returns the status.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `ResponseStatusException` | `HttpException`, `NotFoundException` | `HttpStatusException`, `HttpStatusException.notFound(...)` |
+| `@ResponseStatus` on an exception class | A class extending `HttpException` | [`@ErrorStatus`](#a-status-errorstatus) on any exception |
+| `@ControllerAdvice` with `@ExceptionHandler` | An exception filter, `@Catch()` | An [`ErrorMapper`](#a-shaped-answer-errormapper) in `providers` |
+| `ProblemDetail` (opt in) | A JSON body you shape | RFC 9457 problem details, always |
+| `server.error.include-message` | Filters decide | `marlin.http.expose-errors`; on in `dev` |
+
+## When it fails
+
+**`@ErrorStatus` is on a class that isn't an exception:**
+
+```text
+Oops.java:6: error: @ErrorStatus goes on an exception class, but Oops isn't one. Make it
+  extend RuntimeException (or Exception), or remove @ErrorStatus.
+```
+
+**The status isn't an error status:**
+
+```text
+Oops.java:6: error: @ErrorStatus(200) on Oops isn't an error status. Use one from 400 to
+  599: 4xx when the caller can fix it, such as 404 or 409, and 5xx when the app can't do
+  it now.
+```
+
+## Related pages
+
+- [Validation & parameter binding](validation-and-binding.md): the 400 a failed check answers
+- [Access rules](../security/access-rules.md): the 401 and 403 answers
+- [Logging](../techniques/logging.md): how errors appear in the log, with the request id
+- [gRPC](../microservices/grpc.md): the status codes the same exceptions answer over gRPC

@@ -66,6 +66,21 @@ A slice starts faster and shows that the module's imports are complete. Main's s
 `globalPrefix` or middleware added with `.use(...)`, isn't applied in tests, since tests start
 from the module rather than from `Main`.
 
+## Main's setup in tests
+
+Tests start from a module, so what `Main` adds after `Marlin.create(...)` (middleware,
+interceptors for every route, a global prefix) isn't there. Add it with `configure`, which runs
+on the app before it starts listening:
+
+```java
+try (TestApp app = TestApp.builder(AppModule.class)
+        .configure(marlin -> marlin.use(new RequestIdMiddleware()))
+        .start()) {
+    assertEquals("abc", app.client().withHeader("X-Request-Id", "abc").get("/hello")
+        .header("X-Request-Id").orElseThrow());
+}
+```
+
 ## Replacing providers
 
 Use the builder to swap a provider for a fake, set config or add profiles:
@@ -87,12 +102,7 @@ The override is used wherever the type is provided or injected, and the real pro
 created. Override either the class listed in a module's `providers`, or an interface it's
 injected as: in a hexagonal project, `override(PaymentsRepository.class, fake)` replaces the
 adapter for every service that asks for the port. An override that nothing uses fails the test,
-since it usually means the type is wrong:
-
-```text
-Nothing in AppModule's modules is PaymentGateway, so the override was never used. Override the
-class listed in a module's providers, or the interface it's injected as.
-```
+since it usually means the type is wrong (see [When it fails](#when-it-fails)).
 
 The generated wiring makes this possible without proxies: every provider is created through
 `c.provide(Type.class, () -> new Type(...))`, which returns the override when there is one.
@@ -148,3 +158,32 @@ try (TestApp app = TestApp.start(AppModule.class)) {
 
 Agents are tested with `FakeChatModel`, which scripts model replies and records requests (see
 [Agentic](../ai/agentic.md)).
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | `Test.createTestingModule({ imports: [AppModule] })` | `@MarlinTest(AppModule.class)` |
+| `TestRestTemplate`, `MockMvc` | supertest: `request(app.getHttpServer())` | `TestClient` |
+| `@MockBean` | `.overrideProvider(X).useValue(fake)` | `TestApp.builder(...).override(X.class, fake)` |
+| `@WebMvcTest(OrdersController.class)` | A testing module with only some providers | `@MarlinTest(OrdersModule.class)`, a [slice](#slices) |
+| `@WithMockUser(roles = "ADMIN")` | A signed test token | `client.as(TestUser.of("ada").roles("ADMIN"))` |
+| `@Testcontainers` with `@ServiceConnection` | Set up by hand | Automatic with `marlin add postgres` |
+| `@TestPropertySource(properties = ...)` | `ConfigModule` with test values | `@MarlinTest(properties = ...)` |
+
+## When it fails
+
+**An override that nothing uses** fails the test, since the type is usually wrong:
+
+```text
+Nothing in AppModule's modules is PaymentGateway, so the override was never used. Override
+the class listed in a module's providers, or the interface it's injected as.
+```
+
+## Related pages
+
+- [Controllers](controllers.md#testing), [guards](guards.md#testing) and
+  [validation](validation-and-binding.md#testing): tests for each
+- [HTTP client](../techniques/http-client.md#testing): `StubServer` for services the app calls
+- [gRPC](../microservices/grpc.md#testing-calls-to-other-services): `StubGrpc`
+- [CLI](../cli/overview.md#writing-tests): `marlin g test`

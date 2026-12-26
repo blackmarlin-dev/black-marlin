@@ -289,3 +289,118 @@ public class UsersController {
 ```
 
 Remember to register `UsersController` in its module's `controllers` array so `marlin-processor` generates its route wiring and registers it in OpenAPI (`/docs`) and `marlin routes`.
+
+## Testing
+
+`@MarlinTest` starts the app once for the test class, on a free port with the `test` profile.
+`TestClient` calls the real routes, so a test goes through the access check, binding and
+validation, as a request from a browser would. This test is from the
+[First steps](../introduction/first-steps/create-the-app.md) app:
+
+```java
+package com.example.shelf.hello.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class HelloControllerTest {
+
+    @Test
+    void greets(TestClient client) {
+        var response = client.get("/hello?name=Marlin");
+        assertEquals(200, response.status());
+        assertEquals("Hello, Marlin!", response.json(HelloController.Greeting.class).message());
+    }
+
+    @Test
+    void greetsByName(TestClient client) {
+        var response = client.get("/hello/Ada");
+        assertEquals(200, response.status());
+        assertEquals("Hello, Ada!", response.json(HelloController.Greeting.class).message());
+    }
+}
+```
+
+`marlin g test c UsersController` writes tests like these for every route of a controller: a
+success test, a 400 test for each constraint, and 401 and 403 tests.
+See [Testing](testing.md) for signed-in callers, fakes and databases.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@RestController` with `@RequestMapping("/users")` | `@Controller('users')` | `@Controller("/users")` |
+| `@GetMapping("/{id}")`, `@PostMapping` | `@Get(':id')`, `@Post()` | `@Get("/{id}")`, `@Post` |
+| `@PathVariable` | `@Param('id')` | `@Param` |
+| `@RequestParam` | `@Query('limit')` | `@Query("limit")` |
+| `@RequestHeader` | `@Headers('x-request-id')` | `@Header("X-Request-Id")` |
+| `@RequestBody @Valid` | `@Body()` with `ValidationPipe` | `@Body`: constraints are always checked |
+| `@ResponseStatus(HttpStatus.CREATED)` | `@HttpCode(201)` | `@Status(201)` |
+| `HttpServletRequest`, `ResponseEntity` | `@Req()`, `@Res()` | `Context` |
+| Found by component scanning | Listed in a module's `controllers` | Listed in a module's `controllers` |
+
+The difference from both: a route that doesn't say who may call it doesn't compile.
+
+## When it fails
+
+These are checked while the code compiles, so they stop `marlin dev` and `marlin build` with the
+file and line.
+
+**A route has no access rule.** Routes are denied by default:
+
+```text
+HelloController.java:18: error: GET /hello (HelloController.hello) doesn't say who may
+  call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or
+  @Permission(...) to the method or to HelloController, or @Authenticated to the root
+  module to make signed-in callers the app's default.
+```
+
+**`@Param` names a placeholder the path doesn't have.** The message lists the ones it has:
+
+```text
+HelloController.java:24: error: @Param("nme") doesn't match the path /hello/{name}. Path
+  parameters: [name]. Rename the parameter or the placeholder so they match.
+```
+
+**A parameter has no binding annotation:**
+
+```text
+HelloController.java:24: error: Parameter name of helloTo needs @Param, @Query, @Header,
+  @Body or @Form, a parameter annotation such as @CurrentUser, or must be a Context.
+```
+
+**A route method is private or static:**
+
+```text
+HelloController.java:24: error: Route method helloTo must be public and not static. Make
+  it a public instance method.
+```
+
+**A method has two HTTP method annotations**, such as `@Get` and `@Post`:
+
+```text
+HelloController.java:26: error: helloTo has more than one HTTP method annotation. Keep
+  one, and add a second method for the other HTTP method.
+```
+
+**A controller isn't in any module.** This one is a warning, since the code is valid, but its
+routes aren't served until a module lists it:
+
+```text
+PingController.java:9: warning: PingController is a @Controller but no @Module lists it in
+  controllers, so its routes won't be served.
+```
+
+## Related pages
+
+- [Providers](providers.md): the services a controller receives in its constructor
+- [Modules](modules.md): where controllers are listed
+- [Validation & parameter binding](validation-and-binding.md): constraints and `@ParamSource`
+- [Guards](guards.md) and [access rules](../security/access-rules.md): who may call a route
+- [Exception handling](errors.md): the problem responses routes answer with
+- [TypeScript client](../apis/typescript-client.md): typed calls to these routes from a frontend

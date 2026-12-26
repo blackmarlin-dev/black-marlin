@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Overview pages follow the docs outline (ADR 0071, phase 3):** each has a quick start, a
+  Testing section with a test that was run, a table for readers coming from Spring Boot or
+  NestJS, the build errors you're likely to meet with their fixes, and related pages.
 - **`marlin g test` declares `throws Exception` where it must:** a generated test that calls a
   method declaring a checked exception, such as an interceptor's `intercept`, didn't compile. The
   metadata now marks those methods with `"throws": true`.

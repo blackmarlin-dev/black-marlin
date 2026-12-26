@@ -144,3 +144,96 @@ public class InvoicesController {
 - Otherwise, `TenantResolver` must have a public no-argument constructor.
 - The annotation processor verifies at compile time that the parameter type matches `ParamResolver<T>`.
 - Black Marlin's built-in `@CurrentUser` annotation works using this exact `@ParamSource` mechanism.
+
+## Testing
+
+Send an invalid body and read the problem's `errors`. This test is from the
+[First steps](../introduction/first-steps/validation-and-errors.md) app, whose bookmark needs a
+`url` starting with `http://` or `https://` and a `title` that isn't blank:
+
+```java
+package com.example.shelf.bookmarks.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class CreateBookmarkValidationTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anInvalidBodyListsEveryField(TestClient client) {
+        var response = client.as(TestUser.of("ada")).post("/bookmarks", Map.of("url", "ftp://x", "title", ""));
+        assertEquals(400, response.status());
+
+        var problem = (Map<String, Object>) response.json();
+        var fields = ((List<Map<String, Object>>) problem.get("errors")).stream()
+            .map(error -> error.get("field"))
+            .sorted()
+            .toList();
+        assertEquals(List.of("title", "url"), fields);
+    }
+}
+```
+
+The response it checks:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "2 fields are invalid: url, title",
+  "errors": [
+    { "message": "must start with http:// or https://", "field": "url" },
+    { "message": "must not be blank", "field": "title" }
+  ]
+}
+```
+
+`marlin g test c BookmarksController` writes a 400 test for each constraint of each route's body.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot (Bean Validation) | NestJS (class-validator) | Black Marlin |
+| --- | --- | --- |
+| `@Valid @RequestBody` | `ValidationPipe` | Nothing to add: `@Body` records are always checked |
+| `@NotBlank`, `@Size`, `@Email`, `@Pattern` | `@IsNotEmpty()`, `@Length()`, `@IsEmail()`, `@Matches()` | `@NotBlank`, `@Size`, `@Email`, `@Pattern` from `dev.blackmarlin.validation` |
+| `@Valid` on a nested field | `@ValidateNested()` with `@Type(() => Line)` | Nothing to add: nested records are checked |
+| A `ConstraintValidator` | A custom decorator with `registerDecorator` | Not yet: check in a service that throws `HttpStatusException.badRequest(...)`; `marlin g va` writes one |
+| Type conversion by `ConversionService` | `ParseIntPipe`, `ParseUUIDPipe` | The parameter's type: `int`, `UUID`, an enum |
+| `HandlerMethodArgumentResolver` | `createParamDecorator` | [`@ParamSource`](#custom-parameter-resolvers-paramsource) |
+
+Validators are generated code, not reflection, so a constraint on the wrong type is a build
+error rather than a surprise at runtime.
+
+## When it fails
+
+**A constraint is on a type it can't check:**
+
+```text
+CreateBookmarkRequest.java:14: error: @Email goes on a String, but
+  CreateBookmarkRequest.rank is int. Change the type or remove @Email.
+```
+
+**A `@Pattern` isn't a valid regular expression.** The message quotes Java's own explanation:
+
+```text
+CreateBookmarkRequest.java:13: error: @Pattern on CreateBookmarkRequest.title isn't a
+  valid regular expression: Unclosed character class near index 3. Fix the expression.
+```
+
+## Related pages
+
+- [Controllers](controllers.md): `@Body`, `@Query`, `@Param`, `@Header` and `@Form`
+- [Exception handling](errors.md): the problem response a failed check answers with
+- [Files and uploads](../techniques/files.md): `@Form` records and `Upload`
+- [OpenAPI](../apis/openapi.md): how constraints appear in the contract
+- [TypeScript client](../apis/typescript-client.md): the same checks in the browser, from `validators`
