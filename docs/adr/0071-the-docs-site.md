@@ -1,6 +1,6 @@
 # 0071. The docs site: structure, depth and design
 
-**Status:** accepted, phase 1 built · **Date:** 2026-12-26
+**Status:** accepted, phases 1–2 built · **Date:** 2026-12-26
 
 ## Context
 The docs site (`docs-site/`, Docusaurus 3) has 48 pages and about 12,000 lines. The content is
@@ -176,6 +176,35 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     and "second factor" on their new pages.
   - Headless Chrome on macOS lays pages out at least 500 px wide, so phone widths were checked
     at 500 px, where Docusaurus already uses its phone layout.
+
+## Phase 2 as built (2026-12-26)
+
+- **The theme is CSS only.** It sets Docusaurus' variables and styles a few of its classes; no
+  component is swizzled, so upgrades stay a version bump.
+  - Colours: the logo's ink (`#0a0f1a`) and one blue. Light text is ink on white; dark pages
+    are ink. Every text pair meets WCAG AA (6.2:1 to 19:1), and borders around controls meet 3:1.
+  - Type: IBM Plex Sans for text and JetBrains Mono for code, self-hosted from `@fontsource`
+    (OFL), so pages make no requests to font services. Prose is at most 46rem wide.
+  - Sidebar sections are small capitals labels; code blocks, tables and admonitions use hairline
+    borders instead of fills and shadows. The code themes (GitHub light, Dracula dark) stay.
+  - Every focusable element shows a 2px outline. On the ink hero and footer it uses the dark
+    theme's blue in both themes, because the light theme's blue is 2.9:1 on ink.
+- **The landing page uses captured output, not mock-ups.** The terminal session, the module, the
+  excerpt of its generated wiring and the compile error were copied from `marlin new shop`,
+  `marlin add postgres`, `marlin g res orders`, `marlin routes` and a real build.
+  - Changes from the plan: it shows the module and its wiring instead of a route and its test.
+    The wiring is the point the page makes, and two code panes already fill the screen. Dev UI
+    screenshots wait for phase 3, with First steps.
+  - The batteries are four groups of `marlin add` commands, each linked to its page.
+  - It makes no performance claims.
+- **Checked in headless Chrome:**
+  - the landing page at 1440, 820 and 500 px in both themes;
+  - docs pages (access rules, getting started, workspaces) at 1440 and 500 px in both themes;
+  - keyboard: Tab reaches every control on the landing page in reading order, and each shows
+    its outline.
+  - The checks found three faults, now fixed: the dark theme kept Docusaurus' grey background,
+    table headers kept a fill, and a two-value `--ifm-pre-padding` moved code blocks' copy
+    buttons below the block.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.
