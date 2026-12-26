@@ -1,6 +1,6 @@
 # 0071. The docs site: structure, depth and design
 
-**Status:** proposed · **Date:** 2026-12-26
+**Status:** accepted, phase 1 built · **Date:** 2026-12-26
 
 ## Context
 The docs site (`docs-site/`, Docusaurus 3) has 48 pages and about 12,000 lines. The content is
@@ -41,13 +41,13 @@ one page.
 | **Introduction** | Why Marlin · Installation · First steps (a full tutorial, below) · Coming from Spring Boot · Coming from NestJS · Coming from Express |
 | **Overview** (every app uses these) | Controllers · Providers · Modules · Middleware · Validation and binding · Errors · Guards · Interceptors · Configuration · Testing |
 | **Fundamentals** (how Marlin works) | Compile-time wiring · Request lifecycle · Styles: Express and modules · Servers and engines · Workspaces and libraries · Health and shutdown · Builders and withers · Dev mode and the Dev UI |
-| **Data** | Relational databases: entities · repositories · queries · relations · pagination · transactions · schema checks and migrations · seeding · multi-tenancy · encrypted columns. Then: MongoDB · Redis · Caching |
-| **Security** | Overview: deny by default · Route access rules · Signing callers in (JWT, identity providers, API keys) · Accounts and sessions · Second factors · One-time codes · OAuth2 server · Devices and risk · CORS and headers · Hashing and encryption · Masking · Audit events |
+| **Data** | Relational databases: entities (with soft delete, who changed a row and multi-tenancy) · repositories and transactions · queries (with keyset pages) · related rows · SQL with `Db` · migrations · schema checks · seeding · encrypted columns. Then: MongoDB · Redis · Caching |
+| **Security** | Overview: deny by default · Access rules · Signing callers in (JWT, identity providers, API keys) · Accounts and sessions · Second factors · One-time codes · Sign-in with Google, GitHub and others · Devices and networks · CORS and headers · Hashing and encryption · Masking · Audit events |
 | **Techniques** | Scheduler · Queues · Webhooks · Feature flags · Locks · Mail · Templates · Files · Server-sent events · HTTP client · Logging · Metrics and ops |
 | **Microservices** | Kafka · gRPC · Service discovery |
 | **APIs and clients** | OpenAPI contracts · TypeScript client |
 | **CLI** | Overview · one page per group of commands: creating (`new`, `package`, `defaults`) · generating (`g`, `scaffold`, `remove`) · capabilities (`add`, `remove`) · running (`start`, `dev`, `build`, `test`, `lint`, `format`) · inspecting (`routes`, `graph`, `explain`, `doctor`, `config`, `topics`, `services`) · contracts and clients (`ts-client`, `contract`, `contracts`) · data (`db`, `seed`) · security and secrets (`security`, `secrets`) · operations (`ops`) · agents (`mcp`) |
-| **Deployment** | Docker · Kubernetes · Pipelines and environments · Native images and the AOT cache · Performance and benchmarks |
+| **Deployment** | Deployment files · Docker · Kubernetes · Pipelines and environments · Native images and the AOT cache · Performance and benchmarks |
 | **AI and agents** | Agentic development · MCP |
 | **Recipes** | Task-shaped pages that cross sections. For example: a multi-tenant SaaS API, sign-in with Auth0, uploads to S3, the outbox with Kafka, a workspace of three services |
 | **Reference** | Annotations · Configuration keys · CLI commands · Error messages · Changelog · Architecture decisions (ADR index) |
@@ -138,7 +138,7 @@ These already run in CI's docs job and stay: the build, broken links and broken 
    - The new sections, moves and splits, with redirects from old URLs.
    - Search.
    - Pages for the modules that have none: accounts, second factors, one-time codes, devices,
-     the OAuth2 server, native images.
+     sign-in with identity providers, native images.
 
    Before launch.
 2. **Design.** The theme, the landing page and the browser checks. Before launch.
@@ -151,6 +151,31 @@ These already run in CI's docs job and stay: the build, broken links and broken 
    Starts before launch and continues after.
 4. **Reference and versions.** The generated reference pages, versioned docs from 0.1.0 and the
    outside-link check. After launch.
+
+## Phase 1 as built (2026-12-26)
+
+- **Moves and splits by script.** 48 pages became 70. Each split page is a set of whole sections
+  from its old page: every line was placed exactly once, and the script checked that. Every
+  link, including anchors into split pages, was rewritten to its new page, and the build passes
+  with no broken links or anchors. 47 redirects take old URLs (`/docs/guides/security`) to their
+  pages. The README and the Express style's README link to the new URLs.
+- **The split pages.**
+  - `security` became twelve pages. The second-factor, one-time-code, device and
+    identity-provider sections became the pages those modules lacked.
+  - `data` and `data-and-security` became nine.
+  - `deployment` became five, including native images and the AOT cache.
+  - Pages that started on a subheading got an opening paragraph.
+- **Changes from the plan.**
+  - There's no OAuth2 server page: `marlin-oauth2` signs users in with Google, GitHub and others
+    (ADR 0027 rules out an authorization server). The page is named for what it does.
+  - Transactions (nine lines) and pagination (thirty) are sections of the repositories and
+    queries pages: on their own they'd be too thin to read as pages.
+  - The CLI stays one page until phase 4 generates its reference.
+- **Search.** `@easyops-cn/docusaurus-search-local` 0.55.3 builds a 2.2 MB index with the site.
+  - It was checked in Chrome, in both themes: the navbar box and the results page find "keyset"
+    and "second factor" on their new pages.
+  - Headless Chrome on macOS lays pages out at least 500 px wide, so phone widths were checked
+    at 500 px, where Docusaurus already uses its phone layout.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

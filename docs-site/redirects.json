@@ -1,0 +1,190 @@
+[
+  {
+    "from": "/docs/getting-started",
+    "to": "/docs/introduction/getting-started"
+  },
+  {
+    "from": "/docs/core/controllers",
+    "to": "/docs/overview/controllers"
+  },
+  {
+    "from": "/docs/core/providers",
+    "to": "/docs/overview/providers"
+  },
+  {
+    "from": "/docs/guides/modules",
+    "to": "/docs/overview/modules"
+  },
+  {
+    "from": "/docs/core/middleware",
+    "to": "/docs/overview/middleware"
+  },
+  {
+    "from": "/docs/core/validation-and-binding",
+    "to": "/docs/overview/validation-and-binding"
+  },
+  {
+    "from": "/docs/core/error-handling",
+    "to": "/docs/overview/errors"
+  },
+  {
+    "from": "/docs/core/guards",
+    "to": "/docs/overview/guards"
+  },
+  {
+    "from": "/docs/guides/interceptors",
+    "to": "/docs/overview/interceptors"
+  },
+  {
+    "from": "/docs/guides/configuration",
+    "to": "/docs/overview/configuration"
+  },
+  {
+    "from": "/docs/guides/testing",
+    "to": "/docs/overview/testing"
+  },
+  {
+    "from": "/docs/architecture/compile-time-wiring",
+    "to": "/docs/fundamentals/compile-time-wiring"
+  },
+  {
+    "from": "/docs/architecture/request-lifecycle",
+    "to": "/docs/fundamentals/request-lifecycle"
+  },
+  {
+    "from": "/docs/guides/styles",
+    "to": "/docs/fundamentals/styles"
+  },
+  {
+    "from": "/docs/guides/servers",
+    "to": "/docs/fundamentals/servers"
+  },
+  {
+    "from": "/docs/guides/workspaces",
+    "to": "/docs/fundamentals/workspaces"
+  },
+  {
+    "from": "/docs/guides/health-and-shutdown",
+    "to": "/docs/fundamentals/health-and-shutdown"
+  },
+  {
+    "from": "/docs/core/builders-and-withers",
+    "to": "/docs/fundamentals/builders-and-withers"
+  },
+  {
+    "from": "/docs/guides/dev-mode",
+    "to": "/docs/fundamentals/dev-mode"
+  },
+  {
+    "from": "/docs/guides/mongodb",
+    "to": "/docs/data/mongodb"
+  },
+  {
+    "from": "/docs/guides/redis",
+    "to": "/docs/data/redis"
+  },
+  {
+    "from": "/docs/guides/caching",
+    "to": "/docs/data/caching"
+  },
+  {
+    "from": "/docs/guides/scheduler",
+    "to": "/docs/techniques/scheduler"
+  },
+  {
+    "from": "/docs/guides/queue",
+    "to": "/docs/techniques/queues"
+  },
+  {
+    "from": "/docs/guides/webhooks",
+    "to": "/docs/techniques/webhooks"
+  },
+  {
+    "from": "/docs/guides/feature-flags",
+    "to": "/docs/techniques/feature-flags"
+  },
+  {
+    "from": "/docs/guides/locks",
+    "to": "/docs/techniques/locks"
+  },
+  {
+    "from": "/docs/guides/mail",
+    "to": "/docs/techniques/mail"
+  },
+  {
+    "from": "/docs/guides/templates",
+    "to": "/docs/techniques/templates"
+  },
+  {
+    "from": "/docs/guides/files",
+    "to": "/docs/techniques/files"
+  },
+  {
+    "from": "/docs/guides/server-sent-events",
+    "to": "/docs/techniques/server-sent-events"
+  },
+  {
+    "from": "/docs/guides/http-client",
+    "to": "/docs/techniques/http-client"
+  },
+  {
+    "from": "/docs/guides/logging",
+    "to": "/docs/techniques/logging"
+  },
+  {
+    "from": "/docs/guides/ops",
+    "to": "/docs/techniques/ops"
+  },
+  {
+    "from": "/docs/guides/kafka",
+    "to": "/docs/microservices/kafka"
+  },
+  {
+    "from": "/docs/guides/grpc",
+    "to": "/docs/microservices/grpc"
+  },
+  {
+    "from": "/docs/guides/service-discovery",
+    "to": "/docs/microservices/service-discovery"
+  },
+  {
+    "from": "/docs/guides/api-contracts",
+    "to": "/docs/apis/openapi"
+  },
+  {
+    "from": "/docs/guides/frontend-client",
+    "to": "/docs/apis/typescript-client"
+  },
+  {
+    "from": "/docs/guides/cli",
+    "to": "/docs/cli/overview"
+  },
+  {
+    "from": "/docs/guides/agentic",
+    "to": "/docs/ai/agentic"
+  },
+  {
+    "from": "/docs/companies",
+    "to": "/docs/project/companies"
+  },
+  {
+    "from": "/docs/roadmap",
+    "to": "/docs/project/roadmap"
+  },
+  {
+    "from": "/docs/guides/data",
+    "to": "/docs/data/entities"
+  },
+  {
+    "from": "/docs/guides/data-and-security",
+    "to": "/docs/data/sql"
+  },
+  {
+    "from": "/docs/guides/security",
+    "to": "/docs/security/overview"
+  },
+  {
+    "from": "/docs/guides/deployment",
+    "to": "/docs/deployment/overview"
+  }
+]
