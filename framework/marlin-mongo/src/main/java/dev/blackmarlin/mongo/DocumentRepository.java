@@ -484,12 +484,12 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
             String duplicate = duplicateKeyMessage(e);
             if (duplicate != null) {
                 String message = duplicate;
-                if (message.contains("index: _id_ ")) throw HttpStatusException.conflict("A " + entity + " with this id already exists.");
+                if (message.contains("index: _id_ ")) throw HttpStatusException.conflict("Another " + entity + " already has this id.");
                 for (Map.Entry<String, List<String>> index : uniqueIndexes.entrySet()) {
-                    if (message.contains("index: " + index.getKey() + " ")) throw HttpStatusException.conflict("A " + entity
-                        + " with a duplicate value for " + String.join(" and ", index.getValue()) + " already exists.");
+                    if (message.contains("index: " + index.getKey() + " ")) throw HttpStatusException.conflict("Another " + entity
+                        + " already has this " + String.join(" and ", index.getValue()) + ".");
                 }
-                throw HttpStatusException.conflict("A " + entity + " with this id or another unique value already exists.");
+                throw HttpStatusException.conflict("Another " + entity + " already has this id or another unique value.");
             }
             throw e;
         }

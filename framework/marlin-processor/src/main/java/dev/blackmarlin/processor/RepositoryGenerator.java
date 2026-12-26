@@ -1246,7 +1246,7 @@ final class RepositoryGenerator {
             body.append("        try {\n");
             body.append("            return db.queryOne(").append(sql).append(", ").append(mapRef())
                 .append(", insertValues(entity, true)).orElseThrow(() -> dev.blackmarlin.core.http.HttpStatusException.conflict(\n");
-            body.append("                \"A ").append(e.simple()).append(" with this id already exists.\"));\n");
+            body.append("                \"Another ").append(e.simple()).append(" already has this id.\"));\n");
             body.append("        } catch (dev.blackmarlin.data.DataException e) {\n");
             body.append("            throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(uniqueArg()).append(");\n");
             body.append("        }\n");

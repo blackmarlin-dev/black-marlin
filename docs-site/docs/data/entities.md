@@ -170,7 +170,7 @@ A duplicate in a declared unique index answers 409 naming the field, in the same
 as a validation failure, so a sign-up form can show it next to the input:
 
 ```json
-{ "status": 409, "detail": "A User with this email already exists.",
+{ "status": 409, "detail": "Another User already has this email.",
   "errors": [{ "field": "email", "message": "is already taken" }] }
 ```
 

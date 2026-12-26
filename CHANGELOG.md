@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A duplicate value reads "Another Order already has this email":** the 409 said "A Order with
+  this ... already exists", with the wrong article for names that start with a vowel. Postgres
+  and MongoDB repositories both use the new wording.
 - **`@Encrypt` on a text column names the fix:** the build called the component a `byte[]` and
   asked to make it a String, which it already was. It now says the value is stored encrypted, as
   `bytea`, and to change the column or remove `@Encrypt`.

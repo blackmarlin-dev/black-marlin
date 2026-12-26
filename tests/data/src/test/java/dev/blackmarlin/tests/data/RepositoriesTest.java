@@ -164,7 +164,7 @@ class RepositoriesTest {
         ValidationException conflict = assertThrows(ValidationException.class,
             () -> orders.insert(Order.of("DUP", "b@example.com", Status.NEW, "1.00")));
         assertEquals(409, conflict.status());
-        assertEquals("A Order with this reference already exists.", conflict.getMessage());
+        assertEquals("Another Order already has this reference.", conflict.getMessage());
         assertEquals(List.of(new Violation("reference", "is already taken")), conflict.violations());
         assertTrue(conflict.getCause() instanceof dev.blackmarlin.data.DataException, "the database error stays the cause");
     }
