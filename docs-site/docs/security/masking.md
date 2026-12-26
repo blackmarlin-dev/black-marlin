@@ -28,3 +28,16 @@ public record CustomerView(UUID id, String name,
   A value that must never be printed is a `Secret` ([configuration](../overview/configuration.md#secrets)).
 
 To keep a value encrypted in the database too, see [encrypted columns](../data/encrypted-columns.md).
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot (Jackson) | NestJS | Black Marlin |
+| --- | --- | --- |
+| A custom `JsonSerializer` on the field | `class-transformer`'s `@Transform` or `@Exclude` | `@Mask` |
+| Logic that checks the caller in the serializer | Groups with `@Expose({ groups })` | `@Mask(unless = "customers.read-pii")` |
+
+## Related pages
+
+- [Encrypted columns](../data/encrypted-columns.md): keeping the value encrypted at rest
+- [Authorization](access-rules.md): the permissions `unless` names
+- [Hashing and encryption](hashing-and-encryption.md): passwords and values the app must not read back

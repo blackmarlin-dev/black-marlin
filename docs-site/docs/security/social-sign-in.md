@@ -76,3 +76,20 @@ or `sign_in_failed`. Each one is an `oauth2.sign-in` audit event with the reason
 
 Test sign-ins with `StubOidcProvider` from marlin-testing, which checks PKCE and signs ID tokens
 like a real provider. The generated `OAuth2ControllerTest` shows how.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `spring-boot-starter-oauth2-client` | `@nestjs/passport` with `passport-google-oauth20`, `passport-github2` | `marlin add oauth2` |
+| `spring.security.oauth2.client.registration.google.client-id` | The strategy's `clientID` | `marlin.oauth2.providers.google.client-id` |
+| `provider.keycloak.issuer-uri` | `passport-openidconnect` | `marlin.oauth2.providers.keycloak.issuer-uri` |
+| `oauth2Login()` with a session | Your own session or token after `validate` | An ordinary marlin-accounts sign-in: a session, or tokens with `mode=code` |
+| Linking identities to users: yours to write | Yours to write | `marlin_external_identities`, never linked by email alone |
+
+## Related pages
+
+- [Accounts and sessions](accounts.md): the sign-in a provider's sign-in becomes
+- [MFA](second-factors.md): a second factor after a provider's sign-in
+- [Authentication](sign-in.md): accepting tokens an identity provider issues to your frontend
+- [Audit events](audit-events.md): `oauth2.sign-in` with each failure's reason

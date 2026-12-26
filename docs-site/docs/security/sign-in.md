@@ -9,9 +9,26 @@ An `Authenticator` provider recognises callers. `marlin add security` adds `marl
 and an `auth/AuthModule` that provides a `JwtAuthenticator` from config:
 
 ```java
-@Provides
-static JwtAuthenticator jwt(Config config) {
-    return JwtAuthenticator.builder().fromConfig(config, "auth").build();
+package com.example.shelf.auth;
+
+import dev.blackmarlin.annotations.Module;
+import dev.blackmarlin.annotations.Provides;
+import dev.blackmarlin.core.config.Config;
+import dev.blackmarlin.security.JwtAuthenticator;
+
+@Module
+public final class AuthModule {
+
+    /**
+     * Set one of these in application.yml or .env:
+     * auth.jwt-secret (JWT_SECRET) for HS256 tokens this app signs, or auth.issuer-uri
+     * (AUTH_ISSUER_URI) and auth.audience (AUTH_AUDIENCE) for tokens from an OIDC identity
+     * provider such as Auth0, Keycloak, Entra ID, Cognito or Okta.
+     */
+    @Provides
+    static JwtAuthenticator jwt(Config config) {
+        return JwtAuthenticator.builder().fromConfig(config, "auth").build();
+    }
 }
 ```
 
@@ -108,3 +125,58 @@ public class DeviceAuthenticator implements Authenticator {
 
 With several authenticators, the first that recognises the caller wins. If an app has protected
 routes but no authenticator, it doesn't start, and the error says which route needs one.
+
+## Testing
+
+Tests don't need tokens: `client.as(TestUser.of("ada").roles("ADMIN"))` signs the test client in,
+and `@WithUser` does it for a test or a class. See [In tests](overview.md#in-tests).
+
+To test an authenticator of your own, send what it reads:
+
+```java
+assertEquals(200, client.withHeader("X-Device-Token", knownToken).get("/devices/me").status());
+assertEquals(401, client.withHeader("X-Device-Token", "unknown").get("/devices/me").status());
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` | `passport-jwt` with `jwks-rsa` | `auth.issuer-uri` and `auth.audience` |
+| `jwk-set-uri` | `jwksUri` in `jwks-rsa` | `auth.jwks-uri` |
+| A `JwtAuthenticationConverter` for roles | Code in the strategy's `validate` | `rolesClaim(...)`, `permissionsClaim(...)` |
+| A custom `AuthenticationProvider` or filter | A custom Passport strategy | An `Authenticator` provider |
+
+## When it fails
+
+**No key source.** The authenticator doesn't start without one:
+
+```text
+IllegalStateException: JwtAuthenticator needs a key source: issuerUri(...) for tokens from
+  an OIDC identity provider, jwksUri(...) or publicKey(...), or secret(...) for HS256
+  tokens this app issues. In config: auth.issuer-uri or auth.jwt-secret.
+```
+
+**A secret that's too short:**
+
+```text
+IllegalStateException: JwtAuthenticator needs a secret of at least 32 characters. Set it
+  from config, for example auth.jwt-secret: ${JWT_SECRET}, and put a long random value in
+  .env.
+```
+
+**A rejected token** answers 401 with the reason in the problem's `detail`, such as an expired
+token or one for another audience. The 401 for a request with no credentials lists every way to
+sign in the app accepts:
+
+```text
+Sign in first: send an Authorization: Bearer <token> header, sign in for a session cookie or
+send an X-Api-Key header.
+```
+
+## Related pages
+
+- [Authorization](access-rules.md): what a signed-in caller may call
+- [Accounts and sessions](accounts.md): tokens and sessions for users in your own database
+- [OAuth2 and OIDC sign-in](social-sign-in.md): users signing in with Google or GitHub
+- [Secrets](../overview/configuration.md#secrets): keeping `auth.jwt-secret` out of git

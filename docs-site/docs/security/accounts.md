@@ -9,6 +9,22 @@ APIs and mobile apps, and cookie sessions for browsers. Multi-factor authenticat
 one-time passwords (OTP) are features of their own: see [MFA](second-factors.md) and
 [OTP](one-time-codes.md).
 
+## Quick start
+
+After `marlin add postgres` and `marlin add security`:
+
+```bash
+marlin add accounts
+```
+
+```text
+
+```
+
+Set `JWT_SECRET` in `.env` (tests have one of their own) and run `marlin db sync`. The app then
+serves the routes below; [First steps](../introduction/first-steps/authentication-and-authorization.md)
+walks through it with curl.
+
 ## Accounts and passwords
 
 When the app keeps its own users instead of using an identity provider, `marlin add accounts`
@@ -160,3 +176,74 @@ client address, 10 registrations an hour, 30 refreshes a minute, and 5 password 
 password guessing both against one account and across many. Behind a proxy, set
 `marlin.server.trusted-proxies` so the limit counts clients, not the proxy. See
 [Rate limits](../overview/interceptors.md#rate-limits).
+
+## Configuration
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `marlin.accounts.min-password-length` | `8` | Shortest password accepted; the longest is 256 |
+| `marlin.accounts.lockout-after` | `5` | Wrong passwords in a row before sign-in answers 429 |
+| `marlin.accounts.lockout-for` | `15m` | How long the lockout lasts |
+| `marlin.accounts.access-token-ttl` | `15m` | Access token lifetime, an hour at most |
+| `marlin.accounts.refresh-token-ttl` | `30d` | Refresh token lifetime |
+| `marlin.accounts.argon2.memory-kib`, `.iterations` | `19456`, `2` | Argon2id cost; hashes are upgraded at the next sign-in |
+| `marlin.sessions.idle-timeout` | `30m` | A session ends this long after its last request |
+| `marlin.sessions.absolute-timeout` | `12h` | And this long after sign-in, however active |
+| `marlin.sessions.same-site` | `lax` | `none` for a frontend on another site |
+
+## Testing
+
+`marlin add accounts` writes `AccountsControllerTest`, which registers, signs in and refreshes,
+and signs a browser in with a session and its CSRF token. Its first test:
+
+```java
+package com.example.shelf.accounts.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class AccountsControllerTest {
+
+    @Test
+    void registersSignsInAndRefreshes(TestClient client) {
+        var registered = client.post("/auth/register", Map.of("email", "ada@example.com", "password", "correct horse battery"));
+        assertEquals(201, registered.status(), registered.body());
+
+        var signedIn = client.post("/auth/sign-in", Map.of("email", "ada@example.com", "password", "correct horse battery"));
+        assertEquals(200, signedIn.status(), signedIn.body());
+        var tokens = signedIn.json(Map.class);
+        var me = client.withHeader("Authorization", "Bearer " + tokens.get("accessToken")).get("/auth/me");
+        assertEquals("ada@example.com", me.json(Map.class).get("email"));
+
+        assertEquals(200, client.post("/auth/refresh", Map.of("refreshToken", tokens.get("refreshToken"))).status());
+        // The replaced refresh token no longer works.
+        assertEquals(401, client.post("/auth/refresh", Map.of("refreshToken", tokens.get("refreshToken"))).status());
+    }
+}
+```
+
+Tests share one database, so give each test class emails of its own. For routes that only need a
+signed-in caller, `client.as(TestUser.of(accountId))` is quicker than registering.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| A `UserDetailsService` and a `PasswordEncoder` you wire | `passport-local`, bcrypt and a users table you write | `marlin add accounts` |
+| `Argon2PasswordEncoder` | `argon2` from npm | Argon2id, built in |
+| Spring Session with JDBC or Redis | `express-session` with a store | `Sessions`, on the database or Redis |
+| `csrf()` with `CookieCsrfTokenRepository` | `csurf` (deprecated) or your own | The session's `X-CSRF-Token`, checked for you |
+| Spring Authorization Server, for tokens | `@nestjs/jwt` | Access and refresh tokens from `/auth/sign-in` |
+
+## Related pages
+
+- [MFA](second-factors.md) and [OTP](one-time-codes.md): `marlin add mfa` and `marlin add otp`
+- [OAuth2 and OIDC sign-in](social-sign-in.md): accounts that sign in with Google or GitHub
+- [Authorization](access-rules.md): roles on the account, or in the database with `marlin add access`
+- [Audit events](audit-events.md): every sign-in, lockout and password change

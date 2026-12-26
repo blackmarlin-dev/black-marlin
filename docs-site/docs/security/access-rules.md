@@ -213,9 +213,10 @@ public final class AppPermissions {
 }
 ```
 
-```
-error: @Permission on OrdersController.refund names "orders:refnud", which isn't in AppPermissions.
-  Did you mean "orders:refund"? Fix the name, or add it to AppPermissions.
+```text
+BookmarksController.java:24: error: @Permission on BookmarksController names
+  "bookmarks:raed", which isn't in AppPermissions. Did you mean "bookmarks:read"? Fix the
+  name, or add it to AppPermissions.
 ```
 
 Routes can use the constants (`@Permission(AppPermissions.ORDERS_REFUND)`) or the plain strings.
@@ -313,3 +314,124 @@ don't fail. Run it in CI after the build:
 ./gradlew build
 marlin security diff --against origin/main
 ```
+
+## Testing
+
+Sign the test client in as a user with the roles or permissions a route needs, and as one
+without them:
+
+```java
+package com.example.shelf.bookmarks.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class BookmarksAccessTest {
+
+    @Test
+    void signedInCallersSeeTheirBookmarks(TestClient client) {
+        assertEquals(200, client.as(TestUser.of("ada")).get("/bookmarks").status());
+    }
+
+    @Test
+    void strangersAreAskedToSignIn(TestClient client) {
+        assertEquals(401, client.get("/bookmarks").status());
+    }
+}
+```
+
+`TestUser.of("ada").roles("ADMIN").permissions("orders:refund")` holds what you give it. The
+`AccessTest` that `marlin new` writes checks every protected route's 401 and 403 for you; test a
+rule's yes and no yourself, since it needs real data.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `permitAll()` | No guard | `@Public` |
+| `authenticated()` | `@UseGuards(AuthGuard('jwt'))` | `@Authenticated` |
+| `@PreAuthorize("hasRole('ADMIN')")`, `@Secured` | `@Roles('ADMIN')` with a `RolesGuard` you write | `@Roles("ADMIN")` |
+| `@PreAuthorize("hasAuthority('orders:refund')")` | A permissions guard you write | `@Permission("orders:refund")` |
+| `@PreAuthorize("@orders.isOwner(#id)")` | A guard reading `request.params`, or CASL | `@Permission(rule = OwnsOrder.class)` |
+| `RoleHierarchy` | Code in the guard | `AccessAdmin.inherit("ADMIN", "SUPPORT")` with `marlin add access` |
+
+The checks are annotations here too, but they're read at build time: a route without one, an
+unknown permission or a rule without its parameter doesn't compile.
+
+## When it fails
+
+**`@Public` together with a role or permission:**
+
+```text
+HelloController.java:14: error: HelloController is @Public and also requires a signed-in
+  caller. Keep @Public to let anyone call it, or remove it to require @Roles.
+```
+
+**An empty list**, which no caller could pass:
+
+```text
+BookmarksController.java:24: error: @Roles({}) on BookmarksController names nothing, so no
+  caller could pass. List at least one, such as @Roles("ADMIN"), or use @Authenticated.
+```
+
+**A name with stray spaces:**
+
+```text
+BookmarksController.java:24: error: @Roles on BookmarksController has the name " ADMIN".
+  Names can't be blank or start or end with spaces; use the exact name, such as
+  @Roles("ADMIN").
+```
+
+**`@CurrentUser` on a public route**, where nobody is signed in:
+
+```text
+HelloController.java:19: error: @CurrentUser on HelloController.hello is always 401: the
+  route is @Public, so nobody is signed in. Mark the route @Authenticated, @Roles or
+  @Permission, or remove the parameter.
+```
+
+**The app default on a module something imports**, or a default other than `@Authenticated`:
+
+```text
+BookmarksModule.java:16: error: @Authenticated on BookmarksModule sets the app's default
+  access rule, so it goes on the root module, which nothing imports; AppModule imports
+  BookmarksModule. Move @Authenticated to the root module, such as AppModule.
+```
+
+```text
+AppModule.java:12: error: @Public on AppModule would be the app's default access rule, but
+  only @Authenticated can be: a public default would open every route that forgot its
+  rule. Put @Public on the controllers or routes that need it, and @Authenticated on the
+  root module if signed-in callers should be the default.
+```
+
+**A rule whose parameter the route doesn't have:**
+
+```text
+BookmarksController.java:34: error: OwnsBookmark reads a java.util.UUID, but
+  BookmarksController.findAll has no parameter of that type. Add one, such as `@Param UUID
+  id`, or change the rule's type.
+```
+
+**Names and a rule without `match`:**
+
+```text
+BookmarksController.java:39: error: @Permission on BookmarksController.findOne mixes
+  permissions and rules without saying how they combine. Add match = ALL (the caller needs
+  both) or match = ANY (either is enough).
+```
+
+A name missing from a catalog is shown in [A catalog of names](#a-catalog-of-names).
+
+## Related pages
+
+- [Authentication](sign-in.md): where the caller's roles and permissions come from
+- [Guards](../overview/guards.md): checks of your own that aren't about roles or permissions
+- [MFA](second-factors.md): `@SecondFactor` for sensitive routes
+- [Audit events](audit-events.md): `access.denied` and every `AccessAdmin` change

@@ -62,3 +62,30 @@ marlin:
 
 `marlin.security-headers.enabled: false` turns them all off, for an app behind a gateway that
 sets its own.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| A `CorsConfigurationSource` bean, `@CrossOrigin` | `app.enableCors({ origin })` | `marlin.cors.origins` |
+| `allowCredentials(true)` | `credentials: true` | `marlin.cors.credentials: true` |
+| Spring Security's default headers | `helmet()` | Built in; `marlin.security-headers` |
+
+## When it fails
+
+**An origin with a path or a trailing slash** stops startup:
+
+```text
+IllegalStateException: CORS origin 'https://app.example.com/' isn't an origin. Origins
+  have no path: use https://app.example.com.
+```
+
+**A preflight from an origin that isn't listed** gets 403, saying which setting to change. In the
+browser it shows as a CORS error on the request, so check the preflight's response in the
+network tab.
+
+## Related pages
+
+- [Accounts and sessions](accounts.md#cookie-sessions-for-browsers): cookies and CSRF for a frontend on another origin
+- [Middleware](../overview/middleware.md): `Middlewares.cors()` for routes of your own
+- [TypeScript client](../apis/typescript-client.md): the `Marlin-Api` header it reads
