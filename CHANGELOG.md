@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The SQL workspace edits rows, completes names and draws plans (ADR 0074, W2):** with writes
+  on, table tabs edit a cell in place, add a row, duplicate one and delete one. Each change targets
+  its row by the whole primary key and waits in the open transaction for Commit; **Uncommitted
+  changes** lists every waiting statement, and a change that fails undoes only itself. Views,
+  tables without a primary key and computed columns stay read-only, and the table says why. The
+  editor completes tables after `from` and `join`, columns after an alias, and keywords. **Explain**
+  shows the plan as a tree, with each step's own time and rows against the estimate, and marks the
+  slowest step and estimates off by 10× or more. A **Text** toggle shows it as psql prints it.
 - **The Dev UI has an SQL workspace, and a dark theme (ADR 0074, W1):** a new **SQL** section
   lists every schema, table and view beside an editor, like a database client. Tables open in tabs
   a page at a time, sorted and filtered by Postgres from a filter row under the headers, with a

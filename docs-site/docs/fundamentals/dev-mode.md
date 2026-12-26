@@ -146,6 +146,17 @@ host and Postgres version, and whether writes are on.
   timings. A `?` in the statement gets a field above the editor (an empty field is null). Tabs and
   the last 50 queries (under **History**) are kept in your browser, never on the server. Esc stops a
   running query; in the editor, Tab indents, so press Esc first to Tab out of it.
+- **Completion.** As you type, the editor offers what fits at the caret: after `from` or `join`,
+  tables and views; after `o.`, the columns of the table aliased `o` in that statement; elsewhere,
+  columns of the statement's tables, then tables, schemas and keywords. Ctrl+Space asks for it,
+  the arrow keys move, Enter or Tab takes one and Esc closes the list. Names that need quoting come
+  quoted.
+- **Plans.** **Explain** shows the plan as a tree. Each step shows the time it took on its own,
+  without the steps under it, with a bar for its share of the whole, and the rows it returned
+  against the rows Postgres expected. The slowest step is marked, and so is any step whose estimate
+  was off by 10 times or more, which usually means stale statistics (run `analyze`) or a condition
+  Postgres can't estimate. **Text** shows the plan as psql prints it, and **Copy plan** copies that
+  text.
 - **Results.** Each column shows its name and type, numbers line up on the right and nulls show as
   `NULL`. Click a header to sort, drag its edge to resize it, and use the arrow keys to move between
   cells. Ctrl+C (⌘+C) copies a cell, Enter or a double-click opens it in full (JSON comes indented),
@@ -189,7 +200,24 @@ transaction that stays open. **Uncommitted changes** appears in the top bar, wit
 **Roll back**. Until you choose, the queries you run and the table tabs see the change and nobody
 else does, so you can check it first. If a statement fails, the whole transaction is rolled back, as in psql. Changes left
 waiting for 2 minutes are rolled back, so they don't hold locks while you're away. **Explain**
-never changes anything: it runs inside a savepoint and rolls back to it.
+never changes anything: it runs inside a savepoint and rolls back to it. Click **Uncommitted
+changes** to see the statements waiting, rows changed in table tabs included, with their values.
+
+Table tabs can change rows too, in the same transaction:
+
+- **Edit a cell.** Double-click it, press Enter, or start typing. Enter saves, Esc cancels and Tab
+  saves and moves right; **NULL** sets the cell to null. Long values, JSON and XML open in a larger
+  editor, where ⌘+Enter (Ctrl+Enter) saves.
+- **Add row** opens a form with a field for each column: give it a value, or leave Postgres its
+  default or null. **Duplicate** fills the form from the selected row, leaving out a primary key
+  Postgres fills in.
+- **Delete** (or the Delete key) deletes the selected row.
+
+Each change picks its row by the whole primary key, `update ... where id = ?`, and is shown in its
+table until you commit or roll back. A change that fails is undone on its own: the others still wait
+for **Commit**, and the error stays above the rows until you dismiss it. Views, tables without a
+primary key, and columns Postgres computes (generated and `generated always` identity columns) can't
+be changed here, and the table says why; use a query tab for those.
 
 ### Tenants
 
