@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A MongoDB finder with a misspelt component says which word and suggests the closest:**
+  `findByEmial refers to 'emial', which isn't a component of Order (did you mean email?)`, with the
+  components and suffixes listed, as Postgres repositories already said.
 - **Redis's "can't reach" message ends with one full stop:** the driver's reason ended with its own,
   so the message read "localhost:6390..".
 - **A drafted migration's header says what it drafts:** it said foreign keys and indexes weren't
