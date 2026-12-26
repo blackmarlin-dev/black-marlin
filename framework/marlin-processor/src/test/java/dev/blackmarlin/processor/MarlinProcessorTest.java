@@ -390,6 +390,23 @@ class MarlinProcessorTest {
     }
 
     @Test
+    void aControllersAccessMistakeIsReportedOnceNotPerRoute() {
+        Compilation compilation = compile(
+            "AppModule", "@Module(controllers = Orders.class) public final class AppModule {}",
+            "Orders", """
+                @dev.blackmarlin.annotations.Roles({})
+                @Controller("/orders")
+                public class Orders {
+                    @Get public String list() { return ""; }
+                    @Get("/{id}") public String one(@Param String id) { return id; }
+                    @dev.blackmarlin.annotations.Delete("/{id}") public void remove(@Param String id) {}
+                }
+                """);
+        compilation.assertError("@Roles({}) on Orders names nothing");
+        assertEquals(1, compilation.errors().size(), "Errors: " + compilation.errors());
+    }
+
+    @Test
     void aProviderWithSeveralConstructorsIsReportedOnce() {
         Compilation compilation = compile(
             "AppModule", "@Module(providers = {Service.class, Client.class}, exports = Service.class) public final class AppModule {}",

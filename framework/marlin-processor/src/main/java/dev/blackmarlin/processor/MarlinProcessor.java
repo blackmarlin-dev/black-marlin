@@ -362,6 +362,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> sourceModules = new HashSet<>();
     /** The @Module classes compiled in this round, so a missing dependency can name the module that exports it. */
     private List<TypeElement> roundModules = List.of();
+    /** Errors already printed, by element and message. */
+    private final Set<Reported> reported = new HashSet<>();
     private final Set<String> importedModules = new LinkedHashSet<>();
     /** The @Global modules this compilation's modules reach through imports (ADR 0057), with what each exports. */
     private final Map<String, List<String>> globalExports = new LinkedHashMap<>();
@@ -3742,7 +3744,13 @@ public final class MarlinProcessor extends AbstractProcessor {
     // ------------------------------------------------------------------ helpers
 
     private void error(Element element, String message) {
-        processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, element);
+        // A controller's mistake is found once per route; say it once.
+        if (reported.add(new Reported(element, message))) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, element);
+        }
+    }
+
+    private record Reported(Element element, String message) {
     }
 
     private static String name(AnnotationMirror mirror) {
