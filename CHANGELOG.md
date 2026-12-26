@@ -5,6 +5,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add` says "Created" for new files:** it said "Updated" for every file it wrote. The
+  JSON output lists the new files under `created`.
 - **A controller's mistake is reported once:** an access rule error on a controller, such as
   `@Roles({})`, was printed once for each of its routes.
 - **The Overview pages follow the docs outline (ADR 0071, phase 3):** each has a quick start, a

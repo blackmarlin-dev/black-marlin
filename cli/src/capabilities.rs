@@ -618,6 +618,8 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.push((project.resources().join("secrets-dev.yml"), String::new()));
     }
     let changed: Vec<String> = writes.iter().map(|(p, _)| project.relative(p)).collect();
+    // Said before writing, so the report can tell a new file from an edited one.
+    let new_files: Vec<bool> = writes.iter().map(|(p, _)| !p.exists()).collect();
     if changed.is_empty() {
         return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} is already added and up to date.")));
     }
@@ -645,8 +647,19 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             crate::secrets::set(project, "marlin.ops.token", "dev", None, true)?;
         }
     }
-    let verb = if dry_run { "Would update" } else { "Updated" };
-    let mut text: String = changed.iter().map(|c| format!("{verb} {c}\n")).collect();
+    let mut text: String = changed
+        .iter()
+        .zip(&new_files)
+        .map(|(c, new)| {
+            let verb = match (dry_run, new) {
+                (true, true) => "Would create",
+                (true, false) => "Would update",
+                (false, true) => "Created",
+                (false, false) => "Updated",
+            };
+            format!("{verb} {c}\n")
+        })
+        .collect();
     for line in &kept {
         text.push_str(&format!("Kept {line} (already in build.gradle.kts)\n"));
     }
@@ -674,7 +687,8 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if changed.iter().any(|c| c == "build.gradle.kts") {
         text.push_str("New dependencies: if your editor marks their imports red, reload its Java project (VS Code: \"Java: Reload Projects\"; IntelliJ: \"Sync Gradle Changes\").\n");
     }
-    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "kept": kept, "next": fill(cap.note) }), text))
+    let created: Vec<&String> = changed.iter().zip(&new_files).filter(|(_, new)| **new).map(|(c, _)| c).collect();
+    Ok(Output::new(json!({ "capability": name, "dryRun": dry_run, "changed": changed, "created": created, "kept": kept, "next": fill(cap.note) }), text))
 }
 
 /// The files `add` writes for `name` besides the build and config files, with its notes about the
@@ -2250,7 +2264,15 @@ mod tests {
         std::fs::remove_dir_all(&project.root).unwrap();
 
         let project = app_in("network", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
-        super::add(&project, "network", false).unwrap();
+        let preview = super::add(&project, "network", true).unwrap();
+        assert!(preview.text.contains("Would create src/main/java/com/acme/shop/network/NetworkModule.java\n"), "{}", preview.text);
+        assert!(preview.text.contains("Would update src/main/java/com/acme/shop/AppModule.java\n"), "{}", preview.text);
+        let out = super::add(&project, "network", false).unwrap();
+        // New files are created; the build, the config and the root module are updated.
+        assert!(out.text.contains("Created src/main/java/com/acme/shop/network/NetworkModule.java\n"), "{}", out.text);
+        assert!(out.text.contains("Created src/main/resources/db/migration/V1__marlin_network.sql\n"), "{}", out.text);
+        assert!(out.text.contains("Updated src/main/java/com/acme/shop/AppModule.java\n"), "{}", out.text);
+        assert!(out.json["created"].as_array().unwrap().iter().any(|c| c.as_str().unwrap().ends_with("NetworkModule.java")), "{}", out.json);
         let module = read(&project, "src/main/java/com/acme/shop/network/NetworkModule.java");
         assert!(module.contains("import com.acme.shop.database.DatabaseModule;") && module.contains("new DatabaseSightingStore(db)"), "{module}");
         let app = read(&project, "src/main/java/com/acme/shop/AppModule.java");

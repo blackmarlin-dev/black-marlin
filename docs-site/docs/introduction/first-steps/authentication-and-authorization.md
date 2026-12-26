@@ -18,7 +18,8 @@ marlin add accounts
 ```
 
 ```text
-Updated src/main/java/com/example/shelf/accounts/AccountsModule.java
+...
+Created src/main/java/com/example/shelf/accounts/AccountsModule.java
 Updated src/main/java/com/example/shelf/AppModule.java
 Next: AccountsController (in accounts/, in the layout's controller folder) serves
 POST /auth/register, token sign-in (/auth/sign-in, /auth/refresh, /auth/sign-out),
