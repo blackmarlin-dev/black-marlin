@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
-import java.util.StringJoiner;
 import java.util.function.Supplier;
 
 /**
@@ -202,35 +201,48 @@ public final class Select<E> {
     }
 
     private String whereSql(Condition<E> condition, Object tenantValue, List<Object> params) {
-        List<String> parts = new ArrayList<>();
         boolean live = model.deletedColumn() != null && !withDeleted;
         if (!condition.isAlways()) {
-            parts.add(tenantValue == null && !live ? condition.sql() : "(" + condition.sql() + ")");
             params.addAll(condition.params());
         }
+        if (tenantValue == null && !live) {
+            return condition.isAlways() ? "" : " where " + condition.sql();
+        }
+        StringBuilder out = new StringBuilder(" where ");
+        if (!condition.isAlways()) {
+            out.append('(').append(condition.sql()).append(") and ");
+        }
         if (tenantValue != null) {
-            parts.add(model.tenantColumn() + " = ?");
+            out.append(model.tenantColumn()).append(" = ? and ");
             params.add(tenantValue);
         }
         if (live) {
-            parts.add(model.deletedColumn() + " is null");
+            out.append(model.deletedColumn()).append(" is null and ");
         }
-        return parts.isEmpty() ? "" : " where " + String.join(" and ", parts);
+        out.setLength(out.length() - " and ".length());
+        return out.toString();
     }
 
     /** The order, ending with the id so it's total; the id follows the last column's direction. */
     private List<Ordering<E>> keys() {
-        List<Ordering<E>> keys = new ArrayList<>(orders);
-        boolean hasId = keys.stream().anyMatch(o -> o.property().column().equals(model.id().column()));
-        if (!hasId) {
-            keys.add(new Ordering<>(model.id(), !keys.isEmpty() && keys.getLast().descending()));
+        String id = model.id().column();
+        for (Ordering<E> o : orders) {
+            if (o.property().column().equals(id)) {
+                return orders;
+            }
         }
+        List<Ordering<E>> keys = new ArrayList<>(orders.size() + 1);
+        keys.addAll(orders);
+        keys.add(new Ordering<>(model.id(), !orders.isEmpty() && orders.getLast().descending()));
         return keys;
     }
 
     private static <E> String orderSql(List<Ordering<E>> keys) {
-        StringJoiner out = new StringJoiner(", ", " order by ", "");
-        keys.forEach(k -> out.add(k.sql()));
+        StringBuilder out = new StringBuilder(" order by ");
+        for (int i = 0; i < keys.size(); i++) {
+            Ordering<E> k = keys.get(i);
+            out.append(i == 0 ? "" : ", ").append(k.property().column()).append(k.descending() ? " desc" : "");
+        }
         return out.toString();
     }
 
@@ -240,14 +252,20 @@ public final class Select<E> {
      */
     private static <E> Condition<E> after(List<Ordering<E>> keys, List<Object> values) {
         boolean descending = keys.getFirst().descending();
-        if (keys.stream().allMatch(k -> k.descending() == descending)) {
-            StringJoiner columns = new StringJoiner(", ", "(", ")");
-            StringJoiner marks = new StringJoiner(", ", "(", ")");
-            keys.forEach(k -> {
-                columns.add(k.property().column());
-                marks.add("?");
-            });
-            return new Condition<>(columns + (descending ? " < " : " > ") + marks, values);
+        boolean sameWay = true;
+        for (Ordering<E> k : keys) {
+            sameWay &= k.descending() == descending;
+        }
+        if (sameWay) {
+            StringBuilder sql = new StringBuilder("(");
+            for (int i = 0; i < keys.size(); i++) {
+                sql.append(i == 0 ? "" : ", ").append(keys.get(i).property().column());
+            }
+            sql.append(descending ? ") < (" : ") > (");
+            for (int i = 0; i < keys.size(); i++) {
+                sql.append(i == 0 ? "?" : ", ?");
+            }
+            return new Condition<>(sql.append(')').toString(), values);
         }
         List<String> alternatives = new ArrayList<>();
         List<Object> params = new ArrayList<>();
@@ -268,11 +286,31 @@ public final class Select<E> {
 
     private static final char SEPARATOR = '\u0000';   // Postgres text can't contain NUL
 
-    /** Which table and order a cursor belongs to, so one from another query is refused. */
+    /**
+     * Which table and order a cursor belongs to, so one from another query is refused: the hash
+     * of {@code table:column desc,column}, computed without building that text.
+     */
     private String fingerprint(List<Ordering<E>> keys) {
-        StringJoiner s = new StringJoiner(",", model.table() + ":", "");
-        keys.forEach(k -> s.add(k.sql()));
-        return Integer.toHexString(s.toString().hashCode());
+        int h = hash(0, model.table());
+        h = 31 * h + ':';
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) {
+                h = 31 * h + ',';
+            }
+            h = hash(h, keys.get(i).property().column());
+            if (keys.get(i).descending()) {
+                h = hash(h, " desc");
+            }
+        }
+        return Integer.toHexString(h);
+    }
+
+    /** {@link String#hashCode()} continued from {@code h}. */
+    private static int hash(int h, String s) {
+        for (int i = 0; i < s.length(); i++) {
+            h = 31 * h + s.charAt(i);
+        }
+        return h;
     }
 
     private String encode(List<Ordering<E>> keys, E row) {
@@ -304,7 +342,7 @@ public final class Select<E> {
             throw HttpStatusException.badRequest("This cursor belongs to a different query or order of " + model.entity()
                 + ". Start again from the first page, without a cursor.");
         }
-        List<Object> values = new ArrayList<>();
+        List<Object> values = new ArrayList<>(keys.size());
         for (int i = 0; i < keys.size(); i++) {
             try {
                 values.add(keys.get(i).property().bindText(parts[i + 1]));

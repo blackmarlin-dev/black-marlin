@@ -166,6 +166,16 @@ class SelectTest {
     }
 
     @Test
+    void aCursorKeepsItsFingerprintSoOldOnesStillWork(Orders orders) {
+        for (int i = 0; i < 3; i++) {
+            orders.insert(Order.of("F" + i, "f@example.com", Status.NEW, i + ".00"));
+        }
+        String next = orders.select().orderBy(Order_.total.desc()).slice(1, null).next();
+        String text = new String(java.util.Base64.getUrlDecoder().decode(next), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(Integer.toHexString("orders:total desc,id desc".hashCode()), text.split("\u0000")[0]);
+    }
+
+    @Test
     void selectsAreTenantScoped(Notes notes, Tenants tenants) throws Exception {
         tenants.runAs("acme", () -> notes.insertAll(List.of(Note.titled("a1"), Note.titled("shared"))));
         tenants.runAs("globex", () -> notes.insertAll(List.of(Note.titled("g1"), Note.titled("shared"))));
