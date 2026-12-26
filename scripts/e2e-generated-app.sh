@@ -476,6 +476,15 @@ grep -q "public interface OrdersRepository extends CrudRepository<Order, UUID>" 
   || { echo "error: marlin g res didn't write a @Repository interface in the postgres app" >&2; exit 1; }
 find agent-api/build/generated -name OrdersRepository_Impl.java | has . \
   || { echo "error: the processor didn't generate OrdersRepository_Impl" >&2; exit 1; }
+# marlin g en and g repo on their own write the same kinds: a @Table record, and a @Repository
+# interface on it whose module imports the DatabaseModule.
+(cd agent-api && "$marlin" g mo invoices >/dev/null && "$marlin" g en invoice -p invoices >/dev/null \
+  && "$marlin" g repo invoices -p invoices >/dev/null && ./gradlew --quiet compileJava)
+grep -q 'public interface InvoicesRepository extends CrudRepository<Invoice, UUID>' \
+  "$(find agent-api/src/main/java -name InvoicesRepository.java)" \
+  && grep -q 'imports = DatabaseModule.class' "$(find agent-api/src/main/java -name InvoicesModule.java)" \
+  && find agent-api/build/generated -name InvoicesRepository_Impl.java | has . \
+  || { echo "error: marlin g en and g repo didn't write a @Table record and a generated repository" >&2; exit 1; }
 # The Dev UI's Data section reads marlin-data.json: the entity and its repository's SQL.
 grep -q '"name": "Order", "type": "com.example.agentapi.orders.entity.Order", "table": "orders"' \
   agent-api/build/classes/java/main/META-INF/marlin/marlin-data.json \

@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin g en` and `marlin g repo` write data classes in a Postgres app:** `g en` writes a
+  `@Table` record and `g repo` a `@Repository` interface on it, with its module importing the
+  `DatabaseModule`, as `marlin g res` does. They wrote a plain record and an empty class before.
 - **A `@CacheEvict` error names its file and line:** an eviction of a cache nothing fills was
   reported without a position, because the check ran in the last round on a stale element.
   Warnings made in the last round look their element up again too.
