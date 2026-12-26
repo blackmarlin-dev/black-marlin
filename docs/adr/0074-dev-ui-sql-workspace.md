@@ -1,6 +1,6 @@
 # 0074. The Dev UI's SQL workspace, and a retouch of the Dev UI
 
-**Status:** proposed · **Date:** 2026-12-26 · **Amends:** [0042](0042-dev-ui-data-section.md) · **Builds on:** [0071](0071-the-docs-site.md)
+**Status:** accepted, W1 built · **Date:** 2026-12-26 · **Amends:** [0042](0042-dev-ui-data-section.md) · **Builds on:** [0071](0071-the-docs-site.md)
 
 ## Context
 ADR 0042 gave the Dev UI a SQL console with careful limits. It uses a connection of its own,
@@ -144,6 +144,41 @@ notices.
   Before launch if time allows, otherwise 0.1.x.
 - **Later:** MySQL and Oracle, when ADR 0048 adds them. The schema queries and the
   editor's dialect are the parts that change.
+
+## W1 as built
+- **Its own section.** The workspace is the Dev UI's **SQL** section, edge to edge and full height,
+  not a tab inside Data. The Data section's Console tab is gone: **Browse rows** opens the entity's
+  table in a table tab (filtered to the Tenant field's value for a `@TenantId` table), and **Open in
+  console** became **Open in SQL**, which opens a new query tab, from the Data section and from the
+  query timeline.
+- **Result tabs and Messages came early.** The console already returned one result per statement,
+  so W1 shows a tab for each and notices (`raise notice`) under Messages. W2 keeps editing rows,
+  completion and the plan tree.
+- **Endpoints.** `GET /_marlin/api/data/schema` and `POST /_marlin/api/data/rows` (in
+  `ConsoleSchema`); `edit` comes with W2. The table and every sort or filter column are checked
+  against `pg_catalog` first, then quoted; values go as untyped parameters, so Postgres reads each
+  as its column's type. A page is ordered by the primary key last (or `ctid` without one), so pages
+  don't overlap. Matching rows are counted up to 10,000.
+- **Filters** in the row under the headers: text matches anywhere (`ilike`, with `%` and `_`
+  escaped), `=`, `<>`, `>`, `<`, `>=`, `<=`, `^` for the start, `null` and `!null`. Number and
+  boolean columns compare with `=` by default.
+- **Reads while changes wait.** With writes on and a transaction waiting for Commit, the schema and
+  table pages read inside it, so they show the change, behind a savepoint, so a failed page (a bad
+  filter value) doesn't throw the change away.
+- **Errors.** Query results gain `position` (1-based, in what was sent, without the console's
+  `explain` prefix), `detail`, `hint` and `where`, read from the driver's message text rather than
+  pgjdbc's classes, and `notices`.
+- **The editor** is a textarea over its highlighted copy. Typing goes through `insertText`, so
+  Undo works after indenting, commenting (Ctrl+/) and closing pairs. Tab indents; Esc, then Tab,
+  leaves it, so it's no keyboard trap. Statements split at semicolons outside strings, comments and
+  dollar quotes. Query tabs, table tabs and the divider positions are kept in `localStorage`;
+  history keeps ADR 0042's key, so earlier queries carry over.
+- **Colours** are CSS variables set with `light-dark()`, which needs a 2024 browser (Chrome 123,
+  Safari 17.5, Firefox 120). The editor uses the docs' code colours (GitHub light, Dracula dark).
+  Every text pair was measured at 4.5:1 or more; input borders at 3:1.
+- **Checked** in Chrome at 1440, 1280, 900 and 500 pixels wide in both themes: running, errors,
+  table tabs, structure, the inspector, writes with Commit, and keyboard use of the tree, the grid,
+  the tabs and the Copy as menu.
 
 ## Not doing
 - Schema editing in a form, import and export, saved queries shared with a team, ER diagrams, or

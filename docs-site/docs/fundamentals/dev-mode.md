@@ -123,32 +123,52 @@ says so. Run [`marlin db sync`](../data/schema-checks.md) to fill them in.
 Each entity and repository has its own address, such as `/_marlin#data/entities/Order`, and
 `GET /_marlin/api/data` returns the same data as JSON.
 
-## The SQL console
+## The SQL workspace
 
-The Data section's **Console** tab runs SQL against the app's database, so most look-at-the-data
-work needs no separate client and no second copy of the credentials:
+Apps with marlin-data get an **SQL** section: the database's tables beside an editor, as in a
+database client, so most look-at-the-data work needs no separate client and no second copy of the
+credentials. A bar across the top says which database you're connected to, as which user, on which
+host and Postgres version, and whether writes are on.
 
-- **Browse rows** on an entity runs `select * from <table> order by <id> limit 50`.
-- **Open in console** on a repository's statement, or on a statement in the
-  [query timeline](#the-query-timeline), puts its SQL in the console with a field for each `?`.
-  Fill them in (an empty field is null) and choose **Run** or **Explain**. The timeline never keeps
-  the values a request sent, since they can hold personal data.
-- **Explain** runs `explain (analyze, buffers)`, so the plan shows real timings. A statement that
-  changes data isn't run while writes are off: you get its plan without timings.
-- **Ctrl+Enter** (⌘+Enter on a Mac) runs the query, and adding Shift explains it. **Cancel**, or
-  Esc, stops a long one. The last 50 queries are kept in your browser, never on the server.
+- **Tables.** The list on the left shows every schema, table, view and materialized view, with an
+  estimate of its rows. Tables an entity reads are marked. Open a table to see its columns, key and
+  foreign keys, or click it to open it in a tab.
+- **Table tabs.** A table opens a page of rows at a time, ordered by its primary key. Click a column
+  header to sort by it. Type in the row under the headers to filter a column: text matches anywhere
+  in the value, `=` matches exactly, `>`, `<`, `>=` and `<=` compare, `^` matches the start, and
+  `null` or `!null` check for nulls. Postgres does the sorting and filtering, with your values sent
+  as parameters. **Structure** lists the columns, indexes and foreign keys, and **Open as SQL**
+  puts the page's statement in a query tab.
+- **Query tabs.** Write SQL with line numbers and highlighting. **Run** (Ctrl+Enter, or ⌘+Enter on
+  a Mac) runs the statement at the caret, or the selection; **Run all** (add Alt) runs every
+  statement; **Explain** (add Shift) runs `explain (analyze, buffers)`, so the plan shows real
+  timings. A statement that changes data isn't run while writes are off: you get its plan without
+  timings. A `?` in the statement gets a field above the editor (an empty field is null). Tabs and
+  the last 50 queries (under **History**) are kept in your browser, never on the server. Esc stops a
+  running query; in the editor, Tab indents, so press Esc first to Tab out of it.
+- **Results.** Each column shows its name and type, numbers line up on the right and nulls show as
+  `NULL`. Click a header to sort, drag its edge to resize it, and use the arrow keys to move between
+  cells. Ctrl+C (⌘+C) copies a cell, Enter or a double-click opens it in full (JSON comes indented),
+  and **Copy as** copies the rows as CSV, TSV, JSON or insert statements. Several statements get a
+  tab each, and notices (`raise notice`) go under **Messages**.
+- **Errors** say what Postgres said, with its detail, hint and SQLSTATE, and the editor underlines
+  where it went wrong.
 
-The console is built so that switching it on by mistake can't hurt anything:
+**Browse rows** on an entity opens its table. **Open in SQL** on a repository's statement, or on a
+statement in the [query timeline](#the-query-timeline), opens its SQL in a new query tab. The
+timeline never keeps the values a request sent, since they can hold personal data.
+
+The workspace is built so that switching it on by mistake can't hurt anything:
 
 - **Dev only.** It runs only in the `dev` profile. If `marlin.dev.console.enabled: true` is set in
   another profile, the app doesn't start, and the error tells you to remove the key.
 - **Your machine only.** It answers requests from `127.0.0.1` and `::1` only, so a dev app bound to
-  `0.0.0.0` on a shared network doesn't expose it. Running a query needs the `X-Marlin-Dev` header,
+  `0.0.0.0` on a shared network doesn't expose it. Every request needs the `X-Marlin-Dev` header,
   which the Dev UI sends, so another website can't trigger one.
 - **Read-only unless you say so.** Every query runs in a read-only transaction that's rolled back.
   Writes need `marlin.dev.console.writes: true` (below).
 - **Away from your requests.** It uses one connection of its own, opened on the first query and
-  closed after 5 minutes idle, so your requests never wait for the console.
+  closed after 5 minutes idle, so your requests never wait for the workspace.
 - **Limited.** Each query stops after `timeout` (`statement_timeout`), and at most `max-rows` rows
   come back. Rows past that are counted, up to 10,000, not sent.
 
@@ -156,7 +176,7 @@ The console is built so that switching it on by mistake can't hurt anything:
 marlin:
   dev:
     console:
-      enabled: true    # on with the Dev UI in dev; false removes the tab and its routes
+      enabled: true    # on with the Dev UI in dev; false removes the SQL section and its routes
       writes: false    # true: insert, update, delete and DDL too, committed when you say so
       timeout: 5s
       max-rows: 500
@@ -165,18 +185,18 @@ marlin:
 ### Changing data
 
 With `writes: true`, a statement that changes data (an `insert ... returning` too) runs in a
-transaction that stays open. A **Not saved yet** bar appears, with **Commit** and **Roll back**.
-Until you choose, the queries you run see the change and nobody else does, so you can check it
-first. If a statement fails, the whole transaction is rolled back, as in psql. Changes left
+transaction that stays open. **Uncommitted changes** appears in the top bar, with **Commit** and
+**Roll back**. Until you choose, the queries you run and the table tabs see the change and nobody
+else does, so you can check it first. If a statement fails, the whole transaction is rolled back, as in psql. Changes left
 waiting for 2 minutes are rolled back, so they don't hold locks while you're away. **Explain**
 never changes anything: it runs inside a savepoint and rolls back to it.
 
 ### Tenants
 
-If an entity has a `@TenantId`, the console shows a **Tenant** field. **Browse rows** on that
-entity adds `where <tenant column> = ?` with it. **Open in console** on a repository's statement
-fills in its last `?`, the tenant the generated code passes, unless it's one of the
-`_ACROSS_TENANTS` statements.
+If an entity has a `@TenantId`, the Data section shows a **Tenant** field. **Browse rows** on that
+entity opens its table filtered to that tenant. **Open in SQL** on a repository's statement fills in
+its last `?`, the tenant the generated code passes, unless it's one of the `_ACROSS_TENANTS`
+statements.
 
 ## MongoDB documents
 
@@ -205,11 +225,11 @@ With the document browser on, the section also reads from MongoDB:
   record opens its collection. **Open in browser** on a repository method fills in its filter,
   where you replace `?0` with a value.
 
-The browser follows the SQL console's rules, plus a few of its own:
+The browser follows the SQL workspace's rules, plus a few of its own:
 
 - **Dev only.** It runs only in the `dev` profile. If `marlin.dev.documents.enabled: true` is set in
   another profile, the app doesn't start.
-- **Your machine only,** and finding needs the `X-Marlin-Dev` header, as for the console.
+- **Your machine only,** and finding needs the `X-Marlin-Dev` header, as for the SQL workspace.
 - **Read-only.** It only reads, and only collections a `@Document` record declares. It refuses
   `$where`, `$function` and `$accumulator`, which run JavaScript on the server.
 - **Limited.** Each read stops after `timeout`, and a page holds at most `max-documents`. Matches
@@ -243,12 +263,12 @@ marlin:
     data:
       enabled: true # its Data section
     console:
-      enabled: true # the SQL console in it
+      enabled: true # the SQL section
 ```
 
 `marlin.dev.enabled: false` turns the whole Dev UI off, with the sections other modules add.
 `marlin.dev.data.enabled: false` removes the Data and Documents sections,
-`marlin.dev.console.enabled: false` only the SQL console, and `marlin.dev.documents.enabled: false`
+`marlin.dev.console.enabled: false` only the SQL section, and `marlin.dev.documents.enabled: false`
 only the document browser. Outside the `dev` profile, all of these are off unless set to `true`.
 
 ## Overview, logs, caches, health and modules

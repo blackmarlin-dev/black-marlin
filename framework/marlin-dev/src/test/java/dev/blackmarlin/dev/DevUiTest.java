@@ -153,7 +153,7 @@ class DevUiTest {
         try (TestApp app = TestApp.start(DevTestModule.class)) {
             String page = app.client().get("/_marlin").body();
             for (String id : List.of("overview", "queries", "logs", "caches", "health", "modules", "routes-section", "locks-section",
-                "devices-section", "network-section", "webhooks-section", "flags-section")) {
+                "devices-section", "network-section", "webhooks-section", "flags-section", "sql-section")) {
                 assertTrue(page.contains("id=\"" + id + "\""), id);
             }
             assertTrue(page.trim().endsWith("</html>"));

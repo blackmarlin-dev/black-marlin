@@ -69,4 +69,34 @@ class DataConsoleTest {
         assertEquals(5_000, s.timeout().toMillis());
         assertEquals(1, s.maxRows());
     }
+
+    @Test
+    void errorsAreReadFromTheDriversText() {
+        DataConsole.ServerMessage m = DataConsole.ServerMessage.parse("""
+            ERROR: column "totl" does not exist
+              Hint: Perhaps you meant to reference the column "orders.total".
+              Position: 8""");
+        assertEquals("column \"totl\" does not exist", m.message());
+        assertEquals("Perhaps you meant to reference the column \"orders.total\".", m.hint());
+        assertEquals(8, m.position());
+
+        DataConsole.ServerMessage key = DataConsole.ServerMessage.parse("ERROR: duplicate key value violates unique constraint \"tags_pkey\"\n"
+            + "  Detail: Key (id)=(1) already exists.");
+        assertEquals("Key (id)=(1) already exists.", key.detail());
+        assertEquals(0, key.position());
+        assertEquals("Connection refused", DataConsole.ServerMessage.parse("Connection refused").message());
+    }
+
+    @Test
+    void theHostLeavesOutAnythingLikeAPassword() {
+        assertEquals("localhost:5432", ConsoleSchema.host("jdbc:postgresql://localhost:5432/shop?ssl=false"));
+        assertEquals("db.internal", ConsoleSchema.host("jdbc:postgresql://app:secret@db.internal/shop"));
+        assertEquals(null, ConsoleSchema.host("jdbc:h2:mem:test"));
+    }
+
+    @Test
+    void identifiersAreQuoted() {
+        assertEquals("\"orders\"", ConsoleSchema.quote("orders"));
+        assertEquals("\"we\"\"ird\"", ConsoleSchema.quote("we\"ird"));
+    }
 }

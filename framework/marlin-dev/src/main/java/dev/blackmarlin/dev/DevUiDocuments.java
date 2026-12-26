@@ -16,8 +16,8 @@ final class DevUiDocuments {
                 #browse-about { margin: 0 0 12px; }
                 .browse-form { display: grid; grid-template-columns: minmax(10rem, 16rem) minmax(0, 1fr); gap: 10px 16px; align-items: start; }
                 .browse-form label.field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
-                .browse-form select, .browse-form input { font: 13px ui-monospace, monospace; color: var(--ink); background: var(--panel, #fff); min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; width: 100%; box-sizing: border-box; }
-                .browse-form textarea { font: 13px/1.5 ui-monospace, monospace; color: var(--ink); background: var(--panel, #fff); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 5.5rem; resize: vertical; width: 100%; box-sizing: border-box; }
+                .browse-form select, .browse-form input { font: 13px ui-monospace, monospace; color: var(--ink); background: var(--surface); min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; width: 100%; box-sizing: border-box; }
+                .browse-form textarea { font: 13px/1.5 ui-monospace, monospace; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 5.5rem; resize: vertical; width: 100%; box-sizing: border-box; }
                 .browse-form .wide { grid-column: 1 / -1; }
                 .browse-form select:hover, .browse-form input:hover, .browse-form textarea:hover { border-color: var(--muted); }
                 .browse-pages { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px; }

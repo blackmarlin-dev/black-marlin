@@ -12,6 +12,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.sql.Types;
 import java.time.Duration;
@@ -41,6 +42,8 @@ final class DataConsole {
     private static final long IDLE_CLOSE_MINUTES = 5;
     /** How long changes wait for Commit or Roll back before they're rolled back. */
     static final long PENDING_MINUTES = 2;
+    private static final String EXPLAIN_ANALYZE = "explain (analyze, buffers) ";
+    private static final String EXPLAIN = "explain ";
 
     record Settings(boolean writes, Duration timeout, int maxRows) {
 
@@ -132,6 +135,14 @@ final class DataConsole {
             guard(ctx, "roll back");
             ctx.json(rollback());
         }, "marlin-data#console-rollback");
+        app.internalRoute(HttpMethod.GET, "/_marlin/api/data/schema", ctx -> {
+            guard(ctx, "read the schema");
+            ctx.json(schema());
+        }, "marlin-data#console-schema");
+        app.internalRoute(HttpMethod.POST, "/_marlin/api/data/rows", ctx -> {
+            guard(ctx, "browse rows");
+            ctx.json(browse(ConsoleSchema.TableRows.of(body(ctx), settings.maxRows())));
+        }, "marlin-data#console-rows");
         app.onShutdown("marlin-data console", this::close);
     }
 
@@ -165,9 +176,12 @@ final class DataConsole {
             Connection c = connection();
             long start = System.nanoTime();
             List<Map<String, Object>> results = new ArrayList<>();
+            List<String> notices = new ArrayList<>();
             String note = null;
             boolean wasPending = pending;
             boolean keep = false;
+            // What the console put before the SQL, so an error's position points into what was typed.
+            int shift = 0;
             try {
                 if (pending) {
                     timeout(c);
@@ -178,25 +192,27 @@ final class DataConsole {
                     // explain analyze runs the statement: inside a savepoint, so it changes nothing.
                     savepoint(c, "savepoint marlin_explain");
                     try {
-                        results.add(execute(c, "explain (analyze, buffers) " + sql, params).getFirst());
+                        shift = EXPLAIN_ANALYZE.length();
+                        results.add(execute(c, EXPLAIN_ANALYZE + sql, params, notices).getFirst());
                     } catch (SQLException e) {
                         if (!"25006".equals(e.getSQLState())) {
                             throw e;
                         }
                         // A write can't be analyzed in a read-only transaction: show the plan without running it.
                         savepoint(c, "rollback to savepoint marlin_explain");
-                        results.add(execute(c, "explain " + sql, params).getFirst());
+                        shift = EXPLAIN.length();
+                        results.add(execute(c, EXPLAIN + sql, params, notices).getFirst());
                         note = "This changes data and writes are off, so it wasn't run: this is the plan without timings.";
                     }
                     savepoint(c, "rollback to savepoint marlin_explain");
                     keep = pending;
                 } else {
-                    results.addAll(execute(c, sql, params));
+                    results.addAll(execute(c, sql, params, notices));
                     keep = settings.writes() && changed(c);
                 }
             } catch (SQLException e) {
                 keep = false;
-                Map<String, Object> failed = failure(e, sql, start);
+                Map<String, Object> failed = failure(e, shift, start);
                 if (wasPending) {
                     failed.put("note", "The open transaction was rolled back, so nothing it changed was saved.");
                 }
@@ -215,8 +231,111 @@ final class DataConsole {
             out.put("results", results);
             out.put("ms", millis(System.nanoTime() - start));
             out.put("note", note);
+            out.put("notices", notices);
             out.put("pending", pending);
             return out;
+        } finally {
+            running.unlock();
+        }
+    }
+
+    /** The catalog the workspace shows: schemas, tables and views, their columns, keys and indexes. */
+    Map<String, Object> schema() {
+        return look(c -> {
+            Map<String, Object> out = ConsoleSchema.read(c);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> connection = (Map<String, Object>) out.get("connection");
+            connection.putAll(settings.describe());
+            return out;
+        });
+    }
+
+    /** A page of one table's rows, filtered and sorted as asked, and how many rows match. */
+    Map<String, Object> browse(ConsoleSchema.TableRows ask) {
+        return look(c -> {
+            ConsoleSchema.Page page = ConsoleSchema.page(c, ask);
+            Map<String, Object> out;
+            try (PreparedStatement s = c.prepareStatement(page.sql())) {
+                current = s;
+                ConsoleSchema.bind(s, page.params());
+                try (ResultSet rs = s.executeQuery()) {
+                    out = rows(rs, ask.limit());
+                }
+            } finally {
+                current = null;
+            }
+            long total;
+            try (PreparedStatement s = c.prepareStatement(page.count())) {
+                current = s;
+                ConsoleSchema.bind(s, page.params());
+                try (ResultSet rs = s.executeQuery()) {
+                    rs.next();
+                    total = rs.getLong(1);
+                }
+            } finally {
+                current = null;
+            }
+            out.remove("more");
+            out.remove("moreCounted");
+            out.put("offset", ask.offset());
+            out.put("limit", ask.limit());
+            out.put("total", Math.min(total, ConsoleSchema.COUNT_LIMIT));
+            out.put("totalExact", total <= ConsoleSchema.COUNT_LIMIT);
+            out.put("key", page.key());
+            out.put("sql", page.sql());
+            out.put("params", page.params());
+            return out;
+        });
+    }
+
+    private interface Look {
+        Map<String, Object> apply(Connection c) throws SQLException;
+    }
+
+    /**
+     * Reads on the console's connection: in a read-only transaction that's rolled back, or, while
+     * changes wait for Commit, inside that transaction (so the reads see them) behind a savepoint,
+     * so a failed read doesn't throw the changes away.
+     */
+    private Map<String, Object> look(Look work) {
+        if (!running.tryLock()) {
+            throw new HttpStatusException(409, "A query is still running. Wait for it, or cancel it.");
+        }
+        try {
+            Connection c = connection();
+            long start = System.nanoTime();
+            boolean inside = pending;
+            boolean ok = false;
+            try {
+                if (inside) {
+                    timeout(c);
+                    savepoint(c, "savepoint marlin_look");
+                } else {
+                    begin(c, true);
+                }
+                Map<String, Object> out = work.apply(c);
+                ok = true;
+                out.put("ms", millis(System.nanoTime() - start));
+                out.put("pending", pending);
+                return out;
+            } catch (SQLException e) {
+                Map<String, Object> failed = failure(e, 0, start);
+                failed.put("pending", pending);
+                return failed;
+            } finally {
+                if (!inside) {
+                    rollback(c);
+                } else {
+                    try {
+                        savepoint(c, ok ? "release savepoint marlin_look" : "rollback to savepoint marlin_look");
+                    } catch (SQLException e) {
+                        // The transaction broke: what it changed is gone.
+                        rollback(c);
+                        pending = false;
+                    }
+                }
+                lastUsed = System.nanoTime();
+            }
         } finally {
             running.unlock();
         }
@@ -290,7 +409,7 @@ final class DataConsole {
         }
     }
 
-    private List<Map<String, Object>> execute(Connection c, String sql, List<Object> params) throws SQLException {
+    private List<Map<String, Object>> execute(Connection c, String sql, List<Object> params, List<String> notices) throws SQLException {
         List<Map<String, Object>> results = new ArrayList<>();
         // Without parameters, a plain statement: a ? in the SQL (such as jsonb's ? operator) stays SQL.
         Statement s = params.isEmpty() ? c.createStatement() : c.prepareStatement(sql);
@@ -312,7 +431,7 @@ final class DataConsole {
             while (true) {
                 if (rows) {
                     try (ResultSet rs = s.getResultSet()) {
-                        results.add(rows(rs));
+                        results.add(rows(rs, settings.maxRows()));
                     }
                 } else {
                     int count = s.getUpdateCount();
@@ -325,13 +444,17 @@ final class DataConsole {
                 }
                 rows = s.getMoreResults();
             }
+            // raise notice and friends: Postgres sends them as warnings on the statement.
+            for (SQLWarning w = s.getWarnings(); w != null; w = w.getNextWarning()) {
+                notices.add(w.getMessage());
+            }
         } finally {
             current = null;
         }
         return results;
     }
 
-    private Map<String, Object> rows(ResultSet rs) throws SQLException {
+    private static Map<String, Object> rows(ResultSet rs, int limit) throws SQLException {
         ResultSetMetaData meta = rs.getMetaData();
         int n = meta.getColumnCount();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -344,7 +467,7 @@ final class DataConsole {
         List<List<Object>> rows = new ArrayList<>();
         int more = 0;
         while (rs.next()) {
-            if (rows.size() < settings.maxRows()) {
+            if (rows.size() < limit) {
                 List<Object> row = new ArrayList<>(n);
                 for (int i = 1; i <= n; i++) {
                     row.add(cell(rs, meta, i));
@@ -397,21 +520,61 @@ final class DataConsole {
         }
     }
 
-    private static Map<String, Object> failure(SQLException e, String sql, long start) {
+    static Map<String, Object> failure(SQLException e, int shift, long start) {
         Map<String, Object> out = new LinkedHashMap<>();
         String state = e.getSQLState();
-        String message = e.getMessage();
+        ServerMessage m = ServerMessage.parse(e.getMessage());
         String hint = switch (state == null ? "" : state) {
             case "25006" -> "Writes are off: the console runs read-only transactions. Set marlin.dev.console.writes: true in"
                 + " application-dev.yml to run insert, update, delete and DDL.";
             case "57014" -> "Postgres stopped it: it ran past marlin.dev.console.timeout, or it was cancelled.";
-            default -> null;
+            default -> m.hint();
         };
-        out.put("error", message);
+        out.put("error", m.message());
         out.put("sqlState", state);
+        out.put("detail", m.detail());
         out.put("hint", hint);
+        // 1-based, in characters, as Postgres counts: into the SQL that was sent, without the console's prefix.
+        out.put("position", m.position() > shift ? m.position() - shift : null);
+        out.put("where", m.where());
         out.put("ms", millis(System.nanoTime() - start));
         return out;
+    }
+
+    /**
+     * An error as the driver words it: the message on the first line, then Detail, Hint, Position
+     * and Where lines, each indented. Read from the text, so any driver that writes it this way works.
+     */
+    record ServerMessage(String message, String detail, String hint, int position, String where) {
+
+        static ServerMessage parse(String text) {
+            if (text == null) {
+                return new ServerMessage("The database gave no message.", null, null, 0, null);
+            }
+            String[] lines = text.split("\n");
+            String message = lines[0].replaceFirst("^(ERROR|FATAL|PANIC):\\s+", "");
+            String detail = null;
+            String hint = null;
+            String where = null;
+            int position = 0;
+            for (int i = 1; i < lines.length; i++) {
+                String line = lines[i].strip();
+                if (line.startsWith("Detail: ")) {
+                    detail = line.substring(8);
+                } else if (line.startsWith("Hint: ")) {
+                    hint = line.substring(6);
+                } else if (line.startsWith("Where: ")) {
+                    where = line.substring(7);
+                } else if (line.startsWith("Position: ")) {
+                    try {
+                        position = Integer.parseInt(line.substring(10).strip());
+                    } catch (NumberFormatException ignored) {
+                        // No position, then.
+                    }
+                }
+            }
+            return new ServerMessage(message, detail, hint, position, where);
+        }
     }
 
     private synchronized Connection connection() {
