@@ -5,6 +5,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A controller's mistake is reported once:** an access rule error on a controller, such as
+  `@Roles({})`, was printed once for each of its routes.
 - **The Overview pages follow the docs outline (ADR 0071, phase 3):** each has a quick start, a
   Testing section with a test that was run, a table for readers coming from Spring Boot or
   NestJS, the build errors you're likely to meet with their fixes, and related pages.
