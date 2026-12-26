@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The landing page shows more of the real thing:** the terminal types out the `marlin` session
+  (once, skippable, still with reduced motion), a screenshot of the Dev UI's Routes view shows who
+  may call each route, and a section links to the code, the decisions behind each feature, the
+  contributing guide and the roadmap.
 - **`marlin` no longer crashes when its output is cut short:** piping a command into a reader that
   stops early, such as `marlin routes | head -1` or `grep -q`, made it panic with "Broken pipe" and
   exit with status 101. It now stops printing and exits normally.
