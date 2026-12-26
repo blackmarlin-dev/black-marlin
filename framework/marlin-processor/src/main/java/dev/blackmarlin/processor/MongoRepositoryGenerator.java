@@ -445,8 +445,12 @@ final class MongoRepositoryGenerator {
             }
             List<String> parts = parseFinder(name.substring("findBy".length()), entity);
             if (parts == null) {
-                fail.accept(method, name + " names an unknown " + entity.simple() + " component or condition. Use component names"
-                    + " with And and the suffixes After, Before, GreaterThan, LessThan, GreaterThanEqual or LessThanEqual.");
+                String unknown = unknownPart(name.substring("findBy".length()), entity);
+                List<String> components = entity.fields().stream().map(Field::javaName).toList();
+                fail.accept(method, name + " refers to '" + unknown + "', which isn't a component of " + entity.simple()
+                    + RepositoryGenerator.closest(unknown, components) + ". Components: " + String.join(", ", components)
+                    + ". Join conditions with And, each a component with an optional After, Before, GreaterThan, LessThan,"
+                    + " GreaterThanEqual, LessThanEqual or In.");
                 ok = false;
                 continue;
             }
@@ -1301,6 +1305,21 @@ final class MongoRepositoryGenerator {
             at = end + 3;
         }
         return parts.isEmpty() ? null : parts;
+    }
+
+    /** The first condition of a finder that names no component, without a known suffix: {@code emial} in findByEmial. */
+    private static String unknownPart(String text, Entity entity) {
+        List<String> suffixes = List.of("GreaterThanEqual", "LessThanEqual", "GreaterThan", "LessThan", "After", "Before", "In");
+        for (String part : text.split("And", -1)) {
+            boolean known = entity.fields().stream().map(Field::javaName).anyMatch(name -> part.startsWith(cap(name))
+                && (part.length() == name.length() || suffixes.contains(part.substring(name.length()))));
+            if (!known) {
+                String bare = suffixes.stream().filter(part::endsWith).findFirst()
+                    .map(suffix -> part.substring(0, part.length() - suffix.length())).orElse(part);
+                return decap(bare.isEmpty() ? part : bare);
+            }
+        }
+        return decap(text);
     }
 
     private static String cap(String value) {

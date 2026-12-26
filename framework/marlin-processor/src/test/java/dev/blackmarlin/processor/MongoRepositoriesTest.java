@@ -143,7 +143,14 @@ class MongoRepositoriesTest {
             public interface OrdersRepository extends CrudRepository<Order, ObjectId> {
                 List<Order> findByEmai(String email);
             }
-            """)).assertError("findByEmai names an unknown Order component");
+            """)).assertError("findByEmai refers to 'emai', which isn't a component of Order (did you mean email?).",
+                "Components: id, email");
+        Compilation.compile(sources("""
+            @Repository
+            public interface OrdersRepository extends CrudRepository<Order, ObjectId> {
+                List<Order> findByEmailAndStatsIn(String email, List<String> statuses);
+            }
+            """)).assertError("findByEmailAndStatsIn refers to 'stats', which isn't a component of Order (did you mean status?).");
     }
 
     @Test
