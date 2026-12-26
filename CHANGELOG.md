@@ -5,6 +5,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A drafted migration's header says what it drafts:** it said foreign keys and indexes weren't
+  drafted, but the draft writes the keys result shapes follow and the declared indexes.
 - **`marlin g en` and `marlin g repo` write data classes in a Postgres app:** `g en` writes a
   `@Table` record and `g repo` a `@Repository` interface on it, with its module importing the
   `DatabaseModule`, as `marlin g res` does. They wrote a plain record and an empty class before.
