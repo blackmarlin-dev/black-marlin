@@ -250,7 +250,18 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     controller was reported once per route; `marlin add` said "Updated" for files it had just
     created.
   - One example was wrong: a non-static `@Provides` method in a module, now static.
-- **Next in this phase:** the Data and Techniques pages, then recipes and the FAQ.
+- **The twelve Data pages follow the outline.** Their examples ran in the First steps app with an
+  `orders` resource added (customers, orders, order items, products) and in a new MongoDB app;
+  the startup failures were captured from the running app, one mistake at a time.
+  - Breaking them found eight faults, each fixed in its own commit: `marlin g en` and
+    `marlin g repo` ignored Postgres and wrote a plain record and an empty class; the duplicate
+    409 said "A Order"; an `@Encrypt` component on a text column was called a `byte[]`; a
+    drafted migration's header said it drafted no keys or indexes; a `@CacheEvict` error had no
+    file or line; a MongoDB finder error didn't say which word was wrong; Redis's "can't reach"
+    message ended "..".
+  - The Caching page's test failed as written: it read a product that didn't exist, and empty
+    results aren't cached. It now stores one first.
+- **Next in this phase:** the Techniques pages, then recipes and the FAQ.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

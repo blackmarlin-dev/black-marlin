@@ -47,8 +47,10 @@ the password.
 ```yaml
 marlin:
   redis:
-    url: ${REDIS_URL:redis://localhost:6379}   # rediss:// for TLS; redis://user:pass@host:6379/2
-    prefix: "shop:"                            # starts every key and channel; quoted, as it ends in ":"
+    # rediss:// for TLS; redis://user:pass@host:6379/2
+    url: ${REDIS_URL:redis://localhost:6379}
+    # starts every key and channel; quoted, as it ends in ":"
+    prefix: "shop:"
     pool-size: 16
     timeout: 2s
 ```
@@ -87,7 +89,8 @@ if (redis.setIfAbsent("lock:payouts", instanceId, Duration.ofMinutes(5))) {
     // only one instance runs this
 }
 
-long views = redis.increment("views:" + postId, Duration.ofDays(1));   // expires a day after the first view
+// expires a day after the first view
+long views = redis.increment("views:" + postId, Duration.ofDays(1));
 ```
 
 | Method | Does |
@@ -138,12 +141,13 @@ public class PriceCache implements Broadcast.Subscriber {
         this.broadcast = broadcast;
         broadcast.subscribe("prices", new Broadcast.Listener() {
             public void onMessage(String sku) { prices.remove(sku); }
-            public void onGap() { prices.clear(); }     // reconnected: messages may have been missed
+            // reconnected: messages may have been missed
+            public void onGap() { prices.clear(); }
         });
     }
 
     public void changed(String sku) {
-        broadcast.publish("prices", sku);               // every instance, this one included
+        broadcast.publish("prices", sku);       // every instance, this one included
     }
 }
 ```
@@ -165,3 +169,28 @@ marlin:
       enabled: true          # false to use marlin.redis.url as configured
       image: redis:8-alpine
 ```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `spring-boot-starter-data-redis` and `RedisTemplate` | `ioredis` | `marlin add redis` and `Redis` |
+| Spring Session with Redis | `connect-redis` | `RedisSessionStore`, in `AccountsModule` |
+| `@Cacheable` with a Redis `CacheManager` | `cache-manager` with a Redis store | `@Cached`, with `store: redis` |
+| Redis pub/sub with a `MessageListenerContainer` | `ioredis` `subscribe` | `Broadcast`, between instances |
+
+## When it fails
+
+**Redis can't be reached** stops the app at startup, naming the URL without its password:
+
+```text
+IllegalStateException: Startup failed in dev.blackmarlin.redis.Redis.onStart(): Can't
+  reach Redis at redis://:***@localhost:6390: Failed to connect to localhost:6390. Start
+  it (docker run -p 6379:6379 redis:8-alpine), or set REDIS_URL / marlin.redis.url.
+```
+
+## Related pages
+
+- [Caching](caching.md): `@Cached` in Redis
+- [Interceptors and idempotency](../overview/interceptors.md): `@Idempotent` across instances
+- [Locks](../techniques/locks.md): one instance at a time

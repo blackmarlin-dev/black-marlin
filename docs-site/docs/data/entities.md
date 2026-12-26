@@ -9,7 +9,48 @@ the implementation as plain JDBC when you build, with the SQL in constants at th
 generated class. Nothing is discovered at runtime: there are no proxies, no lazy loading and no
 session to flush. Postgres only, for now.
 
-`marlin g res orders` writes all of this for you once the app has `marlin add postgres`.
+## Quick start
+
+With Postgres added, `marlin g en` writes an entity and `marlin g repo` its repository, here in
+a module of their own:
+
+```bash
+marlin g mo orders
+marlin g en order -p orders
+marlin g repo orders -p orders
+```
+
+```text
+Created src/main/java/com/example/shelf/orders/OrdersModule.java
+Registered OrdersModule in src/main/java/com/example/shelf/AppModule.java (imports)
+Created src/main/java/com/example/shelf/orders/entity/Order.java
+Created src/main/java/com/example/shelf/orders/repository/OrdersRepository.java
+Registered OrdersRepository in src/main/java/com/example/shelf/orders/OrdersModule.java
+  (providers)
+Registered DatabaseModule in src/main/java/com/example/shelf/orders/OrdersModule.java
+  (imports)
+```
+
+```java
+package com.example.shelf.orders.entity;
+
+import dev.blackmarlin.data.Id;
+import dev.blackmarlin.data.Table;
+import java.util.UUID;
+
+/**
+ * A row of orders. Components map to snake_case columns (customerEmail to customer_email), and
+ * an id left null gets a UUIDv7. Add the components you need, then run `marlin g migration`: with
+ * db/schema.json in the project, it drafts the table from this record.
+ */
+@Table("orders")
+public record Order(@Id UUID id) {
+}
+```
+
+Add the components you need, then let `marlin g migration` draft the table from the record (see
+[drafting migrations](schema-checks.md#drafting-migrations)). `marlin g res orders` writes the
+entity and the repository together with a service, a controller and a test.
 
 ## Entities
 
@@ -80,13 +121,14 @@ The build writes `OrderStatus_Stored` next to the enum (`Order_Status_Stored` fo
 
 ```java
 // orders is an injected Orders repository (see Repositories)
-orders.insert(new Order(null, OrderStatus.PENDING, "ada@example.com"));   // status = 'P'
-orders.findByStatus(OrderStatus.SHIPPED);                                 // where status = 'S'
-orders.findByStatusIn(List.of(OrderStatus.PENDING, OrderStatus.SHIPPED)); // status = any(?), sent as {P,S}
-orders.select().where(Order_.status.eq(OrderStatus.DELIVERED)).list();   // where status = 'D'
+orders.insert(new Order(null, OrderStatus.PENDING, "ada@example.com"));  // status = 'P'
+orders.findByStatus(OrderStatus.SHIPPED);                                // status = 'S'
+// status = any(?), sent as {P,S}
+orders.findByStatusIn(List.of(OrderStatus.PENDING, OrderStatus.SHIPPED));
+orders.select().where(Order_.status.eq(OrderStatus.DELIVERED)).list();  // status = 'D'
 
 @Query("status = :status and customer_email = :email")
-List<Order> mine(OrderStatus status, String email);                       // :status is sent as 'P'
+List<Order> mine(OrderStatus status, String email);                      // :status as 'P'
 ```
 
 Keyset cursors carry the code too, and a sort on the column orders by the stored value (`D`, `P`,
@@ -139,8 +181,8 @@ Declare the indexes a table needs on its record, next to the queries that rely o
 @Index({"tenantId", "createdAt desc"})                  // several columns, with order
 @Index(value = "tags", using = Index.Using.GIN)         // arrays and jsonb
 @Unique({"tenantId", "handle"})                         // unique together
-public record User(@Id UUID id, @Unique String email, @Index UUID teamId, UUID tenantId, String handle,
-                   List<String> tags, Instant createdAt) {
+public record User(@Id UUID id, @Unique String email, @Index UUID teamId, UUID tenantId,
+                   String handle, List<String> tags, Instant createdAt) {
 }
 ```
 
@@ -159,8 +201,8 @@ declaration against the table, and [`marlin g migration`](schema-checks.md#draft
 missing ones:
 
 ```text
-User.java:9: error: users needs the index (tenant_id, created_at desc) for @Index on User. Run
-`marlin g migration` to draft it, or remove the @Index.
+User.java:9: error: users needs the index (tenant_id, created_at desc) for @Index on User.
+  Run `marlin g migration` to draft it, or remove the @Index.
 ```
 
 An index with the same columns, order, method and predicate counts under any name. The table can
@@ -184,7 +226,8 @@ the row:
 
 ```java
 @Table("memos")
-public record Memo(@Id UUID id, String body, @CreatedBy String createdBy, @UpdatedBy String updatedBy) {
+public record Memo(@Id UUID id, String body, @CreatedBy String createdBy,
+                   @UpdatedBy String updatedBy) {
 }
 ```
 
@@ -258,3 +301,108 @@ without the claim gets a 403 too.
 - Full-SQL `@Query` methods must filter themselves with `tenant_id = :tenant`, or say
   `@Query(value = "...", acrossTenants = true)`, which then only runs inside `acrossTenants`. The
   build fails otherwise. Condition-only `@Query` methods get the filter added.
+
+## Testing
+
+Tests get their own Postgres with the migrations applied, so a repository is tested against the
+real table. Ask for it as a test parameter. Here `Order` has a customer, an email, a status, a
+total, a version and a creation time:
+
+```java
+package com.example.shelf.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.orders.entity.Customer;
+import com.example.shelf.orders.entity.Order;
+import com.example.shelf.orders.repository.CustomersRepository;
+import com.example.shelf.orders.repository.OrdersRepository;
+import dev.blackmarlin.testing.MarlinTest;
+import java.math.BigDecimal;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class OrdersRepositoryTest {
+
+    @Test
+    void insertReturnsTheRow(OrdersRepository orders, CustomersRepository customers) {
+        Customer ada = customers.insert(new Customer(null, "Ada", "GB-1815"));
+        Order order = orders.insert(new Order(null, ada.id(), "ada@example.com",
+            Order.Status.NEW, new BigDecimal("12.50"), 0, null));
+
+        assertNotNull(order.id());
+        assertEquals(0, order.version());
+        assertNotNull(order.createdAt());
+        assertEquals(order, orders.getById(order.id()));
+    }
+}
+```
+
+`insert` returns the row as the database stored it, so the id, the version and the timestamps
+are there to check.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot (JPA, Hibernate) | NestJS (TypeORM, Prisma) | Black Marlin |
+| --- | --- | --- |
+| An `@Entity` class | An `@Entity()` class, or a Prisma `model` | A `@Table("orders")` record |
+| `@Id @GeneratedValue` | `@PrimaryGeneratedColumn('uuid')` | `@Id UUID id`, a UUIDv7 when null |
+| `@Version` | `@VersionColumn()` | `@Version` |
+| `@CreationTimestamp`, `@UpdateTimestamp` | `@CreateDateColumn()`, `@UpdateDateColumn()` | `@CreatedAt`, `@UpdatedAt`, from the database clock |
+| `@CreatedBy` with an `AuditorAware` bean | A subscriber that sets the column | `@CreatedBy`, `@UpdatedBy`, from the signed-in caller |
+| `@Enumerated(STRING)` or an `AttributeConverter` | An `enum` column | Enums by name, or codes with `@Stored` |
+| `@SoftDelete` or `@SQLDelete` (Hibernate) | `@DeleteDateColumn()` | `@DeletedAt` |
+| `@JdbcTypeCode(SqlTypes.JSON)` | A `jsonb` column | `@Json` |
+| `@Table(indexes = ...)` | `@Index()` | `@Index` and `@Unique`, checked against the table |
+
+What's different:
+
+- **A record doesn't change.** There's no dirty checking and nothing to flush: to change a row,
+  make a new record and call `update`. Builders and withers help with wide records: see
+  [builders and withers](../fundamentals/builders-and-withers.md).
+- **No relations on the entity.** An entity holds its foreign key as a value, such as
+  `UUID customerId`; [result shapes](relations.md) load related rows when a query asks for them.
+- **No schema from code.** The table comes from a migration you commit. `marlin g migration`
+  drafts it from the record.
+
+## When it fails
+
+**A type with no column type**:
+
+```text
+Bookmark.java:24: error: Bookmark.link is a java.net.URI, which marlin-data can't map to a
+  column. Use a String, UUID, number, boolean, BigDecimal, java.time type, byte[], enum,
+  or a List of String, UUID, Integer or Long; or mark it @Json to store it as jsonb.
+```
+
+**A component the table doesn't have**, once the app has [`db/schema.json`](schema-checks.md):
+
+```text
+Bookmark.java:23: error: Bookmark.notes maps to column notes, which bookmarks doesn't
+  have. Did you mean note? Name the column with @Column("..."), or add it in a new
+  migration and run `marlin db sync`.
+```
+
+**`@Stored` on only some constants**:
+
+```text
+Visibility.java:5: error: Visibility.SHARED has no @Stored value, but the other constants
+  do. Add @Stored("...") to it: every constant needs its own stored value.
+```
+
+**An index on a component that doesn't exist**:
+
+```text
+Bookmark.java:19: error: @Index on Bookmark names titel, which Bookmark has no component
+  for (did you mean title?). Use the record's component names: id, ownerId, url, title,
+  note, version, createdAt, updatedAt.
+```
+
+## Related pages
+
+- [Repositories](repositories.md): reading and writing the rows
+- [Relations](relations.md): loading related rows with an entity
+- [Schema checks](schema-checks.md): the record checked against the table, and drafted migrations
+- [Encrypted columns](encrypted-columns.md): `@Encrypt` on a component

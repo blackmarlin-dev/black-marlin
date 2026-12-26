@@ -45,7 +45,8 @@ When two foreign keys link the same tables, or the build has no `db/schema.json`
 with `@Via`:
 
 ```java
-public record BookDetails(Book book, @Via("author_id") Author author, @Via("editor_id") Author editor) {
+public record BookDetails(Book book, @Via("author_id") Author author,
+                          @Via("editor_id") Author editor) {
 }
 ```
 
@@ -83,3 +84,79 @@ There are no joins, so each row comes back once and a query's cost doesn't multi
 number of related rows. A record that holds itself, such as `CategoryTree(Category category,
 List<CategoryTree> children)`, doesn't build, because it would load without end. Give each level
 its own record instead. To read counts or sums, use a `@Query`.
+
+## Testing
+
+A result shape runs the same number of queries for any number of rows. `QueryLog` counts them,
+so a test can keep it that way:
+
+```java
+package com.example.shelf.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.orders.entity.Customer;
+import com.example.shelf.orders.entity.Order;
+import com.example.shelf.orders.entity.OrderDetails;
+import com.example.shelf.orders.entity.OrderItem;
+import com.example.shelf.orders.repository.CustomersRepository;
+import com.example.shelf.orders.repository.OrderItemsRepository;
+import com.example.shelf.orders.repository.OrdersRepository;
+import dev.blackmarlin.core.query.QueryLog;
+import dev.blackmarlin.testing.MarlinTest;
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class OrderDetailsTest {
+
+    @Test
+    void loadsAnOrderWithItsCustomerAndItemsInThreeQueries(
+            OrdersRepository orders, CustomersRepository customers,
+            OrderItemsRepository items) {
+        Customer ada = customers.insert(new Customer(null, "Ada", "GB-1819"));
+        Order order = orders.insert(new Order(null, ada.id(), "ada@example.com",
+            Order.Status.PAID, BigDecimal.TEN, 0, null));
+        items.insertAll(List.of(new OrderItem(null, order.id(), "BOOK-1", 1),
+            new OrderItem(null, order.id(), "BOOK-2", 2)));
+
+        QueryLog log = QueryLog.capture(() -> {
+            OrderDetails details = orders.findDetailsById(order.id()).orElseThrow();
+            assertEquals("Ada", details.customer().name());
+            assertEquals(2, details.items().size());
+        });
+
+        assertEquals(3, log.count(), log.statements().toString());
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| JPA (Hibernate) | TypeORM or Prisma | Black Marlin |
+| --- | --- | --- |
+| `@ManyToOne` and `@OneToMany` fields on the entity | Relation fields on the entity, or in the Prisma model | A record that starts with the entity: `OrderDetails(Order order, List<OrderItem> items)` |
+| Lazy loading, `JOIN FETCH` or `@EntityGraph` | `relations: [...]`, or `include` | One query per component, run when the method is called |
+| `@ManyToMany` with `@JoinTable` | `@ManyToMany()` with `@JoinTable()` | `@Via(table = "order_tags")` on a list |
+| `@JoinColumn`, `mappedBy` | `@JoinColumn()` | Foreign keys from `db/schema.json`, or `@Via("column")` |
+
+There's no N+1 to find later: a shape never loads anything on access, and its queries don't
+grow with the number of rows.
+
+## When it fails
+
+**No foreign key between the tables**, when the app has `db/schema.json`:
+
+```text
+BookmarkPair.java:5: error: BookmarkPair.related needs a foreign key from bookmarks to
+  bookmarks on their ids, and db/schema.json has none. Add one in a new migration and run
+  `marlin db sync`, or name the column with @Via("bookmark_id").
+```
+
+## Related pages
+
+- [Entities](entities.md): the records a shape is made of
+- [Queries](queries.md): the methods that return shapes, and query budgets
+- [Schema checks](schema-checks.md#drafting-migrations): drafting the foreign keys shapes need
