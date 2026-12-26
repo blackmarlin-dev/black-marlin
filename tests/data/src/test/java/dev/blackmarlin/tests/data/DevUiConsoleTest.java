@@ -20,10 +20,14 @@ import org.junit.jupiter.api.condition.EnabledIf;
 @EnabledIf("dev.blackmarlin.tests.data.Docker#available")
 class DevUiConsoleTest {
 
-    @SuppressWarnings("unchecked")
     static Map<String, Object> query(TestClient client, String sql, List<Object> params, boolean explain) {
+        return query(client, sql, params, explain, "text");
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> query(TestClient client, String sql, List<Object> params, boolean explain, String plan) {
         TestResponse response = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/query",
-            Map.of("sql", sql, "params", params, "explain", explain));
+            Map.of("sql", sql, "params", params, "explain", explain, "plan", plan));
         assertEquals(200, response.status(), response.body());
         return (Map<String, Object>) response.json();
     }
@@ -32,6 +36,13 @@ class DevUiConsoleTest {
     static Map<String, Object> first(Map<String, Object> answer) {
         assertNull(answer.get("error"), String.valueOf(answer));
         return ((List<Map<String, Object>>) answer.get("results")).getFirst();
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> edit(TestClient client, int status, Map<String, Object> change) {
+        TestResponse response = client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/edit", change);
+        assertEquals(status, response.status(), response.body());
+        return (Map<String, Object>) response.json();
     }
 
     @Nested
@@ -176,6 +187,21 @@ class DevUiConsoleTest {
         }
 
         @Test
+        void rowsCantBeChangedWithWritesOff(TestClient client) {
+            Map<String, Object> refused = edit(client, 409, Map.of("schema", "public", "table", "tags", "op", "insert", "values", Map.of("label", "x")));
+            assertTrue(String.valueOf(refused.get("detail")).contains("marlin.dev.console.writes: true"), String.valueOf(refused));
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void aPlanCanComeAsJsonForTheTree(TestClient client) {
+            Map<String, Object> plan = first(query(client, "select * from tags where label = 'ada'", List.of(), true, "json"));
+            Object parsed = dev.blackmarlin.core.json.Json.parse((String) ((List<List<Object>>) plan.get("rows")).getFirst().getFirst());
+            Map<String, Object> top = (Map<String, Object>) ((List<Object>) parsed).getFirst();
+            assertTrue(((Map<String, Object>) top.get("Plan")).containsKey("Actual Total Time"), String.valueOf(top));
+        }
+
+        @Test
         void actionsNeedTheDevHeader(TestClient client) {
             assertEquals(403, client.post("/_marlin/api/data/query", Map.of("sql", "select 1")).status());
         }
@@ -247,6 +273,61 @@ class DevUiConsoleTest {
             assertEquals(true, failed.get("pending"), "the changes still wait");
             assertEquals(200, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
             assertEquals(1, count(db, "ivy"));
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void aRowIsChangedByItsKeyAndWaitsForCommit(TestClient client, Db db) {
+            db.update("delete from tags");
+            UUID id = UUID.randomUUID();
+            db.update("insert into tags (id, label) values (?, 'jo')", id);
+            Map<String, Object> changed = edit(client, 200, Map.of("schema", "public", "table", "tags", "op", "update",
+                "key", Map.of("id", id.toString()), "values", Map.of("label", "joy")));
+            assertEquals(true, changed.get("pending"));
+            assertEquals("update \"public\".\"tags\" set \"label\" = ? where \"id\" = ? returning *", changed.get("sql"));
+            assertEquals(List.of("joy", id.toString()), changed.get("params"));
+            assertEquals("joy", ((List<Object>) changed.get("row")).get(1));
+            assertEquals(0, count(db, "joy"), "nobody else sees it before Commit");
+
+            Map<String, Object> added = edit(client, 200, Map.of("schema", "public", "table", "tags", "op", "insert",
+                "values", Map.of("id", UUID.randomUUID().toString(), "label", "kim")));
+            assertEquals("kim", ((List<Object>) added.get("row")).get(1));
+            edit(client, 200, Map.of("schema", "public", "table", "tags", "op", "delete", "key", Map.of("id", id.toString())));
+
+            assertEquals(200, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
+            assertEquals(0, count(db, "joy"), "updated, then deleted");
+            assertEquals(1, count(db, "kim"));
+        }
+
+        @Test
+        void aFailedChangeUndoesOnlyItself(TestClient client, Db db) {
+            db.update("delete from tags");
+            edit(client, 200, Map.of("schema", "public", "table", "tags", "op", "insert", "values", Map.of("id", UUID.randomUUID().toString(), "label", "lee")));
+            Map<String, Object> failed = edit(client, 200, Map.of("schema", "public", "table", "tags", "op", "insert",
+                "values", Map.of("id", UUID.randomUUID().toString())));
+            assertEquals("23502", failed.get("sqlState"), String.valueOf(failed));
+            assertEquals(true, failed.get("pending"));
+            assertTrue(String.valueOf(failed.get("note")).contains("Only this change"), String.valueOf(failed));
+
+            Map<String, Object> gone = edit(client, 409, Map.of("schema", "public", "table", "tags", "op", "delete",
+                "key", Map.of("id", UUID.randomUUID().toString())));
+            assertTrue(String.valueOf(gone.get("detail")).contains("has that key now"), String.valueOf(gone));
+            assertEquals(200, client.withHeader("X-Marlin-Dev", "1").post("/_marlin/api/data/commit", Map.of()).status());
+            assertEquals(1, count(db, "lee"));
+        }
+
+        @Test
+        void changesNeedAKeyAndAWritableColumn(TestClient client, Db db) {
+            db.update("create table if not exists console_no_key (x integer)");
+            db.update("create table if not exists console_generated (id integer primary key, twice integer generated always as (id * 2) stored)");
+            Map<String, Object> noKey = edit(client, 409, Map.of("schema", "public", "table", "console_no_key", "op", "delete", "key", Map.of("x", 1)));
+            assertTrue(String.valueOf(noKey.get("detail")).contains("has no primary key"), String.valueOf(noKey));
+            Map<String, Object> partKey = edit(client, 400, Map.of("schema", "public", "table", "tags", "op", "update",
+                "key", Map.of("label", "x"), "values", Map.of("label", "y")));
+            assertTrue(String.valueOf(partKey.get("detail")).contains("whole primary key: id"), String.valueOf(partKey));
+            Map<String, Object> computed = edit(client, 400, Map.of("schema", "public", "table", "console_generated", "op", "update",
+                "key", Map.of("id", 1), "values", Map.of("twice", 3)));
+            assertTrue(String.valueOf(computed.get("detail")).contains("computed by Postgres"), String.valueOf(computed));
         }
 
         @Test

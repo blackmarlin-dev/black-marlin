@@ -43,8 +43,10 @@ final class DevUiSql {
                 .ws-tx { display: flex; align-items: center; gap: 8px; padding: 2px 2px 2px 10px; border: 1px solid var(--warn-line); border-radius: 6px; background: var(--warn-bg); color: var(--amber); font-weight: 600; }
                 .ws-tx[hidden] { display: none; }
                 .ws-tx button { min-height: 26px; }
-                #ws-status { font-size: 12px; color: var(--muted); max-width: 32rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                #ws-status { flex: 1 1 4rem; min-width: 0; font-size: 12px; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                 #ws-status.error { color: var(--red); }
+                @media (max-width: 1400px) and (min-width: 1101px) { .t-tools .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+                @media (max-width: 1360px) { .ws-bar:has(.ws-tx:not([hidden])) .ws-limits { display: none; } }
                 .ws-body { display: grid; grid-template-columns: var(--ws-side, 264px) 1px minmax(0, 1fr); min-height: 0; }
                 .ws-side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; background: var(--ground); }
                 .ws-side-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
@@ -181,7 +183,14 @@ final class DevUiSql {
                 .g .g-filters input::placeholder { color: var(--muted); opacity: 0.8; }
                 .r-body.g-scroll { scroll-padding: 40px 0 0 56px; }
                 .t-body.g-scroll { scroll-padding: 74px 0 0 56px; }
-                #ws-table { grid-template-rows: auto minmax(0, 1fr) auto; }
+                #ws-table { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+                #ws-table > .t-head { grid-row: 1; }
+                #ws-table > .t-alert { grid-row: 2; }
+                #ws-table > .t-body { grid-row: 3; }
+                #ws-table > .t-foot { grid-row: 4; }
+                .t-alert { display: flex; align-items: flex-start; gap: 10px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--red) 9%, var(--surface)); box-shadow: inset 3px 0 0 var(--red); }
+                .t-alert[hidden] { display: none; }
+                .t-alert p { flex: 1; margin: 4px 0; color: var(--red); font: 600 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
                 .t-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); }
                 .t-title { margin: 0; font: 600 14px var(--mono); overflow-wrap: anywhere; }
                 .t-title span { color: var(--muted); font-weight: 400; }
@@ -219,13 +228,73 @@ final class DevUiSql {
                 .cell-value { margin: 0; padding: 14px 18px; overflow: auto; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
                 .cell-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px 12px 18px; border-top: 1px solid var(--line); }
                 .cell-foot .hint { flex: 1; font-size: 12px; }
+                .g tr.changed th.rn { box-shadow: inset 3px 0 0 var(--warn-line); color: var(--amber); }
+                .g td.editing { padding: 0; overflow: visible; position: relative; box-shadow: inset 0 0 0 2px var(--blue); background: var(--surface); }
+                .g td.editing input { width: 100%; height: 100%; box-sizing: border-box; padding: 0 44px 0 8px; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; }
+                .g td.saving { opacity: 0.6; }
+                .g .g-null { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); min-height: 0; height: 20px; padding: 0 5px; border-radius: 3px; font: 600 10px var(--mono); color: var(--muted); background: var(--ground); border: 1px solid var(--line); }
+                .g .g-null:hover { color: var(--ink); border-color: var(--control); }
+                .t-tools { display: inline-flex; gap: 6px; }
+                .ws-tx-text { color: inherit; font-weight: 600; text-decoration: underline dotted; text-underline-offset: 3px; }
+                .ws-tx-text:hover { color: inherit; }
+                .ws-changes { position: fixed; z-index: 30; width: min(560px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); box-shadow: 0 10px 28px rgb(0 0 0 / 0.18); }
+                .ws-changes h3 { margin: 0 0 6px; font-size: 13px; }
+                .ws-changes ol { margin: 0; padding-left: 20px; }
+                .ws-changes li { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+                .ws-changes .where { font-weight: 600; }
+                .ws-changes pre { margin: 3px 0 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--ground); color: var(--ink); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+                .cell-edit { margin: 0; padding: 14px 18px; min-height: 240px; border: 0; outline: none; resize: none; background: var(--surface); color: var(--ink); font: 12px/1.6 var(--mono); }
+                .cell-edit:focus-visible { box-shadow: inset 0 0 0 2px var(--blue); }
+                .cell-edit:disabled { color: var(--muted); }
+                .cell-null { display: inline-flex; align-items: center; gap: 6px; font: 600 12px var(--mono); color: var(--muted); }
+                dialog.row-form[open] { display: block; }
+                .row-form form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: min(80vh, 760px); }
+                .row-fields { overflow: auto; padding: 8px 18px; }
+                .rf { display: grid; grid-template-columns: minmax(0, 1.2fr) 7rem minmax(0, 1.6fr); gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+                .rf label { display: grid; gap: 1px; min-width: 0; }
+                .rf label code { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+                .rf label small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+                .rf select, .rf input { height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--control); border-radius: 6px; background: var(--surface); color: var(--ink); font: 12px var(--mono); min-width: 0; }
+                .rf input:disabled, .rf select:disabled { opacity: 0.7; }
+                .rf input::placeholder { color: var(--muted); font-style: italic; }
+                @media (max-width: 640px) { .rf { grid-template-columns: minmax(0, 1fr) 6.5rem; } .rf input { grid-column: 1 / -1; } }
+                .complete { position: fixed; z-index: 40; min-width: 220px; max-width: min(420px, calc(100vw - 16px)); max-height: 240px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); box-shadow: 0 8px 22px rgb(0 0 0 / 0.16); font: 12px/1.4 var(--mono); }
+                .complete li { display: flex; gap: 14px; align-items: baseline; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+                .complete li:hover { background: var(--hover); }
+                .complete li[aria-selected="true"] { background: var(--sel); }
+                .qc-label { color: var(--ink); white-space: nowrap; }
+                .qc-column { color: var(--ink); }
+                .qc-table, .qc-view { color: var(--sx-type); }
+                .qc-schema { color: var(--sx-fn); }
+                .qc-keyword { color: var(--sx-kw); }
+                .qc-detail { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .plan { padding: 10px 16px 16px; }
+                .plan-facts { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+                .plan-tree, .plan-tree ul { margin: 0; padding: 0; list-style: none; }
+                .plan-tree ul { margin-left: 9px; padding-left: 14px; border-left: 1px solid var(--line); }
+                .pn { padding: 2px 0; }
+                .pn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 8px; border-radius: 6px; font: 12px/1.45 var(--mono); }
+                .pn-row:hover { background: var(--hover); }
+                .pn.slow > .pn-row { background: var(--warn-bg); box-shadow: inset 2px 0 0 var(--amber); }
+                .pn-name { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+                .pn-row .grow { flex: 1; }
+                .pn-flag { padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font: 600 11px/18px system-ui, sans-serif; white-space: nowrap; }
+                .pn-flag.slow { border-color: var(--warn-line); color: var(--amber); }
+                .pn-flag.off { border-color: var(--red); color: var(--red); cursor: help; }
+                .pn-bar { width: 72px; height: 6px; border-radius: 3px; background: var(--tint); overflow: hidden; }
+                .pn-bar i { display: block; height: 100%; background: var(--blue); }
+                .pn.slow > .pn-row .pn-bar i { background: var(--amber); }
+                .pn-time { min-width: 72px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+                .pn-rows { min-width: 150px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+                .pn-details { margin: 0 0 2px 8px; padding: 0 8px 4px; color: var(--muted); font: 11.5px/1.55 var(--mono); overflow-wrap: anywhere; }
+                @media (max-width: 640px) { .pn-rows, .pn-time { min-width: 0; text-align: left; } .pn-bar { display: none; } }
                 @media (max-width: 860px) {
                   #sql-section { height: auto; min-height: calc(100vh - 96px); overflow: visible; }
                   .ws-body { grid-template-columns: minmax(0, 1fr); }
                   .ws-side { max-height: 260px; border-bottom: 1px solid var(--line); }
                   .ws-split.v { display: none; }
                   #ws-query { grid-template-rows: auto auto 220px auto minmax(360px, auto); }
-                  #ws-table { grid-template-rows: auto minmax(420px, auto) auto; }
+                  #ws-table { grid-template-rows: auto auto minmax(420px, auto) auto; }
                   .q-tools .hint { display: none; }
                 }
                 @media (max-width: 1100px) and (min-width: 861px) {
@@ -242,13 +311,12 @@ final class DevUiSql {
                     <div class="ws-conn" id="ws-conn"><span class="dot" aria-hidden="true"></span><span>Connecting…</span></div>
                     <span class="chip" id="ws-mode" hidden></span>
                     <span class="ws-limits" id="ws-limits"></span>
-                    <span class="grow"></span>
+                    <span id="ws-status" role="status"></span>
                     <div class="ws-tx" id="ws-tx" role="region" aria-label="Uncommitted changes" hidden>
-                      <span id="ws-tx-text">Uncommitted changes</span>
+                      <button type="button" class="link ws-tx-text" id="ws-tx-text" aria-expanded="false" aria-controls="ws-changes">Uncommitted changes</button>
                       <button type="button" class="sm primary" id="ws-commit">Commit</button>
                       <button type="button" class="sm" id="ws-rollback">Roll back</button>
                     </div>
-                    <span id="ws-status" role="status"></span>
                   </div>
                   <div class="ws-body" id="ws-body">
                     <div class="ws-side">
@@ -284,7 +352,7 @@ final class DevUiSql {
                           <div class="q-gutter" id="q-gutter" aria-hidden="true">1</div>
                           <div class="q-code">
                             <pre aria-hidden="true"><code id="q-hl"></code></pre>
-                            <textarea id="q-sql" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="SQL" aria-describedby="q-keys" aria-multiline="true"></textarea>
+                            <textarea id="q-sql" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="SQL" aria-describedby="q-keys" aria-multiline="true" aria-autocomplete="list" aria-controls="q-complete"></textarea>
                           </div>
                         </div>
                         <div class="ws-split h" id="ws-split-editor" role="separator" aria-orientation="horizontal" aria-label="Resize the editor" tabindex="0"></div>
@@ -295,21 +363,38 @@ final class DevUiSql {
                       </div>
                       <div class="ws-panel" id="ws-table" role="tabpanel" hidden>
                         <div class="t-head" id="t-head"></div>
+                        <div class="t-alert" id="t-alert" role="alert" hidden><p id="t-alert-text"></p><button type="button" class="icon" id="t-alert-close" aria-label="Dismiss the error" title="Dismiss"></button></div>
                         <div class="t-body g-scroll" id="t-body"></div>
                         <div class="t-foot" id="t-foot"></div>
                       </div>
                     </div>
                   </div>
+                  <ul class="complete" id="q-complete" role="listbox" aria-label="Suggestions" hidden></ul>
                   <div class="menu" id="ws-menu" role="menu" aria-label="Copy as" hidden>
                     <button type="button" role="menuitem" data-as="csv" tabindex="-1">CSV</button>
                     <button type="button" role="menuitem" data-as="tsv" tabindex="-1">TSV (pastes into a spreadsheet)</button>
                     <button type="button" role="menuitem" data-as="json" tabindex="-1">JSON</button>
                     <button type="button" role="menuitem" data-as="insert" tabindex="-1">SQL insert statements</button>
                   </div>
+                  <div class="ws-changes" id="ws-changes" role="region" aria-labelledby="ws-changes-title" hidden>
+                    <h3 id="ws-changes-title">Waiting for Commit</h3>
+                    <ol id="ws-changes-list"></ol>
+                  </div>
+                  <dialog class="cell row-form" id="ws-row" aria-labelledby="ws-row-title">
+                    <form method="dialog" id="ws-row-form">
+                      <div class="cell-head"><div class="grow"><h3 id="ws-row-title">Add a row</h3><p id="ws-row-sub"></p></div><button type="button" class="icon" id="ws-row-close" aria-label="Close"></button></div>
+                      <div class="row-fields" id="ws-row-fields"></div>
+                      <div class="cell-foot"><span class="hint" id="ws-row-note" role="alert"></span><button type="button" class="sm" id="ws-row-cancel">Cancel</button><button type="submit" class="sm primary" id="ws-row-save">Add row</button></div>
+                    </form>
+                  </dialog>
                   <dialog class="cell" id="ws-cell" aria-labelledby="ws-cell-title">
                     <div class="cell-head"><div class="grow"><h3 id="ws-cell-title"></h3><p id="ws-cell-sub"></p></div><button type="button" class="icon" id="ws-cell-close" aria-label="Close"></button></div>
                     <pre class="cell-value" id="ws-cell-value" tabindex="0"></pre>
-                    <div class="cell-foot"><span class="hint" id="ws-cell-note"></span><button type="button" class="sm" id="ws-cell-copy">Copy value</button></div>
+                    <textarea class="cell-edit" id="ws-cell-edit" spellcheck="false" aria-labelledby="ws-cell-title" hidden></textarea>
+                    <div class="cell-foot"><span class="hint" id="ws-cell-note"></span>
+                      <label class="cell-null" id="ws-cell-null-label" hidden><input type="checkbox" id="ws-cell-null"> NULL</label>
+                      <button type="button" class="sm" id="ws-cell-copy">Copy value</button>
+                      <button type="button" class="sm primary" id="ws-cell-save" hidden>Save</button></div>
                   </dialog>
                 </section>
             """;
@@ -358,6 +443,7 @@ final class DevUiSql {
                   function status(text, error) {
                     const box = $("ws-status");
                     box.textContent = text;
+                    box.title = text || "";
                     box.className = error ? "error" : "";
                     clearTimeout(statusTimer);
                     if (text && !error) statusTimer = setTimeout(() => { box.textContent = ""; }, 5000);
@@ -570,9 +656,14 @@ final class DevUiSql {
                   /** Inserts text as typing would, so Undo takes it back. */
                   function insert(text) {
                     editor.focus();
-                    if (!document.execCommand("insertText", false, text)) {
-                      editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, "end");
-                      editor.dispatchEvent(new Event("input"));
+                    programmatic = true;
+                    try {
+                      if (!document.execCommand("insertText", false, text)) {
+                        editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, "end");
+                        editor.dispatchEvent(new Event("input"));
+                      }
+                    } finally {
+                      programmatic = false;
                     }
                   }
                   function lineRange() {
@@ -607,6 +698,14 @@ final class DevUiSql {
                   const PAIRS = { "(": ")", "[": "]", "'": "'", '"': '"' };
                   editor.addEventListener("keydown", e => {
                     const mod = e.metaKey || e.ctrlKey;
+                    if (offer) {
+                      const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
+                      if (step) { e.preventDefault(); moveOffer(step); return; }
+                      if ((e.key === "Enter" && !mod) || e.key === "Tab") { e.preventDefault(); accept(); return; }
+                      if (e.key === "Escape") { e.preventDefault(); showOffer(null); return; }
+                      if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") showOffer(null);
+                    }
+                    if (e.key === " " && e.ctrlKey) { e.preventDefault(); showOffer(suggest(true)); return; }
                     if (e.key !== "Escape" && e.key !== "Tab" && e.key !== "Shift") tabReleases = false;
                     if (e.key === "Enter" && mod) { e.preventDefault(); run(e.shiftKey ? "explain" : e.altKey ? "all" : "statement"); return; }
                     if (e.key === "Escape") {
@@ -664,7 +763,7 @@ final class DevUiSql {
                     }
                   });
                   let paramsFrame = 0;
-                  editor.addEventListener("input", () => {
+                  editor.addEventListener("input", e => {
                     const t = current();
                     if (t && t.kind === "query") {
                       t.sql = editor.value;
@@ -673,9 +772,12 @@ final class DevUiSql {
                     }
                     paint();
                     revealCaret();
+                    if (!programmatic && (e.inputType === "insertText" || (e.inputType === "deleteContentBackward" && offer))) showOffer(suggest(false));
+                    else if (offer) showOffer(null);
                     cancelAnimationFrame(paramsFrame);
                     paramsFrame = requestAnimationFrame(renderParams);
                   });
+                  editor.addEventListener("mousedown", () => showOffer(null));
                   ["keyup", "click"].forEach(type => editor.addEventListener(type, () => {
                     cancelAnimationFrame(paramsFrame);
                     paramsFrame = requestAnimationFrame(renderParams);
@@ -683,6 +785,128 @@ final class DevUiSql {
                   editorBox.addEventListener("mousedown", e => {
                     if (e.target === editorBox || e.target === gutter) { e.preventDefault(); editor.focus(); }
                   });
+                  // ---- Completion: keywords, schemas, tables, and the columns of the tables the statement reads.
+                  const offerBox = $("q-complete");
+                  let offer = null;
+                  let programmatic = false;
+                  const SORTED_KEYWORDS = [...KEYWORDS].sort();
+                  /** The tables after from, join, update and into, with their aliases. */
+                  function tablesIn(sql) {
+                    const toks = lex(sql).filter(t => t.t !== "ws" && t.t !== "com");
+                    const text = t => t ? sql.slice(t.s, t.e) : "";
+                    const name = t => !t ? null : t.t === "ident" ? text(t).slice(1, -1).replace(/""/g, '"') : t.t === "word" || t.t === "type" ? text(t).toLowerCase() : null;
+                    const found = [];
+                    for (let i = 0; i < toks.length; i++) {
+                      if (toks[i].t !== "kw" || !["from", "join", "update", "into"].includes(text(toks[i]).toLowerCase())) continue;
+                      let j = i + 1;
+                      while (name(toks[j])) {
+                        let schemaName = null, table = name(toks[j]);
+                        j++;
+                        if (text(toks[j]) === "." && name(toks[j + 1])) { schemaName = table; table = name(toks[j + 1]); j += 2; }
+                        if (toks[j] && text(toks[j]).toLowerCase() === "as") j++;
+                        let alias = null;
+                        if (toks[j] && (toks[j].t === "word" || toks[j].t === "ident")) { alias = name(toks[j]); j++; }
+                        found.push({ schema: schemaName, table, alias });
+                        if (text(toks[j]) !== ",") break;
+                        j++;
+                      }
+                    }
+                    return found;
+                  }
+                  function relFor(ref) {
+                    if (!schema) return null;
+                    const order = ref.schema ? schema.schemas.filter(x => x.name === ref.schema)
+                      : [schema.schemas.find(x => x.name === schema.connection.schema), ...schema.schemas].filter(x => x);
+                    for (const sc of order) {
+                      const t = sc.tables.find(x => x.name === ref.table);
+                      if (t) return t;
+                    }
+                    return null;
+                  }
+                  /** What fits at the caret; null when nothing does, or inside a string or comment. */
+                  function suggest(force) {
+                    if (!schema || editor.selectionEnd !== editor.selectionStart) return null;
+                    const s = editor.value, pos = editor.selectionStart;
+                    const last = lex(s.slice(0, pos)).pop();
+                    if (last && last.e === pos && ["str", "com", "ident", "num", "param"].includes(last.t)) return null;
+                    let from = pos;
+                    while (from > 0 && isPart(code(s, from - 1))) from--;
+                    const prefix = s.slice(from, pos).toLowerCase();
+                    let qualifier = null;
+                    if (s[from - 1] === ".") {
+                      let q = from - 1;
+                      while (q > 0 && isPart(code(s, q - 1))) q--;
+                      qualifier = s.slice(q, from - 1).toLowerCase();
+                    }
+                    if (!force && !prefix && !qualifier) return null;
+                    const stmt = statementAt(s, pos);
+                    const refs = tablesIn(stmt ? s.slice(stmt.s, Math.max(stmt.e, pos)) : s).map(r => ({ ...r, rel: relFor(r) })).filter(r => r.rel);
+                    const items = [];
+                    const add = (label, kind, detail, text) => {
+                      if (label.toLowerCase().startsWith(prefix) && !items.some(i => i.label === label && i.kind === kind)) items.push({ label, kind, detail, text: text || label });
+                    };
+                    if (qualifier) {
+                      const sc = schema.schemas.find(x => x.name === qualifier);
+                      if (sc) sc.tables.forEach(t => add(t.name, t.kind === "view" ? "view" : "table", t.kind, quoteName(t.name)));
+                      const ref = refs.find(r => r.alias === qualifier) || refs.find(r => r.table === qualifier);
+                      const target = ref ? ref.rel : relFor({ table: qualifier });
+                      if (target) target.columns.forEach(c => add(c.name, "column", c.type, quoteName(c.name)));
+                    } else {
+                      // Right after from, join, update, into or table, only a table fits.
+                      const words = lex(s.slice(0, from)).filter(x => x.t === "kw" || x.t === "word" || x.t === "punct" || x.t === "op");
+                      const prev = words.length ? s.slice(words[words.length - 1].s, words[words.length - 1].e).toLowerCase() : "";
+                      const tableOnly = ["from", "join", "update", "into", "table", "truncate"].includes(prev);
+                      if (!tableOnly) refs.forEach(r => r.rel.columns.forEach(c => add(c.name, "column", c.type + " · " + (r.alias || r.table), quoteName(c.name))));
+                      schema.schemas.forEach(sc => sc.tables.forEach(t => {
+                        const here = sc.name === schema.connection.schema;
+                        add(here ? t.name : sc.name + "." + t.name, t.kind === "view" ? "view" : "table", t.kind, (here ? "" : quoteName(sc.name) + ".") + quoteName(t.name));
+                      }));
+                      schema.schemas.forEach(sc => add(sc.name, "schema", "schema", quoteName(sc.name)));
+                      if (prefix && !tableOnly) SORTED_KEYWORDS.forEach(k => add(k, "keyword", "keyword", k));
+                    }
+                    if (!items.length || (!force && items.length === 1 && items[0].label.toLowerCase() === prefix)) return null;
+                    return { from, to: pos, items: items.slice(0, 60), at: 0 };
+                  }
+                  function showOffer(o) {
+                    offer = o;
+                    if (!o) {
+                      offerBox.hidden = true;
+                      editor.removeAttribute("aria-activedescendant");
+                      return;
+                    }
+                    offerBox.replaceChildren(...o.items.map((it, i) => {
+                      const li = el("li", { id: "qc-" + i }, el("span", { className: "qc-" + it.kind + " qc-label" }, it.label), el("span", { className: "qc-detail" }, it.detail));
+                      li.setAttribute("role", "option");
+                      li.setAttribute("aria-selected", String(i === o.at));
+                      li.addEventListener("mousedown", e => { e.preventDefault(); accept(i); });
+                      return li;
+                    }));
+                    offerBox.hidden = false;
+                    const before = editor.value.slice(0, o.from);
+                    const line = before.split("\\n").length - 1, col = o.from - before.lastIndexOf("\\n") - 1;
+                    const box = editorBox.getBoundingClientRect();
+                    const x = box.left + gutter.offsetWidth + 12 + col * (charWidth || 7.8) - editorBox.scrollLeft;
+                    const below = box.top + 10 + (line + 1) * LINE - editorBox.scrollTop + 2;
+                    const height = offerBox.offsetHeight;
+                    offerBox.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - offerBox.offsetWidth - 8))) + "px";
+                    offerBox.style.top = Math.round(below + height > innerHeight - 8 ? below - LINE - height - 4 : below) + "px";
+                    editor.setAttribute("aria-activedescendant", "qc-" + o.at);
+                  }
+                  function moveOffer(d) {
+                    offer.at = (offer.at + d + offer.items.length) % offer.items.length;
+                    [...offerBox.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === offer.at)));
+                    offerBox.children[offer.at].scrollIntoView({ block: "nearest" });
+                    editor.setAttribute("aria-activedescendant", "qc-" + offer.at);
+                  }
+                  function accept(i) {
+                    const o = offer, it = o.items[i === undefined ? o.at : i];
+                    showOffer(null);
+                    editor.setSelectionRange(o.from, o.to);
+                    insert(it.text);
+                  }
+                  editor.addEventListener("blur", () => showOffer(null));
+                  editorBox.addEventListener("scroll", () => showOffer(null));
+
                   /** What Run sends: the selection, or the statement the caret is in, or every statement. */
                   function target(mode) {
                     const s = editor.value;
@@ -861,11 +1085,12 @@ final class DevUiSql {
                     }, 100);
                     const lines = editor.value.slice(0, range.s).split("\\n").length;
                     const last = lines + sql.split("\\n").length - 1;
-                    call("/_marlin/api/data/query", { sql, params, explain: mode === "explain" })
+                    call("/_marlin/api/data/query", { sql, params, explain: mode === "explain", plan: "json" })
                       .then(r => {
                         t.result = { ...r, explain: mode === "explain", at: range.s, lines: lines === last ? "line " + lines : "lines " + lines + "–" + last, pick: null };
                         if (r.error && r.position) t.errorAt = range.s + r.position - 1;
                         pending(r.pending);
+                        if (r.pending && !r.error && mode !== "explain" && isWrite(sql)) logChange(t.title, sql);
                       })
                       .catch(e => { t.result = { failed: e.message }; })
                       .finally(() => {
@@ -959,10 +1184,29 @@ final class DevUiSql {
                     }
                     parts.push(el("span", { className: "r-sum" }, summary + (r.note ? " · " + r.note : "")));
                     parts.push(el("span", { className: "grow" }));
+                    const plan = x ? planJson(x) : null;
+                    if (plan) {
+                      r.planView = r.planView || "tree";
+                      const seg = el("div", { className: "seg" });
+                      seg.setAttribute("role", "tablist");
+                      seg.setAttribute("aria-label", "Plan view");
+                      [["tree", "Tree"], ["text", "Text"]].forEach(([v, label]) => {
+                        const b = el("button", { type: "button", tabIndex: r.planView === v ? 0 : -1 }, label);
+                        b.setAttribute("role", "tab");
+                        b.setAttribute("aria-selected", String(r.planView === v));
+                        b.addEventListener("click", () => { r.planView = v; showResult(t); });
+                        b.addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { r.planView = r.planView === "tree" ? "text" : "tree"; showResult(t); $("r-head").querySelector(".seg [aria-selected=true]").focus(); } });
+                        seg.append(b);
+                      });
+                      const copyPlan = el("button", { type: "button", className: "sm" }, icon("copy"), "Copy plan");
+                      copyPlan.addEventListener("click", () => copy(planText(plan[0]), "Copied the plan as text."));
+                      parts.push(seg, copyPlan);
+                    }
                     if (x && x.columns && x.columns.length && !isPlan(x)) parts.push(copyButton(() => ({ columns: x.columns, rows: x.sorted || x.rows, table: guessTable(editor.value.slice(r.at)) })));
                     head.replaceChildren(...parts);
                     if (view && view.notices) { body.replaceChildren(el("ul", { className: "r-msgs" }, ...view.notices.map(m => el("li", {}, m)))); return; }
                     if (!x) { body.replaceChildren(el("div", { className: "r-changed" }, "Done: the statement returned nothing.")); return; }
+                    if (plan) { body.replaceChildren(r.planView === "text" ? el("pre", { className: "r-plan" }, planText(plan[0])) : planTree(plan[0])); return; }
                     if (isPlan(x)) { body.replaceChildren(el("pre", { className: "r-plan" }, x.rows.map(row => row[0]).join("\\n"))); return; }
                     if (x.updated !== undefined) { body.replaceChildren(el("div", { className: "r-changed" }, plural(x.updated, "row") + " changed." + (r.pending ? " Commit or roll back above." : ""))); return; }
                     if (!x.columns.length) { body.replaceChildren(el("div", { className: "r-changed" }, "Done.")); return; }
@@ -972,6 +1216,81 @@ final class DevUiSql {
                     body.replaceChildren(...[grid.node, x.more ? el("p", { className: "r-cap" }, "The console sends the first " + x.rows.length.toLocaleString()
                       + " rows. Add a limit or a where clause, or raise marlin.dev.console.max-rows.") : null].filter(c => c));
                   }
+                  // ---- Plans: Postgres' JSON plan as a tree, each step with its own time; or as psql prints it.
+                  function planJson(x) {
+                    if (!isPlan(x) || x.rows.length !== 1 || typeof x.rows[0][0] !== "string" || !x.rows[0][0].startsWith("[")) return null;
+                    try { return JSON.parse(x.rows[0][0]); } catch { return null; }
+                  }
+                  const stepTotal = n => (n["Actual Total Time"] || 0) * (n["Actual Loops"] || 0);
+                  const stepSelf = n => Math.max(0, stepTotal(n) - (n.Plans || []).reduce((a, c) => a + stepTotal(c), 0));
+                  function stepName(n) {
+                    let name = n["Node Type"];
+                    const join = n["Join Type"];
+                    if (join && join !== "Inner") name = name.endsWith(" Join") ? name.slice(0, -5) + " " + join + " Join" : name + " " + join + " Join";
+                    if (n["Strategy"] && n["Node Type"] === "Aggregate" && n["Strategy"] !== "Plain") name = { Hashed: "HashAggregate", Sorted: "GroupAggregate", Mixed: "MixedAggregate" }[n["Strategy"]] || name;
+                    if (n["Index Name"]) name += (n["Node Type"] === "Bitmap Index Scan" ? " on " : " using ") + n["Index Name"];
+                    if (n["Relation Name"]) name += " on " + n["Relation Name"] + (n["Alias"] && n["Alias"] !== n["Relation Name"] ? " " + n["Alias"] : "");
+                    else if (n["CTE Name"]) name += " on " + n["CTE Name"];
+                    return name;
+                  }
+                  const DETAILS = ["Index Cond", "Recheck Cond", "Hash Cond", "Merge Cond", "Join Filter", "Filter", "Sort Key", "Group Key", "Sort Method"];
+                  function stepDetails(n) {
+                    const out = DETAILS.filter(k => n[k] !== undefined).map(k => k + ": " + (Array.isArray(n[k]) ? n[k].join(", ") : n[k]));
+                    if (n["Rows Removed by Filter"]) out.push("Rows Removed by Filter: " + n["Rows Removed by Filter"].toLocaleString());
+                    if (n["Shared Hit Blocks"] || n["Shared Read Blocks"]) out.push("Buffers: shared hit=" + (n["Shared Hit Blocks"] || 0) + (n["Shared Read Blocks"] ? " read=" + n["Shared Read Blocks"] : ""));
+                    return out;
+                  }
+                  function planText(top) {
+                    const analyzed = top.Plan["Actual Total Time"] !== undefined;
+                    const lines = [];
+                    const walk = (n, depth) => {
+                      const pad = depth ? " ".repeat(depth * 6 - 4) : "";
+                      let line = pad + (depth ? "->  " : "") + stepName(n) + "  (cost=" + n["Startup Cost"].toFixed(2) + ".." + n["Total Cost"].toFixed(2) + " rows=" + n["Plan Rows"] + " width=" + n["Plan Width"] + ")";
+                      if (analyzed) line += n["Actual Loops"] ? " (actual time=" + n["Actual Startup Time"].toFixed(3) + ".." + n["Actual Total Time"].toFixed(3) + " rows=" + n["Actual Rows"] + " loops=" + n["Actual Loops"] + ")" : " (never executed)";
+                      lines.push(line);
+                      stepDetails(n).forEach(d => lines.push(pad + (depth ? "      " : "  ") + d));
+                      (n.Plans || []).forEach(c => walk(c, depth + 1));
+                    };
+                    walk(top.Plan, 0);
+                    if (top["Planning Time"] !== undefined) lines.push("Planning Time: " + top["Planning Time"].toFixed(3) + " ms");
+                    if (top["Execution Time"] !== undefined) lines.push("Execution Time: " + top["Execution Time"].toFixed(3) + " ms");
+                    return lines.join("\\n");
+                  }
+                  function planTree(top) {
+                    const root = top.Plan;
+                    const analyzed = root["Actual Total Time"] !== undefined;
+                    const all = [];
+                    const collect = n => { all.push(n); (n.Plans || []).forEach(collect); };
+                    collect(root);
+                    const slowest = analyzed && all.length > 1 ? all.reduce((a, b) => stepSelf(b) > stepSelf(a) ? b : a) : null;
+                    const whole = top["Execution Time"] || stepTotal(root) || 1;
+                    // Under a Limit, a step that stopped early returns fewer rows than planned: that's not a bad estimate.
+                    const node = (n, limited) => {
+                      const flags = [];
+                      if (n === slowest && stepSelf(n) > 0) flags.push(el("span", { className: "pn-flag slow" }, "slowest step"));
+                      if (analyzed && n["Actual Loops"]) {
+                        const got = n["Actual Rows"], guess = n["Plan Rows"], f = Math.max(got, 1) / Math.max(guess, 1);
+                        if (f >= 10 || (f <= 0.1 && !limited)) flags.push(el("span", { className: "pn-flag off", title: "Postgres guessed " + guess.toLocaleString() + " rows and got " + got.toLocaleString() + ". Stale statistics (run analyze) or a condition it can't estimate." },
+                          "estimate off " + Math.round(f >= 1 ? f : 1 / f).toLocaleString() + "×"));
+                      }
+                      if (analyzed && !n["Actual Loops"]) flags.push(el("span", { className: "pn-flag" }, "never ran"));
+                      const share = analyzed ? Math.min(100, stepSelf(n) / whole * 100) : 0;
+                      const bar = el("span", { className: "pn-bar", title: share.toFixed(1) + "% of the time" }, el("i", { style: "width:" + Math.max(share, share > 0 ? 1 : 0) + "%" }));
+                      bar.setAttribute("aria-hidden", "true");
+                      const rows = analyzed ? (n["Actual Loops"] ? n["Actual Rows"].toLocaleString() + " rows" + (n["Actual Loops"] > 1 ? " × " + n["Actual Loops"].toLocaleString() + " loops" : "") + " · est. " + n["Plan Rows"].toLocaleString() : "est. " + n["Plan Rows"].toLocaleString() + " rows")
+                        : "est. " + n["Plan Rows"].toLocaleString() + " rows · cost " + n["Total Cost"].toFixed(2);
+                      const time = analyzed ? el("span", { className: "pn-time" }, ms(stepSelf(n)) + ((n.Plans || []).length ? " own" : "")) : null;
+                      const details = stepDetails(n);
+                      return el("li", { className: "pn" + (n === slowest ? " slow" : "") },
+                        el("div", { className: "pn-row" }, el("span", { className: "pn-name" }, stepName(n)), ...flags, el("span", { className: "grow" }), analyzed ? bar : null, time, el("span", { className: "pn-rows" }, rows)),
+                        details.length ? el("div", { className: "pn-details" }, ...details.map(d => el("div", {}, d))) : null,
+                        (n.Plans || []).length ? el("ul", {}, ...n.Plans.map(c => node(c, limited || n["Node Type"] === "Limit"))) : null);
+                    };
+                    const facts = analyzed ? "Planning " + ms(top["Planning Time"] || 0) + " · execution " + ms(top["Execution Time"] || 0) + ". Each step shows its own time, without the steps under it."
+                      : "Not run: these are Postgres' estimates. Writes are off, so a statement that changes data is only planned.";
+                    return el("div", { className: "plan" }, el("p", { className: "plan-facts" }, facts), el("ul", { className: "plan-tree" }, node(root, false)));
+                  }
+
                   const guessTable = sql => { const m = /\\bfrom\\s+((?:"[^"]+"|[\\w$]+)(?:\\.(?:"[^"]+"|[\\w$]+))?)/i.exec(sql || ""); return m ? m[1] : "my_table"; };
             """;
 
@@ -1008,6 +1327,8 @@ final class DevUiSql {
                   /**
                    * A grid of rows: opts has columns, rows, first (the first row's number), label, table (for
                    * insert statements), sort and onSort; filters and onFilter add a filter row; keys marks key columns.
+                   * With canEdit (a reason a cell can't change, or null) and onEdit (returns a promise), cells edit in
+                   * place; onDelete removes the selected row; marked says which rows to flag as changed.
                    */
                   function makeGrid(opts) {
                     const id = "g" + ++gridSeq;
@@ -1074,6 +1395,7 @@ final class DevUiSql {
                       const frag = document.createDocumentFragment();
                       rows.forEach((row, r) => {
                         const tr = document.createElement("tr");
+                        if (opts.marked && opts.marked(row)) tr.className = "changed";
                         const th = document.createElement("th");
                         th.className = "rn";
                         th.scope = "row";
@@ -1123,19 +1445,74 @@ final class DevUiSql {
                       td.scrollIntoView({ block: "nearest", inline: "nearest" });
                     }
                     const valueAt = (r, k) => rows[r][k];
+                    const where = r => "row " + (first + r);
+                    const long = (v, c) => v !== null && (/^jsonb?$|^xml$/.test(c.type || "") || String(v).length > 120 || String(v).includes("\\n"));
+                    let editing = false;
+                    /** Edits a cell: in place, or in the inspector for long text and JSON. A reason it can't goes to the status bar. */
+                    function edit(r, k, typed) {
+                      if (!opts.onEdit || r < 0) return false;
+                      const reason = opts.canEdit(r, k);
+                      if (reason) { status(reason, true); return true; }
+                      const column = columns[k], v = valueAt(r, k);
+                      const save = value => opts.onEdit(r, k, value).finally(() => { editing = false; fill(); select(r, k); table.focus({ preventScroll: true }); });
+                      if (long(v, column) && typed === undefined) {
+                        inspect(column, v, where(r), { nullable: opts.nullable ? opts.nullable(k) : true, save });
+                        return true;
+                      }
+                      const td = cellAt(r, k);
+                      editing = true;
+                      td.classList.add("editing");
+                      const input = el("input", { type: "text", value: typed !== undefined ? typed : v === null ? "" : String(v), spellcheck: false, autocomplete: "off" });
+                      input.setAttribute("aria-label", "New value for " + column.name + ", " + where(r) + (v === null ? ", now NULL" : "") + ". Enter saves, Escape cancels.");
+                      const nullable = opts.nullable ? opts.nullable(k) : true;
+                      const toNull = nullable ? el("button", { type: "button", className: "g-null", tabIndex: -1, title: "Set to NULL" }, "NULL") : null;
+                      td.replaceChildren(...[input, toNull].filter(x => x));
+                      input.focus();
+                      if (typed === undefined) input.select(); else input.setSelectionRange(input.value.length, input.value.length);
+                      let done = false;
+                      const finish = (keep, value, next) => {
+                        if (done) return;
+                        done = true;
+                        const same = value === (v === null ? null : String(v)) || (v === null && value === "");
+                        if (!keep || same) {
+                          editing = false;
+                          fill();
+                          select(r, next ? k + 1 : k);
+                          table.focus({ preventScroll: true });
+                          return;
+                        }
+                        input.disabled = true;
+                        td.classList.add("saving");
+                        save(value).then(() => { if (next) select(r, k + 1); });
+                      };
+                      input.addEventListener("keydown", e => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") { e.preventDefault(); finish(true, input.value); }
+                        if (e.key === "Escape") { e.preventDefault(); finish(false); }
+                        if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); finish(true, input.value, true); }
+                      });
+                      input.addEventListener("blur", () => setTimeout(() => finish(true, input.value), 0));
+                      if (toNull) {
+                        toNull.addEventListener("mousedown", e => e.preventDefault());
+                        toNull.addEventListener("click", () => finish(true, null));
+                      }
+                      return true;
+                    }
                     tbody.addEventListener("click", e => {
                       const td = e.target.closest("td");
-                      if (!td) return;
+                      if (!td || td.classList.contains("editing")) return;
                       select(td.parentElement.sectionRowIndex, td.cellIndex - 1);
                       table.focus({ preventScroll: true });
                     });
                     tbody.addEventListener("dblclick", e => {
                       const td = e.target.closest("td");
-                      if (td) inspect(columns[td.cellIndex - 1], valueAt(td.parentElement.sectionRowIndex, td.cellIndex - 1), "row " + (first + td.parentElement.sectionRowIndex));
+                      if (!td || td.classList.contains("editing")) return;
+                      const r = td.parentElement.sectionRowIndex, k = td.cellIndex - 1;
+                      if (!(opts.onEdit && !opts.canEdit(r, k) && edit(r, k))) inspect(columns[k], valueAt(r, k), where(r));
                     });
                     table.addEventListener("focus", () => { if (!active && (rows.length || columns.length)) select(rows.length ? 0 : -1, 0); });
                     table.addEventListener("keydown", e => {
-                      if (!active || e.target !== table) return;
+                      if (!active || e.target !== table || editing) return;
                       const page = Math.max(1, Math.floor((table.parentElement.clientHeight - 80) / 28));
                       const mod = e.metaKey || e.ctrlKey;
                       const moves = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1], PageDown: [page, 0], PageUp: [-page, 0] };
@@ -1143,7 +1520,14 @@ final class DevUiSql {
                       if (e.key === "Home") { e.preventDefault(); select(mod ? 0 : active.r, 0); return; }
                       if (e.key === "End") { e.preventDefault(); select(mod ? rows.length - 1 : active.r, columns.length - 1); return; }
                       if ((e.key === "Enter" || e.key === " ") && active.r < 0) { e.preventDefault(); if (opts.onSort) cycleSort(active.k); return; }
-                      if (e.key === "Enter" && active.r >= 0) { e.preventDefault(); inspect(columns[active.k], valueAt(active.r, active.k), "row " + (first + active.r)); return; }
+                      if ((e.key === "Enter" || e.key === "F2") && active.r >= 0) {
+                        e.preventDefault();
+                        if (!(opts.onEdit && edit(active.r, active.k))) inspect(columns[active.k], valueAt(active.r, active.k), where(active.r));
+                        return;
+                      }
+                      if (e.key === " " && active.r >= 0) { e.preventDefault(); inspect(columns[active.k], valueAt(active.r, active.k), where(active.r)); return; }
+                      if ((e.key === "Delete" || (e.key === "Backspace" && mod)) && active.r >= 0 && opts.onDelete) { e.preventDefault(); opts.onDelete(active.r); return; }
+                      if (opts.onEdit && active.r >= 0 && e.key.length === 1 && !mod && !e.altKey && !opts.canEdit(active.r, active.k)) { e.preventDefault(); edit(active.r, active.k, e.key); return; }
                       if (mod && e.key.toLowerCase() === "c" && active.r >= 0 && !String(window.getSelection())) {
                         e.preventDefault();
                         const v = valueAt(active.r, active.k);
@@ -1154,7 +1538,14 @@ final class DevUiSql {
                     setSort(sort);
                     return {
                       node: table,
-                      update(next, start) { rows = next; first = start; fill(); },
+                      update(next, start, keep) {
+                        const at = active;
+                        rows = next;
+                        first = start;
+                        fill();
+                        if (keep && at && rows.length) select(Math.min(at.r, rows.length - 1), at.k);
+                      },
+                      selected: () => active && active.r >= 0 ? active.r : null,
                       setSort
                     };
                   }
@@ -1230,7 +1621,9 @@ final class DevUiSql {
                   document.addEventListener("pointerdown", e => { if (!menu.hidden && !menu.contains(e.target) && !(menuFor && menuFor.button.contains(e.target))) closeMenu(false); });
                   const dialog = $("ws-cell");
                   let inspected = "";
-                  function inspect(column, value, where) {
+                  let saving = null;
+                  /** Shows a value in full; with edit (nullable, save), it can be changed too. */
+                  function inspect(column, value, where, edit) {
                     let text = value === null ? "NULL" : String(value);
                     inspected = value === null ? "" : text;
                     const cut = /… \\((\\d+) (characters|bytes)\\)$/.exec(text);
@@ -1240,8 +1633,33 @@ final class DevUiSql {
                     $("ws-cell-value").textContent = text;
                     $("ws-cell-note").textContent = cut ? (cut[2] === "bytes" ? "The console sends the first 32 bytes of a bytea value; this one has " + Number(cut[1]).toLocaleString() + "."
                       : "The console sends the first 2,000 characters of a value; this one has " + Number(cut[1]).toLocaleString() + ". Select it with substring() to see the rest.") : "";
+                    saving = edit || null;
+                    const area = $("ws-cell-edit"), none = $("ws-cell-null");
+                    $("ws-cell-value").hidden = !!edit;
+                    area.hidden = !edit;
+                    $("ws-cell-save").hidden = !edit;
+                    $("ws-cell-null-label").hidden = !(edit && edit.nullable);
+                    if (edit) {
+                      area.value = value === null ? "" : text;
+                      none.checked = value === null;
+                      area.disabled = none.checked;
+                      $("ws-cell-note").textContent = "Saved in the open transaction; Commit makes it stick. " + (MOD + "↵ saves.");
+                    }
                     dialog.showModal();
+                    if (edit) area.focus();
                   }
+                  function saveCell() {
+                    if (!saving) return;
+                    const edit = saving;
+                    saving = null;
+                    const value = $("ws-cell-null").checked ? null : $("ws-cell-edit").value;
+                    dialog.close();
+                    edit.save(value);
+                  }
+                  $("ws-cell-null").addEventListener("change", e => { $("ws-cell-edit").disabled = e.target.checked; });
+                  $("ws-cell-save").addEventListener("click", saveCell);
+                  $("ws-cell-edit").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveCell(); } });
+                  dialog.addEventListener("close", () => { saving = null; });
                   $("ws-cell-close").append(icon("x"));
                   $("ws-cell-close").addEventListener("click", () => dialog.close());
                   $("ws-cell-copy").addEventListener("click", () => copy(inspected, "Copied the value."));
@@ -1443,9 +1861,24 @@ final class DevUiSql {
                       const sql = t.page && t.page.sql ? t.page.sql : "select * from " + quoteName(t.schema) + "." + quoteName(t.table) + " limit 100";
                       openQuery(sql + ";", t.page && t.page.params ? t.page.params : [], false);
                     });
+                    const rules = r ? rulesOf(t) : null;
+                    let tools = null;
+                    if (rules && t.view === "data") {
+                      if (rules.readOnly) {
+                        tools = el("span", { className: "chip", title: rules.readOnly }, "Read only", el("span", { className: "sr" }, ": " + rules.readOnly));
+                      } else {
+                        const add = el("button", { type: "button", className: "sm", title: "Add a row" }, icon("plus"), el("span", { className: "lbl" }, "Add row"));
+                        add.addEventListener("click", () => openRowForm(t, null));
+                        const dup = el("button", { type: "button", className: "sm", title: "Copy the selected row into a new one" }, icon("copy"), el("span", { className: "lbl" }, "Duplicate"));
+                        dup.addEventListener("click", () => { const at = t.grid && t.grid.selected(); if (at === null || at === undefined) status("Select a cell in the row to copy first.", true); else openRowForm(t, t.page.rows[at]); });
+                        const del = el("button", { type: "button", className: "sm", title: "Delete the selected row (Delete key)" }, icon("x"), el("span", { className: "lbl" }, "Delete"));
+                        del.addEventListener("click", () => removeRow(t, t.grid ? t.grid.selected() : null));
+                        tools = el("span", { className: "t-tools" }, add, dup, del);
+                      }
+                    }
                     head.replaceChildren(...[el("h3", { className: "t-title" }, el("span", {}, t.schema + "."), t.table),
                       el("span", { className: "t-facts" }, facts), entity ? el("a", { href: "#data/entities/" + encodeURIComponent(entity.name), className: "t-facts" }, entity.name + " entity") : null,
-                      views, el("span", { className: "grow" }), t.view === "data" ? refresh : null, asSql].filter(c => c));
+                      views, el("span", { className: "grow" }), tools, t.view === "data" ? refresh : null, asSql].filter(c => c));
                     if (!schema) { $("t-body").replaceChildren(el("p", { className: "ws-empty" }, "Loading the schema…")); $("t-foot").replaceChildren(); return; }
                     if (!r) {
                       $("t-body").replaceChildren(el("div", { className: "t-error" }, el("p", { className: "ws-empty error" }, "There's no table or view " + t.schema + "." + t.table
@@ -1490,7 +1923,7 @@ final class DevUiSql {
                           t.grid.update(page.rows, t.offset + 1);
                           t.grid.setSort(t.sort[0] || null);
                         } else {
-                          const grid = makeGrid({ columns: page.columns, rows: page.rows, first: t.offset + 1, label: t.schema + "." + t.table + " rows", keys: page.key,
+                          const grid = makeGrid({ ...gridEditing(t), columns: page.columns, rows: page.rows, first: t.offset + 1, label: t.schema + "." + t.table + " rows", keys: page.key,
                             sort: t.sort[0] || null, onSort: sort => { t.sort = sort ? [sort] : []; t.offset = 0; save(); loadRows(t); },
                             filters: t.filters || {}, onFilter: (column, text) => { t.filters = { ...t.filters, [column]: text }; if (!text) delete t.filters[column]; t.offset = 0; save(); loadRows(t); } });
                           grid.names = page.columns.map(c => c.name).join(",");
@@ -1563,11 +1996,193 @@ final class DevUiSql {
                     $("t-body").replaceChildren(el("div", { className: "t-struct" }, ...out));
                   }
 
+                  // ---- Changing rows (ADR 0074): each change runs by primary key in the console's transaction and waits for Commit.
+                  const changes = [];
+                  const changedKeys = new Map();
+                  const literal = v => v === null || v === undefined ? "null" : /^-?(0|[1-9]\\d*)(\\.\\d+)?$/.test(String(v)) ? String(v) : "'" + String(v).replace(/'/g, "''") + "'";
+                  /** The statement as it ran, its values written in, for the list of changes. */
+                  function inline(sql, params) {
+                    let k = 0, last = 0, out = "";
+                    for (const t of lex(sql)) {
+                      if (t.t === "param" && sql[t.s] === "?") { out += sql.slice(last, t.s) + literal(params[k++]); last = t.e; }
+                    }
+                    return out + sql.slice(last);
+                  }
+                  function logChange(where, sql) {
+                    changes.push({ where, sql });
+                    renderChanges();
+                  }
+                  function renderChanges() {
+                    const n = changes.length;
+                    $("ws-tx-text").textContent = "Uncommitted changes" + (n ? " (" + n + ")" : "");
+                    $("ws-changes-list").replaceChildren(...changes.map(c => el("li", {}, el("span", { className: "where" }, c.where), el("pre", {}, c.sql))));
+                    if (!n) showChanges(false);
+                  }
+                  function showChanges(on) {
+                    const panel = $("ws-changes"), button = $("ws-tx-text");
+                    if (on && !changes.length) { status("The changes came from statements this browser didn't run, so there's no list. Commit or roll back.", false); return; }
+                    panel.hidden = !on;
+                    button.setAttribute("aria-expanded", String(on));
+                    if (on) {
+                      const box = $("ws-tx").getBoundingClientRect();
+                      panel.style.top = Math.round(box.bottom + 6) + "px";
+                      panel.style.right = Math.round(Math.max(8, innerWidth - box.right)) + "px";
+                    }
+                  }
+                  $("ws-tx-text").addEventListener("click", () => showChanges($("ws-changes").hidden));
+                  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("ws-changes").hidden) { showChanges(false); $("ws-tx-text").focus(); } });
+                  document.addEventListener("pointerdown", e => { if (!$("ws-changes").hidden && !$("ws-changes").contains(e.target) && e.target !== $("ws-tx-text")) showChanges(false); });
+                  function forgetChanges() {
+                    changes.length = 0;
+                    changedKeys.clear();
+                    renderChanges();
+                    const t = current();
+                    if (t && t.kind === "table" && t.grid && t.page) t.grid.update(t.page.rows, t.offset + 1, true);
+                  }
+                  const WRITES = /\\b(insert|update|delete|merge)\\b/i;
+                  function isWrite(sql) {
+                    const first = lex(sql).find(t => t.t !== "ws" && t.t !== "com");
+                    const word = first ? sql.slice(first.s, first.e).toLowerCase() : "";
+                    return !["select", "values", "table", "show", "explain"].includes(word) && (word !== "with" || WRITES.test(sql));
+                  }
+                  /** What a table tab may change: a reason it's read-only, or null; its key; its columns by name. */
+                  function rulesOf(t) {
+                    const r = rel(t.schema, t.table);
+                    const cols = new Map((r ? r.columns : []).map(c => [c.name, c]));
+                    const key = r ? r.primaryKey : [];
+                    const table = r && (r.kind === "table" || r.kind === "partitioned table");
+                    const readOnly = !(settings && settings.writes) ? "Writes are off. Set marlin.dev.console.writes: true in application-dev.yml to change rows here."
+                      : !table ? t.table + " is a " + (r ? r.kind : "view") + ", so its rows can't be changed here."
+                      : !key.length ? t.table + " has no primary key, so a row can't be picked out safely. Change it with SQL in a query tab." : null;
+                    const computed = c => !!c && (c.generated || c.identity === "always");
+                    return { r, cols, key, readOnly, computed };
+                  }
+                  const tableKey = t => t.schema + "." + t.table;
+                  function keyOf(t, row) {
+                    const names = t.page.columns.map(c => c.name);
+                    return Object.fromEntries(rulesOf(t).key.map(k => [k, row[names.indexOf(k)]]));
+                  }
+                  function markRow(t, row) {
+                    const set = changedKeys.get(tableKey(t)) || new Set();
+                    set.add(JSON.stringify(keyOf(t, row)));
+                    changedKeys.set(tableKey(t), set);
+                  }
+                  function change(t, body) {
+                    tableAlert(null);
+                    return call("/_marlin/api/data/edit", { schema: t.schema, table: t.table, ...body }).then(res => {
+                      if (res.error) { pending(res.pending); throw new Error(res.error + (res.detail ? " " + res.detail : "") + (res.hint ? " " + res.hint : "") + (res.note ? "\\n" + res.note : "")); }
+                      pending(true);
+                      logChange(t.table, inline(res.sql, res.params));
+                      return res;
+                    });
+                  }
+                  function gridEditing(t) {
+                    const rules = rulesOf(t);
+                    if (rules.readOnly) return {};
+                    const names = () => t.page.columns.map(c => c.name);
+                    return {
+                      nullable: k => { const c = rules.cols.get(names()[k]); return !c || c.nullable; },
+                      canEdit: (r, k) => {
+                        const name = names()[k], c = rules.cols.get(name), v = t.page.rows[r][k];
+                        if (rules.computed(c)) return name + " is computed by Postgres, so it can't be set.";
+                        if (t.page.columns[k].type === "bytea") return "Change bytea values with SQL in a query tab.";
+                        if (typeof v === "string" && /… \\((\\d+) (characters|bytes)\\)$/.test(v)) return "This value was cut for display, so it can't be edited here. Use an update in a query tab.";
+                        return null;
+                      },
+                      onEdit: (r, k, value) => {
+                        const row = t.page.rows[r], name = names()[k];
+                        return change(t, { op: "update", key: keyOf(t, row), values: { [name]: value } }).then(res => {
+                          if (res.row) t.page.rows[r] = res.row;
+                          markRow(t, t.page.rows[r]);
+                          t.grid.update(t.page.rows, t.offset + 1, true);
+                          status("Changed " + name + " in row " + (t.offset + r + 1) + "; waits for Commit.", false);
+                        }).catch(e => tableAlert(e.message));
+                      },
+                      onDelete: r => removeRow(t, r),
+                      marked: row => { const set = changedKeys.get(tableKey(t)); return !!set && set.has(JSON.stringify(keyOf(t, row))); }
+                    };
+                  }
+                  /** A failed change, in full, above the rows until dismissed or the next change. */
+                  function tableAlert(text) {
+                    const box = $("t-alert");
+                    box.hidden = !text;
+                    $("t-alert-text").textContent = text || "";
+                  }
+                  $("t-alert-close").append(icon("x"));
+                  $("t-alert-close").addEventListener("click", () => { tableAlert(null); const t = current(); if (t && t.grid) t.grid.node.focus({ preventScroll: true }); });
+                  function removeRow(t, r) {
+                    if (r === null || r === undefined) { status("Select a cell in the row to delete first.", true); return; }
+                    const row = t.page.rows[r];
+                    change(t, { op: "delete", key: keyOf(t, row) }).then(() => {
+                      t.page.rows.splice(r, 1);
+                      t.page.total = Math.max(0, t.page.total - 1);
+                      t.grid.update(t.page.rows, t.offset + 1, true);
+                      footer(t);
+                      status("Deleted row " + (t.offset + r + 1) + ". Roll back brings it back; Commit makes it final.", false);
+                    }).catch(e => tableAlert(e.message));
+                  }
+                  /** The form for a new row, empty or copied from base (Duplicate). */
+                  const rowDialog = $("ws-row");
+                  let rowFor = null;
+                  function openRowForm(t, base) {
+                    const rules = rulesOf(t);
+                    rowFor = t;
+                    $("ws-row-title").textContent = base ? "Duplicate a row" : "Add a row";
+                    $("ws-row-sub").textContent = t.schema + "." + t.table + " · runs in the open transaction, so it waits for Commit";
+                    $("ws-row-note").textContent = "";
+                    $("ws-row-save").textContent = base ? "Add the copy" : "Add row";
+                    const names = t.page ? t.page.columns.map(c => c.name) : [];
+                    $("ws-row-fields").replaceChildren(...rules.r.columns.map((c, i) => {
+                      const id = "ws-rf-" + i;
+                      const computed = rules.computed(c);
+                      const keyWithDefault = rules.key.includes(c.name) && (c.default || c.identity);
+                      const v = base && names.includes(c.name) ? base[names.indexOf(c.name)] : undefined;
+                      let mode = computed ? "computed" : (base && !keyWithDefault && v !== undefined) ? (v === null ? "null" : "value") : (c.default || c.identity || c.nullable) ? "default" : "value";
+                      const select = el("select", { id: id + "-m", disabled: computed });
+                      select.setAttribute("aria-label", "How to set " + c.name);
+                      (computed ? [["computed", "Computed"]] : [["value", "Value"], ["default", "Default"]].concat(c.nullable ? [["null", "NULL"]] : []))
+                        .forEach(([value, label]) => select.append(el("option", { value, textContent: label, selected: value === mode })));
+                      const input = el("input", { id, type: "text", spellcheck: false, autocomplete: "off", value: mode === "value" && v !== undefined && v !== null ? String(v) : "", disabled: mode !== "value" });
+                      input.dataset.column = c.name;
+                      const hint = () => { input.placeholder = { computed: "set by Postgres", default: c.identity ? "next identity value" : c.default ? c.default : "NULL (no default)", null: "NULL", value: "" }[select.value]; };
+                      hint();
+                      select.addEventListener("change", () => { input.disabled = select.value !== "value"; hint(); if (!input.disabled) input.focus(); });
+                      const facts = [c.type, c.nullable ? null : "not null", c.identity ? "identity" : c.default ? "default " + c.default : null, rules.key.includes(c.name) ? "primary key" : null].filter(x => x).join(" · ");
+                      return el("div", { className: "rf" }, el("label", { htmlFor: id }, el("code", {}, c.name), el("small", {}, facts)), select, input);
+                    }));
+                    rowDialog.showModal();
+                    const firstOpen = $("ws-row-fields").querySelector("input:not(:disabled)");
+                    (firstOpen || $("ws-row-save")).focus();
+                  }
+                  $("ws-row-close").append(icon("x"));
+                  $("ws-row-close").addEventListener("click", () => rowDialog.close());
+                  $("ws-row-cancel").addEventListener("click", () => rowDialog.close());
+                  $("ws-row-form").addEventListener("submit", e => {
+                    e.preventDefault();
+                    const t = rowFor;
+                    const values = {};
+                    $("ws-row-fields").querySelectorAll(".rf").forEach(f => {
+                      const mode = f.querySelector("select").value, input = f.querySelector("input");
+                      if (mode === "value") values[input.dataset.column] = input.value;
+                      if (mode === "null") values[input.dataset.column] = null;
+                    });
+                    $("ws-row-save").setAttribute("aria-disabled", "true");
+                    change(t, { op: "insert", values }).then(() => {
+                      rowDialog.close();
+                      status("Added a row to " + t.table + ". It waits for Commit.", false);
+                      if (current() === t) loadRows(t);
+                    }).catch(err => { $("ws-row-note").textContent = err.message; $("ws-row-note").className = "hint error"; })
+                      .finally(() => $("ws-row-save").removeAttribute("aria-disabled"));
+                  });
+
                   // ---- Uncommitted changes, from any response.
                   function pending(on) {
                     if (on === undefined) return;
                     $("ws-tx").hidden = !on;
-                    if (on) $("ws-tx-text").textContent = "Uncommitted changes";
+                    if (!on && changes.length) {
+                      forgetChanges();
+                      status("The open transaction was rolled back (a statement failed, or it waited too long), so the changes are gone.", true);
+                    }
                     $("ws-tx").title = "This transaction changed data. Your queries see the change; nobody else does until you commit. Without a decision it's rolled back after "
                       + (settings ? settings.pendingMinutes : 2) + " minutes.";
                   }
@@ -1576,7 +2191,7 @@ final class DevUiSql {
                     button.setAttribute("aria-disabled", "true");
                     fetch("/_marlin/api/data/" + (commit ? "commit" : "rollback"), { method: "POST", headers: HEADERS })
                       .then(r => r.ok ? null : r.json().then(p => { throw new Error(p.detail || "HTTP " + r.status); }, () => { throw new Error("HTTP " + r.status); }))
-                      .then(() => { pending(false); status(commit ? "Committed: the changes are saved." : "Rolled back: nothing was saved.", false); refreshOpenTable(); })
+                      .then(() => { forgetChanges(); pending(false); status(commit ? "Committed: the changes are saved." : "Rolled back: nothing was saved.", false); refreshOpenTable(); })
                       .catch(e => { pending(false); status(e.message, true); })
                       .finally(() => button.removeAttribute("aria-disabled"));
                   }

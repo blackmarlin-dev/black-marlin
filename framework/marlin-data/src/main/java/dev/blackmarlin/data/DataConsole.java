@@ -44,6 +44,8 @@ final class DataConsole {
     static final long PENDING_MINUTES = 2;
     private static final String EXPLAIN_ANALYZE = "explain (analyze, buffers) ";
     private static final String EXPLAIN = "explain ";
+    private static final String EXPLAIN_ANALYZE_JSON = "explain (analyze, buffers, format json) ";
+    private static final String EXPLAIN_JSON = "explain (format json) ";
 
     record Settings(boolean writes, Duration timeout, int maxRows) {
 
@@ -111,7 +113,7 @@ final class DataConsole {
                 throw new HttpStatusException(400, "Send the SQL to run as {\"sql\": \"select ...\"}.");
             }
             List<Object> params = body.get("params") instanceof List<?> list ? new ArrayList<>(list) : List.of();
-            ctx.json(run(text.strip(), params, Boolean.TRUE.equals(body.get("explain"))));
+            ctx.json(run(text.strip(), params, Boolean.TRUE.equals(body.get("explain")), "json".equals(body.get("plan"))));
         }, "marlin-data#console-query");
         app.internalRoute(HttpMethod.POST, "/_marlin/api/data/cancel", ctx -> {
             guard(ctx, "cancel a query");
@@ -143,6 +145,10 @@ final class DataConsole {
             guard(ctx, "browse rows");
             ctx.json(browse(ConsoleSchema.TableRows.of(body(ctx), settings.maxRows())));
         }, "marlin-data#console-rows");
+        app.internalRoute(HttpMethod.POST, "/_marlin/api/data/edit", ctx -> {
+            guard(ctx, "change a row");
+            ctx.json(edit(ConsoleSchema.Change.of(body(ctx))));
+        }, "marlin-data#console-edit");
         app.onShutdown("marlin-data console", this::close);
     }
 
@@ -169,6 +175,11 @@ final class DataConsole {
      * or {@link #rollback()}, and later queries run inside it, so the change can be checked first.
      */
     Map<String, Object> run(String sql, List<Object> params, boolean explain) {
+        return run(sql, params, explain, false);
+    }
+
+    /** As {@link #run(String, List, boolean)}; with {@code json}, a plan comes as Postgres' JSON, whole, for the plan tree. */
+    Map<String, Object> run(String sql, List<Object> params, boolean explain, boolean json) {
         if (!running.tryLock()) {
             throw new HttpStatusException(409, "A query is still running. Wait for it, or cancel it.");
         }
@@ -192,22 +203,24 @@ final class DataConsole {
                     // explain analyze runs the statement: inside a savepoint, so it changes nothing.
                     savepoint(c, "savepoint marlin_explain");
                     try {
-                        shift = EXPLAIN_ANALYZE.length();
-                        results.add(execute(c, EXPLAIN_ANALYZE + sql, params, notices).getFirst());
+                        String prefix = json ? EXPLAIN_ANALYZE_JSON : EXPLAIN_ANALYZE;
+                        shift = prefix.length();
+                        results.add(execute(c, prefix + sql, params, notices, !json).getFirst());
                     } catch (SQLException e) {
                         if (!"25006".equals(e.getSQLState())) {
                             throw e;
                         }
                         // A write can't be analyzed in a read-only transaction: show the plan without running it.
                         savepoint(c, "rollback to savepoint marlin_explain");
-                        shift = EXPLAIN.length();
-                        results.add(execute(c, EXPLAIN + sql, params, notices).getFirst());
+                        String prefix = json ? EXPLAIN_JSON : EXPLAIN;
+                        shift = prefix.length();
+                        results.add(execute(c, prefix + sql, params, notices, !json).getFirst());
                         note = "This changes data and writes are off, so it wasn't run: this is the plan without timings.";
                     }
                     savepoint(c, "rollback to savepoint marlin_explain");
                     keep = pending;
                 } else {
-                    results.addAll(execute(c, sql, params, notices));
+                    results.addAll(execute(c, sql, params, notices, true));
                     keep = settings.writes() && changed(c);
                 }
             } catch (SQLException e) {
@@ -259,7 +272,7 @@ final class DataConsole {
                 current = s;
                 ConsoleSchema.bind(s, page.params());
                 try (ResultSet rs = s.executeQuery()) {
-                    out = rows(rs, ask.limit());
+                    out = rows(rs, ask.limit(), true);
                 }
             } finally {
                 current = null;
@@ -286,6 +299,93 @@ final class DataConsole {
             out.put("params", page.params());
             return out;
         });
+    }
+
+    /**
+     * Changes one row from a table tab (ADR 0074), in the console's transaction, so it waits for
+     * Commit like any write. Behind a savepoint: a change that fails undoes only itself.
+     */
+    Map<String, Object> edit(ConsoleSchema.Change change) {
+        if (!settings.writes()) {
+            throw new HttpStatusException(409, "Writes are off, so rows can't be changed. Set marlin.dev.console.writes: true in"
+                + " application-dev.yml and restart the app.");
+        }
+        if (!running.tryLock()) {
+            throw new HttpStatusException(409, "A query is still running. Wait for it, or cancel it.");
+        }
+        try {
+            Connection c = connection();
+            long start = System.nanoTime();
+            boolean inside = pending;
+            boolean ok = false;
+            try {
+                if (inside) {
+                    timeout(c);
+                } else {
+                    begin(c, false);
+                }
+                savepoint(c, "savepoint marlin_edit");
+                ConsoleSchema.Page page = ConsoleSchema.edit(c, change);
+                Map<String, Object> out = new LinkedHashMap<>();
+                int count;
+                try (PreparedStatement s = c.prepareStatement(page.sql())) {
+                    current = s;
+                    ConsoleSchema.bind(s, page.params());
+                    if (s.execute()) {
+                        try (ResultSet rs = s.getResultSet()) {
+                            Map<String, Object> rows = rows(rs, 2, true);
+                            @SuppressWarnings("unchecked")
+                            List<Object> list = (List<Object>) rows.get("rows");
+                            count = list.size();
+                            out.put("columns", rows.get("columns"));
+                            out.put("row", list.isEmpty() ? null : list.getFirst());
+                        }
+                    } else {
+                        count = s.getUpdateCount();
+                    }
+                } finally {
+                    current = null;
+                }
+                if (count != 1) {
+                    throw new HttpStatusException(409, count == 0
+                        ? "No row of " + change.schema() + "." + change.table() + " has that key now: it was changed or deleted. Reload the rows."
+                        : "That changed " + count + " rows, not one, so it was undone. Check the table's primary key.");
+                }
+                savepoint(c, "release savepoint marlin_edit");
+                ok = true;
+                if (!pending) {
+                    expired = false;
+                }
+                pending = true;
+                out.put("sql", page.sql());
+                out.put("params", page.params());
+                out.put("ms", millis(System.nanoTime() - start));
+                out.put("pending", true);
+                return out;
+            } catch (SQLException e) {
+                Map<String, Object> failed = failure(e, 0, start);
+                failed.put("note", inside ? "Only this change was undone; the others still wait for Commit." : null);
+                failed.put("pending", inside);
+                return failed;
+            } finally {
+                if (!ok) {
+                    if (inside) {
+                        try {
+                            savepoint(c, "rollback to savepoint marlin_edit");
+                        } catch (SQLException e) {
+                            rollback(c);
+                            pending = false;
+                        }
+                    } else {
+                        rollback(c);
+                        pending = false;
+                    }
+                }
+                lastUsed = System.nanoTime();
+            }
+        } finally {
+            running.unlock();
+        }
     }
 
     private interface Look {
@@ -409,7 +509,8 @@ final class DataConsole {
         }
     }
 
-    private List<Map<String, Object>> execute(Connection c, String sql, List<Object> params, List<String> notices) throws SQLException {
+    private List<Map<String, Object>> execute(Connection c, String sql, List<Object> params, List<String> notices, boolean cut)
+            throws SQLException {
         List<Map<String, Object>> results = new ArrayList<>();
         // Without parameters, a plain statement: a ? in the SQL (such as jsonb's ? operator) stays SQL.
         Statement s = params.isEmpty() ? c.createStatement() : c.prepareStatement(sql);
@@ -431,7 +532,7 @@ final class DataConsole {
             while (true) {
                 if (rows) {
                     try (ResultSet rs = s.getResultSet()) {
-                        results.add(rows(rs, settings.maxRows()));
+                        results.add(rows(rs, settings.maxRows(), cut));
                     }
                 } else {
                     int count = s.getUpdateCount();
@@ -454,7 +555,7 @@ final class DataConsole {
         return results;
     }
 
-    private static Map<String, Object> rows(ResultSet rs, int limit) throws SQLException {
+    private static Map<String, Object> rows(ResultSet rs, int limit, boolean cut) throws SQLException {
         ResultSetMetaData meta = rs.getMetaData();
         int n = meta.getColumnCount();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -470,7 +571,7 @@ final class DataConsole {
             if (rows.size() < limit) {
                 List<Object> row = new ArrayList<>(n);
                 for (int i = 1; i <= n; i++) {
-                    row.add(cell(rs, meta, i));
+                    row.add(cell(rs, meta, i, cut));
                 }
                 rows.add(row);
             } else if (++more >= COUNT_LIMIT) {
@@ -486,7 +587,7 @@ final class DataConsole {
     }
 
     /** A value as psql would show it: numbers and booleans as such, bytea as hex, the rest as Postgres writes it. */
-    private static Object cell(ResultSet rs, ResultSetMetaData meta, int i) throws SQLException {
+    private static Object cell(ResultSet rs, ResultSetMetaData meta, int i, boolean cut) throws SQLException {
         String type = meta.getColumnTypeName(i);
         switch (type) {
             case "bool" -> {
@@ -515,7 +616,7 @@ final class DataConsole {
             }
             default -> {
                 String v = rs.getString(i);
-                return v == null || v.length() <= CELL_LIMIT ? v : v.substring(0, CELL_LIMIT) + "… (" + v.length() + " characters)";
+                return v == null || !cut || v.length() <= CELL_LIMIT ? v : v.substring(0, CELL_LIMIT) + "… (" + v.length() + " characters)";
             }
         }
     }

@@ -1,6 +1,6 @@
 # 0074. The Dev UI's SQL workspace, and a retouch of the Dev UI
 
-**Status:** accepted, W1 built · **Date:** 2026-12-26 · **Amends:** [0042](0042-dev-ui-data-section.md) · **Builds on:** [0071](0071-the-docs-site.md)
+**Status:** accepted, W1 and W2 built · **Date:** 2026-12-26 · **Amends:** [0042](0042-dev-ui-data-section.md) · **Builds on:** [0071](0071-the-docs-site.md)
 
 ## Context
 ADR 0042 gave the Dev UI a SQL console with careful limits. It uses a connection of its own,
@@ -179,6 +179,55 @@ notices.
 - **Checked** in Chrome at 1440, 1280, 900 and 500 pixels wide in both themes: running, errors,
   table tabs, structure, the inspector, writes with Commit, and keyboard use of the tree, the grid,
   the tabs and the Copy as menu.
+
+## W2 as built
+- **One change per request.** `POST /_marlin/api/data/edit` takes `{schema, table, op, key,
+  values}` and runs one `update ... returning *`, `insert ... returning *` or `delete`, built from
+  `pg_catalog`'s names, quoted, with values as untyped parameters (JSON and lists written as JSON
+  text). It refuses, with the fix in the message:
+  - writes off (409);
+  - views (409);
+  - tables without a primary key (409);
+  - a key that isn't the whole primary key (400);
+  - columns Postgres computes, generated or `generated always` identity (400).
+
+  A change that matches no row (changed or deleted since the page loaded) is undone and answered
+  with 409 and "Reload the rows."
+- **A failed change undoes only itself.** Each change runs behind a savepoint, `marlin_edit`, in
+  the open transaction. That differs from statements typed in a query tab, where a failure rolls
+  back everything, as in psql. Clicking a cell to fix a typo shouldn't throw away the other edits.
+  The error stays above the rows, with Postgres' detail and hint, until it's dismissed or the next
+  change.
+- **The list of changes** is the **Uncommitted changes** button in the top bar. It shows each
+  statement with its values inlined for reading, table edits and writes typed in query tabs alike,
+  and empties on Commit, on Roll back and when the server reports the transaction gone.
+- **Editing** starts with a double-click, Enter, F2 or a printable key; Enter saves, Esc cancels,
+  Tab saves and moves right. Long values, `json`, `jsonb` and `xml` open the inspector as an
+  editor with a NULL checkbox. Cut values (`… (n characters)`) and `bytea` can't be edited in the
+  grid; the status line says to use a query tab. Delete removes one row, the selected one, not a
+  selection of several.
+- **Add row and Duplicate** share a form: for each column, a value, the column's default or NULL,
+  with the default shown as the field's placeholder. Duplicate leaves out a primary key with a
+  default or identity.
+- **Completion** reads the schema the page already has; it adds no endpoint. It finds the
+  statement's tables and aliases (`from`, `join`, `update`, `into`, comma lists) and offers, at
+  most 60:
+  - after `alias.`, that table's columns;
+  - after `from`, `join`, `update`, `into`, `table` or `truncate`, tables and views only;
+  - elsewhere, the statement's columns, then tables, schemas and keywords.
+
+  The list is an ARIA listbox tied to the editor with `aria-activedescendant`, so focus stays in
+  the editor. It stays shut inside strings, comments and quoted names.
+- **Plans.** `query` takes `plan: "json"` and then explains with `format json`. The tree shows each
+  step's own time (its total times loops, less its children's), a bar for its share of the
+  execution time, and actual against estimated rows. A step under a `Limit` that returned fewer
+  rows than planned isn't flagged, since the Limit stopped it early. Estimated-only plans (writes
+  off and a statement that changes data) say so and show costs. **Text** prints the same JSON as
+  psql would; **Copy plan** copies that.
+- **Checked** in Chrome at 1440, 1280, 1000, 900 and 500 pixels wide, in both themes: editing a
+  cell, a failed edit keeping the others, a foreign-key error on delete, Add row, Duplicate, the
+  jsonb editor, Commit, a view opening read-only, completion after aliases and `join`, and plans
+  with a real 40× misestimate.
 
 ## Not doing
 - Schema editing in a form, import and export, saved queries shared with a team, ER diagrams, or

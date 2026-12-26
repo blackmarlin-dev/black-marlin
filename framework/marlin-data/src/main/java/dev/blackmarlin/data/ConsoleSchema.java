@@ -260,20 +260,29 @@ final class ConsoleSchema {
     record Page(String sql, String count, List<String> params, List<String> key) {
     }
 
-    /** Checks the table and its columns against the catalog, then writes the page's SQL. */
-    static Page page(Connection c, TableRows ask) throws SQLException {
+    /** A table as the catalog has it: its columns, primary key in order, kind, and the columns Postgres computes. */
+    record TableInfo(List<String> columns, List<String> key, String kind, Set<String> computed) {
+
+        boolean table() {
+            return "r".equals(kind) || "p".equals(kind);
+        }
+    }
+
+    /** Looks the table up in the catalog; a name it doesn't have is a 404 that says to refresh. */
+    static TableInfo info(Connection c, String schema, String table) throws SQLException {
         List<String> columns = new ArrayList<>();
         Map<Integer, String> key = new java.util.TreeMap<>();
+        Set<String> computed = new java.util.HashSet<>();
         String kind = null;
         try (PreparedStatement s = c.prepareStatement("""
-                select a.attname, array_position(pk.indkey::int2[], a.attnum), c.relkind
+                select a.attname, array_position(pk.indkey::int2[], a.attnum), c.relkind, a.attgenerated <> '' or a.attidentity = 'a'
                 from pg_class c join pg_namespace n on n.oid = c.relnamespace
                 join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
                 left join pg_index pk on pk.indrelid = c.oid and pk.indisprimary
                 where n.nspname = ? and c.relname = ? and %s
                 order by a.attnum""".formatted(KINDS))) {
-            s.setString(1, ask.schema());
-            s.setString(2, ask.table());
+            s.setString(1, schema);
+            s.setString(2, table);
             try (ResultSet rs = s.executeQuery()) {
                 while (rs.next()) {
                     columns.add(rs.getString(1));
@@ -282,13 +291,24 @@ final class ConsoleSchema {
                         key.put(at, rs.getString(1));
                     }
                     kind = rs.getString(3);
+                    if (rs.getBoolean(4)) {
+                        computed.add(rs.getString(1));
+                    }
                 }
             }
         }
         if (columns.isEmpty()) {
-            throw new HttpStatusException(404, "There's no table or view " + ask.schema() + "." + ask.table()
+            throw new HttpStatusException(404, "There's no table or view " + schema + "." + table
                 + ". It may have been dropped or renamed: refresh the schema.");
         }
+        return new TableInfo(columns, List.copyOf(key.values()), kind, computed);
+    }
+
+    /** Checks the table and its columns against the catalog, then writes the page's SQL. */
+    static Page page(Connection c, TableRows ask) throws SQLException {
+        TableInfo info = info(c, ask.schema(), ask.table());
+        List<String> columns = info.columns();
+        String kind = info.kind();
         StringBuilder where = new StringBuilder();
         List<String> params = new ArrayList<>();
         for (Filter f : ask.filters()) {
@@ -316,7 +336,7 @@ final class ConsoleSchema {
             sorted.add(o.column());
         }
         // The key last, so a page always holds the same rows; without one, a table's physical order.
-        List<String> keyColumns = List.copyOf(key.values());
+        List<String> keyColumns = info.key();
         for (String k : keyColumns) {
             if (!sorted.contains(k)) {
                 order.add(quote(k));
@@ -330,6 +350,108 @@ final class ConsoleSchema {
             + " limit " + ask.limit() + (ask.offset() > 0 ? " offset " + ask.offset() : "");
         String count = "select count(*) from (select 1 from " + from + " limit " + (COUNT_LIMIT + 1) + ") counted";
         return new Page(sql, count, params, keyColumns);
+    }
+
+    /**
+     * One change to a row from a table tab (ADR 0074): an update or delete picks the row by its whole
+     * primary key; an insert gives the values it has, and the rest take their defaults.
+     */
+    record Change(String schema, String table, String op, Map<String, Object> key, Map<String, Object> values) {
+
+        static Change of(Map<?, ?> body) {
+            if (!(body.get("schema") instanceof String schema) || !(body.get("table") instanceof String table)) {
+                throw new HttpStatusException(400, "Send the table as {\"schema\": \"public\", \"table\": \"orders\"}.");
+            }
+            if (!(body.get("op") instanceof String op) || !Set.of("update", "insert", "delete").contains(op)) {
+                throw new HttpStatusException(400, "Send \"op\": \"update\", \"insert\" or \"delete\".");
+            }
+            return new Change(schema, table, op, strings(body.get("key")), strings(body.get("values")));
+        }
+
+        private static Map<String, Object> strings(Object value) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            if (value instanceof Map<?, ?> map) {
+                map.forEach((k, v) -> out.put(String.valueOf(k), v));
+            }
+            return out;
+        }
+    }
+
+    /** The statement a change runs: parameterised, built from names the catalog confirmed. */
+    static Page edit(Connection c, Change change) throws SQLException {
+        TableInfo info = info(c, change.schema(), change.table());
+        String name = change.schema() + "." + change.table();
+        if (!info.table()) {
+            throw new HttpStatusException(409, name + " is a view, not a table, so its rows can't be changed here. Change the tables it reads.");
+        }
+        if (info.key().isEmpty() && !"insert".equals(change.op())) {
+            throw new HttpStatusException(409, name + " has no primary key, so a row can't be picked out safely. Change it with SQL in a"
+                + " query tab, or give the table a primary key.");
+        }
+        List<String> params = new ArrayList<>();
+        String from = quote(change.schema()) + "." + quote(change.table());
+        if (!"insert".equals(change.op()) && !change.key().keySet().equals(new java.util.HashSet<>(info.key()))) {
+            throw new HttpStatusException(400, "Pick the row by its whole primary key: " + String.join(", ", info.key()) + ".");
+        }
+        String sql = switch (change.op()) {
+            case "update" -> {
+                if (change.values().isEmpty()) {
+                    throw new HttpStatusException(400, "Send the columns to change in \"values\".");
+                }
+                List<String> set = new ArrayList<>();
+                change.values().forEach((column, value) -> {
+                    set.add(writable(info, column, name) + " = ?");
+                    params.add(text(value));
+                });
+                yield "update " + from + " set " + String.join(", ", set) + where(info, change, params) + " returning *";
+            }
+            case "insert" -> {
+                if (change.values().isEmpty()) {
+                    yield "insert into " + from + " default values returning *";
+                }
+                List<String> names = new ArrayList<>();
+                change.values().forEach((column, value) -> {
+                    names.add(writable(info, column, name));
+                    params.add(text(value));
+                });
+                yield "insert into " + from + " (" + String.join(", ", names) + ") values ("
+                    + String.join(", ", java.util.Collections.nCopies(names.size(), "?")) + ") returning *";
+            }
+            default -> "delete from " + from + where(info, change, params);
+        };
+        return new Page(sql, null, params, info.key());
+    }
+
+    private static String where(TableInfo info, Change change, List<String> params) {
+        List<String> parts = new ArrayList<>();
+        for (String k : info.key()) {
+            Object v = change.key().get(k);
+            if (v == null) {
+                throw new HttpStatusException(400, "The key column " + k + " can't be null: a primary key never is.");
+            }
+            parts.add(quote(k) + " = ?");
+            params.add(text(v));
+        }
+        return " where " + String.join(" and ", parts);
+    }
+
+    private static String writable(TableInfo info, String column, String name) {
+        if (!info.columns().contains(column)) {
+            throw new HttpStatusException(400, name + " has no column " + column + ". Refresh the schema; it may have changed.");
+        }
+        if (info.computed().contains(column)) {
+            throw new HttpStatusException(400, column + " is computed by Postgres (generated, or an identity that's always generated),"
+                + " so it can't be set. Leave it out.");
+        }
+        return quote(column);
+    }
+
+    /** A value as text for an untyped parameter: JSON objects and arrays as JSON, the rest as they print. */
+    private static String text(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return value instanceof Map<?, ?> || value instanceof List<?> ? dev.blackmarlin.core.json.Json.write(value) : String.valueOf(value);
     }
 
     private static String known(List<String> columns, String column, TableRows ask) {
