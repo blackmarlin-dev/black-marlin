@@ -177,7 +177,7 @@ public final class Sessions implements Authenticator, dev.blackmarlin.core.spi.V
 
     @Override
     public String hint() {
-        return "sign in for a session cookie, or send an Authorization header";
+        return "sign in for a session cookie";
     }
 
     @Override
