@@ -82,11 +82,22 @@ unique value per operation, and the same value when it retries. Black Marlin run
 once and replays the stored response for retries.
 
 ```java
-@Post
-@Status(201)
-@Idempotent
-public Payment charge(@Body ChargeRequest request) {
-    return payments.charge(request);
+@Authenticated
+@Controller("/payments")
+public class PaymentsController {
+
+    private final PaymentService payments;
+
+    public PaymentsController(PaymentService payments) {
+        this.payments = payments;
+    }
+
+    @Post
+    @Status(201)
+    @Idempotent
+    public Payment charge(@Body ChargeRequest request) {
+        return payments.charge(request);
+    }
 }
 ```
 

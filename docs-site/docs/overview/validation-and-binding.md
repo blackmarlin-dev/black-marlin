@@ -123,10 +123,20 @@ public final class TenantResolver implements ParamResolver<Tenant> {
 Use it in any controller method:
 
 ```java
-@Get("/invoices")
 @Authenticated
-public List<Invoice> invoices(@CurrentTenant Tenant tenant) {
-    return invoiceService.forTenant(tenant);
+@Controller("/invoices")
+public class InvoicesController {
+
+    private final InvoiceService invoices;
+
+    public InvoicesController(InvoiceService invoices) {
+        this.invoices = invoices;
+    }
+
+    @Get
+    public List<Invoice> list(@CurrentTenant Tenant tenant) {
+        return invoices.forTenant(tenant);
+    }
 }
 ```
 

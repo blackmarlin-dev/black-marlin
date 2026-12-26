@@ -18,14 +18,35 @@ public final class DatabaseModule {
         return Db.builder().fromConfig(config, "db").build();
     }
 }
+```
 
-List<User> users = db.query("select id, name from users", r -> new User(r.getObject(1, UUID.class), r.getString(2)));
+Modules that import `DatabaseModule` can inject `Db`:
 
-db.inTransaction(tx -> {
-    tx.update("update accounts set balance = balance - ? where id = ?", amount, from);
-    tx.update("update accounts set balance = balance + ? where id = ?", amount, to);
-    return null;
-});
+```java
+@Injectable
+public class Balances {
+
+    private final Db db;
+
+    public Balances(Db db) {
+        this.db = db;
+    }
+
+    public List<User> users() {
+        return db.query("select id, name from users",
+            r -> new User(r.getObject(1, UUID.class), r.getString(2)));
+    }
+
+    public void transfer(UUID from, UUID to, BigDecimal amount) {
+        db.inTransaction(tx -> {
+            tx.update("update accounts set balance = balance - ? where id = ?",
+                amount, from);
+            tx.update("update accounts set balance = balance + ? where id = ?",
+                amount, to);
+            return null;
+        });
+    }
+}
 ```
 
 `Db` sends an enum parameter by its constant's name. For an enum with `@Stored` codes, pass

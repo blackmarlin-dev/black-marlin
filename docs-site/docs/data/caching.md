@@ -122,7 +122,7 @@ result isn't written as JSON at all:
 ```java
 @Get("/products/{id}")
 public Product product(@Param long id) {
-    return catalogue.product(id);   // @Cached("products")
+    return catalogue.product(id);   // the Catalogue above; product() is @Cached
 }
 ```
 
@@ -148,7 +148,24 @@ code, routes or jobs. See [Changes made elsewhere](../apis/typescript-client.md#
 Inject `Caches` to evict from code that has no annotation, such as a message handler:
 
 ```java
-caches.evict("products", id);      // the key parameters, in order
+@Injectable
+public class PriceUpdates {
+
+    private final Caches caches;
+
+    public PriceUpdates(Caches caches) {
+        this.caches = caches;
+    }
+
+    public void priceChanged(long id) {
+        caches.evict("products", id);      // the key parameters, in order
+    }
+}
+```
+
+It also empties a cache and reports on them all:
+
+```java
 caches.clear("products");
 caches.stats();                    // hits, misses, bypasses and evictions per cache
 ```

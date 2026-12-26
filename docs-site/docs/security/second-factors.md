@@ -46,6 +46,7 @@ For `email` and `sms`, first post the challenge and method to `/auth/sign-in/sen
 switch on the result:
 
 ```java
+// accounts is the Accounts that AccountsModule provides
 switch (accounts.signIn(email, password)) {
     case Accounts.Tokens tokens -> ...
     case Accounts.SecondFactorRequired required -> ...   // required.challenge(), required.methods()

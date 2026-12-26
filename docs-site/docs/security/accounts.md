@@ -53,10 +53,27 @@ The controller is yours to change; the rules are in `Accounts`:
   again, someone has a copy, so every token from that sign-in is revoked and both the thief and
   the user must sign in again. Other devices stay signed in.
 
+Inject `Accounts`, which `AccountsModule` provides, to manage accounts from code:
+
 ```java
-accounts.setRoles(accountId, Set.of("ADMIN"));     // in the next access token
-accounts.setDisabled(accountId, true);             // can't sign in; refresh tokens revoked
-accounts.signOutEverywhere(accountId);
+@Injectable
+public class UserAdmin {
+
+    private final Accounts accounts;
+
+    public UserAdmin(Accounts accounts) {
+        this.accounts = accounts;
+    }
+
+    public void suspend(String accountId) {
+        accounts.setDisabled(accountId, true);   // can't sign in; refresh tokens revoked
+        accounts.signOutEverywhere(accountId);
+    }
+
+    public void makeAdmin(String accountId) {
+        accounts.setRoles(accountId, Set.of("ADMIN"));   // in the next access token
+    }
+}
 ```
 
 Roles on the account go into its tokens. To manage roles and permissions in the database
@@ -66,13 +83,25 @@ instead, use `marlin add access`: the account id is the subject `AccessAdmin` gr
 `ApiKeyAuthenticator` that reads them, so services can call with `X-Api-Key`:
 
 ```java
-@Post("/api-keys")
-@Roles("ADMIN")
-@Status(201)
-public Map<String, String> issue(@Body IssueKey request) {
-    IssuedApiKeys.Issued issued = keys.issue(request.name(),
-        new Principal("service:" + request.service(), Set.of("SERVICE"), Set.of(), Map.of()), null);
-    return Map.of("id", issued.id(), "key", issued.key());      // shown once; only the hash is kept
+@Controller("/api-keys")
+public class ApiKeysController {
+
+    private final IssuedApiKeys keys;
+
+    public ApiKeysController(IssuedApiKeys keys) {
+        this.keys = keys;
+    }
+
+    @Post
+    @Roles("ADMIN")
+    @Status(201)
+    public Map<String, String> issue(@Body IssueKey request) {
+        var service = new Principal("service:" + request.service(),
+            Set.of("SERVICE"), Set.of(), Map.of());
+        IssuedApiKeys.Issued issued = keys.issue(request.name(), service, null);
+        // the key is shown once; only its hash is kept
+        return Map.of("id", issued.id(), "key", issued.key());
+    }
 }
 ```
 

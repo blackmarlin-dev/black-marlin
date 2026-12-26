@@ -29,10 +29,34 @@ instead of reading as the other's.
 Encryptor encryptor(Config config) {
     return Encryptor.require(config);                // fails at startup without keys, naming the fix
 }
+```
 
-String sealed = encryptor.encrypt(token, "integrations.github-token");
-String token = encryptor.decrypt(sealed, "integrations.github-token");
-String lookup = encryptor.index(email, "invites.email");   // a keyed hash, to find equal values
+Then inject it where values are sealed and opened:
+
+```java
+@Injectable
+public class GithubTokens {
+
+    private final Encryptor encryptor;
+
+    public GithubTokens(Encryptor encryptor) {
+        this.encryptor = encryptor;
+    }
+
+    public String seal(String token) {
+        return encryptor.encrypt(token, "integrations.github-token");
+    }
+
+    public String open(String sealed) {
+        return encryptor.decrypt(sealed, "integrations.github-token");
+    }
+}
+```
+
+`index` gives a keyed hash, to find rows with an equal value without decrypting them:
+
+```java
+String lookup = encryptor.index(email, "invites.email");
 ```
 
 The keys are the same ones [encrypted columns](../data/encrypted-columns.md) use, under

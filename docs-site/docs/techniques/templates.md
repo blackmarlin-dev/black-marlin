@@ -42,6 +42,12 @@ public final class TemplateModule {
 @Authenticated
 public class OrdersController {
 
+    private final Orders orders;   // the orders repository
+
+    public OrdersController(Orders orders) {
+        this.orders = orders;
+    }
+
     @Get
     public View list() {
         return View.of("orders/list").with("orders", orders.findAll());

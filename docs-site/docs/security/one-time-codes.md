@@ -11,11 +11,29 @@ writes `otp/OtpModule`, which provides `OneTimeCodes` on the database, and the
 `marlin_one_time_codes` migration if it isn't there. Inject `OneTimeCodes` where you need it:
 
 ```java
-OneTimeCodes.Issued issued = codes.issue("verify-email", account.id());
-mailer.send(Email.to(address).subject("Confirm your email").text("Your code is " + issued.code()));
-...
-if (!codes.verify("verify-email", account.id(), submitted)) {
-    throw new HttpStatusException(400, "That code isn't right, or it expired.");
+@Injectable
+public class EmailVerification {
+
+    private final OneTimeCodes codes;
+    private final Mailer mailer;
+
+    public EmailVerification(OneTimeCodes codes, Mailer mailer) {
+        this.codes = codes;
+        this.mailer = mailer;
+    }
+
+    public void send(String accountId, String address) {
+        OneTimeCodes.Issued issued = codes.issue("verify-email", accountId);
+        mailer.send(Email.to(address)
+            .subject("Confirm your email")
+            .text("Your code is " + issued.code()));
+    }
+
+    public void confirm(String accountId, String submitted) {
+        if (!codes.verify("verify-email", accountId, submitted)) {
+            throw new HttpStatusException(400, "That code isn't right, or it expired.");
+        }
+    }
 }
 ```
 

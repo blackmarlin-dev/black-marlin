@@ -69,6 +69,14 @@ once, such as one welcome email per user.
 ```java
 public class Mailer {
 
+    private static final Logger log = LoggerFactory.getLogger(Mailer.class);
+
+    private final SmtpClient smtp;   // your own mail client
+
+    public Mailer(SmtpClient smtp) {
+        this.smtp = smtp;
+    }
+
     @Worker("emails")
     public void send(WelcomeEmail email) {
         smtp.send(email.to(), "Welcome, " + email.name());
@@ -185,9 +193,19 @@ Use a [scheduled job](scheduler.md) that adds to the queue. An id per run keeps 
 added twice when several instances run the schedule:
 
 ```java
-@Cron("0 0 2 * * *")
-public void nightly(JobContext run) {
-    reports.job(new NightlyReport()).id("nightly:" + run.scheduledAt()).add();
+@Injectable
+public class NightlyReports {
+
+    private final Queue<NightlyReport> reports;
+
+    public NightlyReports(Queues queues) {
+        this.reports = queues.of("reports", NightlyReport.class);
+    }
+
+    @Cron("0 0 2 * * *")
+    public void nightly(JobContext run) {
+        reports.job(new NightlyReport()).id("nightly:" + run.scheduledAt()).add();
+    }
 }
 ```
 

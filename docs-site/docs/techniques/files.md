@@ -14,10 +14,20 @@ Return a `Download` from a route:
 ```java
 import dev.blackmarlin.core.http.Download;
 
-@Get("/invoices/{id}.pdf")
 @Authenticated
-public Download invoice(@Param UUID id) {
-    return Download.file(invoices.pdfPath(id)).filename("invoice-" + id + ".pdf");
+@Controller("/invoices")
+public class InvoicesController {
+
+    private final InvoiceFiles invoices;   // your own service that renders PDFs
+
+    public InvoicesController(InvoiceFiles invoices) {
+        this.invoices = invoices;
+    }
+
+    @Get("/{id}.pdf")
+    public Download invoice(@Param UUID id) {
+        return Download.file(invoices.pdfPath(id)).filename("invoice-" + id + ".pdf");
+    }
 }
 ```
 
@@ -78,12 +88,25 @@ public record NewAvatar(
     @NotNull @MaxSize("5MB") @ContentType({"image/png", "image/jpeg", "image/webp"}) Upload image) {
 }
 
-@Post("/avatars")
-@Status(201)
 @Authenticated
-public Avatar upload(@Form NewAvatar form, @CurrentUser User user) {
-    Path saved = form.image().transferTo(avatarsDir.resolve(user.id() + "." + form.image().extension()));
-    return avatars.save(user, form.caption(), saved);
+@Controller("/avatars")
+public class AvatarsController {
+
+    private static final Path AVATARS_DIR = Path.of("data/avatars");
+
+    private final Avatars avatars;   // your own repository
+
+    public AvatarsController(Avatars avatars) {
+        this.avatars = avatars;
+    }
+
+    @Post
+    @Status(201)
+    public Avatar upload(@Form NewAvatar form, @CurrentUser User user) {
+        Path target = AVATARS_DIR.resolve(user.id() + "." + form.image().extension());
+        Path saved = form.image().transferTo(target);
+        return avatars.save(user, form.caption(), saved);
+    }
 }
 ```
 
@@ -184,18 +207,32 @@ public final class StorageModule {
 public record AvatarForm(@MaxSize("2MB") @ContentType("image/*") Upload image) {
 }
 
-@Put("/{id}/avatar")
-@Authenticated
-public void upload(@Param UUID id, @Form AvatarForm form) {
-    String key = Keys.unique("avatars", form.image().extension());   // avatars/2026/12/18/<uuid>.png
-    storage.put(key, form.image());
-    users.setAvatarKey(id, key);
-}
+@Controller("/users")
+public class UserAvatarsController {
 
-@Get("/{id}/avatar")
-@Public
-public Download avatar(@Param UUID id) {
-    return storage.download(users.avatarKey(id));   // 404 when missing; Range and 304 work
+    private final Storage storage;   // from the provider above
+    private final Users users;       // your own repository
+
+    public UserAvatarsController(Storage storage, Users users) {
+        this.storage = storage;
+        this.users = users;
+    }
+
+    @Put("/{id}/avatar")
+    @Authenticated
+    public void upload(@Param UUID id, @Form AvatarForm form) {
+        // such as avatars/2026/12/18/<uuid>.png
+        String key = Keys.unique("avatars", form.image().extension());
+        storage.put(key, form.image());
+        users.setAvatarKey(id, key);
+    }
+
+    @Get("/{id}/avatar")
+    @Public
+    public Download avatar(@Param UUID id) {
+        // 404 when missing; Range requests and 304s work
+        return storage.download(users.avatarKey(id));
+    }
 }
 ```
 
@@ -332,7 +369,7 @@ applies, and the body can be read only once:
 @Authenticated
 public void upload(@Param UUID id, Context ctx) throws IOException {
     try (InputStream in = ctx.bodyStream()) {
-        imports.save(id, in);
+        imports.save(id, in);   // imports: the controller's own service
     }
 }
 ```

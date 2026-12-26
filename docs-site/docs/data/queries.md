@@ -83,6 +83,7 @@ filters, use `select()`. The build writes `Order_` next to `Order`, with one typ
 column, so a misspelt column or a wrong value type is a compile error:
 
 ```java
+// orders is an injected Orders repository (see Repositories)
 List<Order> paid = orders.select()
     .where(Order_.status.eq(Status.PAID).and(Order_.total.ge(min)))
     .orderBy(Order_.createdAt.desc())

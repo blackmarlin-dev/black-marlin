@@ -61,9 +61,28 @@ hostname. The prefix lets apps share a Redis without seeing each other's keys or
 Inject `Redis`. Calls block, which is what virtual threads are for; there's no reactive API.
 
 ```java
-redis.set("report:" + id, json, Duration.ofMinutes(10));
-Optional<String> cached = redis.get("report:" + id);
+@Injectable
+public class ReportCache {
 
+    private final Redis redis;
+
+    public ReportCache(Redis redis) {
+        this.redis = redis;
+    }
+
+    public void save(String id, String json) {
+        redis.set("report:" + id, json, Duration.ofMinutes(10));
+    }
+
+    public Optional<String> find(String id) {
+        return redis.get("report:" + id);
+    }
+}
+```
+
+Other calls work the same way:
+
+```java
 if (redis.setIfAbsent("lock:payouts", instanceId, Duration.ofMinutes(5))) {
     // only one instance runs this
 }

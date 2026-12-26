@@ -22,9 +22,19 @@ In controllers, services, guards, or middleware, throw `HttpStatusException` to 
 ```java
 import dev.blackmarlin.core.http.HttpStatusException;
 
-public User findById(UUID id) {
-    return repository.findById(id)
-        .orElseThrow(() -> HttpStatusException.notFound("User " + id + " not found"));
+@Injectable
+public class UsersService {
+
+    private final Users users;   // the users repository
+
+    public UsersService(Users users) {
+        this.users = users;
+    }
+
+    public User findById(UUID id) {
+        return users.findById(id)
+            .orElseThrow(() -> HttpStatusException.notFound("User " + id + " not found"));
+    }
 }
 ```
 
@@ -151,6 +161,7 @@ what it answers for that route:
 ```java
 @Get("/{id}")
 public Order find(@Param UUID id) throws OrderNotFound {
+    // orders is the controller's service
     return orders.find(id).orElseThrow(() -> new OrderNotFound(id));
 }
 ```
