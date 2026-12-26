@@ -229,8 +229,10 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   - the 401 message joined sign-in hints with "or", and the session's hint repeated the bearer
     one;
   - `marlin add accounts` copied migrations without saying `db/schema.json` was then out of date.
-- **Next in this phase:** the three "Coming from" pages, then pages brought to the outline,
-  recipes and the FAQ.
+- **Coming from Spring Boot, NestJS and Express** are three pages after First steps. Each shows
+  the same small feature in both frameworks side by side, then a table of names, the
+  differences that matter, and what isn't here yet.
+- **Next in this phase:** pages brought to the outline, recipes and the FAQ.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.
