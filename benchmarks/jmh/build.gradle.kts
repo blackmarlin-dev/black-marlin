@@ -10,4 +10,7 @@ dependencies {
     annotationProcessor(project(":framework:marlin-processor"))
     implementation(libs.jmh.core)
     annotationProcessor(libs.jmh.generator)
+    // Compared with Jackson in JsonLibrariesBenchmark; its annotation processor writes the converters.
+    implementation(libs.dsl.json)
+    annotationProcessor(libs.dsl.json)
 }

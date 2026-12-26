@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Micro-benchmarks of Marlin's hot paths with JMH (ADR 0046): one request through the whole
-# pipeline in process (no socket), finding a route among 20 to 500, and JSON writing and reading.
+# pipeline in process (no socket), finding a route among 20 to 500, and JSON writing and reading,
+# with Jackson and with the libraries that could replace it.
 # Every benchmark reports the bytes it allocates per operation (-prof gc). Results go to
 # benchmarks/jmh/results/ as Markdown and JMH JSON, with the machine and settings.
 #
@@ -66,7 +67,9 @@ report="$here/results/$stamp.md"
   echo
   echo "Time per operation (ns/op) and bytes allocated per operation (gc.alloc.rate.norm, B/op)."
   echo "RequestBenchmark runs the whole pipeline in process; RouterBenchmark looks among 20 to 500"
-  echo "routes; JsonBenchmark writes and reads the request benchmark's records."
+  echo "routes; JsonBenchmark writes and reads the request benchmark's records; JsonLibrariesBenchmark"
+  echo "writes and reads the same records with Marlin's Json, plain Jackson, a Jackson streaming codec"
+  echo "and DSL-JSON."
   echo
   echo '```text'
   sed -n '/^Benchmark /,$p' "$text" | grep -E '^Benchmark +\(|^Benchmark +Mode|ns/op|alloc\.rate\.norm'
