@@ -112,7 +112,8 @@ marlin g mig bookmark-owners
 -- bookmark_owners
 -- Drafted by `marlin g migration` from the difference between the @Table records and db/schema.json.
 -- Review every statement: Flyway applies it once each, at startup, and nothing here is undone.
--- Foreign keys, indexes and constraints beyond enum checks aren't drafted; add the ones you need.
+-- It drafts the foreign keys result shapes follow and the indexes @Index and @Unique declare, but
+-- no other keys, indexes or constraints, and it never drops a column or a table: add what you need.
 -- Bookmark.ownerId: rows that already exist get ''.
 alter table bookmarks add column owner_id text not null default '';
 
