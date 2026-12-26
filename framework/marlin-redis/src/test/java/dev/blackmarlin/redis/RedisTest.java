@@ -117,6 +117,7 @@ class RedisTest {
             Redis.RedisException e = assertThrows(Redis.RedisException.class, redis::onStart);
             assertTrue(e.getMessage().contains("Can't reach Redis at redis://127.0.0.1:1"), e.getMessage());
             assertTrue(e.getMessage().contains("set REDIS_URL"), e.getMessage());
+            assertTrue(!e.getMessage().contains(".."), "one full stop after the driver's reason: " + e.getMessage());
         }
     }
 
