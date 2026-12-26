@@ -357,6 +357,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> defaultModules = new HashSet<>();
     /** The modules this compilation wires, and the modules they import (ADR 0056). */
     private final Set<String> ownModules = new TreeSet<>();
+    /** Every @Module in this compilation, wired or not: a module that failed a check isn't a library's. */
+    private final Set<String> sourceModules = new HashSet<>();
     private final Set<String> importedModules = new LinkedHashSet<>();
     /** The @Global modules this compilation's modules reach through imports (ADR 0057), with what each exports. */
     private final Map<String, List<String>> globalExports = new LinkedHashMap<>();
@@ -879,6 +881,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     error(element, "@Module goes on a class. Move it to a final class, for example `public final class UsersModule {}`.");
                     continue;
                 }
+                sourceModules.add(type.getQualifiedName().toString());
                 new ModuleGenerator(type).generate();
             }
         }
@@ -3611,6 +3614,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private List<String> libraryMetadata() {
         java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
         Set<String> seen = new HashSet<>(ownModules);
+        seen.addAll(sourceModules);
         for (String module : importedModules) {
             if (seen.add(module)) {
                 queue.add(module);
