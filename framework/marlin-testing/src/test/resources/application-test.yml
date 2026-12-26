@@ -1,0 +1,4 @@
+# The test profile ConfigureTest starts with.
+marlin:
+  http:
+    expose-errors: true
