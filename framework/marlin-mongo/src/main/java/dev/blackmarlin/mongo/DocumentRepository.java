@@ -7,6 +7,7 @@ import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndReplaceOptions;
+import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.ReturnDocument;
 import com.mongodb.client.model.Updates;
 import dev.blackmarlin.core.http.Context;
@@ -124,21 +125,53 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         Object id = doc.get("_id");
         if (id == null) throw new IllegalArgumentException("Set " + entity + "'s @Id before updating it.");
         DocumentField version = field(DocumentField.Kind.VERSION);
+        // One round trip: the filter carries the tenant scope and the version the caller read, and
+        // the write keeps the stored creation fields. Only a miss reads, to tell 404 from 409.
         Bson visible = scoped(Filters.eq("_id", id), false, true);
-        Document previous = find(visible).first();
-        if (previous == null) throw missing(id);
-        preserve(doc, previous, DocumentField.Kind.CREATED_AT, DocumentField.Kind.CREATED_BY);
-        enforceTenant(doc, previous);
-        setUpdateFields(doc, previous);
+        Bson filter = visible;
+        if (version != null) {
+            Object expected = doc.get(version.stored());
+            if (expected == null) throw find(visible).first() == null ? missing(id) : conflictVersion(id);
+            filter = Filters.and(visible, Filters.eq(version.stored(), expected));
+            doc.put(version.stored(), version.type() == int.class || version.type() == Integer.class
+                ? (Object) (((Number) expected).intValue() + 1) : (Object) (((Number) expected).longValue() + 1L));
+        }
+        setTenant(doc);
+        set(doc, DocumentField.Kind.UPDATED_AT, Instant.now());
+        setIfSubject(doc, DocumentField.Kind.UPDATED_BY, subject(), true);
         validateReferences(doc);
-        Bson replaceFilter = version == null ? visible : Filters.and(visible, Filters.eq(version.stored(), previous.get(version.stored())));
-        Document result = write(() -> mongo.session() == null
-            ? collection().findOneAndReplace(replaceFilter, doc, new FindOneAndReplaceOptions().returnDocument(ReturnDocument.AFTER))
-            : collection().findOneAndReplace(mongo.session(), replaceFilter, doc,
-                new FindOneAndReplaceOptions().returnDocument(ReturnDocument.AFTER)));
+        List<Bson> keep = keepStored(doc, DocumentField.Kind.CREATED_AT, DocumentField.Kind.CREATED_BY);
+        Bson where = filter;
+        FindOneAndReplaceOptions replaceAfter = new FindOneAndReplaceOptions().returnDocument(ReturnDocument.AFTER);
+        FindOneAndUpdateOptions updateAfter = new FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER);
+        Document result = write(() -> keep == null
+            ? (mongo.session() == null ? collection().findOneAndReplace(where, doc, replaceAfter)
+                : collection().findOneAndReplace(mongo.session(), where, doc, replaceAfter))
+            : (mongo.session() == null ? collection().findOneAndUpdate(where, keep, updateAfter)
+                : collection().findOneAndUpdate(mongo.session(), where, keep, updateAfter)));
         if (result != null) return hydrate(List.of(result)).getFirst();
         if (version != null && find(visible).first() != null) throw conflictVersion(id);
         throw missing(id);
+    }
+
+    /**
+     * For a document with {@code @CreatedAt} or {@code @CreatedBy}: an update pipeline that
+     * replaces the document with {@code doc} but keeps those fields as stored. {@code $literal}
+     * keeps a value such as {@code "$5"} from being read as an expression. {@code null} when there
+     * is nothing to keep, so a plain replace does.
+     */
+    private List<Bson> keepStored(Document doc, DocumentField.Kind... kinds) {
+        Document stored = new Document();
+        for (DocumentField.Kind kind : kinds) {
+            DocumentField field = field(kind);
+            if (field != null) {
+                doc.remove(field.stored());
+                stored.put(field.stored(), "$" + field.stored());
+            }
+        }
+        if (stored.isEmpty()) return null;
+        Document merged = new Document("$mergeObjects", List.of(new Document("$literal", doc), stored));
+        return List.of(new Document("$replaceWith", merged));
     }
 
     @Override
@@ -299,33 +332,12 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         if (version != null) doc.put(version.stored(), zero(version));
     }
 
-    private void preserve(Document doc, Document previous, DocumentField.Kind... kinds) {
-        for (DocumentField.Kind kind : kinds) {
-            DocumentField field = field(kind);
-            if (field != null) doc.put(field.stored(), previous.get(field.stored()));
-        }
-    }
-
-    private void enforceTenant(Document doc, Document previous) {
+    /** The current tenant into an updated document; the write's filter already holds it to that tenant's documents. */
+    private void setTenant(Document doc) {
         DocumentField tenant = field(DocumentField.Kind.TENANT_ID);
         if (tenant == null) return;
         if (tenants == null) throw new IllegalStateException(entity + " is tenant-scoped but no MongoTenants provider was supplied.");
-        Object expected = Values.write(Values.tenant(tenants.current(), tenant.type()));
-        Object stored = previous.get(tenant.stored());
-        if (!java.util.Objects.equals(stored, expected)) throw missing(doc.get("_id"));
-        doc.put(tenant.stored(), expected);
-    }
-
-    private void setUpdateFields(Document doc, Document previous) {
-        set(doc, DocumentField.Kind.UPDATED_AT, Instant.now());
-        setIfSubject(doc, DocumentField.Kind.UPDATED_BY, subject(), true);
-        DocumentField version = field(DocumentField.Kind.VERSION);
-        if (version != null) {
-            Number current = (Number) previous.get(version.stored());
-            if (current == null || !java.util.Objects.equals(doc.get(version.stored()), current)) throw conflictVersion(doc.get("_id"));
-            doc.put(version.stored(), current.longValue() + 1L);
-            if (version.type() == int.class || version.type() == Integer.class) doc.put(version.stored(), current.intValue() + 1);
-        }
+        doc.put(tenant.stored(), Values.write(Values.tenant(tenants.current(), tenant.type())));
     }
 
     private void addUpdateAudit(Document set) {
