@@ -66,7 +66,7 @@ class EncryptedDocumentsTest {
 
         HttpStatusException duplicate = assertThrows(HttpStatusException.class,
             () -> patients.insert(new Patient(null, "Eve", "NG-1001", null)));
-        assertTrue(duplicate.getMessage().contains("duplicate value for nationalId"), duplicate.getMessage());
+        assertTrue(duplicate.getMessage().contains("already has this nationalId"), duplicate.getMessage());
         HttpStatusException sorted = assertThrows(HttpStatusException.class,
             () -> patients.findAll(PageRequest.of(0, 10, Sort.by("nationalId"))));
         assertTrue(sorted.getMessage().contains("Patient.nationalId is encrypted, so it can't be sorted"), sorted.getMessage());

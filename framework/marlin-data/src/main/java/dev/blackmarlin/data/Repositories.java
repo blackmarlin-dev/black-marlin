@@ -45,8 +45,8 @@ public final class Repositories {
         }
         List<dev.blackmarlin.core.validation.Violation> taken = fields.stream()
             .map(f -> new dev.blackmarlin.core.validation.Violation(f, "is already taken")).toList();
-        return new dev.blackmarlin.core.validation.ValidationException(409, "A " + entity + " with this "
-            + String.join(" and ", fields) + " already exists.", taken, e);
+        return new dev.blackmarlin.core.validation.ValidationException(409, "Another " + entity + " already has this "
+            + String.join(" and ", fields) + ".", taken, e);
     }
 
     /** A constraint violation as 409 naming the constraint; other errors unchanged. */
@@ -54,8 +54,8 @@ public final class Repositories {
         String constraint = e.constraint() == null ? "" : " (" + e.constraint() + ")";
         return switch (e.sqlState() == null ? "" : e.sqlState()) {
             // The database error stays the cause, so gRPC can answer ALREADY_EXISTS instead of ABORTED.
-            case "23505" -> new HttpStatusException(409, "A " + entity + " with this id or another unique value already"
-                + " exists" + constraint + ".", e);
+            case "23505" -> new HttpStatusException(409, "Another " + entity + " already has this id or another unique"
+                + " value" + constraint + ".", e);
             case "23503" -> HttpStatusException.conflict("This " + entity + " refers to a row that doesn't exist, or other"
                 + " rows still refer to it" + constraint + ".");
             case "23514" -> HttpStatusException.conflict("This " + entity + " breaks a check in the database" + constraint + ".");
