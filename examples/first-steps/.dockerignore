@@ -1,0 +1,4 @@
+# Only the distribution `marlin build` writes goes into the image.
+*
+!build/install/shelf/
+# marlin:generated 917931daae93c18d (rerun `marlin add` to update; edit and it's kept)

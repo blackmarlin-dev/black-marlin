@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **First steps, a tutorial in six parts (ADR 0071, phase 3):** build Shelf, a bookmarks API,
+  from `marlin new` to a production run in Docker: a Postgres resource, validation and unique
+  values with schema checks, accounts with per-account queries, the TypeScript client, and the
+  image. Its code is `examples/first-steps`, which CI builds and tests.
 - **`marlin add` says when the schema snapshot needs a sync:** a capability that copies
   migrations (accounts, flags, webhooks, ...) into an app with `db/schema.json` now says to run
   `marlin db sync`, instead of leaving it to the next build to stop.

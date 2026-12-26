@@ -1,0 +1,46 @@
+# Always loaded first. application-<profile>.yml files override only the keys they contain.
+# Values can use ${ENV_VAR} or ${ENV_VAR:default}; .env supplies variables in development.
+app:
+  name: shelf
+  version: 0.1.0
+
+marlin:
+  server:
+    port: 6275
+  log:
+    # text: readable console lines. json: one JSON object per line, for log collectors.
+    # Override per profile, or with MARLIN_LOG_FORMAT=json.
+    format: text
+  # marlin:accounts:start
+  accounts:
+    # Access tokens can't be revoked, so keep them short; clients refresh.
+    access-token-ttl: PT15M
+    refresh-token-ttl: P30D
+    # Wrong passwords in a row before sign-in is locked, and for how long.
+    lockout-after: 5
+    lockout-for: PT15M
+    min-password-length: 8
+  sessions:
+    # Browser sessions end after this long without requests, or this long after sign-in.
+    idle-timeout: PT30M
+    absolute-timeout: PT12H
+    # none only when the frontend is on another site than the API (also set marlin.cors.credentials).
+    same-site: lax
+  # marlin:accounts:end
+
+# marlin:postgres:start
+db:
+  url: ${DB_URL:jdbc:postgresql://localhost:5432/shelf}
+  user: ${DB_USER:postgres}
+  password: ${DB_PASSWORD:postgres}
+  pool-size: 10
+# marlin:postgres:end
+
+# marlin:security:start
+auth:
+  # HS256 tokens this app signs: at least 32 random characters.
+  jwt-secret: ${JWT_SECRET:}
+  # Or tokens from an OIDC identity provider: its issuer and this API's audience (leave jwt-secret empty).
+  issuer-uri: ${AUTH_ISSUER_URI:}
+  audience: ${AUTH_AUDIENCE:}
+# marlin:security:end

@@ -1,0 +1,48 @@
+# The app and the services it uses, from build.gradle.kts. `marlin add docker` rewrites this
+# file after `marlin add` or `marlin remove`, unless you've edited it.
+#
+#   docker compose up -d postgres          # the services, for `marlin dev`
+#   marlin build && docker compose up --build   # everything, as in production
+#
+# Values come from .env when it has them; the ports on your machine can be moved with
+# APP_PORT and POSTGRES_PORT there.
+name: shelf
+
+services:
+  app:
+    build: .
+    image: shelf:latest
+    ports:
+      - "${APP_PORT:-6275}:6275"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MARLIN_PROFILE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/shelf
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: shelf
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:
+# marlin:generated f04fea8943e3d4be (rerun `marlin add` to update; edit and it's kept)

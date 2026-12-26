@@ -64,6 +64,7 @@ include(
     "tests:mongo",
 
     // Example applications
+    "examples:first-steps",
     "examples:hello-modules",
     "examples:support-agent",
 

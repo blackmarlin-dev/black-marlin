@@ -1,0 +1,595 @@
+{
+  "version": 1,
+  "comment": "Written by marlin db sync from the migrations below; the build checks @Table records against it. Commit it, and don't edit it by hand.",
+  "postgres": "17.12",
+  "migrations": [
+    {
+      "file": "V1__create_bookmarks.sql",
+      "sha256": "2f1f1776f0c699093fb3dd27df7b360e25e36d0af9a3584f2a9ba8050503b13a"
+    },
+    {
+      "file": "V2__unique_bookmark_urls.sql",
+      "sha256": "18870b0f94df51aee82328cd8db0e7da49a8a6d28e02f481c7e0647311447b94"
+    },
+    {
+      "file": "V3__marlin_accounts.sql",
+      "sha256": "6c2bb1b929cc2c23c7c5ee6429de13724970f6a87d7631349ce44f87536993f7"
+    },
+    {
+      "file": "V4__marlin_sessions.sql",
+      "sha256": "0097fe4d878b9f69b2780ad624936b8c1fb0a6df45fd2c278eff9be8ac376381"
+    },
+    {
+      "file": "V5__bookmark_owners.sql",
+      "sha256": "89b023cd552b7725fd26872bfc1a664842cb6b5efb34f35768b82699181aebea"
+    }
+  ],
+  "enums": {},
+  "tables": [
+    {
+      "schema": "public",
+      "name": "bookmarks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "url",
+          "type": "text",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "title",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "note",
+          "type": "text",
+          "enum": false,
+          "nullable": true,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "version",
+          "type": "bigint",
+          "enum": false,
+          "nullable": false,
+          "default": "0",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": "now()",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": "now()",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "owner_id",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "owner_id",
+          "url"
+        ]
+      ],
+      "indexes": [
+        {
+          "name": "bookmarks_owner_id_url_key",
+          "columns": [
+            "owner_id",
+            "url"
+          ],
+          "descending": [
+            false,
+            false
+          ],
+          "unique": true,
+          "method": "btree",
+          "where": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "bookmarks_owner_id_fkey",
+          "columns": [
+            "owner_id"
+          ],
+          "table": "public.marlin_accounts",
+          "references": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "marlin_accounts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "email",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "password_hash",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "roles",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "failed_sign_ins",
+          "type": "integer",
+          "enum": false,
+          "nullable": false,
+          "default": "0",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "locked_until",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": true,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "enum": false,
+          "nullable": false,
+          "default": "false",
+          "identity": false,
+          "generated": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "email"
+        ]
+      ],
+      "indexes": [
+        {
+          "name": "marlin_accounts_email_key",
+          "columns": [
+            "email"
+          ],
+          "descending": [
+            false
+          ],
+          "unique": true,
+          "method": "btree",
+          "where": null
+        }
+      ],
+      "foreignKeys": []
+    },
+    {
+      "schema": "public",
+      "name": "marlin_api_keys",
+      "columns": [
+        {
+          "name": "id",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "hash",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "name",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "subject",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "roles",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "permissions",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": true,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": true,
+          "default": null,
+          "identity": false,
+          "generated": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "hash"
+        ]
+      ],
+      "indexes": [
+        {
+          "name": "marlin_api_keys_hash_key",
+          "columns": [
+            "hash"
+          ],
+          "descending": [
+            false
+          ],
+          "unique": true,
+          "method": "btree",
+          "where": null
+        }
+      ],
+      "foreignKeys": []
+    },
+    {
+      "schema": "public",
+      "name": "marlin_refresh_tokens",
+      "columns": [
+        {
+          "name": "hash",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "family",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "account_id",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": true,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "revoked",
+          "type": "boolean",
+          "enum": false,
+          "nullable": false,
+          "default": "false",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "amr",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "auth_time",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": true,
+          "default": null,
+          "identity": false,
+          "generated": false
+        }
+      ],
+      "primaryKey": [
+        "hash"
+      ],
+      "unique": [],
+      "indexes": [
+        {
+          "name": "marlin_refresh_tokens_account",
+          "columns": [
+            "account_id"
+          ],
+          "descending": [
+            false
+          ],
+          "unique": false,
+          "method": "btree",
+          "where": null
+        },
+        {
+          "name": "marlin_refresh_tokens_family",
+          "columns": [
+            "family"
+          ],
+          "descending": [
+            false
+          ],
+          "unique": false,
+          "method": "btree",
+          "where": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "marlin_refresh_tokens_account_id_fkey",
+          "columns": [
+            "account_id"
+          ],
+          "table": "public.marlin_accounts",
+          "references": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "marlin_sessions",
+      "columns": [
+        {
+          "name": "id_hash",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "subject",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "roles",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "permissions",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "csrf_token",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "enum": false,
+          "nullable": false,
+          "default": null,
+          "identity": false,
+          "generated": false
+        },
+        {
+          "name": "amr",
+          "type": "character varying",
+          "enum": false,
+          "nullable": false,
+          "default": "''::character varying",
+          "identity": false,
+          "generated": false
+        }
+      ],
+      "primaryKey": [
+        "id_hash"
+      ],
+      "unique": [],
+      "indexes": [
+        {
+          "name": "marlin_sessions_expires",
+          "columns": [
+            "expires_at"
+          ],
+          "descending": [
+            false
+          ],
+          "unique": false,
+          "method": "btree",
+          "where": null
+        },
+        {
+          "name": "marlin_sessions_subject",
+          "columns": [
+            "subject"
+          ],
+          "descending": [
+            false
+          ],
+          "unique": false,
+          "method": "btree",
+          "where": null
+        }
+      ],
+      "foreignKeys": []
+    }
+  ],
+  "queries": []
+}
