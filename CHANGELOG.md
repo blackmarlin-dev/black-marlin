@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin g itc` writes an interceptor:** it wrote a middleware class named `...Interceptor`.
+  Now it implements `Interceptor`, is listed in the module's providers, and the note says to apply
+  it with `@UseInterceptors` or `.useInterceptor(...)`.
 - **`TestApp.builder(...).configure(...)` applies Main's setup in tests:** middleware, interceptors
   for every route or a global prefix, which tests started from a module didn't have. The test
   profile, test resources and overrides still apply.

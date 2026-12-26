@@ -518,7 +518,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     let key = match kind {
         Kind::Module => Some("imports"),
         Kind::Controller => Some("controllers"),
-        Kind::Service | Kind::Repository | Kind::Guard | Kind::Validator | Kind::Client | Kind::Seed => Some("providers"),
+        Kind::Service | Kind::Repository | Kind::Guard | Kind::Interceptor | Kind::Validator | Kind::Client | Kind::Seed => Some("providers"),
         _ => None,
     };
     if let Some(key) = key {
@@ -552,8 +552,13 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
             class_fqn: format!("{pkg}.SeedModule"),
         });
     }
-    if matches!(kind, Kind::Interceptor | Kind::Middleware) {
+    if kind == Kind::Middleware {
         plan.notes.push(format!("register it in Main with .use(new {class}())"));
+    }
+    if kind == Kind::Interceptor {
+        plan.notes.push(format!(
+            "put @UseInterceptors({class}.class) on a controller or route, or add it to every route in Main with .useInterceptor(new {class}())"
+        ));
     }
     if kind.is_part() && args.path.is_none() {
         plan.notes.push(format!("placed in {pkg}; use -p to put it next to its feature"));
@@ -1954,6 +1959,24 @@ mod tests {
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
         GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None, with: false, workspace: Default::default() }
+    }
+
+    #[test]
+    fn an_interceptor_is_an_interceptor_listed_in_providers() {
+        let p = project_in("layer", "-interceptor");
+        let planned = super::plan(&p, Kind::Interceptor, &args("timing", None)).unwrap();
+        let source = file(&planned, &p, "timing/interceptor/TimingInterceptor.java");
+        assert!(source.contains("@Injectable\npublic class TimingInterceptor implements Interceptor {"), "{source}");
+        assert!(source.contains("public Object intercept(Invocation invocation) throws Exception {"), "{source}");
+        assert!(source.contains("invocation.proceed()") && !source.contains("Middleware"), "{source}");
+        let registration = planned.registrations.first().expect("registered");
+        assert_eq!((registration.key, registration.class_simple.as_str()), ("providers", "TimingInterceptor"));
+        assert!(planned.notes.iter().any(|n| n.contains("@UseInterceptors(TimingInterceptor.class)") && n.contains(".useInterceptor(new TimingInterceptor())")),
+            "{:?}", planned.notes);
+
+        let middleware = super::plan(&p, Kind::Middleware, &args("request-id", None)).unwrap();
+        assert!(middleware.registrations.is_empty());
+        assert!(middleware.notes.iter().any(|n| n.contains(".use(new RequestIdMiddleware())")), "{:?}", middleware.notes);
     }
 
     #[test]
