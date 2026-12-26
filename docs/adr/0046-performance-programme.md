@@ -1,6 +1,6 @@
 # 0046. The performance programme: measure first, then the hot path, startup and the data path
 
-**Status:** accepted, phase 1 being built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+**Status:** accepted, phases 1–3 built, phase 4 being built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
 
 ## Context
 Marlin's design should make it fast and small: wiring generated at build time instead of
@@ -254,6 +254,75 @@ this programme measures a path that's already safe.
   before each app's load ended, so that run's requests per second don't count; throughput waits for
   a run at full speed. On macOS, the first start of a new binary also waits about a second while
   the system scans it, so the suite's median of three starts is what to read.
+
+## Phase 4 as built
+
+Every run here was forced: the machine was busy, so times are noise. The bytes allocated per
+operation (`--prof gc`) don't depend on load, and those are the numbers given. A quiet run of
+both suites will give the times.
+
+- **`--prof` and `--mongo` (2026-12-25, 2026-12-26).** `benchmarks/data/run.sh --prof gc` adds the
+  bytes each operation allocates; `--prof "jfr:dir=...;configName=profile"` records a JFR file
+  whose allocation samples show where they come from. `--mongo` runs a second suite: marlin-mongo's
+  generated repository and codec against the MongoDB driver with `org.bson.Document` by hand, on
+  findById, newest50, insertOne, insertBatch1000 and an update with a version check. marlin-mongo
+  has no keyset paging, so that operation is left out.
+- **Untyped parameters cost Postgres a round trip (2026-12-25).** A parameter without a type (a
+  Java null, JSON sent as `OTHER`, a `java.sql.Timestamp`) makes pgjdbc describe the statement.
+  From then on, each run of that statement on that connection sends an extra `Sync` and waits for
+  it (`QueryExecutorImpl.flushIfDeadlockRisk`). Postgres' own bind and execute times were the same
+  either way: the cost is the round trip. Generated repositories send each nullable column's null
+  with the type pgjdbc gives that Java type, and `Db` sends JSON as `jsonb` and null arrays typed.
+  `Sql.typed(value, "uuid")` does the same in hand-written SQL. Typing the null as `unknown`
+  doesn't work: pgjdbc refuses to change a parameter's type away from it. `tests/data` counts the
+  round trips: 20 for 10 updates and 10 inserts, 40 before.
+- **No null for `@CreatedAt` (2026-12-25).** Inserts wrote `coalesce(?, now())` and bound a null
+  when the row had no time, which paid the round trip above. A row without one gets `now()` in the
+  SQL. A row that brings its own binds it.
+- **Batch inserts (2026-12-25).** `insertAll` flattens rows into one presized array, and the
+  generated code fills each row's values into a presized array. insertBatch1000 1,923,823 →
+  1,816,638 B; JDBC by hand on `Db` 1,729,873.
+- **Row mapping already matched JDBC (2026-12-26).** newest50 38,760 B against 38,736; findById the
+  same. Generated mappers box nothing: they read primitives with `getLong` and `getInt`, and a
+  nullable column into the wrapper type the record declares. Reading columns by name costs
+  nothing measurable. Most of each row's allocation is in pgjdbc: a `BigDecimal` from `numeric`,
+  six objects per `timestamptz`. Both stacks pay it.
+- **Keyset pages (2026-12-26).** `Select` builds its SQL with loops and a `StringBuilder` instead of
+  streams and joiners, and hashes the cursor's fingerprint without building its text. Cursors
+  handed out earlier still decode. keysetTwoPages 89,105 → 87,201 B; JDBC 78,393. The rest of the
+  gap is deliberate, about 1 KB for each of:
+  - a 51st row, read to know whether there's a next page;
+  - the copy `Slice` makes of its rows;
+  - the cursor holding its timestamp as text.
+- **MongoDB lists sorted by more than they asked for (2026-12-26).** `select().orderBy()` added
+  `_id` to every sort. An index built for the requested sort can't serve that, so MongoDB read and
+  sorted every match. `explain()` for the 50 newest of 25,000 PAID orders: 25,000 documents
+  examined, 50 without `_id`. The first `--mongo` run showed newest50 at 29.8 ms against 0.66 ms by
+  hand. Lists now sort by exactly the keys asked for. Pages keep `_id` as their tie-breaker, in
+  the last key's direction, so an `@Index` ending in `"id desc"` serves them.
+- **MongoDB updates in one round trip (2026-12-26).** `update` read the stored document before
+  replacing it. Now the write does that work:
+  - the filter holds the version on the caller's record and the tenant;
+  - documents with `@CreatedAt` or `@CreatedBy` are replaced through an update pipeline that keeps
+    those fields as stored. The new document goes in under `$literal`, so text like `"$status"`
+    stays text.
+  - A miss reads once, to answer 404 or 409.
+
+  updateWithVersion 68,293 → 50,109 B. The driver by hand, which doesn't read the document back,
+  takes 37,169.
+- **MongoDB per-document overhead (2026-12-26).** Each write found its `@CreatedAt`, `@Version` and
+  other fields with a stream over the document's fields, several times per document. Each read
+  built a map of references, even for documents without `@Ref`. Now:
+  - a lookup table, filled once, finds the fields;
+  - documents without references map straight to the record.
+
+  | Operation | Before | After | Driver by hand |
+  | --- | --- | --- | --- |
+  | insertBatch1000 | 3,686,878 B | 2,494,890 B | 2,314,520 B |
+  | findById | 24,911 B | 21,869 B | 21,925 B |
+
+- **Still to do.** Pool sizing for virtual threads needs concurrent load on a quiet machine, as do
+  quiet full runs of both suites.
 
 ## Not doing
 - Claims before measurements, or comparisons on machines that failed the guard.
