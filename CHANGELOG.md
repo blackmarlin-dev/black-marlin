@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A `@CacheEvict` error names its file and line:** an eviction of a cache nothing fills was
+  reported without a position, because the check ran in the last round on a stale element.
+  Warnings made in the last round look their element up again too.
 - **A duplicate value reads "Another Order already has this email":** the 409 said "A Order with
   this ... already exists", with the wrong article for names that start with a vowel. Postgres
   and MongoDB repositories both use the new wording.

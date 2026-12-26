@@ -91,8 +91,11 @@ final class CacheChecks {
     }
 
     /** Checks each eviction against its cache, once every round is in. */
-    void finish(BiConsumer<Element, String> fail) {
+    void finish(BiConsumer<Element, String> reported) {
         var types = env.getTypeUtils();
+        // Elements kept from earlier rounds have lost their source positions by now: report on this
+        // round's copy of the method, so the error names its file and line.
+        BiConsumer<Element, String> fail = (element, message) -> reported.accept(RoundElements.current(env, element), message);
         for (Eviction e : evictions) {
             Declared cache = declared.get(e.cache());
             if (cache == null) {

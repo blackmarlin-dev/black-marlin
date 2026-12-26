@@ -283,6 +283,7 @@ class MarlinProcessorTest {
                 """);
         compilation.assertSucceeded();
         compilation.assertWarning("Orphan is a @Controller but no @Module lists it");
+        assertTrue(compilation.warningLine("Orphan is a @Controller") > 0, "the warning points at the class");
     }
 
     // ------------------------------------------------------------------ providers and the graph
