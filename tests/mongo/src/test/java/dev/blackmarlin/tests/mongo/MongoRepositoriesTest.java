@@ -176,6 +176,26 @@ class MongoRepositoriesTest {
     }
 
     @Test
+    void anUpdateKeepsTheStoredCreationFieldsAndStoresDollarTextAsText(MongoTenants tenants, Customers customers,
+                                                                        M2Orders orders) {
+        tenant(tenants, "tenant-a", () -> {
+            Customer customer = customers.insert(new Customer(null, "Ada", null));
+            M2Order inserted = orders.insert(order("open", customer));
+            M2Order forged = new M2Order(inserted.id(), "$status", customer, java.time.Instant.EPOCH, null, "mallory", null,
+                null, "tenant-b", inserted.version());
+
+            M2Order changed = orders.update(forged);
+
+            assertEquals("$status", changed.status(), "text that looks like a field path is stored as written");
+            assertEquals(inserted.createdAt(), changed.createdAt());
+            assertEquals(inserted.createdBy(), changed.createdBy());
+            assertEquals("tenant-a", changed.tenantId());
+            assertEquals(changed, orders.getById(inserted.id()));
+            return null;
+        });
+    }
+
+    @Test
     void m2TenantIsolationWorksAcrossExplicitScopes(MongoTenants tenants, Customers customers, M2Orders orders) {
         Customer customerB = tenant(tenants, "tenant-b", () -> customers.insert(new Customer(null, "B", null)));
         tenant(tenants, "tenant-a", () -> {

@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **MongoDB updates take one round trip (ADR 0046, phase 4):** `update` read the stored document
+  before replacing it, to keep its creation fields and check its version. The write now does both:
+  its filter holds the version you read and the tenant, and documents with `@CreatedAt` or
+  `@CreatedBy` are replaced through an update pipeline that keeps those fields as stored. It reads
+  only when nothing matched, to tell a 404 from a 409.
 - **MongoDB lists use your index again (ADR 0046, phase 4):** `select().orderBy(...)` added
   `_id` to the sort, which no index built for the sort you asked for can serve. MongoDB then read
   and sorted every match to return a few: the 50 newest of 25,000 matching orders examined
