@@ -41,7 +41,7 @@ export default function Home() {
           <p className="hero__subtitle">
             Express-simple to start, structured when you grow. Wiring you can read. A CLI that knows your app.
           </p>
-          <Link className="button button--primary button--lg" to="/docs/getting-started">Get started</Link>
+          <Link className="button button--primary button--lg" to="/docs/introduction/getting-started">Get started</Link>
         </div>
       </header>
       <main className="container">

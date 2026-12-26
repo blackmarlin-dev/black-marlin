@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The docs site is reorganised (ADR 0071, phase 1):** sections in the order you learn them
+  (Introduction, Overview, Fundamentals, Data, Security, Techniques, Microservices, APIs and
+  clients, CLI, Deployment), with search. The long security, data and deployment pages are split
+  into a page per topic, so accounts, second factors, one-time codes, devices, sign-in with
+  identity providers, and native images each have their own. Old URLs redirect to the new pages.
 - **MongoDB repositories allocate less per document (ADR 0046, phase 4):** each write looked up
   its `@CreatedAt`, `@UpdatedAt`, `@Version` and other fields with a stream over the document's
   fields, several times per document, and each read built a map of references for documents that

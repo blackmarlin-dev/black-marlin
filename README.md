@@ -30,7 +30,7 @@ marlin new payment-service && cd payment-service && marlin dev
 ```
 
 You need JDK 25. Apps get the framework (`dev.blackmarlin:*`) from Maven Central. Windows
-binaries and every other way to install are in [getting started](https://blackmarlin.dev/docs/getting-started).
+binaries and every other way to install are in [getting started](https://blackmarlin.dev/docs/introduction/getting-started).
 
 ## A module
 
