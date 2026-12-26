@@ -8,7 +8,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceLoader;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -149,6 +151,7 @@ public final class TestApp implements AutoCloseable {
         private final List<String> profiles = new ArrayList<>();
         private final Map<String, String> properties = new LinkedHashMap<>();
         private final Map<Class<?>, Object> overrides = new LinkedHashMap<>();
+        private final List<Consumer<MarlinApp>> setup = new ArrayList<>();
 
         private Builder(Class<?> root) {
             this.root = root;
@@ -183,6 +186,20 @@ public final class TestApp implements AutoCloseable {
             return this;
         }
 
+        /**
+         * Runs {@code configure} on the app before it listens, for what {@code Main} adds after
+         * {@code Marlin.create(...)}: middleware, interceptors for every route, a global prefix.
+         * Tests start from a module, so {@code Main} doesn't run:
+         *
+         * <pre>{@code
+         * TestApp.builder(AppModule.class).configure(app -> app.use(new RequestIdMiddleware())).start()
+         * }</pre>
+         */
+        public Builder configure(Consumer<MarlinApp> configure) {
+            setup.add(Objects.requireNonNull(configure, "configure"));
+            return this;
+        }
+
         /** Starts test resources, wires the app with the overrides and listens on a free port. */
         public TestApp start() {
             List<String> allProfiles = new ArrayList<>(List.of("test"));
@@ -207,6 +224,7 @@ public final class TestApp implements AutoCloseable {
                     + ", so the override was never used. Override the class listed in a module's providers, or the"
                     + " interface it's injected as.");
             }
+            setup.forEach(step -> step.accept(app));
             return new TestApp(app);
         }
 

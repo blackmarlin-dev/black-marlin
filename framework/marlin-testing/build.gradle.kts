@@ -10,6 +10,9 @@ dependencies {
     compileOnly(libs.grpc.stub)
     compileOnly(libs.helidon.webserver.grpc)
 
+    // ConfigureTest wires a small module, as an app would.
+    testAnnotationProcessor(project(":framework:marlin-processor"))
+    testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(project(":framework:marlin-server-jdk"))

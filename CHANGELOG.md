@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`TestApp.builder(...).configure(...)` applies Main's setup in tests:** middleware, interceptors
+  for every route or a global prefix, which tests started from a module didn't have. The test
+  profile, test resources and overrides still apply.
 - **A missing provider names the module to change:** when an imported module provides a class
   but doesn't export it, the build says to add it to that module's exports; when another module
   exports it, the build says to import that module. A provider with several public constructors
