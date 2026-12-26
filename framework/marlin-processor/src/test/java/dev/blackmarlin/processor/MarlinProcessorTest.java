@@ -303,7 +303,29 @@ class MarlinProcessorTest {
             "DataModule", "@Module(providers = Repository.class) public final class DataModule {}",
             "Service", "public class Service { public Service(Repository repository) {} }",
             "Repository", "public class Repository { public Repository() {} }")
-            .assertError("Service needs Repository", "none of its imports export it");
+            .assertError("Service needs Repository", "DataModule provides Repository but keeps it private: add Repository to"
+                + " DataModule's exports.");
+    }
+
+    @Test
+    void aDependencyAnotherModuleExportsNamesThatModule() {
+        compile(
+            "AppModule", "@Module(imports = {OrdersModule.class, DataModule.class}) public final class AppModule {}",
+            "OrdersModule", "@Module(providers = Service.class) public final class OrdersModule {}",
+            "DataModule", "@Module(providers = Repository.class, exports = Repository.class) public final class DataModule {}",
+            "Service", "public class Service { public Service(Repository repository) {} }",
+            "Repository", "public class Repository { public Repository() {} }")
+            .assertError("Service needs Repository, but OrdersModule doesn't provide it",
+                "Import DataModule, which exports it, into OrdersModule.");
+    }
+
+    @Test
+    void aDependencyNoModuleExportsAsksForAProvider() {
+        compile(
+            "AppModule", "@Module(providers = Service.class) public final class AppModule {}",
+            "Service", "public class Service { public Service(Repository repository) {} }",
+            "Repository", "public class Repository { public Repository() {} }")
+            .assertError("Service needs Repository", "Add Repository to providers, or import a module that exports it.");
     }
 
     @Test
@@ -346,6 +368,21 @@ class MarlinProcessorTest {
                 }
                 """)
             .assertError("Service has 2 public constructors", "Keep exactly one");
+    }
+
+    @Test
+    void aProviderWithSeveralConstructorsIsReportedOnce() {
+        Compilation compilation = compile(
+            "AppModule", "@Module(providers = {Service.class, Client.class}, exports = Service.class) public final class AppModule {}",
+            "Service", """
+                public class Service {
+                    public Service() {}
+                    public Service(String name) {}
+                }
+                """,
+            "Client", "public class Client { public Client(Service service) {} }");
+        compilation.assertError("Service has 2 public constructors");
+        assertEquals(1, compilation.errors().size(), "Errors: " + compilation.errors());
     }
 
     @Test

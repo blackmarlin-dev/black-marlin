@@ -359,6 +359,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> ownModules = new TreeSet<>();
     /** Every @Module in this compilation, wired or not: a module that failed a check isn't a library's. */
     private final Set<String> sourceModules = new HashSet<>();
+    /** The @Module classes compiled in this round, so a missing dependency can name the module that exports it. */
+    private List<TypeElement> roundModules = List.of();
     private final Set<String> importedModules = new LinkedHashSet<>();
     /** The @Global modules this compilation's modules reach through imports (ADR 0057), with what each exports. */
     private final Map<String, List<String>> globalExports = new LinkedHashMap<>();
@@ -875,6 +877,8 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (moduleAnnotation != null) {
             findAppDefault(round.getElementsAnnotatedWith(moduleAnnotation));
             findGlobals(round, round.getElementsAnnotatedWith(moduleAnnotation));
+            roundModules = round.getElementsAnnotatedWith(moduleAnnotation).stream()
+                .filter(e -> e.getKind() == ElementKind.CLASS).map(TypeElement.class::cast).toList();
             for (Element element : round.getElementsAnnotatedWith(moduleAnnotation)) {
                 sawModule = true;
                 if (element.getKind() != ElementKind.CLASS || !(element instanceof TypeElement type)) {
@@ -1320,6 +1324,45 @@ public final class MarlinProcessor extends AbstractProcessor {
             return null;
         }
 
+        /**
+         * The fix for a dependency nothing in reach provides: export it from the imported module that
+         * provides it, import the module that exports it, or provide it here.
+         */
+        private String missingFix(String dep, List<TypeElement> imports) {
+            String name = simple(dep);
+            for (TypeElement imported : imports) {
+                if (provides(imported, dep) && !exportsOf(imported.getQualifiedName().toString()).contains(dep)) {
+                    return imported.getSimpleName() + " provides " + name + " but keeps it private: add " + name + " to "
+                        + imported.getSimpleName() + "'s exports.";
+                }
+            }
+            List<String> exporters = roundModules.stream()
+                .filter(m -> !m.equals(module) && exportsOf(m.getQualifiedName().toString()).contains(dep))
+                .map(m -> m.getSimpleName().toString()).sorted().toList();
+            if (exporters.size() == 1) {
+                return "Import " + exporters.getFirst() + ", which exports it, into " + module.getSimpleName() + ".";
+            }
+            if (!exporters.isEmpty()) {
+                return "Import one of the modules that export it (" + String.join(", ", exporters) + ") into "
+                    + module.getSimpleName() + ".";
+            }
+            return "Add " + name + " to providers, or import a module that exports it.";
+        }
+
+        /** Whether {@code candidate} lists {@code type} in providers or has a @Provides method that returns it. */
+        private boolean provides(TypeElement candidate, String type) {
+            AnnotationMirror mirror = annotation(candidate, A + "Module");
+            if (mirror == null) {
+                return false;
+            }
+            if (classes(mirror, "providers").stream().anyMatch(t -> t.getQualifiedName().contentEquals(type))) {
+                return true;
+            }
+            return candidate.getEnclosedElements().stream().anyMatch(member -> member instanceof ExecutableElement method
+                && annotation(method, A + "Provides") != null && method.getReturnType().getKind() == TypeKind.DECLARED
+                && erasure(method.getReturnType()).equals(type));
+        }
+
         /** The types {@code module} (a qualified name) exports, or none when it isn't a module. */
         private List<String> exportsOf(String module) {
             TypeElement element = processingEnv.getElementUtils().getTypeElement(module);
@@ -1502,8 +1545,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                             + global + " is @Global, but no module imports it: import it once, in the root module.");
                     } else {
                         fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", but " + module.getSimpleName()
-                            + " doesn't provide it and none of its imports export it. Add " + simple(dep)
-                            + " to providers, or import a module that exports it.");
+                            + " doesn't provide it and none of its imports export it. " + missingFix(dep, imports));
                     }
                 }
             }
@@ -1854,6 +1896,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (type.getKind() != ElementKind.CLASS || type.getModifiers().contains(Modifier.ABSTRACT)) {
                 fail(module, type.getSimpleName() + " in " + list + " is an interface or abstract class. Provide it"
                     + " with a @Provides method in " + module.getSimpleName() + ".");
+                broken.add(name);
                 return null;
             }
             List<ExecutableElement> constructors = new ArrayList<>();
@@ -1865,6 +1908,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (constructors.size() != 1) {
                 fail(type, type.getSimpleName() + " has " + constructors.size() + " public constructors. Keep exactly one:"
                     + " Black Marlin injects through it.");
+                broken.add(name);   // so what injects or exports it doesn't fail too
                 return null;
             }
             List<String> deps = new ArrayList<>();
