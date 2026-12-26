@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin java` installs Java 25 (ADR 0073):** `marlin java` shows the Java Gradle and your IDE
+  will use and whether it's new enough; `marlin java install` installs Eclipse Temurin 25 through
+  SDKMAN, Homebrew or winget, offering SDKMAN when there's none, and shows each command before it
+  runs; `marlin java use 25` pins it for a project in `.sdkmanrc`, or everywhere with `--global`.
+  `marlin new` and `marlin doctor` name the command when Java is missing or old, and Getting
+  started has an Install Java section for developers coming from Node.
 - **The docs site has a theme of its own and a new landing page (ADR 0071, phase 2):** the
   logo's ink and one blue, IBM Plex Sans and JetBrains Mono (self-hosted), and light and dark
   themes that meet WCAG AA. The landing page shows a real `marlin` session, a module beside the

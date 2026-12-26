@@ -3,13 +3,17 @@ sidebar_position: 2
 title: Getting started
 ---
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # Getting started
 
 In this guide, you will install the `marlin` CLI, scaffold a new Black Marlin application, explore its structure, and generate your first CRUD resource.
 
 ## Prerequisites
 
-- **JDK 25** (final features only—no preview flags required)
+- **Java 25** (a JDK). [Install Java](#install-java) shows how, or `marlin java install` does it
+  for you.
 - **Docker** (optional, for Postgres/Redis in `marlin dev` and Testcontainers tests)
 
 ## Install the CLI
@@ -30,6 +34,82 @@ On Windows, download `marlin-x86_64-pc-windows-msvc.zip` from [GitHub Releases](
 ```bash
 marlin --version
 ```
+
+## Install Java
+
+Black Marlin apps run on Java 25, the current long-term support release. You install Java once.
+Gradle, the build tool, comes with each project through its wrapper (`./gradlew`), so you don't
+install Gradle or Maven.
+
+<Tabs groupId="java-installer">
+<TabItem value="marlin" label="marlin" default>
+
+`marlin java install` uses the installer you already have: SDKMAN, Homebrew on macOS or winget on
+Windows. With none, it offers to install SDKMAN. It shows each command and asks before running it.
+
+```bash
+marlin java install   # Java 25 (Eclipse Temurin)
+marlin java           # the Java in use, and whether it's new enough
+```
+
+</TabItem>
+<TabItem value="sdkman" label="SDKMAN">
+
+[SDKMAN](https://sdkman.io) installs and switches Java versions on macOS, Linux and WSL, like nvm
+does for Node:
+
+```bash
+curl -s "https://get.sdkman.io" | bash
+# open a new terminal, then pick the newest 25 ending in -tem (Eclipse Temurin):
+sdk list java
+sdk install java 25.0.5.1+2-tem
+```
+
+</TabItem>
+<TabItem value="homebrew" label="Homebrew">
+
+```bash
+brew install --cask temurin@25
+```
+
+macOS runs the newest JDK installed unless `JAVA_HOME` says otherwise. If you have a newer one
+too, add this to `~/.zshrc`:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
+```
+
+</TabItem>
+<TabItem value="windows" label="Windows">
+
+```powershell
+winget install --exact --id EclipseAdoptium.Temurin.25.JDK
+```
+
+Or download the `.msi` from [Adoptium](https://adoptium.net/temurin/releases/?version=25) and tick
+"Set JAVA_HOME" while installing.
+
+</TabItem>
+</Tabs>
+
+Open a new terminal, then check:
+
+```bash
+java -version         # openjdk version "25..."
+```
+
+`marlin java use 25` pins Java 25 for one project in `.sdkmanrc`, the way `.nvmrc` pins Node, and
+`marlin java use 25 --global` makes it the default everywhere.
+
+:::tip Coming from Node
+| Node | Java |
+| --- | --- |
+| nvm | SDKMAN |
+| `.nvmrc` | `.sdkmanrc` |
+| npm and `package.json` | Gradle and `build.gradle.kts` |
+| the `packageManager` field | the Gradle wrapper, which pins Gradle's version |
+| the npm registry | Maven Central |
+:::
 
 ## Setup your first project
 

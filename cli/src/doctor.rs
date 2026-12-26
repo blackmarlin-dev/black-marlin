@@ -38,10 +38,23 @@ pub fn run(project: &Project) -> Result<Output> {
         );
     }
 
-    match java_major() {
-        Some(v) if v >= 25 => add("jdk", Status::Ok, format!("Java {v}")),
-        Some(v) => add("jdk", Status::Fail, format!("Java {v} found; Black Marlin needs JDK 25 or newer (the current LTS).")),
-        None => add("jdk", Status::Fail, "No `java` on PATH. Install JDK 25 and set JAVA_HOME.".into()),
+    use crate::java::{GRADLE_MIN, WANTED};
+    match crate::java::current().map(|f| f.major) {
+        Some(v) if v >= WANTED => add("jdk", Status::Ok, format!("Java {v}")),
+        Some(v) if v >= GRADLE_MIN => add(
+            "jdk",
+            Status::Warn,
+            format!(
+                "Java {v}: Gradle downloads Java {WANTED} for the build, but `java` and your IDE use {v}. Run `marlin java install`, \
+                 then `marlin java use {WANTED} --global`."
+            ),
+        ),
+        Some(v) => add(
+            "jdk",
+            Status::Fail,
+            format!("Java {v} is too old for Gradle, and the app needs Java {WANTED}. Run `marlin java install`, then `marlin java use {WANTED} --global`."),
+        ),
+        None => add("jdk", Status::Fail, format!("No Java found. Run `marlin java install` to install Java {WANTED}.")),
     }
 
     let wrapper = project.root.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
@@ -215,15 +228,6 @@ fn old_encryption_name(resources: &std::path::Path) -> Option<String> {
         let old = flat.keys().cloned().chain(secrets).any(|k| k.starts_with("marlin.data.encryption."));
         old.then_some(name)
     })
-}
-
-fn java_major() -> Option<u32> {
-    let out = Command::new("java").arg("-version").output().ok()?;
-    let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().find(|l| l.contains("version \""))?;
-    let version = line.split('"').nth(1)?;
-    let major = version.strip_prefix("1.").unwrap_or(version);
-    major.split(['.', '-', '+']).next()?.parse().ok()
 }
 
 #[cfg(test)]
