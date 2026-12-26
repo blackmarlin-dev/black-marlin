@@ -153,10 +153,12 @@ class CachedMethodsTest {
 
     @Test
     void anEvictionNamesADeclaredCache() {
-        catalogue("""
+        Compilation c = catalogue("""
             @Cached("products") public Product product(long id) { return null; }
             @CacheEvict("prodcuts") public void rename(long id) {}
-            """).assertError("@CacheEvict on Catalogue.rename names cache prodcuts, but no @Cached method fills it. Caches here: products.");
+            """);
+        c.assertError("@CacheEvict on Catalogue.rename names cache prodcuts, but no @Cached method fills it. Caches here: products.");
+        assertTrue(c.errorLine("names cache prodcuts") > 0, "the error points at the method, so an editor can jump to it");
     }
 
     @Test

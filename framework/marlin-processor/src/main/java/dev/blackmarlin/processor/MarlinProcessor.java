@@ -1036,7 +1036,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, "@Changes(\"" + tag + "\") on "
                         + element.getSimpleName() + " refreshes nothing: no GET route here has @Reads(\"" + tag + "\"). Add it to the"
                         + " routes that show that data, or fix the tag's spelling. (A library's routes may read it; then ignore this.)",
-                        element);
+                        RoundElements.current(processingEnv, element));
                 }
             });
             // Checked last so every module has been seen. Apps without modules create repositories themselves.
@@ -1044,56 +1044,64 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (sawModule && !listedRepositories.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is a @Repository but no @Module lists it in providers, so nothing can"
-                            + " inject it. Add it to the providers of the module that owns its table.", element);
+                            + " inject it. Add it to the providers of the module that owns its table.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenMongoRepositories.forEach((name, element) -> {
                 if (sawModule && !listedMongoRepositories.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is a MongoDB @Repository but no @Module lists it in providers, so nothing can"
-                            + " inject it. Add it to the providers of the module that owns its collection.", element);
+                            + " inject it. Add it to the providers of the module that owns its collection.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenJobOwners.forEach((name, element) -> {
                 if (sawModule && !wiredJobOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has scheduled jobs but no @Module lists it in providers,"
-                            + " so they never run. Add it to a module's providers.", element);
+                            + " so they never run. Add it to a module's providers.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenChangeOwners.forEach((name, element) -> {
                 if (sawModule && !wiredChangeOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @OnChange methods but no @Module lists it in providers,"
-                            + " so they never run. Add it to a module's providers.", element);
+                            + " so they never run. Add it to a module's providers.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenLeaderOwners.forEach((name, element) -> {
                 if (sawModule && !wiredLeaderOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Leader methods but no @Module lists it in providers,"
-                            + " so they never run. Add it to a module's providers.", element);
+                            + " so they never run. Add it to a module's providers.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenWorkerOwners.forEach((name, element) -> {
                 if (sawModule && !wiredWorkerOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Worker methods but no @Module lists it in providers,"
-                            + " so their jobs never run. Add it to a module's providers.", element);
+                            + " so their jobs never run. Add it to a module's providers.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenConsumerOwners.forEach((name, element) -> {
                 if (sawModule && !wiredConsumerOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Consumer methods but no @Module lists it in providers,"
-                            + " so they never consume. Add it to a module's providers.", element);
+                            + " so they never consume. Add it to a module's providers.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenClients.forEach((name, element) -> {
                 if (sawModule && !listedClients.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " is an @HttpClient but no @Module lists it in providers, so nothing can"
-                            + " inject it. Add it to the providers of the module that calls the service.", element);
+                            + " inject it. Add it to the providers of the module that calls the service.",
+                        RoundElements.current(processingEnv, element));
                 }
             });
             seenTransactional.forEach((name, element) -> {
@@ -1102,7 +1110,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + " uses " + (caching ? "@Cached or @CacheEvict" : "@Transactional")
                             + " but no @Module lists it in providers or controllers, so "
-                            + (caching ? "nothing is cached or evicted." : "its methods run without a transaction."), element);
+                            + (caching ? "nothing is cached or evicted." : "its methods run without a transaction."),
+                        RoundElements.current(processingEnv, element));
                 }
             });
             cacheChecks.finish(this::error);
@@ -1111,7 +1120,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + (GrpcServices.isService(element)
                             ? " is a @GrpcService but no @Module lists it in controllers, so its rpcs won't be served."
-                            : " is a @Controller but no @Module lists it in controllers, so its routes won't be served."), element);
+                            : " is a @Controller but no @Module lists it in controllers, so its routes won't be served."),
+                        RoundElements.current(processingEnv, element));
                 }
             });
         }

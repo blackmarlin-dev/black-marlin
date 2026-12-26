@@ -200,6 +200,24 @@ final class Compilation {
         }
     }
 
+    /** The source line of the first error containing {@code fragment}, or -1 when it has no position. */
+    long errorLine(String fragment) {
+        return line(Diagnostic.Kind.ERROR, fragment);
+    }
+
+    /** The source line of the first warning containing {@code fragment}, or -1 when it has no position. */
+    long warningLine(String fragment) {
+        return line(Diagnostic.Kind.WARNING, fragment);
+    }
+
+    private long line(Diagnostic.Kind kind, String fragment) {
+        return diagnostics.stream()
+            .filter(d -> d.getKind() == kind && d.getMessage(Locale.ROOT).contains(fragment))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("no " + kind + " containing " + fragment + ": " + messages(kind)))
+            .getLineNumber();
+    }
+
     private List<String> messages(Diagnostic.Kind kind) {
         return diagnostics.stream()
             .filter(d -> d.getKind() == kind)
