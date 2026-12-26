@@ -126,7 +126,18 @@ public final class AccessCheck implements Middleware {
         if (!challenges.isEmpty()) {
             ctx.header("WWW-Authenticate", challenges);
         }
-        String hints = all.stream().map(Authenticator::hint).distinct().collect(Collectors.joining(" or "));
-        throw HttpStatusException.unauthorized("Sign in first: " + (hints.isEmpty() ? "send credentials" : hints) + ".");
+        List<String> ways = all.stream().map(Authenticator::hint).filter(Objects::nonNull).distinct().toList();
+        throw HttpStatusException.unauthorized("Sign in first: " + listed(ways) + ".");
+    }
+
+    /** "a", "a or b", "a, b or c": each way to sign in, as a sentence. */
+    static String listed(List<String> ways) {
+        if (ways.isEmpty()) {
+            return "send credentials";
+        }
+        if (ways.size() == 1) {
+            return ways.getFirst();
+        }
+        return String.join(", ", ways.subList(0, ways.size() - 1)) + " or " + ways.getLast();
     }
 }

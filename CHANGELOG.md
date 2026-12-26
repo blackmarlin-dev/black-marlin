@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The 401 message reads as one sentence:** "Sign in first: send an Authorization: Bearer
+  <token> header, sign in for a session cookie or send an X-Api-Key header." The session's hint
+  no longer repeats the bearer one.
 - **A failed check no longer blames a library:** when a module of the app failed a check, the
   build also warned that it "comes from a library built without this version of the processor".
   The app's own modules are now never taken for a library's.
