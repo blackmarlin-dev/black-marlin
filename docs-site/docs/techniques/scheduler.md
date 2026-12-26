@@ -1,8 +1,8 @@
 ---
-title: Scheduled jobs
+title: Scheduled jobs (cron)
 ---
 
-# Scheduled jobs
+# Scheduled jobs (cron)
 
 marlin-scheduler runs methods on a schedule: at fixed intervals, on the calendar ("every three
 months on the last day at 18:00"), or at times written as cron expressions. There is no proxy or classpath scan: the build finds `@Cron` and `@Every`, checks

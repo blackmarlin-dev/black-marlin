@@ -50,8 +50,8 @@ module.exports = {
     ]),
     section('Security', [
       'security/overview',
-      'security/access-rules',
       'security/sign-in',
+      'security/access-rules',
       'security/accounts',
       'security/second-factors',
       'security/one-time-codes',

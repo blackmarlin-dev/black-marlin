@@ -1,8 +1,9 @@
 ---
-title: Access rules
+title: "Authorization: roles, permissions and rules"
+sidebar_label: Authorization
 ---
 
-# Access rules
+# Authorization: roles, permissions and rules
 
 Every route says who may call it, with an annotation on the method or its controller; the
 build fails for a route that doesn't. This page covers those annotations, rules that read the

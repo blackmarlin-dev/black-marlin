@@ -1,8 +1,8 @@
 ---
-title: Calling other services
+title: HTTP client
 ---
 
-# Calling other services
+# HTTP client
 
 marlin-client calls other HTTP services. Declare an interface and Black Marlin writes the
 implementation at compile time, or build calls by hand with the fluent `Http` client. Both sit

@@ -1,8 +1,8 @@
 ---
-title: Related rows
+title: Relations
 ---
 
-# Related rows
+# Relations
 
 To load an order with its customer and items, declare the result as a record that starts with
 the entity, followed by what's related to it:

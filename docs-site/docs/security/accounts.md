@@ -5,9 +5,9 @@ title: Accounts and sessions
 # Accounts and sessions
 
 `marlin add accounts` keeps users in the app's own database: registration, passwords, tokens for
-APIs and mobile apps, and cookie sessions for browsers. Second factors and one-time codes are
-features of their own: see [second factors](second-factors.md) and
-[one-time codes](one-time-codes.md).
+APIs and mobile apps, and cookie sessions for browsers. Multi-factor authentication (MFA) and
+one-time passwords (OTP) are features of their own: see [MFA](second-factors.md) and
+[OTP](one-time-codes.md).
 
 ## Accounts and passwords
 
@@ -31,8 +31,8 @@ and an `AccountsModule` in `accounts/` with an `AccountsController` where the pr
 
 Mobile apps and services use the tokens; browsers are better off with the session, because
 JavaScript never sees the cookie. Delete the routes your clients don't use.
-[Second factors](second-factors.md) come with `marlin add mfa`, and
-[one-time codes](one-time-codes.md) for your own flows with `marlin add otp`.
+[Multi-factor authentication](second-factors.md) (MFA, 2FA) comes with `marlin add mfa`, and
+[one-time passwords](one-time-codes.md) (OTP) for your own flows with `marlin add otp`.
 
 The controller is yours to change; the rules are in `Accounts`:
 

@@ -62,7 +62,7 @@ const batteries = [
   {group: 'Security', items: [
     ['security', 'JWT, identity providers and API keys', '/docs/security/sign-in'],
     ['accounts', 'Users, passwords, tokens and sessions', '/docs/security/accounts'],
-    ['mfa', 'Authenticator apps, recovery codes, step-up', '/docs/security/second-factors'],
+    ['mfa', 'MFA with authenticator apps, recovery codes, step-up', '/docs/security/second-factors'],
   ]},
   {group: 'Messaging', items: [
     ['kafka', 'Events as records, consumers checked at build', '/docs/microservices/kafka'],
@@ -186,7 +186,7 @@ export default function Home() {
             </div>
             <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
             <p className={styles.more}>
-              <Link to="/docs/security/access-rules">Access rules</Link>
+              <Link to="/docs/security/access-rules">Authorization and the checks the build runs</Link>
             </p>
           </div>
         </section>
