@@ -26,7 +26,7 @@ instead of reading as the other's.
 
 ```java
 @Provides
-Encryptor encryptor(Config config) {
+static Encryptor encryptor(Config config) {
     return Encryptor.require(config);                // fails at startup without keys, naming the fix
 }
 ```
@@ -71,3 +71,17 @@ Each value records its key's id, so after you add `k2` and set `marlin.encryptio
 new values use `k2` and old ones still decrypt until you re-encrypt them and remove `k1`. The test
 profile makes random keys when none are set. `marlin.data.encryption`, the settings' earlier
 name, still works; `marlin doctor` suggests renaming it.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `Argon2PasswordEncoder`, `BCryptPasswordEncoder` | `argon2` or `bcrypt` from npm | `PasswordHasher.argon2id()` |
+| `upgradeEncoding(...)` | Your own check | `needsRehash(stored)` |
+| Spring Security Crypto's `Encryptors` | Node's `crypto` with AES-GCM by hand | `Encryptor`, with keys from config |
+
+## Related pages
+
+- [Encrypted columns](../data/encrypted-columns.md): `@Encrypt` on an entity's fields, with the same keys
+- [Secrets](../overview/configuration.md#secrets): where the keys come from
+- [Accounts and sessions](accounts.md): passwords hashed for you

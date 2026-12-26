@@ -19,6 +19,31 @@ as the app starts, so `AccountsModule` doesn't change. `MfaController` serves:
 | `POST /auth/step-up`, `/auth/step-up/send-code` | Confirms a second factor again, for `@SecondFactor` routes |
 | `/auth/me/mfa/...` | Sets up and turns off second factors |
 
+```bash
+marlin add mfa
+```
+
+```text
+Updated src/main/resources/application.yml
+Created src/main/resources/db/migration/V6__marlin_mfa.sql
+Created src/main/resources/db/migration/V7__marlin_one_time_codes.sql
+Created src/main/java/com/example/shelf/mfa/controller/MfaController.java
+...
+Created src/test/java/com/example/shelf/mfa/controller/MfaControllerTest.java
+Created src/main/java/com/example/shelf/mfa/MfaModule.java
+Updated src/main/java/com/example/shelf/AppModule.java
+Next: mfa/MfaModule and MfaController (in the layout's controller folder) add second
+  factors to accounts: authenticator apps and recovery codes under /auth/me/mfa, and email
+  and SMS codes once MfaModule has a CodeSender. Accounts with one get a challenge at
+  sign-in, finished at /auth/sign-in/second-factor (or /auth/session/second-factor), and
+  @SecondFactor(within = "PT10M") asks for a recent one on sensitive routes (POST
+  /auth/step-up). TOTP secrets are encrypted: run `marlin secrets set
+  marlin.encryption.keys.k1 --generate --profile dev` (and for each deployed profile).
+```
+
+Then run `marlin db sync`, and give dev an encryption key for the TOTP secrets with the command
+the note names.
+
 From then on, accounts can add a second factor, and sign-in asks for it:
 
 | Method | Set up with | Signs in with |
@@ -104,3 +129,59 @@ or replacing recovery codes needs a second factor in the last 10 minutes.
 
 `@SecondFactor` reads the standard claims, so it also works with tokens from an identity
 provider that puts `mfa` in `amr` after a multi-factor sign-in.
+
+## Testing
+
+`marlin add mfa` writes `MfaControllerTest`. For a route with `@SecondFactor`, such as a
+`@Delete("/accounts/{id}")` with `@SecondFactor(within = "PT10M")`, a test user can carry a
+recent second factor or an old one, without codes:
+
+```java
+var fresh = client.as(TestUser.of("ada").secondFactor());
+assertEquals(204, fresh.delete("/accounts/ada").status());
+
+var stale = client.as(TestUser.of("ada").secondFactorAt(Instant.now().minus(Duration.ofHours(1))));
+assertEquals(401, stale.delete("/accounts/ada").status());
+```
+
+The [`AccessTest`](overview.md#in-tests) that `marlin new` writes checks that every
+`@SecondFactor` route answers 401 to a caller without one.
+
+## Coming from Spring Boot or NestJS
+
+Neither has second factors built in. They're usually an identity provider's feature, such as
+Auth0's or Keycloak's, or written by hand:
+
+| Written by hand | Black Marlin |
+| --- | --- |
+| A TOTP library such as `otplib` or `java-totp`, a secrets table and setup routes | `marlin add mfa` |
+| Recovery codes you generate and hash | Ten codes, hashed, with a route to replace them |
+| A "recently confirmed" flag in the session | `@SecondFactor(within = "PT10M")`, with RFC 9470's 401 |
+
+With an identity provider, keep its MFA: `@SecondFactor` reads the `amr` and `auth_time` claims
+its tokens carry.
+
+## When it fails
+
+**`@SecondFactor` on a public route:**
+
+```text
+HelloController.java:20: error: GET /hello (HelloController.hello) is @Public, so nobody
+  signs in and there's no second factor to ask for. Replace @Public with @Authenticated
+  (or a role or permission), or remove @SecondFactor.
+```
+
+**A `within` that isn't a duration:**
+
+```text
+BookmarksController.java:39: error: @SecondFactor(within = "10 minutes") on
+  BookmarksController.findOne isn't a positive ISO-8601 duration in whole seconds. Use one
+  such as "PT10M" (10 minutes) or "PT1H", or leave it out for any time.
+```
+
+## Related pages
+
+- [Accounts and sessions](accounts.md): the sign-in a second factor finishes
+- [OTP](one-time-codes.md): the code machinery for your own flows
+- [Encrypted columns](../data/encrypted-columns.md): the keys that encrypt TOTP secrets
+- [Mail](../techniques/mail.md): sending sign-in codes by email

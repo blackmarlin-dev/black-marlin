@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Security pages follow the docs outline (ADR 0071, phase 3):** each has a quick start,
+  testing, a table for readers coming from Spring Boot or NestJS, and the real messages for
+  common mistakes. The example `@Provides Encryptor` method is now static, as modules need.
 - **`marlin add` says "Created" for new files:** it said "Updated" for every file it wrote. The
   JSON output lists the new files under `created`.
 - **A controller's mistake is reported once:** an access rule error on a controller, such as

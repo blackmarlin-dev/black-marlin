@@ -171,3 +171,10 @@ static NetworkIntelligence intelligence(IpinfoClient ipinfo) {
     return ip -> ipinfo.privacy(ip).map(p -> new Verdict(p.vpn(), p.proxy(), p.hosting())).orElse(Verdict.UNKNOWN);
 }
 ```
+
+## Related pages
+
+- [Accounts and sessions](accounts.md): the sign-ins devices are recorded for
+- [MFA](second-factors.md): what `step-up` asks for on a new device
+- [Mail](../techniques/mail.md): new-device emails
+- [TypeScript client](../apis/typescript-client.md): the device key and details it sends

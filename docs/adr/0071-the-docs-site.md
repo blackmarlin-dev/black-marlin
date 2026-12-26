@@ -243,7 +243,14 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     reported three times; tests couldn't add `Main`'s middleware (now
     `TestApp.builder(...).configure(...)`); `marlin g itc` wrote a middleware, and the test
     `marlin g test` wrote for an interceptor didn't compile.
-- **Next in this phase:** the Security, Data and Techniques pages, then recipes and the FAQ.
+- **The twelve Security pages follow the outline** the same way. The startup and 401 messages
+  were captured by running the app with the mistake in it; the defaults in the configuration
+  tables were checked against the code.
+  - Breaking it found two faults, each fixed in its own commit: an access rule mistake on a
+    controller was reported once per route; `marlin add` said "Updated" for files it had just
+    created.
+  - One example was wrong: a non-static `@Provides` method in a module, now static.
+- **Next in this phase:** the Data and Techniques pages, then recipes and the FAQ.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

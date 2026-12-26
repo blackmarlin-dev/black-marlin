@@ -52,3 +52,20 @@ static AuditSink auditTable(Db db) {
 Sinks run on the request's thread; a slow destination should queue. A sink that throws is
 logged and doesn't fail the request. Set `marlin.audit.log: false` when a sink keeps the events
 and the log shouldn't. In tests, provide a sink that keeps events in a list and assert on it.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| Actuator's `AuditEventRepository` and `AuthenticationAuditListener` | Nothing built in | Events for sign-ins, denials and access changes, on by default |
+| `AuditApplicationEvent` | Your own logger calls | `Audit.success(...)`, `Audit.failure(...)` |
+| A custom `AuditEventRepository` | A logger transport | An `AuditSink` provider |
+
+Who changed a row is a different kind of record: `@CreatedBy` and `@UpdatedBy` keep it on the
+row itself; see [who changed a row](../data/entities.md#who-changed-a-row).
+
+## Related pages
+
+- [Logging](../techniques/logging.md): JSON logs and the request id each event carries
+- [Accounts and sessions](accounts.md): the sign-ins and changes recorded
+- [Authorization](access-rules.md): `access.denied` and `AccessAdmin` changes
