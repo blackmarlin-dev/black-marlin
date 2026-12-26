@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add` says when the schema snapshot needs a sync:** a capability that copies
+  migrations (accounts, flags, webhooks, ...) into an app with `db/schema.json` now says to run
+  `marlin db sync`, instead of leaving it to the next build to stop.
 - **The 401 message reads as one sentence:** "Sign in first: send an Authorization: Bearer
   <token> header, sign in for a session cookie or send an X-Api-Key header." The session's hint
   no longer repeats the bearer one.
