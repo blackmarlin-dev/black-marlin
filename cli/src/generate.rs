@@ -494,7 +494,16 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
     };
     let secured = has_security(project);
-    plan.files.push((dir.join(format!("{class}.java")), access_for(project, &fill(template, &values), secured)));
+    // With marlin-data, entities are @Table records and repositories @Repository interfaces, as
+    // `marlin g res` writes them. Hexagonal domain records stay free of @Table.
+    let data = project.architecture != Arch::Hexagonal && has_postgres(project);
+    let table = names::snake(&names::plural(&names::singular(&args.name)));
+    let source = match kind {
+        Kind::Entity if data => fill(t::DATA_ENTITY, &[("pkg", pkg.as_str()), ("Name", simple.as_str()), ("table", table.as_str())]),
+        Kind::Repository if data => data_repository(project, &pkg, &simple, &table)?,
+        _ => fill(template, &values),
+    };
+    plan.files.push((dir.join(format!("{class}.java")), access_for(project, &source, secured)));
     match kind {
         Kind::Controller => plan.files.push((
             project.test_dir_for(&dir).join(format!("{class}Test.java")),
@@ -534,6 +543,18 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
             None => plan.notes.push(format!("no module found above {}; add {class} to a module's {key} by hand", project.relative(&dir))),
         }
     }
+    if kind == Kind::Repository && data {
+        // The generated implementation injects Db, so the repository's module imports the module
+        // that provides it.
+        if let Some(module) = nearest_module(project, &dir) {
+            let (db_class, db_import) = crate::capabilities::database_module(project, &mut plan.files);
+            let fqn = db_import.trim().trim_start_matches("import ").trim_end_matches(';').to_string();
+            let own = module.file_stem().is_some_and(|stem| stem.to_string_lossy() == db_class);
+            if !own {
+                plan.registrations.push(Registration { module_file: module, key: "imports", class_simple: db_class, class_fqn: fqn });
+            }
+        }
+    }
     if kind == Kind::Seed && !has_module(&dir) {
         // Seeders write through Db, which the root module doesn't import: they get a module that does.
         plan.registrations.retain(|r| r.class_simple != class);
@@ -564,6 +585,69 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         plan.notes.push(format!("placed in {pkg}; use -p to put it next to its feature"));
     }
     Ok(plan)
+}
+
+/// A `@Repository` interface on the `@Table` record its name points at: `orders` gives
+/// `OrdersRepository extends CrudRepository<Order, UUID>`, with the id type the record declares.
+fn data_repository(project: &Project, pkg: &str, plural: &str, table: &str) -> Result<String> {
+    let entity = names::pascal(&names::singular(plural));
+    let Some((entity_pkg, id)) = table_record(&project.java_main(), &entity) else {
+        let kebab = names::kebab(&entity);
+        bail!(
+            "a repository reads and writes a @Table record, and this app has no {entity}. Run `marlin g en {kebab}` first, \
+             then `marlin g repo {}` again; or `marlin g res {}` for the entity, repository, service and controller together.",
+            names::kebab(plural),
+            names::kebab(plural)
+        );
+    };
+    let mut imports = vec!["dev.blackmarlin.data.CrudRepository".to_string(), "dev.blackmarlin.data.Repository".to_string()];
+    if entity_pkg != pkg {
+        imports.push(format!("{entity_pkg}.{entity}"));
+    }
+    match id.as_str() {
+        "UUID" => imports.push("java.util.UUID".into()),
+        "BigInteger" => imports.push("java.math.BigInteger".into()),
+        _ => {}
+    }
+    imports.sort();
+    let imports = imports.iter().map(|i| format!("import {i};")).collect::<Vec<_>>().join("\n");
+    let id = match id.as_str() {
+        "long" => "Long".to_string(),
+        "int" => "Integer".to_string(),
+        other => other.to_string(),
+    };
+    Ok(fill(t::DATA_REPOSITORY, &[
+        ("pkg", pkg), ("imports", imports.as_str()), ("Plural", plural), ("table", table),
+        ("Entity", entity.as_str()), ("Id", id.as_str()),
+    ]))
+}
+
+/// The package of the `@Table` record named `name` under `java_root`, and the type of its `@Id`.
+fn table_record(java_root: &Path, name: &str) -> Option<(String, String)> {
+    let mut stack = vec![java_root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.file_stem().is_none_or(|s| s.to_string_lossy() != name) || path.extension().is_none_or(|e| e != "java") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            if !text.contains("@Table(") || !text.contains(&format!("record {name}(")) {
+                continue;
+            }
+            let pkg = text.lines().find_map(|l| l.trim().strip_prefix("package ").map(|p| p.trim_end_matches(';').trim().to_string()))?;
+            let id = text.split("@Id").nth(1)
+                .and_then(|rest| rest.split_whitespace().next())
+                .map(|t| t.rsplit('.').next().unwrap_or(t).to_string())
+                .unwrap_or_else(|| "UUID".to_string());
+            return Some((pkg, id));
+        }
+    }
+    None
 }
 
 /// Whether `marlin add kafka` has run.
@@ -2132,6 +2216,39 @@ mod tests {
         let env = planned.edits.iter().find(|(f, _)| f.ends_with(".env.example")).unwrap();
         assert!(env.1.contains("PAYMENTS_API_URL=http://localhost:6276"), "{}", env.1);
         assert_eq!(planned.registrations[0].key, "providers");
+    }
+
+    #[test]
+    fn with_postgres_an_entity_is_a_table_record_and_a_repository_its_interface() {
+        let p = project_in("layer", "-pg-parts");
+        std::fs::write(p.root.join("build.gradle.kts"), "dependencies {\n    implementation(\"dev.blackmarlin:marlin-data\")\n}\n").unwrap();
+        let entity = super::plan(&p, Kind::Entity, &args("order", Some("orders"))).unwrap();
+        let (path, source) = entity.files.first().unwrap();
+        assert!(source.contains("@Table(\"orders\")\npublic record Order(@Id UUID id) {"), "{source}");
+        assert!(source.contains("import dev.blackmarlin.data.Table;"), "{source}");
+
+        // Without the record, the repository says what to run first.
+        let error = super::plan(&p, Kind::Repository, &args("orders", Some("orders"))).err().unwrap().to_string();
+        assert!(error.contains("no Order") && error.contains("`marlin g en order` first"), "{error}");
+
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source.replace("@Id UUID id", "@Id long id, String reference")).unwrap();
+        std::fs::write(p.base_dir().join("orders/OrdersModule.java"), "package com.acme.shop.orders;\n\n@Module\npublic final class OrdersModule {}\n").unwrap();
+        let planned = super::plan(&p, Kind::Repository, &args("orders", Some("orders"))).unwrap();
+        let repository = file(&planned, &p, "orders/repository/OrdersRepository.java");
+        assert!(repository.contains("@Repository\npublic interface OrdersRepository extends CrudRepository<Order, Long> {"), "{repository}");
+        assert!(repository.contains("import com.acme.shop.orders.entity.Order;\nimport dev.blackmarlin.data.CrudRepository;"), "{repository}");
+        assert!(!repository.contains("java.util.UUID") && !repository.contains("{{"), "{repository}");
+        let keys: Vec<_> = planned.registrations.iter().map(|r| (r.key, r.class_simple.as_str())).collect();
+        assert_eq!(keys, [("providers", "OrdersRepository"), ("imports", "DatabaseModule")]);
+        file(&planned, &p, "database/DatabaseModule.java");
+
+        // Without marlin-data, both stay plain.
+        let plain = project_in("layer", "-no-pg-parts");
+        let entity = super::plan(&plain, Kind::Entity, &args("order", None)).unwrap();
+        assert!(!entity.files[0].1.contains("@Table"), "{}", entity.files[0].1);
+        let repository = super::plan(&plain, Kind::Repository, &args("orders", None)).unwrap();
+        assert!(repository.files[0].1.contains("public class OrdersRepository"), "{}", repository.files[0].1);
     }
 
     #[test]

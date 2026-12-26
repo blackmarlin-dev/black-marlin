@@ -18,6 +18,8 @@ templates! {
     SEEDER => "java/seeder.java",
     SERVICE_TEST => "java/service-test.java",
     REPOSITORY => "java/repository.java",
+    DATA_ENTITY => "java/data-entity.java",
+    DATA_REPOSITORY => "java/data-repository.java",
     GUARD => "java/guard.java",
     INTERCEPTOR => "java/interceptor.java",
     MIDDLEWARE => "java/middleware.java",
