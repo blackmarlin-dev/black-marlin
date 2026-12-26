@@ -72,3 +72,62 @@ Inside a transaction, every call on the `Db` joins it. Usually you'll mark a ser
 
 Blocking JDBC is fine: requests run on virtual threads. A `Db` is also a health check: see
 [health](../fundamentals/health-and-shutdown.md).
+
+## Testing
+
+Ask for `Db` as a test parameter. It points at the test Postgres:
+
+```java
+package com.example.shelf.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.data.Db;
+import dev.blackmarlin.testing.MarlinTest;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class DbTest {
+
+    @Test
+    void readsWhatItWrote(Db db) {
+        UUID id = UUID.randomUUID();
+        db.update("insert into customers (id, name, tax_id, tax_id_index)"
+            + " values (?, ?, ?, ?)", id, "Grace", new byte[] {1}, new byte[] {2});
+
+        List<String> names = db.query("select name from customers where id = ?",
+            row -> row.getString(1), id);
+
+        assertEquals(List.of("Grace"), names);
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | Node | Black Marlin |
+| --- | --- | --- |
+| `JdbcTemplate` or `JdbcClient` | `pool.query(...)` from `pg`, knex, or Prisma's `$queryRaw` | `db.query(...)` and `db.update(...)` |
+| A `RowMapper` | Rows as plain objects | A lambda over the row |
+| `TransactionTemplate` | `dataSource.transaction(...)` | `db.inTransaction(tx -> ...)`, or `@Transactional` |
+| HikariCP, set up by Spring Boot | A `pg` pool | A small pool of its own; `db.pool-size` sets its size |
+
+## When it fails
+
+**The database can't be reached at startup**:
+
+```text
+IllegalStateException: Can't connect to the database at
+  jdbc:postgresql://localhost:55999/data1 to run migrations: Connection refused (connect
+  failed). Start the database, check db.url, db.user and db.password (DB_URL, DB_USER,
+  DB_PASSWORD in .env), or turn migrations off with marlin.flyway.enabled: false.
+```
+
+## Related pages
+
+- [Repositories](repositories.md): generated data access, on top of `Db`
+- [Queries](queries.md#query): `@Query` for SQL a repository should own
+- [Health and shutdown](../fundamentals/health-and-shutdown.md): the database in `/health/ready`

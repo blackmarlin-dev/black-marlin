@@ -20,6 +20,7 @@ Put `@Cached` on a public method of a provider, and `@CacheEvict` on the methods
 it returns:
 
 ```java
+@Injectable
 public class Catalogue {
 
     private final ProductRepository products;
@@ -174,20 +175,37 @@ caches.stats();                    // hits, misses, bypasses and evictions per c
 
 ## Testing
 
-With the memory store, each test app starts with empty caches. To check that a value is cached, count calls to what it
-loads from, or read `caches.stats()`:
+With the memory store, each test app starts with empty caches. To check that a value is
+cached, count calls to what it loads from, or read `caches.stats()`. An empty `Optional` isn't
+cached, so store a product first:
 
 ```java
+package com.example.shelf.catalogue;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.cache.Caches;
+import dev.blackmarlin.testing.MarlinTest;
+import org.junit.jupiter.api.Test;
+
 @MarlinTest(AppModule.class)
 class CatalogueTest {
 
     @Test
-    void aProductIsReadOnce(Catalogue catalogue, Caches caches) {
-        catalogue.product(1);
-        catalogue.product(1);
-        Caches.Stats products = caches.stats().stream().filter(s -> s.name().equals("products")).findFirst().orElseThrow();
-        assertEquals(1, products.misses());
-        assertEquals(1, products.hits());
+    void aProductIsReadOnce(Catalogue catalogue, ProductRepository products,
+            Caches caches) {
+        Product lamp = products.insert(new Product(null, "Lamp"));
+
+        catalogue.product(lamp.id());
+        catalogue.product(lamp.id());
+
+        Caches.Stats stats = caches.stats().stream()
+            .filter(s -> s.name().equals("products"))
+            .findFirst()
+            .orElseThrow();
+        assertEquals(1, stats.misses());
+        assertEquals(1, stats.hits());
     }
 }
 ```
@@ -199,3 +217,43 @@ class CatalogueTest {
   responses in a CDN or proxy.
 - `@CachePut`. Evict instead: the next read loads exactly what a read would.
 - Refresh entries before they expire.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@EnableCaching` and a `CacheManager` | `CacheModule.register()` | `marlin add cache` |
+| `@Cacheable("products")` | `CacheInterceptor` on a route, or `cacheManager.get` and `set` | `@Cached("products")` |
+| `@CacheEvict` | `cacheManager.del` | `@CacheEvict`, run after the commit |
+| A proxy, which skips calls from the same class | | A generated subclass, which caches calls from the same class too |
+| A Redis `CacheManager` | A Redis store for `cache-manager` | `store: redis`, with `marlin add redis` |
+
+## When it fails
+
+**Two methods with the same cache name**:
+
+```text
+Catalogue.java:25: error: Cache products is filled by two @Cached methods:
+  Catalogue.product and Catalogue.named. Give one another name, such as
+  @Cached("products-summary").
+```
+
+**An eviction for a cache nothing declares**:
+
+```text
+Catalogue.java:26: error: @CacheEvict on Catalogue.rename names cache product, but no
+  @Cached method fills it. Caches here: products.
+```
+
+**A method the generated subclass can't override**:
+
+```text
+Catalogue.java:20: error: @Cached method product can't be final: caching is added by
+  overriding it. Remove final.
+```
+
+## Related pages
+
+- [Redis](redis.md): the shared store
+- [Repositories](repositories.md): what's usually behind a cached method
+- [Servers](../fundamentals/servers.md#etags): ETags for responses

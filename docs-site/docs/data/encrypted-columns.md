@@ -30,7 +30,8 @@ Keys come from config, so they can live in a [secret store or encrypted secrets]
 
 ```bash
 marlin secrets set marlin.encryption.keys.k1 --generate --profile prod
-marlin secrets set marlin.encryption.index-key --generate --profile prod   # for searchable columns
+# for searchable columns
+marlin secrets set marlin.encryption.index-key --generate --profile prod
 ```
 
 `--generate` writes 32 random bytes in base64 without showing them. Each key has an id (`k1`
@@ -75,3 +76,77 @@ Encryption.encryptExisting(db, Customer_.ENCRYPTED, "tax_id_plain", "tax_id");
 ```
 
 It encrypts rows whose encrypted column is still null, and fills the blind index too.
+
+## Testing
+
+The test profile makes keys when none are set, so tests read and write encrypted columns
+without setup. To check that the table holds no plain text, read the column with `Db`:
+
+```java
+package com.example.shelf.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.orders.entity.Customer;
+import com.example.shelf.orders.repository.CustomersRepository;
+import dev.blackmarlin.data.Db;
+import dev.blackmarlin.testing.MarlinTest;
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class EncryptedTest {
+
+    @Test
+    void theTableHoldsCiphertextAndLookupsWork(CustomersRepository customers, Db db) {
+        Customer ada = customers.insert(new Customer(null, "Ada", "GB-1820"));
+
+        assertEquals(ada, customers.findByTaxId("GB-1820").orElseThrow());
+        byte[] stored = db.query("select tax_id from customers where id = ?",
+            row -> row.getBytes(1), ada.id()).getFirst();
+        assertFalse(new String(stored, StandardCharsets.ISO_8859_1).contains("GB-1820"));
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| A JPA `AttributeConverter` that encrypts | A TypeORM column `transformer`, or a Prisma encryption extension | `@Encrypt` |
+| A hash column of your own for lookups | The same, by hand | `@Encrypt(searchable = true)`, a blind index |
+| Re-encrypting with a script | The same | `Encryption.reencrypt` and `Encryption.reindex` |
+
+## When it fails
+
+**A text column**: encrypted values need `bytea`:
+
+```text
+Bookmark.java:23: error: Bookmark.note is stored encrypted, as bytea, but bookmarks.note
+  is text. Change the column to bytea in a new migration (`marlin g migration` drafts it),
+  or remove @Encrypt.
+```
+
+**A comparison encrypted values can't make**:
+
+```text
+CustomersRepository.java:15: error: findByTaxIdStartingWith compares taxId, which is
+  @Encrypt. Encrypted values can only be matched exactly (with @Encrypt(searchable =
+  true)) or checked for null. Keep a separate plain column for other searches.
+```
+
+**No keys** outside the test profile stops the app at startup:
+
+```text
+ConfigException: Customer has @Encrypt components, but marlin.encryption has no keys. Make
+  one with `marlin secrets set marlin.encryption.keys.k1 --generate --profile <profile>`,
+  or set marlin.encryption.keys.k1 to 32 random bytes in base64 from your secret store.
+```
+
+## Related pages
+
+- [Hashing and encryption](../security/hashing-and-encryption.md): `Encryptor`, for values outside columns
+- [Configuration](../overview/configuration.md#secrets): where the keys live
+- [Masking](../security/masking.md): hiding values in responses

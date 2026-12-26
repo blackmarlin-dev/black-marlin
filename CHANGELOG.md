@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Data pages follow the docs outline (ADR 0071, phase 3):** each has a quick start, testing,
+  a table for readers coming from Spring Boot or NestJS, and the real messages for common mistakes.
+  The Caching page's test now stores a product before reading it twice.
 - **A MongoDB finder with a misspelt component says which word and suggests the closest:**
   `findByEmial refers to 'emial', which isn't a component of Order (did you mean email?)`, with the
   components and suffixes listed, as Postgres repositories already said.

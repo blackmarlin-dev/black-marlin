@@ -10,9 +10,9 @@ uses, and writes the resulting schema to `db/schema.json`. The first run also ad
 processor. From then on the build checks every `@Table` record against it:
 
 ```text
-Order.java:18: error: Order.customerEmail maps to column customer_email, which orders doesn't
-have. Did you mean customer_mail? Name the column with @Column("..."), or add it in a new
-migration and run `marlin db sync`.
+Order.java:18: error: Order.customerEmail maps to column customer_email, which orders
+  doesn't have. Did you mean customer_mail? Name the column with @Column("..."), or add it
+  in a new migration and run `marlin db sync`.
 ```
 
 | Check | Fails when |
@@ -39,10 +39,10 @@ describes what it returns. The answers go into `db/schema.json`, and the build r
 method:
 
 ```text
-OrdersRepository.java:32: error: The @Query on OrdersRepository.since fails in Postgres: operator
-does not exist: timestamp with time zone > character varying. ... Parameters are sent as :since
-character varying. Fix the SQL, or give a parameter the Java type of what it's compared with,
-then run `marlin db sync`.
+OrdersRepository.java:32: error: The @Query on OrdersRepository.since fails in Postgres:
+  operator does not exist: timestamp with time zone > character varying. ... Parameters
+  are sent as :since character varying. Fix the SQL, or give a parameter the Java type of
+  what it's compared with, then run `marlin db sync`.
 ```
 
 - SQL Postgres rejects: a misspelled column (with Postgres' "Perhaps you meant" hint), a
@@ -63,8 +63,8 @@ snapshot. It records each migration's SHA-256, so adding, changing or removing a
 without running `marlin db sync` fails the build:
 
 ```text
-error: db/schema.json is out of date: V7__add_refunds.sql is new. Run `marlin db sync`, then
-commit db/schema.json.
+error: db/schema.json is out of date: V7__add_refunds.sql is new. Run `marlin db sync`,
+  then commit db/schema.json.
 ```
 
 Use `--image postgres:16-alpine` to sync against the version you run in production; the default
@@ -110,3 +110,23 @@ foreign keys other than those shapes need. Then run `marlin db sync`, which appl
 and build. When the records already match, the migration is written empty for your own SQL, as
 it is with `--empty` or without a snapshot. Problems a migration can't fix, such as an `@Id` that
 isn't the primary key, still fail with their usual message.
+
+## Testing
+
+The checks run in every build, so CI needs no database and no Docker for them: it reads the
+committed `db/schema.json`. The tests still apply the migrations to a real Postgres (see
+[testing](../overview/testing.md#a-database-in-tests)).
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `ddl-auto: validate`, at startup | `prisma migrate diff`, run by hand; TypeORM has no check | Every `@Table` record checked against `db/schema.json`, when you build |
+| Native queries fail when they run | Raw SQL fails when it runs | `@Query` SQL prepared by Postgres during `marlin db sync`, and reported at the method |
+| Writing Flyway SQL by hand | `migration:generate`, or `prisma migrate dev` | `marlin g migration` drafts SQL, which you read and commit |
+
+## Related pages
+
+- [Migrations](migrations.md): the files `marlin db sync` applies
+- [Entities](entities.md): the records it checks
+- [Queries](queries.md#query): the `@Query` methods it checks

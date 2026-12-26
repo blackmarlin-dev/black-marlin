@@ -173,9 +173,9 @@ Every statement `Db` sends is counted for the request it belongs to, including w
 | `log` | everywhere else | a warning at most once a minute per route |
 
 ```text
-GET /books/authors ran 12 SQL statements, over its @QueryBudget(4). This one ran 5 times: select
-id, name from authors where id = any(?) order by id. A query per row is usually a loop: load the
-rows together, with a result shape or `= any(?)`.
+GET /books/authors ran 12 SQL statements, over its @QueryBudget(4). This one ran 5 times:
+  select id, name from authors where id = any(?) order by id. A query per row is usually a
+  loop: load the rows together, with a result shape or `= any(?)`.
 ```
 
 The budget counts the handler and the route's interceptors, not middleware or guards. To count
@@ -188,3 +188,107 @@ assertEquals(3, log.count(), log.statements().toString());
 
 `log.repeated()` lists the statements that ran more than once, which is where a query in a
 loop shows up.
+
+## Testing
+
+Tests run the queries against Postgres, with the migrations applied. A typed query is tested
+the way it's called:
+
+```java
+package com.example.shelf.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.orders.entity.Customer;
+import com.example.shelf.orders.entity.Order;
+import com.example.shelf.orders.entity.Order_;
+import com.example.shelf.orders.repository.CustomersRepository;
+import com.example.shelf.orders.repository.OrdersRepository;
+import dev.blackmarlin.testing.MarlinTest;
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class OrdersQueriesTest {
+
+    @Test
+    void findsLargePaidOrders(OrdersRepository orders, CustomersRepository customers) {
+        Customer ada = customers.insert(new Customer(null, "Ada", "GB-1818"));
+        Order large = orders.insert(order(ada, Order.Status.PAID, "250.00"));
+        orders.insert(order(ada, Order.Status.PAID, "5.00"));
+        orders.insert(order(ada, Order.Status.NEW, "300.00"));
+
+        List<Order> found = orders.select()
+            .where(Order_.customerId.eq(ada.id())
+                .and(Order_.status.eq(Order.Status.PAID))
+                .and(Order_.total.ge(new BigDecimal("100"))))
+            .list();
+
+        assertEquals(List.of(large), found);
+    }
+
+    private static Order order(Customer customer, Order.Status status, String total) {
+        return new Order(null, customer.id(), "ada@example.com", status,
+            new BigDecimal(total), 0, null);
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Data | TypeORM or Prisma | Black Marlin |
+| --- | --- | --- |
+| Derived queries, such as `findByStatus` | `find({ where: { status } })` | The same names, checked when you build |
+| `@Query` with JPQL, or `nativeQuery = true` | `query(sql)`, or `$queryRaw` | `@Query` with SQL, checked against Postgres by `marlin db sync` |
+| Specifications, the Criteria API or Querydsl | `QueryBuilder`, or Prisma's `where` objects | `select()` with the generated `Order_` properties |
+| `Pageable` and `Page` | `skip` and `take` | `PageRequest` and `Page`; `slice()` for keyset pages |
+| Hibernate statistics, or a library that counts queries | Logging every query | `@QueryBudget` and `QueryLog` |
+
+## When it fails
+
+**A method name with a property the entity doesn't have**:
+
+```text
+BookmarksRepository.java:22: error: findByTitel refers to 'titel', which isn't a component
+  of Bookmark (did you mean title?). Components: id, ownerId, url, title, note, version,
+  createdAt, updatedAt.
+```
+
+**A parameter of the wrong type**:
+
+```text
+BookmarksRepository.java:22: error: findByCreatedAtAfter compares createdAt (Instant) with
+  parameter after (String). Give the parameter the component's type.
+```
+
+**Too few parameters**:
+
+```text
+BookmarksRepository.java:22: error: findByTitleAndNote needs a parameter for note but has
+  only 1. Add it, in the order the name uses them.
+```
+
+**A `@Query` parameter the SQL doesn't use**:
+
+```text
+BookmarksRepository.java:23: error: Parameter title of mine isn't used in its @Query. Add
+  :title to the SQL, or remove the parameter.
+```
+
+**A new `@Query` in an app with [`db/schema.json`](schema-checks.md)**, until the sync has
+checked it:
+
+```text
+BookmarksRepository.java:23: error: The @Query on BookmarksRepository.search isn't in
+  db/schema.json yet, so its SQL hasn't been checked. Run `marlin db sync`, then commit
+  db/schema.json.
+```
+
+## Related pages
+
+- [Repositories](repositories.md): the methods every repository has
+- [Relations](relations.md): a query that also loads related rows
+- [Schema checks](schema-checks.md#query-sql): `@Query` SQL checked against Postgres
+- [Raw SQL with Db](sql.md): queries a repository can't express

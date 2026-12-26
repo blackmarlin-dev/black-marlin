@@ -70,8 +70,10 @@ public class AdminAccountSeeder implements Seeder {
 
     @Override
     public void seed() {
-        db.update("insert into customers (id, email, name) values (?, ?, ?) on conflict do nothing",
-            UUID.fromString("00000000-0000-0000-0000-000000000001"), "admin@example.com", "Admin");
+        db.update("insert into customers (id, email, name) values (?, ?, ?)"
+                + " on conflict do nothing",
+            UUID.fromString("00000000-0000-0000-0000-000000000001"), "admin@example.com",
+            "Admin");
     }
 }
 ```
@@ -81,3 +83,26 @@ public class AdminAccountSeeder implements Seeder {
 
 `marlin seed` refuses the prod profile. Another profile, such as `--profile staging`, seeds the
 database that profile points at.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `data.sql`, or a `CommandLineRunner` | A seed script, or `prisma db seed` | `marlin seed` |
+| Datafaker in a script | `@faker-js/faker` in a script | Rows made from the schema, with no code |
+| Known rows in `data.sql` | Known rows in the seed script | A `Seeder`, from `marlin g seed` |
+
+## When it fails
+
+**The prod profile**:
+
+```text
+error: marlin seed refuses the prod profile: it writes made-up rows. Seed a dev or staging
+  database (`--profile dev`).
+```
+
+## Related pages
+
+- [Migrations](migrations.md): the tables `marlin seed` fills
+- [Entities](entities.md): the annotations seeding follows
+- [Dev mode](../fundamentals/dev-mode.md): browsing the rows in the Dev UI

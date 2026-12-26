@@ -216,8 +216,8 @@ edition to set up.
 public record Patient(
     @Id ObjectId id,
     String name,
-    @Unique @Encrypt(searchable = true) String nationalId,   // stored encrypted, found by exact value
-    @Encrypt byte[] scan) {}                                 // stored encrypted, never searched
+    @Unique @Encrypt(searchable = true) String nationalId,  // found by exact value
+    @Encrypt byte[] scan) {}                                // never searched
 ```
 
 - The generated codec encrypts in `toDocument` and decrypts in `fromDocument`, with the keys the
@@ -242,7 +242,8 @@ startup and names the command:
 
 ```bash
 marlin secrets set marlin.encryption.keys.k1 --generate --profile prod
-marlin secrets set marlin.encryption.index-key --generate --profile prod   # for searchable fields
+# for searchable fields
+marlin secrets set marlin.encryption.index-key --generate --profile prod
 ```
 
 Encrypted values decrypt through generated repositories and `@OnChange` listeners. A typed driver
@@ -270,7 +271,8 @@ and old ones still decrypt. Then move the old values, in a migration or a one-of
 
 ```java
 // mongo is the Mongo that MongoModule provides, injected into the job
-mongo.withKeys(() -> MongoEncryption.reencrypt(mongo.database().getCollection("patients"), "nationalId"));
+mongo.withKeys(() -> MongoEncryption.reencrypt(
+    mongo.database().getCollection("patients"), "nationalId"));
 ```
 
 It returns how many values it rewrote; once it returns 0 for each encrypted field, remove the old
@@ -420,3 +422,77 @@ soft-delete fields, tenant scoping, optimistic locking, replica-set transactions
 startup migrations, [encrypted fields](#encrypted-fields), and the Dev UI's
 [Documents section](../fundamentals/dev-mode.md#mongodb-documents) with a read-only document browser, [`@OnChange` listeners](#reacting-to-changes) on change streams, and
 marlin-kafka's [outbox in MongoDB](../microservices/kafka.md#on-mongodb).
+
+## Testing
+
+Tests get their own MongoDB replica set (see [above](#configuration-and-local-development)), so
+repositories and transactions are tested against the real thing:
+
+```java
+package com.example.mongo1.orders;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.example.mongo1.AppModule;
+import dev.blackmarlin.core.http.HttpStatusException;
+import dev.blackmarlin.testing.MarlinTest;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class OrdersTest {
+
+    private static final Instant NOON = Instant.parse("2026-12-26T12:00:00Z");
+
+    @Test
+    void storesFindsAndRejectsADuplicateEmail(Orders orders) {
+        Order order = orders.insert(new Order(null, "ada@example.com", Order.Status.OPEN,
+            NOON, List.of("books")));
+
+        assertNotNull(order.id());
+        assertEquals(order, orders.findByEmail("ada@example.com").orElseThrow());
+        var duplicate = assertThrows(HttpStatusException.class, () -> orders.insert(
+            new Order(null, "ada@example.com", Order.Status.OPEN, NOON, List.of())));
+        assertEquals(409, duplicate.status());
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Data MongoDB | NestJS with Mongoose | Black Marlin |
+| --- | --- | --- |
+| A `@Document` class | A `@Schema()` class and `SchemaFactory` | A `@Document("orders")` record |
+| `MongoRepository<Order, String>` | `@InjectModel(Order.name)` and a `Model<Order>` | `@Repository interface Orders extends CrudRepository<Order, ObjectId>` |
+| `@Query("{ status: ?0 }")` | `model.find({ status })` | `@Query("{ status: ?0 }")`, parsed and checked when you build |
+| `Criteria` and `Query` | Query helpers | `select()` with the generated `Order_` properties |
+| `@Indexed`, `@CompoundIndex` | `@Prop({ index: true })`, `schema.index(...)` | `@Index`, `@Unique`, created at startup |
+| Mongock or mongock-style migrations | `migrate-mongo` | Numbered migrations, run at startup |
+| `MongoTemplate` change streams | `model.watch()` | `@OnChange`, with one instance per listener |
+
+## When it fails
+
+**A finder that names a field the document doesn't have**:
+
+```text
+Orders.java:12: error: findByEmial refers to 'emial', which isn't a component of Order
+  (did you mean email?). Components: id, email, status, createdAt, tags. Join conditions
+  with And, each a component with an optional After, Before, GreaterThan, LessThan,
+  GreaterThanEqual, LessThanEqual or In.
+```
+
+**A `@Query` placeholder with no argument**:
+
+```text
+Orders.java:17: error: MongoDB query placeholder ?1 has no method argument. Add it or
+  remove the placeholder.
+```
+
+## Related pages
+
+- [Entities](entities.md): the Postgres side, in marlin-data
+- [Kafka](../microservices/kafka.md#on-mongodb): the outbox in MongoDB
+- [Dev mode](../fundamentals/dev-mode.md#mongodb-documents): browsing documents
