@@ -166,7 +166,7 @@ public final class Mongo implements Lifecycle, Transactions, HealthCheck, AutoCl
             }
             return result;
         } catch (com.mongodb.MongoException e) {
-            throw new IllegalStateException("MongoDB transaction failed: " + e.getMessage(), e);
+            throw MongoDataException.of("in a transaction", e);
         }
     }
 
