@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add ai` writes `ai/AiModule`,** which provides the `ChatModel` from
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`, and gives tests placeholder values so they start.
+  Before, every app wrote that module by hand.
 - **A missing setting read from a variable names that variable:** with `model:
   ${ANTHROPIC_MODEL:}` in `application.yml`, the error said to set `AI_ANTHROPIC_MODEL`; it now
   says to set `ANTHROPIC_MODEL`, the variable the file reads.

@@ -101,6 +101,7 @@ templates! {
     QUEUE_DATABASE_MODULE => "queue/DatabaseQueueModule.java",
     QUEUE_MEMORY_MODULE => "queue/MemoryQueueModule.java",
     STORAGE_MODULE => "storage/StorageModule.java",
+    AI_MODULE => "ai/AiModule.java",
     TEMPLATE_MODULE => "template/TemplateModule.java",
     JTE_LAYOUT => "template/layout.jte",
     JTE_WELCOME => "template/welcome.jte",
