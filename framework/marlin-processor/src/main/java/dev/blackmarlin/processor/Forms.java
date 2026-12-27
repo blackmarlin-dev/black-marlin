@@ -97,7 +97,9 @@ final class Forms {
                 args.add("form.field(" + MarlinProcessor.q(field) + ", " + literal(type) + ")");
                 continue;
             }
-            reporter.error(component, "Form field '" + field + "' of " + record.getSimpleName() + " can't be " + type + "."
+            // Without packages: Address, AvatarForm.Crop or List<Address>.
+            String shown = type.toString().replaceAll("\\b[a-z]\\w*\\.", "");
+            reporter.error(component, "Form field '" + field + "' of " + record.getSimpleName() + " can't be " + shown + "."
                 + " Use String, a number, boolean, UUID, an enum, BigDecimal, LocalDate, LocalTime, LocalDateTime, Upload,"
                 + " or a List of one of these. Nested objects need a JSON @Body instead.");
             ok = false;
