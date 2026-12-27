@@ -52,7 +52,7 @@ public final class VerifyWebhookInterceptor implements Interceptor {
         try {
             verified = webhook.verify(ctx, body, clock.instant());
         } catch (IncomingWebhook.Rejected e) {
-            LOG.log(System.Logger.Level.WARNING, "Refused a " + webhook.name() + " webhook: " + e.getMessage());
+            LOG.log(System.Logger.Level.WARNING, refusal(webhook.name(), e.getMessage()));
             Audit.denied("webhook.rejected", webhook.name(), Map.of("reason", e.getMessage()));
             throw HttpStatusException.unauthorized(e.getMessage());
         }
@@ -79,5 +79,12 @@ public final class VerifyWebhookInterceptor implements Interceptor {
             remembered.release(key);
             throw e;
         }
+    }
+
+    /** The log line for a refused delivery; a wrong signature also names the setting to check, which the sender doesn't see. */
+    static String refusal(String name, String reason) {
+        return "Refused a " + name + " webhook: " + reason + (reason.equals(IncomingWebhook.MISMATCH)
+            ? " If every delivery is refused, check that marlin.webhooks.incoming." + name + ".secret is the secret the sender"
+                + " signs with." : "");
     }
 }

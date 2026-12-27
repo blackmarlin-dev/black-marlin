@@ -32,6 +32,9 @@ public final class IncomingWebhook {
     public record Verified(String replayKey) {
     }
 
+    /** Why a delivery whose signature isn't right is refused; the sender sees it in the 401. */
+    static final String MISMATCH = "The webhook's signature doesn't match.";
+
     /** Why a request failed, as told to the sender in the 401. */
     public static final class Rejected extends Exception {
         Rejected(String message) {
@@ -157,7 +160,7 @@ public final class IncomingWebhook {
                 return new Verified(id);
             }
         }
-        throw new Rejected("The webhook's signature doesn't match.");
+        throw new Rejected(MISMATCH);
     }
 
     private Verified stripe(Context ctx, byte[] body, Instant now) throws Rejected {
@@ -186,7 +189,7 @@ public final class IncomingWebhook {
                 }
             }
         }
-        throw new Rejected("The webhook's signature doesn't match.");
+        throw new Rejected(MISMATCH);
     }
 
     private Verified hex(Context ctx, byte[] body, String header, String prefix, String algorithm, String idHeader) throws Rejected {
@@ -201,7 +204,7 @@ public final class IncomingWebhook {
                 return new Verified(replayKey(ctx, idHeader, given));
             }
         }
-        throw new Rejected("The webhook's signature doesn't match.");
+        throw new Rejected(MISMATCH);
     }
 
     private Verified custom(Context ctx, byte[] body) throws Rejected {
@@ -228,7 +231,7 @@ public final class IncomingWebhook {
                 return new Verified(replayKey(ctx, idHeader, given));
             }
         }
-        throw new Rejected("The webhook's signature doesn't match.");
+        throw new Rejected(MISMATCH);
     }
 
     private String replayKey(Context ctx, String schemeIdHeader, String signature) {
