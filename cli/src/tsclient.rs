@@ -288,7 +288,15 @@ fn contract(from: &str, token_env: Option<&str>) -> Result<Value> {
         }
         let out = child.wait_with_output()?;
         if !out.status.success() {
-            bail!("couldn't reach {url}: {}", String::from_utf8_lossy(&out.stderr).trim());
+            let reason = String::from_utf8_lossy(&out.stderr);
+            // curl's "curl: (7) Failed to connect ..." without its name and exit code.
+            let reason = reason.trim().trim_start_matches("curl: ");
+            let reason = reason.split_once(") ").filter(|(code, _)| code.starts_with('(')).map_or(reason, |(_, rest)| rest);
+            bail!(
+                "couldn't reach {url}: {reason}. Check the address, and that the app is running: \
+                 `marlin dev` serves the contract at http://localhost:6275, and other profiles need \
+                 marlin.client.contract.enabled: true."
+            );
         }
         let body = String::from_utf8_lossy(&out.stdout).to_string();
         let (body, status) = body.rsplit_once('\n').unwrap_or((body.as_str(), ""));
@@ -302,7 +310,10 @@ fn contract(from: &str, token_env: Option<&str>) -> Result<Value> {
                 "{url} needs the contract token. Put it in an environment variable and pass its name: \
                  --token-env CONTRACT_TOKEN."
             ),
-            other => bail!("{url} answered {other} instead of the client contract."),
+            other => bail!(
+                "{url} answered {other} instead of the client contract. Check that --from is the app's own \
+                 address, not a proxy or page in front of it, and that the app started."
+            ),
         }
         (body.to_string(), url)
     } else {
@@ -1407,6 +1418,15 @@ fn pascal(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_that_isnt_running_is_told_how_to_start_it() {
+        // Port 9 (discard) has nothing listening, so curl can't connect.
+        let error = contract("http://127.0.0.1:9", None).unwrap_err().to_string();
+        assert!(error.starts_with("couldn't reach http://127.0.0.1:9/_marlin/client.json: Failed to connect"), "{error}");
+        assert!(!error.contains("curl: ") && !error.contains("(7)"), "{error}");
+        assert!(error.contains("`marlin dev` serves the contract at http://localhost:6275"), "{error}");
+    }
 
     fn meta() -> Value {
         json!({
