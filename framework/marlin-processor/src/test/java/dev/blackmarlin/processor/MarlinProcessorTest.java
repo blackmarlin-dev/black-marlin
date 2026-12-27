@@ -298,6 +298,15 @@ class MarlinProcessorTest {
     }
 
     @Test
+    void theAppsMetricsAndConfigNeedNoProvider() {
+        compile(
+            "AppModule", "@Module(providers = Service.class) public final class AppModule {}",
+            "Service", "public class Service { public Service(dev.blackmarlin.core.metrics.Metrics metrics,"
+                + " dev.blackmarlin.core.config.Config config) {} }")
+            .assertSucceeded();
+    }
+
+    @Test
     void dependencyThatIsNotExported() {
         compile(
             "AppModule", "@Module(imports = DataModule.class, providers = Service.class) public final class AppModule {}",

@@ -254,6 +254,8 @@ public final class MarlinProcessor extends AbstractProcessor {
         "dev.blackmarlin.core.config.ConfigReloader",
         "dev.blackmarlin.core.MarlinApp",
         "dev.blackmarlin.core.inject.Container",
+        // Apps inject it to record their own counters, gauges and timers.
+        "dev.blackmarlin.core.metrics.Metrics",
         // Where routes' event streams subscribe and the app publishes to them (ADR 0064).
         "dev.blackmarlin.core.http.EventChannels",
         // Tells clients' caches what changed, such as from a job (ADR 0043).
