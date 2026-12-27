@@ -24,6 +24,9 @@ step "Publishing the framework to Maven Local"
 (cd "$repo" && ./gradlew --quiet publishToMavenLocal)
 # New apps then read the framework from Maven Local before Maven Central.
 export MARLIN_MAVEN_LOCAL=1
+# agent-api has marlin add ai, and its AiModule needs a key and a model name to start. The e2e
+# never calls the model, so placeholders do, and a real key in this shell is never used.
+export ANTHROPIC_API_KEY=e2e-placeholder-not-a-key ANTHROPIC_MODEL=e2e-placeholder-model
 # The checks below expect com.example: keep this machine's `marlin defaults` out of it.
 export MARLIN_CONFIG_HOME="$work/.marlin-config"
 unset MARLIN_PACKAGE_PREFIX
@@ -460,6 +463,10 @@ grep -q 'testcase name="createAnswers401WithoutCredentials(TestClient)"' agent-a
 # @Authenticated and its test signs in with @WithUser.
 [ -f agent-api/src/main/java/com/example/agentapi/auth/AuthModule.java ] \
   || { echo "error: marlin add security didn't write auth/AuthModule.java" >&2; exit 1; }
+# With ai, AiModule provides the ChatModel; the build above compiled it and the tests started it.
+grep -q "AiModule.class" agent-api/src/main/java/com/example/agentapi/AppModule.java \
+  && grep -q "AnthropicChatModel.builder()" agent-api/src/main/java/com/example/agentapi/ai/AiModule.java \
+  || { echo "error: marlin add ai didn't write ai/AiModule.java and import it in AppModule" >&2; exit 1; }
 (cd agent-api && "$marlin" routes) | has -E "^GET +/orders +signed in " \
   || { echo "error: the secured app's generated /orders routes aren't @Authenticated" >&2; exit 1; }
 # The generated AccessTest calls every protected route as a stranger.

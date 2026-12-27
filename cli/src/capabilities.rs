@@ -407,9 +407,12 @@ const CAPABILITIES: &[Capability] = &[
         dependencies: &["implementation(\"dev.blackmarlin:marlin-ai\")"],
         build_block: "",
         config: "ai:\n  anthropic:\n    api-key: ${ANTHROPIC_API_KEY:}\n    model: ${ANTHROPIC_MODEL:}\n",
-        test_config: "",
+        // Tests replace ChatModel with FakeChatModel; these only let AiModule start.
+        test_config: "ai:\n  anthropic:\n    api-key: test-only-not-a-key\n    model: test-only-model\n",
         env: "ANTHROPIC_API_KEY=\n# A current model name from Anthropic's docs.\nANTHROPIC_MODEL=\n",
-        note: "Build agents with Agent.builder(); expose tools to other agents with McpServer. Test with FakeChatModel.",
+        note: "ai/AiModule provides ChatModel: set ANTHROPIC_API_KEY and ANTHROPIC_MODEL in .env before the app starts. \
+               Build agents with Agent.builder(); serve tools to other agents with McpServer, which needs a signed-in \
+               caller like any route. In tests, override ChatModel with FakeChatModel.",
     },
     Capability {
         name: "dev-ui",
@@ -797,6 +800,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
         let (files, note) = mail_files(project, build)?;
         writes.extend(files);
         mail_note = note;
+    }
+    if name == "ai" {
+        writes.extend(module_file(project, "ai/AiModule.java", crate::templates::AI_MODULE, "AiModule", "ai")?);
     }
     if name == "storage" {
         writes.extend(module_file(project, "storage/StorageModule.java", crate::templates::STORAGE_MODULE, "StorageModule", "storage")?);
@@ -2119,6 +2125,26 @@ mod tests {
 
     fn read(project: &crate::project::Project, rel: &str) -> String {
         std::fs::read_to_string(project.root.join(rel)).unwrap_or_else(|_| panic!("{rel} wasn't written"))
+    }
+
+    #[test]
+    fn ai_writes_a_module_that_provides_the_chat_model() {
+        let project = app("ai");
+        super::add(&project, "ai", false).unwrap();
+        let module = read(&project, "src/main/java/com/acme/shop/ai/AiModule.java");
+        assert!(module.starts_with("package com.acme.shop.ai;\n"), "{module}");
+        assert!(module.contains("@Module(exports = ChatModel.class)"), "{module}");
+        assert!(module.contains(".apiKey(config.require(\"ai.anthropic.api-key\"))"), "{module}");
+        assert!(read(&project, "src/main/java/com/acme/shop/AppModule.java").contains("AiModule.class"));
+        assert!(read(&project, "src/main/resources/application.yml").contains("model: ${ANTHROPIC_MODEL:}"));
+        assert!(read(&project, "src/main/resources/application-test.yml").contains("api-key: test-only-not-a-key"));
+
+        // A module the developer changed stays as it is.
+        let path = project.root.join("src/main/java/com/acme/shop/ai/AiModule.java");
+        std::fs::write(&path, "package com.acme.shop.ai;\n// mine\n").unwrap();
+        super::add(&project, "ai", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "package com.acme.shop.ai;\n// mine\n");
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
