@@ -1,0 +1,517 @@
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 3 s each
+# Measurement: 5 iterations, 3 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody
+# Parameters: (library = marlin)
+
+# Run progress: 0.00% complete, ETA 00:03:12
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1702.981 ns/op
+# Warmup Iteration   2: 1345.185 ns/op
+# Warmup Iteration   3: 1346.061 ns/op
+Iteration   1: 1304.708 ns/op
+                 gc.alloc.rate:      1473.457 MB/sec
+                 gc.alloc.rate.norm: 2016.003 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            13.000 ms
+
+Iteration   2: 1395.955 ns/op
+                 gc.alloc.rate:      1377.172 MB/sec
+                 gc.alloc.rate.norm: 2016.003 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   3: 1317.608 ns/op
+                 gc.alloc.rate:      1459.051 MB/sec
+                 gc.alloc.rate.norm: 2016.003 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            13.000 ms
+
+Iteration   4: 1377.814 ns/op
+                 gc.alloc.rate:      1395.306 MB/sec
+                 gc.alloc.rate.norm: 2016.003 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            12.000 ms
+
+Iteration   5: 1433.853 ns/op
+                 gc.alloc.rate:      1340.777 MB/sec
+                 gc.alloc.rate.norm: 2016.003 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            10.000 ms
+
+
+# Run progress: 12.50% complete, ETA 00:02:53
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1517.229 ns/op
+# Warmup Iteration   2: 1351.430 ns/op
+# Warmup Iteration   3: 1391.662 ns/op
+Iteration   1: 1364.587 ns/op
+                 gc.alloc.rate:      1274.644 MB/sec
+                 gc.alloc.rate.norm: 1824.003 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   2: 1420.220 ns/op
+                 gc.alloc.rate:      1224.750 MB/sec
+                 gc.alloc.rate.norm: 1824.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   3: 1361.882 ns/op
+                 gc.alloc.rate:      1277.151 MB/sec
+                 gc.alloc.rate.norm: 1824.003 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   4: 1369.542 ns/op
+                 gc.alloc.rate:      1270.050 MB/sec
+                 gc.alloc.rate.norm: 1824.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            12.000 ms
+
+Iteration   5: 1343.434 ns/op
+                 gc.alloc.rate:      1294.708 MB/sec
+                 gc.alloc.rate.norm: 1824.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            12.000 ms
+
+
+
+Result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody":
+  1368.960 ±(99.9%) 61.993 ns/op [Average]
+  (min, avg, max) = (1304.708, 1368.960, 1433.853), stdev = 41.004
+  CI (99.9%): [1306.968, 1430.953] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate":
+  1338.706 ±(99.9%) 128.342 MB/sec [Average]
+  (min, avg, max) = (1224.750, 1338.706, 1473.457), stdev = 84.890
+  CI (99.9%): [1210.365, 1467.048] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm":
+  1920.003 ±(99.9%) 152.989 B/op [Average]
+  (min, avg, max) = (1824.003, 1920.003, 2016.003), stdev = 101.193
+  CI (99.9%): [1767.014, 2072.992] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.count":
+  121.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (11.000, 12.100, 13.000), stdev = 0.738
+  CI (99.9%): [121.000, 121.000] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.time":
+  115.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (10.000, 11.500, 13.000), stdev = 1.080
+  CI (99.9%): [115.000, 115.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 3 s each
+# Measurement: 5 iterations, 3 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody
+# Parameters: (library = jackson)
+
+# Run progress: 25.00% complete, ETA 00:02:28
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1639.177 ns/op
+# Warmup Iteration   2: 1352.267 ns/op
+# Warmup Iteration   3: 1328.702 ns/op
+Iteration   1: 1371.496 ns/op
+                 gc.alloc.rate:      1334.975 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            12.000 ms
+
+Iteration   2: 1321.441 ns/op
+                 gc.alloc.rate:      1385.558 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            13.000 ms
+
+Iteration   3: 1364.776 ns/op
+                 gc.alloc.rate:      1341.557 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            12.000 ms
+
+Iteration   4: 1336.407 ns/op
+                 gc.alloc.rate:      1370.051 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   5: 1334.377 ns/op
+                 gc.alloc.rate:      1372.097 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            13.000 ms
+
+
+# Run progress: 37.50% complete, ETA 00:02:03
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1597.103 ns/op
+# Warmup Iteration   2: 1354.328 ns/op
+# Warmup Iteration   3: 1468.083 ns/op
+Iteration   1: 1473.258 ns/op
+                 gc.alloc.rate:      1242.791 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   2: 1391.543 ns/op
+                 gc.alloc.rate:      1315.756 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   3: 1506.376 ns/op
+                 gc.alloc.rate:      1215.460 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   4: 1386.651 ns/op
+                 gc.alloc.rate:      1320.417 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   5: 1427.146 ns/op
+                 gc.alloc.rate:      1282.923 MB/sec
+                 gc.alloc.rate.norm: 1920.003 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            11.000 ms
+
+
+
+Result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody":
+  1391.347 ±(99.9%) 92.233 ns/op [Average]
+  (min, avg, max) = (1321.441, 1391.347, 1506.376), stdev = 61.006
+  CI (99.9%): [1299.114, 1483.580] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate":
+  1318.159 ±(99.9%) 85.010 MB/sec [Average]
+  (min, avg, max) = (1215.460, 1318.159, 1385.558), stdev = 56.229
+  CI (99.9%): [1233.149, 1403.168] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm":
+  1920.003 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (1920.003, 1920.003, 1920.003), stdev = 0.001
+  CI (99.9%): [1920.003, 1920.003] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.count":
+  132.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (12.000, 13.200, 14.000), stdev = 0.632
+  CI (99.9%): [132.000, 132.000] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.time":
+  110.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (9.000, 11.000, 13.000), stdev = 1.491
+  CI (99.9%): [110.000, 110.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 3 s each
+# Measurement: 5 iterations, 3 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody
+# Parameters: (library = streaming)
+
+# Run progress: 50.00% complete, ETA 00:01:38
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 685.907 ns/op
+# Warmup Iteration   2: 604.863 ns/op
+# Warmup Iteration   3: 609.028 ns/op
+Iteration   1: 603.455 ns/op
+                 gc.alloc.rate:      1554.972 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            13.000 ms
+
+Iteration   2: 612.531 ns/op
+                 gc.alloc.rate:      1531.940 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   3: 610.130 ns/op
+                 gc.alloc.rate:      1537.930 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            14.000 ms
+
+Iteration   4: 609.706 ns/op
+                 gc.alloc.rate:      1539.039 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   5: 615.967 ns/op
+                 gc.alloc.rate:      1523.382 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            11.000 ms
+
+
+# Run progress: 62.50% complete, ETA 00:01:14
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 673.682 ns/op
+# Warmup Iteration   2: 625.662 ns/op
+# Warmup Iteration   3: 618.031 ns/op
+Iteration   1: 672.508 ns/op
+                 gc.alloc.rate:      1395.314 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   2: 908.953 ns/op
+                 gc.alloc.rate:      1032.351 MB/sec
+                 gc.alloc.rate.norm: 984.002 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            8.000 ms
+
+Iteration   3: 752.773 ns/op
+                 gc.alloc.rate:      1246.517 MB/sec
+                 gc.alloc.rate.norm: 984.002 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   4: 657.226 ns/op
+                 gc.alloc.rate:      1427.760 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   5: 653.526 ns/op
+                 gc.alloc.rate:      1435.827 MB/sec
+                 gc.alloc.rate.norm: 984.001 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            10.000 ms
+
+
+
+Result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody":
+  669.677 ±(99.9%) 144.538 ns/op [Average]
+  (min, avg, max) = (603.455, 669.677, 908.953), stdev = 95.603
+  CI (99.9%): [525.139, 814.216] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate":
+  1422.503 ±(99.9%) 252.348 MB/sec [Average]
+  (min, avg, max) = (1032.351, 1422.503, 1554.972), stdev = 166.913
+  CI (99.9%): [1170.155, 1674.851] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm":
+  984.001 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (984.001, 984.001, 984.002), stdev = 0.001
+  CI (99.9%): [984.001, 984.002] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.count":
+  142.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (10.000, 14.200, 16.000), stdev = 1.751
+  CI (99.9%): [142.000, 142.000] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.time":
+  107.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (8.000, 10.700, 14.000), stdev = 1.767
+  CI (99.9%): [107.000, 107.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.1, OpenJDK 64-Bit Server VM, 25.0.5.1+2-LTS
+# VM invoker: /Users/mac/.sdkman/candidates/java/25.0.5.1.2-amzn/bin/java
+# VM options: -XX:+UseCompactObjectHeaders
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 3 s each
+# Measurement: 5 iterations, 3 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody
+# Parameters: (library = dsljson)
+
+# Run progress: 75.00% complete, ETA 00:00:49
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 207.141 ns/op
+# Warmup Iteration   2: 214.778 ns/op
+# Warmup Iteration   3: 206.666 ns/op
+Iteration   1: 203.122 ns/op
+                 gc.alloc.rate:      1051.626 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   2: 219.383 ns/op
+                 gc.alloc.rate:      973.678 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   3: 208.106 ns/op
+                 gc.alloc.rate:      1026.441 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            8.000 ms
+
+Iteration   4: 203.380 ns/op
+                 gc.alloc.rate:      1050.313 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   5: 210.510 ns/op
+                 gc.alloc.rate:      1014.725 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            7.000 ms
+
+
+# Run progress: 87.50% complete, ETA 00:00:24
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/build/install/jmh/lib/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 209.328 ns/op
+# Warmup Iteration   2: 208.890 ns/op
+# Warmup Iteration   3: 201.537 ns/op
+Iteration   1: 207.779 ns/op
+                 gc.alloc.rate:      1028.043 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   2: 210.258 ns/op
+                 gc.alloc.rate:      1015.928 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   3: 199.553 ns/op
+                 gc.alloc.rate:      1070.434 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   4: 205.562 ns/op
+                 gc.alloc.rate:      1038.786 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            9.000 ms
+
+Iteration   5: 207.895 ns/op
+                 gc.alloc.rate:      1027.477 MB/sec
+                 gc.alloc.rate.norm: 224.000 B/op
+                 gc.count:           10.000 counts
+                 gc.time:            7.000 ms
+
+
+
+Result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody":
+  207.555 ±(99.9%) 8.150 ns/op [Average]
+  (min, avg, max) = (199.553, 207.555, 219.383), stdev = 5.390
+  CI (99.9%): [199.405, 215.704] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate":
+  1029.745 ±(99.9%) 39.739 MB/sec [Average]
+  (min, avg, max) = (973.678, 1029.745, 1070.434), stdev = 26.285
+  CI (99.9%): [990.006, 1069.484] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm":
+  224.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (224.000, 224.000, 224.000), stdev = 0.001
+  CI (99.9%): [224.000, 224.000] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.count":
+  104.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (10.000, 10.400, 11.000), stdev = 0.516
+  CI (99.9%): [104.000, 104.000] (assumes normal distribution)
+
+Secondary result "dev.blackmarlin.bench.jmh.libs.JsonLibrariesBenchmark.readBody:gc.time":
+  80.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (7.000, 8.000, 10.000), stdev = 1.155
+  CI (99.9%): [80.000, 80.000] (assumes normal distribution)
+
+
+# Run complete. Total time: 00:03:17
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                           (library)  Mode  Cnt     Score     Error   Units
+JsonLibrariesBenchmark.readBody                        marlin  avgt   10  1368.960 ±  61.993   ns/op
+JsonLibrariesBenchmark.readBody:gc.alloc.rate          marlin  avgt   10  1338.706 ± 128.342  MB/sec
+JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm     marlin  avgt   10  1920.003 ± 152.989    B/op
+JsonLibrariesBenchmark.readBody:gc.count               marlin  avgt   10   121.000            counts
+JsonLibrariesBenchmark.readBody:gc.time                marlin  avgt   10   115.000                ms
+JsonLibrariesBenchmark.readBody                       jackson  avgt   10  1391.347 ±  92.233   ns/op
+JsonLibrariesBenchmark.readBody:gc.alloc.rate         jackson  avgt   10  1318.159 ±  85.010  MB/sec
+JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm    jackson  avgt   10  1920.003 ±   0.001    B/op
+JsonLibrariesBenchmark.readBody:gc.count              jackson  avgt   10   132.000            counts
+JsonLibrariesBenchmark.readBody:gc.time               jackson  avgt   10   110.000                ms
+JsonLibrariesBenchmark.readBody                     streaming  avgt   10   669.677 ± 144.538   ns/op
+JsonLibrariesBenchmark.readBody:gc.alloc.rate       streaming  avgt   10  1422.503 ± 252.348  MB/sec
+JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm  streaming  avgt   10   984.001 ±   0.001    B/op
+JsonLibrariesBenchmark.readBody:gc.count            streaming  avgt   10   142.000            counts
+JsonLibrariesBenchmark.readBody:gc.time             streaming  avgt   10   107.000                ms
+JsonLibrariesBenchmark.readBody                       dsljson  avgt   10   207.555 ±   8.150   ns/op
+JsonLibrariesBenchmark.readBody:gc.alloc.rate         dsljson  avgt   10  1029.745 ±  39.739  MB/sec
+JsonLibrariesBenchmark.readBody:gc.alloc.rate.norm    dsljson  avgt   10   224.000 ±   0.001    B/op
+JsonLibrariesBenchmark.readBody:gc.count              dsljson  avgt   10   104.000            counts
+JsonLibrariesBenchmark.readBody:gc.time               dsljson  avgt   10    80.000                ms
+
+Benchmark result is saved to /Users/mac/Desktop/projects/SAULTECH/black-marlin/benchmarks/jmh/results/2026-12-27-0757.json
