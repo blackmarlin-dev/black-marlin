@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Audit lines on the console don't repeat themselves:** `account.sign-in failure  target=acc-1
+  reason=wrong-password`, without `action=` and `outcome=` after the summary that already says
+  them. JSON logs and the Dev UI keep every field.
 - **A failed start reads as one line:** an app started from `main` logs Marlin's own startup
   errors (a setting it can't read, a database that doesn't answer, a failed migration) as
   `Couldn't start: <message>` without the stack trace, and exits with 1 even when threads have

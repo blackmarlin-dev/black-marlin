@@ -91,7 +91,7 @@ final class ConsoleRenderer implements Renderer {
             .append(paint(column(shortName(e.logger())), DIM)).append("  ")
             .append(indentLines(e.message()));
         String separator = "  ";
-        for (Map.Entry<String, Object> kv : e.keyValues()) {
+        for (Map.Entry<String, Object> kv : e.keyValues().subList(e.inMessage(), e.keyValues().size())) {
             out.append(separator).append(paint(kv.getKey() + "=" + kv.getValue(), DIM));
             separator = " ";
         }

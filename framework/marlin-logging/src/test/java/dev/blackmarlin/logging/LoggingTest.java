@@ -63,6 +63,16 @@ class LoggingTest {
     }
 
     @Test
+    void anAuditLineOnTheConsoleDoesntRepeatItsActionAndOutcome() {
+        new dev.blackmarlin.core.audit.Audit(java.util.List.of(), true, java.time.Clock.systemUTC())
+            .record("account.sign-in", dev.blackmarlin.core.audit.AuditEvent.Outcome.FAILURE, "acc-1",
+                Map.of("reason", "wrong-password"));
+        String line = output();
+        assertTrue(line.contains("account.sign-in failure  target=acc-1 reason=wrong-password\n"), line);
+        assertTrue(!line.contains("action=") && !line.contains("outcome="), line);
+    }
+
+    @Test
     void slf4jUsesMarlin() {
         Logger log = LoggerFactory.getLogger("com.example.orders.OrdersService");
         assertInstanceOf(MarlinServiceProvider.Slf4jLogger.class, log);
