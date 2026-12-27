@@ -4,83 +4,134 @@ title: Request lifecycle
 
 # Request lifecycle
 
-An incoming HTTP request flows through Black Marlin's `HttpPipeline` in a deterministic, well-defined order. Understanding this lifecycle helps you decide where to place cross-cutting logic—whether in middleware, guards, interceptors, or an error handler.
+Every HTTP request goes through the same steps in the same order. Knowing the order tells you
+where cross-cutting code belongs: middleware for every request, a guard to refuse a caller, an
+interceptor to wrap the handler, an error mapper to shape a failure.
 
 ```mermaid
 flowchart TD
-  Req["1. Incoming HTTP Request"] --> Ctx["2. Context & ScopedValue binding"]
-  Ctx --> GM["3. Global Middleware (app.use)"]
-  GM --> R["4. Router Match (404 / 405 if unmatched)"]
-  R --> RM["5. Route Middleware & Guards (@UseGuards)"]
-  RM --> RL["6. @RateLimit Interceptor"]
-  RL --> ID["7. @Idempotent Interceptor"]
-  ID --> GI["8. Global Interceptors (app.useInterceptor)"]
-  GI --> CI["9. Controller & Method Interceptors (@UseInterceptors)"]
-  CI --> Bind["10. Parameter Binding & Compile-Time Validation"]
-  Bind --> Auth["11. Access Check (@Authenticated, @Roles, @Permission, Rule)"]
-  Auth --> Handler["12. Controller Method Execution (+ Promise/Future await)"]
-  Handler --> After["13. Interceptors Return / Transform Body"]
-  After --> Obs["14. RequestLog & Dev UI Observers"]
-  Obs --> Commit["15. Commit HTTP Response & Cleanup"]
+  Req["Request, on its own virtual thread"] --> GM["1. Global middleware (app.use)"]
+  GM --> R["2. Routing"]
+  R --> Acc["3. Access check, then guards"]
+  Acc --> Int["4. Interceptors: rate limit, idempotency, global, the route's own"]
+  Int --> Bind["5. Binding, validation and Rule checks"]
+  Bind --> H["6. Your method"]
+  H --> Res["7. The response: JSON, status, ETag, compression"]
+  Res --> Log["8. Request log, Dev UI, send"]
 
-  GM -. "exception" .-> Err["ErrorHandler -> RFC 9457 Problem Details"]
-  RM -. "exception / false" .-> Err
-  RL -. "429" .-> Err
-  Bind -. "400 / 415" .-> Err
-  Auth -. "401 / 403" .-> Err
-  Handler -. "exception" .-> Err
-  Err --> Obs
+  R -. "400, 404, 405" .-> Err["Errors: Problem Details"]
+  Acc -. "401, 403" .-> Err
+  Int -. "429, 409" .-> Err
+  Bind -. "400, 403" .-> Err
+  H -. "exception" .-> Err
+  Err --> Log
 ```
 
-## Step-by-step execution
+## 1. Global middleware
 
-### 1. Context & `ScopedValue` binding
-Each request is dispatched on its own **virtual thread**. `HttpPipeline` creates a `DefaultContext` (wrapping the Helidon or JDK `Exchange`, `Config`, and `TrustedProxies`) and binds it to `RequestScope.CURRENT` using Java's `ScopedValue`, along with the request's `QueryLog` for SQL observability.
+The request gets a virtual thread of its own, so a handler can block on a database or an HTTP
+call without holding up others. `Context.current()` returns the request anywhere on that thread,
+and in tasks started with `async(...)`.
 
-Because `ScopedValue` is used, `Context.current()` works anywhere on the request thread—and is automatically propagated into `async(...)` tasks.
+Middleware registered with `app.use(...)` runs first, in the order it was added, before Marlin
+knows which route matches. `app.use("/admin", ...)` limits one to a path prefix.
+`marlin new` adds `Middlewares.requestLogger()`, which starts the request's clock here so the
+logged time covers everything after it. Middleware that doesn't call `next.run()` ends the
+request with whatever it wrote: see [Middleware](../overview/middleware.md#short-circuiting-a-request).
 
-### 2. Global middleware
-Middleware registered via `app.use(...)` or `app.use("/prefix", ...)` runs in registration order **before** routing.
-- `Middlewares.requestLogger()` records the start timestamp so it times the entire request, including routing and error handling.
-- `Middlewares.cors()` handles `OPTIONS` preflight requests and adds CORS headers.
+## 2. Routing
 
-If a middleware returns without calling `next.run()`, the pipeline stops and commits whatever response was written to `ctx`.
+The router matches the method and the decoded path:
 
-### 3. Routing
-The `Router` matches the HTTP method and decoded path:
-- If no route matches the path at all, `HttpPipeline` throws `404 Not Found`.
-- If the path exists for other HTTP methods, `HttpPipeline` sets the `Allow` header and throws `405 Method Not Allowed`.
+- A path that could pass for another, such as one with `%2F` or `..`, answers 400
+  ([Limits](servers.md#limits)).
+- A path with no route answers 404.
+- A path that has routes, but not for this method, answers 405 with an `Allow` header.
 
-### 4. Route middleware & Guards
-Once a route matches, its route-level middlewares and `@UseGuards(...)` guards execute in order.
-- A `Guard` returning `false` throws `HttpStatusException(403, ...)`.
-- A `Guard` throwing `HttpStatusException.unauthorized(...)` produces `401`.
+## 3. The access check, then guards
 
-### 5. Interceptors (pre-handler)
-Interceptors wrap the route invocation in a strict, predictable order:
-1. **`RateLimitInterceptor`** (`@RateLimit`) — runs first so refused `429` requests do zero downstream work.
-2. **`IdempotencyInterceptor`** (`@Idempotent`) — runs outside user interceptors so it caches and replays the final response body.
-3. **Global interceptors** (`app.useInterceptor(...)`) — skipped for internal framework routes (`/health*`, `/docs`, `/_marlin`).
-4. **Controller & method interceptors** (`@UseInterceptors(...)`) — controller-level first, then method-level.
+The route's [access rule](../security/access-rules.md) runs first: `@Authenticated`, `@Roles`,
+`@Permission` and the rest. A caller who isn't signed in gets 401, and one without the role or
+permission gets 403. `@Public` routes skip it.
 
-### 6. Parameter binding, validation & access check
-Inside the generated route lambda:
-1. Path (`@Param`), query (`@Query`), header (`@Header`), form (`@Form`), JSON body (`@Body`), and custom `@ParamSource` parameters are extracted and converted.
-2. Generated `<Request>_Validator` classes and parameter constraints run. Any failure throws `ValidationException` (`400 Bad Request` with `errors[]`).
-3. Declarative access checks (`@Authenticated`, `@Roles`, `@Permission`, `@RoleGroup`, `@PermissionGroup`, `@SecondFactor`, and request-aware `Rule<T>`) verify the `Principal` (401 if unauthenticated, 403 if unauthorized).
+Then the [guards](../overview/guards.md) named in `@UseGuards`, the controller's before the
+method's. A guard that returns `false` answers 403. Since both run before the body is read, a
+refused caller costs no parsing.
 
-### 7. Controller handler & async resolution
-Your controller method runs. If it returns a `Promise<T>` or `CompletableFuture<T>`, the generated wiring awaits it on the virtual thread before proceeding. If the method is `@Transactional`, its generated subclass wraps execution in a database transaction.
+## 4. Interceptors
 
-### 8. Interceptors (post-handler)
-As `invocation.proceed()` returns up the stack, interceptors can inspect or replace the returned object before it is serialized as JSON, add response headers (such as `Server-Timing`), or catch and translate exceptions.
+[Interceptors](../overview/interceptors.md) wrap everything after this point, in this order,
+outermost first:
 
-### 9. Exception handling
-Any `Throwable` thrown from middleware, guards, interceptors, validation, or the controller is caught by `HttpPipeline`:
-- `ValidationException` → `400 Bad Request` Problem Details with `errors` array.
-- `HttpStatusException` → its `responseStatus()` as RFC 9457 Problem Details (`application/problem+json`).
-- Custom `ErrorHandler` (if registered via `app.errorHandler(...)`) → full control over the error response.
-- Fallback → `500 Internal Server Error` Problem Details (hiding stack/message details unless `dev` profile or `marlin.http.expose-errors: true`).
+1. `@RateLimit`, so a refused request (429) does no other work.
+2. `@Idempotent`, so a repeated request gets the stored answer of the first, after every other
+   interceptor shaped it.
+3. Global interceptors, from `app.useInterceptor(...)`. Marlin's own routes, such as `/health`,
+   `/docs` and `/_marlin`, skip them.
+4. The route's own `@UseInterceptors`, the controller's before the method's.
 
-### 10. Logging, observers & commit
-`RequestLog` logs the final status and duration (health probes log at `DEBUG` so they don't flood `INFO` logs). Registered observers (such as the Dev UI request inspector) receive a `CompletedRequest` snapshot with SQL queries, and `ctx.commit()` flushes the response before `ctx.cleanup()` releases temporary resources.
+## 5. Binding, validation and `Rule` checks
+
+The generated route lambda reads each parameter: `@Param`, `@Query`, `@Header`, `@Form`,
+`@Body` and your own parameter sources. It binds every one before checking any, then runs the
+constraint checks, so one 400 lists every problem in its `errors`. A body in the wrong media
+type answers 415.
+
+A request-aware [`Rule`](../security/access-rules.md), such as "callers may read their own
+orders", runs here rather than in step 3, since it needs the bound values. It answers 403.
+
+## 6. Your method
+
+Your method runs with the bound arguments. If it returns a `Promise<T>` or a
+`CompletableFuture<T>`, the lambda waits for it on the request's virtual thread. A
+[`@Transactional`](../overview/interceptors.md#transactions) method runs inside its generated
+subclass, which commits when it returns and rolls back when it throws.
+
+## 7. The response
+
+What the method returns is written as JSON with 200, or 204 when it returns nothing; `@Status`
+and `Response<T>` change that ([Controllers](../overview/controllers.md)). Then, for a GET,
+Marlin adds an [ETag](servers.md#etags) and answers 304 if the caller already has this body, and
+[compresses](servers.md#compression) the body if compression is on.
+
+## 8. Logging and sending
+
+The request logger writes one line with the final status and time; health probes are logged at
+DEBUG, so they don't fill the log. The [Dev UI](dev-mode.md) records the request with the SQL it
+ran. Then the response is sent, and any files the request uploaded to temporary storage are deleted.
+
+## When something throws
+
+Whatever step throws, the error becomes one [Problem Details](../overview/errors.md) response
+(`application/problem+json`). Marlin tries these in order and uses the first that applies:
+
+1. Your `@ErrorStatus` exceptions and `ErrorMapper` providers.
+2. `ValidationException`: 400, with `errors`.
+3. `HttpStatusException`: its status.
+4. Your `onError` handler, if you set one with `app.onError(...)`.
+5. A database that's down: 503, with `Retry-After`.
+6. Anything else: 500, with the stack trace in the log. Outside the `dev` and `test` profiles,
+   the response doesn't say what failed.
+
+The request log and the Dev UI see the error response like any other.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| Servlet `Filter` | Middleware | Middleware (step 1) |
+| Spring Security's filter chain | Guards | The access check and guards (step 3) |
+| `HandlerInterceptor`, AOP advice | Interceptors | Interceptors (step 4) |
+| Argument resolvers and `@Valid` | Pipes | Binding and validation (step 5) |
+| `@ControllerAdvice` | Exception filters | `@ErrorStatus`, `ErrorMapper` and `onError` |
+
+The order matches NestJS's: middleware, guards, interceptors, pipes, the handler. As there, an
+interceptor runs before the body is bound, so it can't assume the body is valid.
+
+## Related pages
+
+- [Middleware](../overview/middleware.md), [Guards](../overview/guards.md) and
+  [Interceptors](../overview/interceptors.md): writing each one
+- [Validation and binding](../overview/validation-and-binding.md): the parameter annotations
+- [Errors](../overview/errors.md): shaping error responses
+- [Compile-time wiring](compile-time-wiring.md): the generated route lambdas

@@ -1,64 +1,223 @@
 ---
-title: Compile-time wiring & DI
+title: Dependency injection and compile-time wiring
 ---
 
-# Compile-time wiring & DI
+# Dependency injection and compile-time wiring
 
-Most Java frameworks wire dependencies and routes at startup using **classpath scanning**, **runtime reflection**, and **dynamic proxies**. That convenience has a cost: slow startup, opaque stack traces, and configuration errors discovered only in production.
+Black Marlin injects dependencies through constructors, like NestJS and Spring Boot. Unlike
+them, it works out who needs what while your code compiles: `marlin-processor` reads your
+modules and writes plain Java that creates each provider and registers each route. At startup
+there's no classpath scanning, reflection or proxies, and a missing or ambiguous dependency
+fails the build instead of the first request.
 
-Black Marlin takes a different approach: **`marlin-processor`** resolves your entire application at compile time and writes **plain, readable Java source** under `build/generated/sources/annotationProcessor`.
+## Quick start
 
-## What gets generated
-
-When you compile a Black Marlin project (`./gradlew build` or `marlin dev`), the annotation processor produces:
-
-| Generated artifact | Purpose | Example |
-| --- | --- | --- |
-| `<Module>_Wiring.java` | Instantiates providers in dependency order, registers them in `Container`, and registers routes on `MarlinApp`. | `UsersModule_Wiring.java` |
-| `<Service>_Transactional.java` | Generated subclass for `@Transactional` classes that wraps public methods in `transactions.inTransaction(...)`. | `TransfersService_Transactional.java` |
-| `<Record>_Validator.java` | Plain `if`-check validation for `@Body` and nested records, with zero reflection. | `CreateOrderRequest_Validator.java` |
-| `<Entity>_Repository.java` | Plain JDBC implementation of `CrudRepository` and custom `@Query` methods, with SQL constants at the top. | `Orders_Repository.java` |
-| `<Enum>_Stored.java` | Code mapping helpers for enums annotated with `@Stored`. | `OrderStatus_Stored.java` |
-| `marlin-metadata.json` | Machine-readable graph of modules, routes, config keys, roles/permissions, and topics read by the `marlin` CLI. | `META-INF/marlin/marlin-metadata.json` |
-
-## Inspecting generated wiring
-
-Open any `<Module>_Wiring.java` in your IDE, set a breakpoint, and step through it like hand-written code:
+A service, a controller that asks for it in its constructor, and the module that lists both:
 
 ```java
-public void wire(Container c, MarlinApp app) {
-    var usersRepository = c.provide(UsersRepository.class, () -> new UsersRepository(db));
-    var usersService = c.provide(UsersService.class, () -> new UsersService(usersRepository, usersConfig));
-    var usersController = c.provide(UsersController.class, () -> new UsersController(usersService));
+package com.example.shop.hello;
 
-    app.route(HttpMethod.GET, "/users/{id}", List.of(), ctx -> {
-        var id = ctx.pathParam("id", java.util.UUID.class);
-        var result = usersController.findOne(id);
-        ctx.json(result);
-    }, "com.example.users.UsersController#findOne");
+import dev.blackmarlin.annotations.Injectable;
+
+@Injectable
+public class Greeter {
+
+    public String greet(String name) {
+        return "Hello, " + name + "!";
+    }
 }
 ```
 
-Notice two things:
-1. **No reflection or proxies**: every `new` call and route handler is a direct Java invocation.
-2. **Test overrides work cleanly**: `c.provide(Type.class, () -> ...)` checks if a test registered an `.override(Type.class, fake)` before calling the factory lambda, so tests can swap any provider without mocking frameworks.
+```java
+package com.example.shop.hello;
 
-## Compile-time checks (fail the build, not production)
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Param;
+import dev.blackmarlin.annotations.Public;
 
-Because the processor sees the entire module graph, routes, and schemas during `javac`, it catches structural mistakes immediately—and every error message names the exact fix:
+@Public
+@Controller("/hello")
+public class HelloController {
 
-| Mistake | Compile-time error |
+    public record Greeting(String message) {
+    }
+
+    private final Greeter greeter;
+
+    public HelloController(Greeter greeter) {
+        this.greeter = greeter;
+    }
+
+    @Get("/{name}")
+    public Greeting hello(@Param("name") String name) {
+        return new Greeting(greeter.greet(name));
+    }
+}
+```
+
+```java
+package com.example.shop.hello;
+
+import dev.blackmarlin.annotations.Module;
+
+@Module(controllers = HelloController.class, providers = Greeter.class)
+public final class HelloModule {
+}
+```
+
+`marlin build` (or `marlin dev`) compiles them, and the processor writes `HelloModule_Wiring`
+under `build/generated/sources/annotationProcessor/java/main`. Here it is as the build wrote it,
+except that its fully qualified names are shortened and one long line is wrapped:
+
+```java
+package com.example.shop.hello;
+
+import dev.blackmarlin.core.MarlinApp;
+import dev.blackmarlin.core.http.HttpMethod;
+import dev.blackmarlin.core.inject.Container;
+import dev.blackmarlin.modules.ModuleWiring;
+import java.util.List;
+import javax.annotation.processing.Generated;
+
+/**
+ * Wiring for {@link HelloModule}, generated by Black Marlin.
+ * Don't edit this file: change the module and rebuild.
+ */
+@Generated("dev.blackmarlin.processor.MarlinProcessor")
+public final class HelloModule_Wiring implements ModuleWiring {
+
+    @Override
+    public Class<?> moduleType() {
+        return HelloModule.class;
+    }
+
+    @Override
+    public List<ModuleWiring> imports() {
+        return List.of();
+    }
+
+    @Override
+    public void wire(Container c, MarlinApp app) {
+        var greeter = c.provide(Greeter.class, () -> new Greeter());
+        var helloController = c.provide(HelloController.class,
+            () -> new HelloController(greeter));
+
+        // GET /hello/{name} -> HelloController.hello (public)
+        app.route(HttpMethod.GET, "/hello/{name}", List.of(), ctx -> {
+            var result = helloController.hello(ctx.pathParam("name", String.class));
+            ctx.json(result);
+        }, "com.example.shop.hello.HelloController#hello");
+    }
+}
+```
+
+It's the code you'd write by hand: one `new` per provider, in the order they need each other,
+and one lambda per route that reads the parameters and calls your method. Open it in your IDE
+and set a breakpoint in it like any other class. Don't edit it: the next build writes it again.
+
+## What the processor writes
+
+| File | For | Written when |
+| --- | --- | --- |
+| `<Module>_Wiring` | Creates the module's providers and registers its routes | Every `@Module` |
+| `<Record>_Validator` | The constraint checks on a request body, as plain `if`s | A `@Body` record with constraints |
+| `<Class>_Transactional`, `<Class>_Cached` | A subclass that wraps methods in a transaction or a cache | `@Transactional` or `@Cached` methods |
+| `<Repository>_Impl` | The repository, as JDBC with its SQL as constants | Each `@Repository` interface |
+| `<Entity>_` | The columns, for typed queries: `Bookmark_.title.contains("java")` | Each `@Table` record |
+| `<Document>_Codec` | Reads and writes the document as BSON | Each MongoDB `@Document` |
+| `<Config>_Config` | Reads a config record's keys, with their defaults | Each `@Config` record |
+| `<Interface>_Client` | The HTTP client | Each `@HttpClient` interface |
+| `<Enum>_Stored` | The stored code of each constant | `@Stored` enums |
+| `<Record>Builder`, `<Record>With` | [Builders and withers](builders-and-withers.md) | `@Builder` and `@With` |
+| `<Record>_Form`, `<Event>_Event`, `<Exception>_ErrorRules` | Form bodies, Kafka events, `@ErrorStatus` answers | `@Form`, `@Event` and `@ErrorStatus` types |
+| `META-INF/marlin/marlin-metadata.json` | Modules, routes, access rules, config keys and topics, for the CLI | Every build |
+
+Each generated class is marked `@Generated` and says which of your classes it was written for.
+
+### How the app finds its modules
+
+The processor also lists every `<Module>_Wiring` in
+`META-INF/services/dev.blackmarlin.modules.ModuleWiring`. At startup, `Marlin.create(AppModule.class,
+args)` reads that list with Java's `ServiceLoader` and picks the root module's wiring. Each
+module is wired after the [`@Global`](../overview/modules.md) modules and the modules it imports,
+so what a provider needs exists before it's created. Nothing is scanned.
+
+### Interfaces
+
+A constructor can ask for an interface. When exactly one provider the module can see implements
+it, that provider is injected:
+
+```java
+@Module(providers = {Checkout.class, StripeGateway.class})
+public final class PaymentsModule {
+}
+```
+
+`Checkout(PaymentGateway gateway)` gets the `StripeGateway`, and a test can still override
+`PaymentGateway` itself. With two implementations in view, the build fails and asks you to
+inject one by its class, or to keep only one in `providers`.
+
+### What the CLI reads
+
+The `marlin` CLI never parses your Java. It reads `marlin-metadata.json`, so what it reports is
+what `javac` compiled:
+
+| Command | Shows |
 | --- | --- |
-| Missing provider | `UsersService needs Db, but UsersModule doesn't provide it and none of its imports export it. Add Db to providers, or import a module that exports it.` |
-| Dependency cycle | `Dependency cycle: A -> B -> A. Break it by moving shared logic into a third provider.` |
-| Module import cycle | `Module import cycle: OrdersModule -> PaymentsModule -> OrdersModule. Move the providers they share into a module both import, and drop one of the imports.` |
-| Missing access rule | `GET /orders/export (OrdersController.export) doesn't say who may call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...) to the method or to OrdersController.` |
-| Unknown path parameter | `@Param("uid") doesn't match the path /users/{id}. Path parameters: [id].` |
-| Cross-module config leak | `OrdersService asks for PaymentsConfig, which is scoped to PaymentsModule. Ask for it from a provider in PaymentsModule, or add PaymentsConfig to PaymentsModule's exports and import PaymentsModule into OrdersModule.` |
-| Multiple constructors | `UsersService has 2 public constructors. Keep exactly one: Black Marlin injects through it.` |
-| Ambiguous interface | `Checkout needs PaymentGateway, and StripeGateway and FakeGateway are all PaymentGateway. Inject the one you want by its class, or keep one of them in providers.` |
-| `final` transactional class | `PaymentsService uses @Transactional, so it can't be final: Black Marlin adds transactions in a generated subclass. Remove final from PaymentsService.` |
+| `marlin routes` | Every route, who may call it, its handler and guards |
+| `marlin graph` | The module graph |
+| `marlin explain <module>` | What a module provides, exports, imports and serves, and who depends on it |
+| `marlin config <profile>` | The config files a profile loads, and the `@Config` records' keys |
+| `marlin doctor` | Among its checks, whether the metadata is older than your sources |
 
-## How the CLI uses `marlin-metadata.json`
+## Testing
 
-The `marlin` CLI (written in Rust) never parses your Java source with fragile regexes to understand your app. Instead, it reads `marlin-metadata.json` emitted by `marlin-processor`. That is why `marlin routes`, `marlin graph`, `marlin explain`, and `marlin doctor` are instant and always match what `javac` compiled.
+Every provider goes through `c.provide(Type.class, () -> new Type(...))`. A test that overrides
+the type gets its object instead of the factory's, wherever the type is injected:
+
+```java
+try (TestApp app = TestApp.builder(AppModule.class)
+        .override(PaymentGateway.class, new DecliningGateway())
+        .start()) {
+    // Checkout now gets DecliningGateway.
+}
+```
+
+No mocking framework or proxy is involved. An override that nothing uses fails the test, since
+its type is usually wrong. See [Testing](../overview/testing.md).
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@Component`, `@Service`, found by scanning | `@Injectable()`, listed in `providers` | `@Injectable`, listed in `providers` |
+| `@Autowired` on a constructor | Constructor parameters | Constructor parameters; one public constructor |
+| `@Qualifier("stripe")` | `@Inject('STRIPE')` with a token | Inject the class you want: `StripeGateway` |
+| `@Lazy` or a setter to break a cycle | `forwardRef()` | Move the shared code into a third provider |
+| Startup fails: `UnsatisfiedDependencyException` | Startup fails: `Nest can't resolve dependencies` | The build fails, naming the fix |
+
+## When it fails
+
+Each of these fails the build, at the line that causes it:
+
+| Mistake | Error |
+| --- | --- |
+| A dependency nothing provides | `Greeter needs Tone, but HelloModule doesn't provide it and none of its imports export it. Add Tone to providers, or import a module that exports it.` |
+| Two providers of one interface | `Greeter needs Tone, and WarmTone and PlainTone are all Tone. Inject the one you want by its class, or keep one of them in providers.` |
+| Providers that need each other | `Dependency cycle: Greeter -> Tone -> Greeter. Break it by moving shared logic into a third provider.` |
+| Modules that import each other | `Module import cycle: AuthModule -> HelloModule -> AuthModule. Each module is wired after the ones it imports, so one of them would start before what it needs. Move the providers they share into a module both import, and drop one of the imports.` |
+| More than one public constructor | `Greeter has 2 public constructors. Keep exactly one: Black Marlin injects through it.` |
+| A route that doesn't say who may call it | `GET /hello (HelloController.hello) doesn't say who may call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...) to the method or to HelloController, or @Authenticated to the root module to make signed-in callers the app's default.` |
+| A path parameter with the wrong name | `@Param("uid") doesn't match the path /hello/{id}. Path parameters: [id]. Rename the parameter or the placeholder so they match.` |
+
+The CLI reads the metadata of the last build, so after a change, `marlin routes` shows the old
+routes until you build. `marlin doctor` says when the metadata is older than your sources.
+
+## Related pages
+
+- [Modules](../overview/modules.md): imports, exports and `@Global`
+- [Providers](../overview/providers.md): services, `@Provides` methods and config records
+- [Request lifecycle](request-lifecycle.md): what the generated route lambdas run, in order
+- [Testing](../overview/testing.md): `TestApp`, overrides and `@MarlinTest`
+- ADR 0002 in the repository: why wiring is generated as readable Java

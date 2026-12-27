@@ -301,9 +301,18 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     sibling app wrote a URL that could be the app's own port; `marlin services` and
     `marlin topics` in a workspace listed the folders beside it; and SIGTERM to `marlin dev`
     left its apps running.
+- **Fundamentals (2026-12-27).** Every page follows the outline. The wiring page shows the
+  `_Wiring` file the build wrote for its example, and lists what the processor generates under
+  their real names (`<Repository>_Impl`, not `<Entity>_Repository`). The request lifecycle had
+  the access check after binding; it runs before interceptors, and only request-aware `Rule`
+  checks wait for the bound values. Every error quoted was captured from a build or a run, which
+  found three that named a wrong fix, each fixed with a test:
+  - two providers of one interface added a second error saying the interface wasn't provided;
+  - `@Default` on an `int` in a `@Builder` record suggested `if (quantity == null)`;
+  - `marlin.server.engine: netty` was told to add `marlin-server-netty`, which doesn't exist.
 - **Left in phase 3:** the Dev UI screenshots for First steps, and the pages not yet brought to
-  the outline in section 3 (Fundamentals, Microservices, APIs and clients, CLI, Deployment, and
-  AI and agents). After launch, more recipes.
+  the outline in section 3 (Microservices, APIs and clients, CLI, Deployment, and AI and agents).
+  After launch, more recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

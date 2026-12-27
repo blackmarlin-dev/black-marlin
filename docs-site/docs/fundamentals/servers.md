@@ -58,7 +58,7 @@ engines that are available and the dependency to add.
 | HTTP/1.1, keep-alive, graceful shutdown | Yes | Yes |
 | Streamed request and response bodies, Range requests | Yes | Yes |
 | TLS and mTLS | Planned | Planned |
-| Server-sent events | Planned | Planned |
+| [Server-sent events](../techniques/server-sent-events.md) | Yes | Yes |
 | [gRPC](../microservices/grpc.md), and HTTP/2 for routes | No | Yes, with marlin-grpc |
 | WebSockets | No | Planned |
 
@@ -69,10 +69,9 @@ repository for the plan.
 
 ## Costs
 
-Helidon adds about 3 MB of jars, and some startup time and memory compared with the JDK server.
-`benchmarks/engines/run.sh` in the repository measures startup, memory, throughput and latency
-for both engines on your machine. Marlin publishes no numbers until they come from documented
-hardware.
+Helidon brings its own jars; the JDK server brings none. `benchmarks/engines/run.sh` in the
+repository measures startup, memory, throughput and latency for both engines on your machine.
+Marlin publishes no numbers until they come from documented hardware.
 
 ## Settings
 
@@ -123,7 +122,8 @@ Each refusal is logged with the setting that refused it, once and then at most o
 a count, so a flood of bad requests can't flood the log:
 
 ```text
-Refused a request: headers larger than 8KB. If real clients send this, raise marlin.server.max-header-size.
+Refused a request: headers larger than 8KB. If real clients send this, raise
+marlin.server.max-header-size.
 ```
 
 Marlin also refuses, with 400, paths that could pass for another path: characters that should be
@@ -164,7 +164,15 @@ marlin:
     compression:
       enabled: true
       min-size: 1KB     # smaller bodies go out as they are
-      types: [application/json, application/problem+json, text/html, text/plain, text/css, text/javascript, application/javascript, image/svg+xml]
+      types:            # the types compressed
+        - application/json
+        - application/problem+json
+        - text/html
+        - text/plain
+        - text/css
+        - text/javascript
+        - application/javascript
+        - image/svg+xml
 ```
 
 `min-size` and `types` show their defaults. A response is gzipped when the client's
@@ -223,3 +231,34 @@ refreshes data, so unchanged data costs a request but no download.
 The server still runs the handler to answer a request with `If-None-Match`. The 304 saves the
 download, and with `@Cached` the JSON too, not the handler's work.
 
+## Testing
+
+`TestApp` starts the app on a free port, on whichever engine is on the test classpath, so tests
+don't need a port of their own. To run them on the JDK server while production uses Helidon,
+set `marlin.server.engine: jdk` in `application-test.yml`, as above.
+
+## Coming from Spring Boot
+
+| Spring Boot | Black Marlin |
+| --- | --- |
+| Tomcat, Jetty or Undertow, chosen by dependency | Helidon or the JDK server, chosen by dependency |
+| `server.port` | `marlin.server.port` (6275) |
+| `server.max-http-request-header-size` | `marlin.server.max-header-size` |
+| `spring.servlet.multipart.max-request-size` | `marlin.server.max-body-size` |
+| `server.compression.enabled` | `marlin.server.compression.enabled` |
+| `spring.threads.virtual.enabled: true` | Always on: one virtual thread per request |
+
+## When it fails
+
+| Problem | Error |
+| --- | --- |
+| The port is taken, outside the dev profile | `Cannot listen on 0.0.0.0:6275: another process is using it. Stop that process, or change marlin.server.port (MARLIN_SERVER_PORT).` |
+| An engine that isn't on the classpath | `marlin.server.engine is 'jdk', but that engine isn't on the classpath. Available: helidon. Add dev.blackmarlin:marlin-server-jdk or change the setting.` |
+| An engine name that isn't one | `marlin.server.engine is 'netty', which isn't an HTTP engine. Black Marlin's engines are helidon and jdk; on the classpath: helidon. Set it to one of those, or remove it to use helidon.` |
+
+## Related pages
+
+- [Health and shutdown](health-and-shutdown.md): probes, draining and the grace period
+- [Files](../techniques/files.md): uploads, downloads and `Range` requests
+- [Server-sent events](../techniques/server-sent-events.md) and [gRPC](../microservices/grpc.md)
+- [Workspaces](workspaces.md): ports for several apps

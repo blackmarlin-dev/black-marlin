@@ -20,7 +20,7 @@ acme/
 ├── marlin.yml                 # workspace: acme, base-package: com.acme
 ├── settings.gradle.kts        # includes every project in apps/ and libs/
 ├── gradle/libs.versions.toml  # the Black Marlin and JUnit versions, in one place
-├── build-logic/               # marlin.app and marlin.library: Java 25, the processor, JUnit
+├── build-logic/               # marlin.app and marlin.library: Java 25, processor, JUnit
 ├── gradlew
 ├── apps/
 │   ├── orders/                # com.acme.orders, port 6275
@@ -130,8 +130,8 @@ The workspace's `compose.yaml` runs:
 - **each app with a Dockerfile**, on its own port on your machine (6275, 6276 and so on, as in `marlin dev`). Each app finds the others by name (`http://billing:6275`), as `marlin dev` tells it.
 
 ```bash
-docker compose up -d                                       # the services, for marlin dev
-marlin build && docker compose --profile apps up --build   # the apps too, as in production
+docker compose up -d                                      # the services, for marlin dev
+marlin build && docker compose --profile apps up --build  # the apps too, as in production
 ```
 
 The apps are in the `apps` profile, so `docker compose up -d` starts only the services. After `marlin add` or `marlin remove` in an app, run `marlin add docker` again to rewrite the file; a `compose.yaml` you've edited is kept. Apps don't get a `compose.yaml` of their own. One that marlin wrote before is deleted while you haven't edited it.
@@ -222,6 +222,51 @@ public final class AppModule {}
 The processor finds the library's routes, config and modules in its jar, so `marlin routes`, the OpenAPI document and the TypeScript client include them. The library must be built with the same Black Marlin version as the app. If it isn't, the build warns that the CLI can't list the library's routes; the routes still work.
 
 To work on a library and an app from different repositories at the same time without publishing, use a Gradle composite build. In the app's `settings.gradle.kts`, add `includeBuild("../acme")`, and Gradle builds the library from source in place of the published jar.
+
+## Testing
+
+Each project has its own tests, and `marlin test` at the root runs them all. A library's tests
+start its module on its own, as an app that imports it would wire it. `marlin g lib` writes one:
+
+```java
+package com.acme.auth;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import dev.blackmarlin.testing.MarlinTest;
+import org.junit.jupiter.api.Test;
+
+/** Starts AuthModule on its own, as an app that imports it would wire it. */
+@MarlinTest(AuthModule.class)
+class AuthServiceTest {
+
+    @Test
+    void isExported(AuthService service) {
+        assertEquals("auth", service.describe());
+    }
+}
+```
+
+The library's `src/test/resources/application-test.yml` holds settings for these tests only;
+apps that import the library use their own. `marlin test --project orders` runs the tests of
+`orders` and of the libraries it uses.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| A multi-module Maven or Gradle build | Monorepo mode (`nest g app`), or Nx | `marlin new acme --workspace` |
+| A shared module with `@Configuration` | A library in `libs/`, `nest g library` | A library in `libs/`, `marlin g lib` |
+| Import the module's configuration | Path aliases such as `@app/auth` | `implementation(project(":libs:auth"))` and the module in `imports` |
+| A `docker-compose.yml` you write | — | `marlin add docker` writes one for every app |
+
+## When it fails
+
+| Problem | Error |
+| --- | --- |
+| A command that needs one project, run at the root | `error: /path/to/acme is the acme workspace, not an app. Run this in one of its projects, or here with --project: apps/billing, apps/orders, libs/auth.` |
+| A connection added to a library | ``error: postgres is a connection each app keeps for itself (its own database or broker settings, health checks and secrets), so a library can't hold it. Add it to the apps instead: `marlin add postgres --project all` at the workspace's root, or `--project orders,payment` for some. Keep shared code here: records, clients and services.`` |
+| A Black Marlin version that isn't on Maven Central yet | `marlin build` says so, and to add `mavenLocal()` to the workspace's `settings.gradle.kts` |
 
 ## Related pages
 
