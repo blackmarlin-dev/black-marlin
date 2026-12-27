@@ -129,6 +129,7 @@ final class RepositoryGenerator {
     private final Map<String, List<Indexes.Declared>> declaredIndexes = new HashMap<>();
     /** Per entity, its unique indexes by their name in the database, with their components: what a 409 names. */
     private final Map<String, Map<String, List<String>>> uniqueIndexes = new HashMap<>();
+    private final Map<String, Map<String, String>> conflictMessages = new HashMap<>();
     /** Every @Query as the generated code runs it, for {@code marlin db sync} to describe. */
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
     /** The entities and repositories, for the Dev UI's Data section. */
@@ -305,6 +306,7 @@ final class RepositoryGenerator {
             if (ok) {
                 declaredIndexes.put(key, declared);
                 uniqueIndexes.put(key, Indexes.uniques(declared, names));
+                conflictMessages.put(key, Indexes.conflicts(declared, names));
                 catalog.entity(describe(entity, declared));
             }
             entities.put(key, ok ? Optional.of(entity) : Optional.empty());
@@ -1246,7 +1248,7 @@ final class RepositoryGenerator {
             body.append("        try {\n");
             body.append("            return db.queryOne(").append(sql).append(", ").append(mapRef())
                 .append(", insertValues(entity, true)).orElseThrow(() -> dev.blackmarlin.core.http.HttpStatusException.conflict(\n");
-            body.append("                \"Another ").append(e.simple()).append(" already has this id.\"));\n");
+            body.append("                \"Another ").append(Indexes.words(e.simple())).append(" already has this ID.\"));\n");
             body.append("        } catch (dev.blackmarlin.data.DataException e) {\n");
             body.append("            throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(uniqueArg()).append(");\n");
             body.append("        }\n");
@@ -2525,7 +2527,8 @@ final class RepositoryGenerator {
 
         /** {@code , UNIQUE} when the entity declares unique indexes, so a duplicate names its fields. */
         private String uniqueArg() {
-            return uniqueIndexes.getOrDefault(e.qualified(), Map.of()).isEmpty() ? "" : ", UNIQUE";
+            return uniqueIndexes.getOrDefault(e.qualified(), Map.of()).isEmpty() ? ""
+                : conflictMessages.getOrDefault(e.qualified(), Map.of()).isEmpty() ? ", UNIQUE" : ", UNIQUE, CONFLICTS";
         }
 
         String render(TypeElement repo) {
@@ -2561,6 +2564,14 @@ final class RepositoryGenerator {
                     .append(String.join(",\n        ", uniques.entrySet().stream().map(u -> "java.util.Map.entry(" + q(u.getKey())
                         + ", java.util.List.of(" + String.join(", ", u.getValue().stream().map(RepositoryGenerator::q).toList())
                         + "))").toList()))
+                    .append(");\n");
+            }
+            Map<String, String> conflicts = conflictMessages.getOrDefault(e.qualified(), Map.of());
+            if (!uniques.isEmpty() && !conflicts.isEmpty()) {
+                s.append("    /** What a duplicate answers, from @Unique(message), by index name. */\n");
+                s.append("    private static final java.util.Map<String, String> CONFLICTS = java.util.Map.ofEntries(\n        ")
+                    .append(String.join(",\n        ", conflicts.entrySet().stream().map(c -> "java.util.Map.entry(" + q(c.getKey())
+                        + ", " + q(c.getValue()) + ")").toList()))
                     .append(");\n");
             }
             s.append("    /** Properties a Sort may name, and their columns. */\n");

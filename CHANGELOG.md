@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A duplicate's 409 reads as words, or as your own message:** "Another bookmark already has
+  this owner ID and URL." instead of "Another Bookmark already has this ownerId and url", on
+  Postgres and MongoDB, and `@Unique(message = "You've already saved this link.")` replaces it.
+  The `errors` list still names each field. The other constraint 409s name the entity the same way.
 - **jte: a param the model leaves out is a warning in dev.** With reload on, a `@param` without
   a default that the View has no key for is logged once, with `.with(...)` and the default to
   add, instead of rendering as nothing without a word.

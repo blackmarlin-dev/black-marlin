@@ -10,7 +10,8 @@ import java.lang.annotation.Target;
 /**
  * No two rows may hold the same values: a unique index the build checks against
  * {@code db/schema.json} and {@code marlin g migration} drafts. A duplicate then answers 409
- * naming the field, {@code fields: {email: "is already taken"}}, so a form can show it.
+ * naming the field, {@code fields: {email: "is already taken"}}, so a form can show it, with a
+ * detail such as "Another user already has this email.", or {@link #message()}.
  *
  * <pre>{@code
  * @Table("users")
@@ -35,6 +36,13 @@ public @interface Unique {
 
     /** Its name. Default: the table, the columns and {@code key}, such as {@code users_email_key}. */
     String name() default "";
+
+    /**
+     * The 409's detail when a value is taken, such as {@code "You've already saved this link."}.
+     * Default: the entity and fields in words, such as "Another bookmark already has this owner
+     * ID and URL."
+     */
+    String message() default "";
 
     /** Several unique rules on one record. */
     @Documented

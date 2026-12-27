@@ -212,9 +212,22 @@ A duplicate in a declared unique index answers 409 naming the field, in the same
 as a validation failure, so a sign-up form can show it next to the input:
 
 ```json
-{ "status": 409, "detail": "Another User already has this email.",
+{ "status": 409, "detail": "Another user already has this email.",
   "errors": [{ "field": "email", "message": "is already taken" }] }
 ```
+
+The detail names the entity and fields in words: `@Unique({"ownerId", "url"})` on `Bookmark`
+answers "Another bookmark already has this owner ID and URL." When users read it, write your
+own with `message`; the `errors` list still names each field:
+
+```java
+@Table("bookmarks")
+@Unique(value = {"ownerId", "url"}, message = "You've already saved this link.")
+public record Bookmark(@Id UUID id, UUID ownerId, String url, String title) {
+}
+```
+
+MongoDB's `@Unique` takes the same `message`.
 
 The [TypeScript client](../apis/typescript-client.md) reads it as `error.fields.email`. Over gRPC it's
 `ALREADY_EXISTS`, with the field in its details.

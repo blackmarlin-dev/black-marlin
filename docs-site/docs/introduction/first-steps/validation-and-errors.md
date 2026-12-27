@@ -160,7 +160,7 @@ curl -X POST localhost:6275/bookmarks -H 'Content-Type: application/json' \
 
 ```json
 {"type":"about:blank","title":"Conflict","status":409,
- "detail":"Another Bookmark already has this url.",
+ "detail":"Another bookmark already has this URL.",
  "errors":[{"field":"url","message":"is already taken"}]}
 ```
 

@@ -135,6 +135,18 @@ class IndexesTest {
     }
 
     @Test
+    void aUniqueMessageIsWhatADuplicateAnswers() {
+        Compilation c = compile(user("@Unique(value = {\"tenantId\", \"handle\"}, message = \"That handle is taken in your team.\")",
+            "@Unique"));
+        c.assertSucceeded();
+        String impl = c.generatedSource("shop.Users_Impl");
+        assertTrue(impl.contains("private static final java.util.Map<String, String> CONFLICTS = java.util.Map.ofEntries(\n"
+            + "        java.util.Map.entry(\"users_tenant_id_handle_key\", \"That handle is taken in your team.\"));"), impl);
+        assertFalse(impl.contains("users_email_key\", \""), "email keeps the default wording: " + impl);
+        assertTrue(impl.contains("dev.blackmarlin.data.Repositories.translate(e, \"User\", UNIQUE, CONFLICTS);"), impl);
+    }
+
+    @Test
     void withoutUniquesTheConflictStaysGeneric() {
         String impl = compile(user("@Index(\"teamId\")", "")).generatedSource("shop.Users_Impl");
         assertFalse(impl.contains("UNIQUE"), impl);
