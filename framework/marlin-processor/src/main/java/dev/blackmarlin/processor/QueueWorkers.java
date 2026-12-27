@@ -60,8 +60,18 @@ final class QueueWorkers {
         var params = m.getParameters();
         boolean job = params.size() == 2 && params.get(1).asType().toString().equals(QUEUE_JOB);
         if (params.isEmpty() || params.size() > 2 || params.size() == 2 && !job) {
+            // The payload the method already takes, when its first parameter looks like one.
+            String type = "Email";
+            String name = "email";
+            if (!params.isEmpty() && params.getFirst().asType() instanceof DeclaredType first
+                && first.getTypeArguments().isEmpty() && !first.toString().equals(QUEUE_JOB)) {
+                type = first.asElement().getSimpleName().toString();
+                name = params.getFirst().getSimpleName().toString();
+            }
+            String payload = type + " " + name;
+            String queueJob = name.equals("job") ? "QueueJob queued" : "QueueJob job";
             fail.accept(m, where + " is a @Worker, so it takes the job's payload, and optionally a QueueJob: "
-                + m.getSimpleName() + "(Email email) or " + m.getSimpleName() + "(Email email, QueueJob job).");
+                + m.getSimpleName() + "(" + payload + ") or " + m.getSimpleName() + "(" + payload + ", " + queueJob + ").");
             return null;
         }
         TypeMirror payload = params.getFirst().asType();
@@ -71,7 +81,9 @@ final class QueueWorkers {
             return null;
         }
         if (payload.getKind() != TypeKind.DECLARED || !((DeclaredType) payload).getTypeArguments().isEmpty()) {
-            fail.accept(m, where + " takes a " + payload + " payload. Payloads are read back from JSON by their class, so use a"
+            String shown = MarlinProcessor.shown(payload.toString());
+            fail.accept(m, where + " takes " + ("aeiou".indexOf(shown.charAt(0)) >= 0 ? "an " : "a ") + shown
+                + " payload. Payloads are read back from JSON by their class, so use a"
                 + " class without type arguments, such as a record: record " + capitalized(params.getFirst().getSimpleName().toString())
                 + "Job(...) wrapping it.");
             return null;

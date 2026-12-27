@@ -66,7 +66,10 @@ class QueueWorkersTest {
         mailer("@Worker(\"emails\") public void send() {}")
             .assertError("Mailer.send is a @Worker, so it takes the job's payload, and optionally a QueueJob");
         mailer("@Worker(\"emails\") public void send(Email email, String extra) {}")
-            .assertError("Mailer.send is a @Worker, so it takes the job's payload, and optionally a QueueJob");
+            .assertError("Mailer.send is a @Worker, so it takes the job's payload, and optionally a QueueJob: send(Email email) or"
+                + " send(Email email, QueueJob job).");
+        mailer("@Worker(\"emails\") public void send(Email job, String extra) {}")
+            .assertError("send(Email job) or send(Email job, QueueJob queued).");
     }
 
     @Test
@@ -77,8 +80,8 @@ class QueueWorkersTest {
     @Test
     void aPayloadIsAPlainClass() {
         mailer("@Worker(\"emails\") public void send(List<Email> emails) {}")
-            .assertError("Mailer.send takes a java.util.List<shop.Email> payload. Payloads are read back from JSON by their class");
-        mailer("@Worker(\"emails\") public void send(int count) {}").assertError("Mailer.send takes a int payload");
+            .assertError("Mailer.send takes a List<Email> payload. Payloads are read back from JSON by their class");
+        mailer("@Worker(\"emails\") public void send(int count) {}").assertError("Mailer.send takes an int payload");
     }
 
     @Test
