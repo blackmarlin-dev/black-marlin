@@ -1950,7 +1950,11 @@ fn record_source(
         }
         let simple_ty = ty.rsplit('.').next().unwrap_or(&ty);
         let mut annotation = String::new();
-        if required.contains(wire.as_str()) && !is_primitive(&ty) {
+        // A field the server supplies (an id, readOnly, computed...) can be missing from a request.
+        if required.contains(wire.as_str())
+            && !is_primitive(&ty)
+            && !contract::server_managed(wire, definition)
+        {
             annotation.push_str("@NotNull ");
         }
         if definition["format"] == "email" {
@@ -3353,6 +3357,25 @@ components:
         size: { type: integer }
         total: { type: integer }
 "##;
+
+    #[test]
+    fn fields_the_server_supplies_are_not_required_in_a_request() {
+        let schema = json!({
+            "type": "object",
+            "required": ["id", "title", "slug", "createdAt"],
+            "properties": {
+                "id": { "type": "string", "format": "uuid", "readOnly": true },
+                "title": { "type": "string" },
+                "slug": { "type": "string", "x-marlin-computed": true },
+                "createdAt": { "type": "string", "format": "date-time" }
+            }
+        });
+        let source = record_source(&json!({}), "Book", &schema, "shop.books", false).unwrap();
+        assert!(source.contains("    UUID id,"), "{source}");
+        assert!(source.contains("    @NotNull String title,"), "{source}");
+        assert!(source.contains("    String slug,"), "{source}");
+        assert!(source.contains("    Instant createdAt) {"), "{source}");
+    }
 
     #[test]
     fn the_library_trial_scaffolds_code_that_compiles() {
