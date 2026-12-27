@@ -42,29 +42,49 @@ pub fn gradle(project: &Project, tasks: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// When the app reads Maven Central only and its Black Marlin version is in Maven Local, a failed
-/// build is most likely that version not being on Maven Central yet: say how to use Maven Local.
+/// When the app reads Maven Central only, a failed build may be its Black Marlin version not
+/// being on Maven Central yet: say how to use Maven Local.
 fn maven_local_hint(project: &Project) -> String {
-    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
-    if build.contains("mavenLocal()") {
-        return String::new();
+    match maven_local_advice(project.workspace.as_deref().unwrap_or(&project.root)) {
+        Some(advice) => format!(". If Gradle couldn't find dev.blackmarlin:marlin-bom: {advice}"),
+        None => String::new(),
     }
-    let Some(version) = build
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("val marlinVersion = \"").and_then(|v| v.strip_suffix('"')))
-    else {
-        return String::new();
+}
+
+/// How to build against Maven Local when the project's build reads Maven Central only, such as
+/// "Black Marlin 0.1.0 isn't on Maven Central yet, but it's in Maven Local: add ...". None when the
+/// build already reads Maven Local or names no Black Marlin version. `root` is an app's folder
+/// or a workspace's root: a workspace lists its repositories in settings.gradle.kts and its
+/// version in gradle/libs.versions.toml; an app lists both in build.gradle.kts.
+pub(crate) fn maven_local_advice(root: &std::path::Path) -> Option<String> {
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+    let quoted = |text: &str, prefix: &str| {
+        text.lines().find_map(|l| l.trim().strip_prefix(prefix).and_then(|v| v.strip_suffix('"')).map(str::to_string))
     };
+    let (file, repositories, version) = match quoted(&read("gradle/libs.versions.toml"), "marlin = \"") {
+        Some(version) if root.join("settings.gradle.kts").is_file() => ("settings.gradle.kts", read("settings.gradle.kts"), version),
+        _ => {
+            let build = read("build.gradle.kts");
+            let version = quoted(&build, "val marlinVersion = \"")?;
+            ("build.gradle.kts", build, version)
+        }
+    };
+    if repositories.contains("mavenLocal()") {
+        return None;
+    }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    let local = home.map(|h| std::path::PathBuf::from(h).join(".m2/repository/dev/blackmarlin/marlin-bom").join(version));
-    if local.is_some_and(|dir| dir.is_dir()) {
+    let local = home.map(|h| std::path::PathBuf::from(h).join(".m2/repository/dev/blackmarlin/marlin-bom").join(&version));
+    Some(if local.is_some_and(|dir| dir.is_dir()) {
         format!(
-            ". If Gradle couldn't find dev.blackmarlin:marlin-bom:{version}: that version isn't on Maven Central yet, \
-             but it's in Maven Local; add `mavenLocal()` above `mavenCentral()` in build.gradle.kts"
+            "Black Marlin {version} isn't on Maven Central yet, but it's in Maven Local: add `mavenLocal()` above \
+             `mavenCentral()` in {file}"
         )
     } else {
-        String::new()
-    }
+        format!(
+            "Black Marlin {version} isn't on Maven Central yet. Run `./gradlew publishToMavenLocal` in the black-marlin \
+             repository, then add `mavenLocal()` above `mavenCentral()` in {file}"
+        )
+    })
 }
 
 pub fn build(project: &Project, native: bool) -> Result<()> {
@@ -672,6 +692,29 @@ fn forward(child: &mut Child, prefix: &Prefix) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_build_on_maven_central_only_is_told_how_to_use_maven_local() {
+        let root = std::env::temp_dir().join(format!("marlin-maven-local-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A workspace: the version in the catalog, the repositories in settings.gradle.kts.
+        std::fs::create_dir_all(root.join("ws/gradle")).unwrap();
+        std::fs::write(root.join("ws/gradle/libs.versions.toml"), "[versions]\nmarlin = \"9.9.9-test\"\n").unwrap();
+        std::fs::write(root.join("ws/settings.gradle.kts"), "dependencyResolutionManagement {\n    repositories {\n        mavenCentral()\n    }\n}\n").unwrap();
+        let advice = super::maven_local_advice(&root.join("ws")).unwrap();
+        assert!(advice.starts_with("Black Marlin 9.9.9-test isn't on Maven Central yet. Run `./gradlew publishToMavenLocal`"), "{advice}");
+        assert!(advice.ends_with("in settings.gradle.kts"), "{advice}");
+        std::fs::write(root.join("ws/settings.gradle.kts"), "repositories {\n    mavenLocal()\n    mavenCentral()\n}\n").unwrap();
+        assert_eq!(super::maven_local_advice(&root.join("ws")), None, "it already reads Maven Local");
+
+        // An app: both in build.gradle.kts.
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(root.join("app/build.gradle.kts"), "val marlinVersion = \"9.9.9-test\"\nrepositories {\n    mavenCentral()\n}\n").unwrap();
+        assert!(super::maven_local_advice(&root.join("app")).unwrap().ends_with("in build.gradle.kts"));
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        assert_eq!(super::maven_local_advice(&root.join("other")), None, "no Black Marlin version, no advice");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
     #[test]
     fn a_port_is_a_number_or_a_placeholders_default() {
         assert_eq!(super::port_number("6275").as_deref(), Some("6275"));

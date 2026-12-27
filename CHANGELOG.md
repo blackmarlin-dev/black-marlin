@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A workspace that can't download Black Marlin is told how to use Maven Local:** `marlin build`
+  and `marlin remove` in a workspace whose `settings.gradle.kts` reads Maven Central only now say
+  the version isn't on Maven Central yet and to add `mavenLocal()` there, as standalone apps were
+  already told. `marlin remove` says it instead of "Fix that".
 - **A database that's down answers 503, and one exception covers every store** (ADR 0082):
   - `DatabaseException` (core) is the parent of `DataException` and the new `MongoDataException`,
     so one `catch` or `ErrorMapper` handles Postgres and MongoDB. MongoDB repositories and
