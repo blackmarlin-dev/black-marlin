@@ -136,7 +136,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         Bson filter = visible;
         if (version != null) {
             Object expected = doc.get(version.stored());
-            if (expected == null) throw find(visible).first() == null ? missing(id) : conflictVersion(id);
+            if (expected == null) throw read(() -> find(visible).first()) == null ? missing(id) : conflictVersion(id);
             filter = Filters.and(visible, Filters.eq(version.stored(), expected));
             doc.put(version.stored(), version.type() == int.class || version.type() == Integer.class
                 ? (Object) (((Number) expected).intValue() + 1) : (Object) (((Number) expected).longValue() + 1L));
@@ -155,7 +155,7 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
             : (mongo.session() == null ? collection().findOneAndUpdate(where, keep, updateAfter)
                 : collection().findOneAndUpdate(mongo.session(), where, keep, updateAfter)));
         if (result != null) return hydrate(List.of(result)).getFirst();
-        if (version != null && find(visible).first() != null) throw conflictVersion(id);
+        if (version != null && read(() -> find(visible).first()) != null) throw conflictVersion(id);
         throw missing(id);
     }
 
@@ -230,8 +230,8 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         List<Document> stages = new ArrayList<>(MongoQuery.pipeline(pipeline, parameters));
         Bson scope = scoped(new Document(), false, false);
         if (!(scope instanceof Document document && document.isEmpty())) stages.addFirst(new Document("$match", scope));
-        var aggregate = mongo.session() == null ? collection().aggregate(stages) : collection().aggregate(mongo.session(), stages);
-        return aggregate.into(new ArrayList<>());
+        return read(() -> (mongo.session() == null ? collection().aggregate(stages) : collection().aggregate(mongo.session(), stages))
+            .into(new ArrayList<>()));
     }
 
     protected List<T> aggregateEntities(List<String> pipeline, Object... parameters) {
@@ -239,28 +239,33 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     }
 
     Optional<T> selectFirst(Bson filter, Bson sort, boolean withDeleted) {
-        FindIterable<Document> query = find(scoped(filter, withDeleted, false)).limit(1);
-        if (sort != null) query = query.sort(sort);
-        Document doc = query.first();
+        Document doc = read(() -> {
+            FindIterable<Document> query = find(scoped(filter, withDeleted, false)).limit(1);
+            return (sort == null ? query : query.sort(sort)).first();
+        });
         return doc == null ? Optional.empty() : Optional.of(hydrate(List.of(doc)).getFirst());
     }
 
     List<T> selectList(Bson filter, Bson sort, int skip, Integer limit, boolean withDeleted) {
-        FindIterable<Document> query = find(scoped(filter, withDeleted, false));
-        if (sort != null) query = query.sort(sort);
-        if (skip > 0) query = query.skip(skip);
-        if (limit != null) query = query.limit(limit);
-        List<Document> docs = query.into(new ArrayList<>());
+        List<Document> docs = read(() -> {
+            FindIterable<Document> query = find(scoped(filter, withDeleted, false));
+            if (sort != null) query = query.sort(sort);
+            if (skip > 0) query = query.skip(skip);
+            if (limit != null) query = query.limit(limit);
+            return query.into(new ArrayList<>());
+        });
         return hydrate(docs);
     }
 
     long selectCount(Bson filter, boolean withDeleted) {
         Bson query = scoped(filter, withDeleted, false);
-        return mongo.session() == null ? collection().countDocuments(query) : collection().countDocuments(mongo.session(), query);
+        return read(() -> mongo.session() == null ? collection().countDocuments(query)
+            : collection().countDocuments(mongo.session(), query));
     }
 
     boolean selectExists(Bson filter, boolean withDeleted) {
-        return find(scoped(filter, withDeleted, false)).limit(1).projection(new Document("_id", 1)).first() != null;
+        Bson query = scoped(filter, withDeleted, false);
+        return read(() -> find(query).limit(1).projection(new Document("_id", 1)).first()) != null;
     }
 
     Page<T> selectPage(Bson filter, Bson sort, PageRequest page, boolean withDeleted) {
@@ -361,13 +366,13 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     }
 
     private long update(Bson filter, Bson update) {
-        return mongo.session() == null ? collection().updateOne(filter, update).getMatchedCount()
-            : collection().updateOne(mongo.session(), filter, update).getMatchedCount();
+        return write(() -> mongo.session() == null ? collection().updateOne(filter, update).getMatchedCount()
+            : collection().updateOne(mongo.session(), filter, update).getMatchedCount());
     }
 
     private long delete(Bson filter) {
-        return mongo.session() == null ? collection().deleteOne(filter).getDeletedCount()
-            : collection().deleteOne(mongo.session(), filter).getDeletedCount();
+        return write(() -> mongo.session() == null ? collection().deleteOne(filter).getDeletedCount()
+            : collection().deleteOne(mongo.session(), filter).getDeletedCount());
     }
 
     private void setIfNull(Document doc, DocumentField.Kind kind, Object value) {
@@ -435,9 +440,9 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
                 reference.field(DocumentField.Kind.DELETED_AT)
                     .ifPresent(deleted -> visible.add(Filters.eq(deleted.stored(), null)));
                 Bson filter = visible.size() == 1 ? visible.getFirst() : Filters.and(visible);
-                FindIterable<Document> found = mongo.session() == null
-                    ? related.find(filter) : related.find(mongo.session(), filter);
-                for (Document doc : found) byId.put(doc.get("_id"), reference.mapper().fromDocument(doc));
+                List<Document> rows = read(() -> (mongo.session() == null ? related.find(filter) : related.find(mongo.session(), filter))
+                    .into(new ArrayList<>()));
+                for (Document doc : rows) byId.put(doc.get("_id"), reference.mapper().fromDocument(doc));
             }
             resolved.put(reference.component(), byId);
         }
@@ -468,9 +473,9 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
             if (deleted != null) filters.add(Filters.eq(deleted.stored(), null));
             Bson filter = filters.size() == 1 ? filters.getFirst() : Filters.and(filters);
             MongoCollection<Document> related = mongo.database().getCollection(reference.collection());
-            Document found = mongo.session() == null
+            Document found = read(() -> mongo.session() == null
                 ? related.find(filter).projection(new Document("_id", 1)).first()
-                : related.find(mongo.session(), filter).projection(new Document("_id", 1)).first();
+                : related.find(mongo.session(), filter).projection(new Document("_id", 1)).first());
             if (found == null) throw HttpStatusException.badRequest("Can't reference "
                 + reference.mapper().getEncoderClass().getSimpleName() + " " + id + " from " + entity
                 + ". Choose an active reference visible in the current tenant.");
@@ -497,8 +502,14 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
                 }
                 throw HttpStatusException.conflict(another + "ID or another unique value.");
             }
-            throw e;
+            throw MongoDataException.of("writing " + words(entity) + " to " + collectionName, e);
         }
+    }
+
+    /** Runs a read, with what the driver throws as a {@link MongoDataException}. */
+    private <R> R read(Supplier<R> operation) {
+        try { return operation.get(); }
+        catch (MongoException e) { throw MongoDataException.of("reading " + collectionName, e); }
     }
 
     /**
