@@ -2194,14 +2194,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                             fail(parameter, "Put constraints on the fields of " + simple(bodyType) + ", not on the @Body parameter."
                                 + " The body is always required.");
                         }
-                        if (type instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty()) {
-                            fail(parameter, "@Body " + type + " isn't supported yet. Wrap it in a record, for example"
-                                + " `record " + capitalize(parameter.getSimpleName().toString()) + "(" + type + " items)`.");
+                        boolean generic = type instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty();
+                        if (generic) {
+                            String shown = type.toString().replaceAll("\\b[a-z]\\w*\\.", "");   // List<Line>, without packages
+                            fail(parameter, "@Body " + shown + " isn't supported yet. Wrap it in a record, for example"
+                                + " `record " + capitalize(parameter.getSimpleName().toString()) + "(" + shown + " items)`.");
                         }
                         TypeElement record = type.getKind() == TypeKind.DECLARED
                             && ((DeclaredType) type).asElement().getKind() == ElementKind.RECORD
                             ? (TypeElement) ((DeclaredType) type).asElement() : null;
-                        if (record == null && v.heldRecord(type) != null && v.needsValidator(v.heldRecord(type))) {
+                        if (!generic && record == null && v.heldRecord(type) != null && v.needsValidator(v.heldRecord(type))) {
                             fail(parameter, "Validating a @Body array isn't supported yet. Wrap the items in a record, for example"
                                 + " `record " + capitalize(parameter.getSimpleName().toString()) + "(List<"
                                 + v.heldRecord(type).getSimpleName() + "> items)`.");

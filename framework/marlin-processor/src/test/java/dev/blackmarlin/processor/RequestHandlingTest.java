@@ -1,5 +1,6 @@
 package dev.blackmarlin.processor;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -218,7 +219,14 @@ class RequestHandlingTest {
     @Test
     void genericBody() {
         app("@Post public void create(@Body List<String> names) {}")
-            .assertError("@Body java.util.List<java.lang.String> isn't supported yet", "Wrap it in a record");
+            .assertError("@Body List<String> isn't supported yet", "`record Names(List<String> items)`");
+    }
+
+    @Test
+    void aValidatedListBodyIsOneError() {
+        Compilation c = app("@Post public void create(@Body List<Line> lines) {}", "Line", "public record Line(@NotBlank String sku) {}");
+        c.assertError("@Body List<Line> isn't supported yet", "`record Lines(List<Line> items)`");
+        assertEquals(1, c.errors().size(), c.errors().toString());
     }
 
     @Test
