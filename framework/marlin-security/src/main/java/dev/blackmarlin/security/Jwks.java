@@ -116,7 +116,7 @@ final class Jwks {
             lastFailure = null;
             return fresh;
         } catch (RuntimeException e) {
-            String where = jwksUri != null ? jwksUri.toString() : issuer + "/.well-known/openid-configuration";
+            String where = jwksUri != null ? jwksUri.toString() : discoveryUri().toString();
             if (seen != null) {
                 LOG.log(System.Logger.Level.WARNING, "Can't refresh the token keys from " + where + " (" + e.getMessage()
                     + "); using the " + seen.keys().size() + " keys fetched at " + seen.fetchedAt());
@@ -128,11 +128,16 @@ final class Jwks {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private URI discover() {
+    /** {@code <issuer>/.well-known/openid-configuration}, with one slash whether or not the issuer ends in one. */
+    private URI discoveryUri() {
         String base = issuer.toString().endsWith("/") ? issuer.toString().substring(0, issuer.toString().length() - 1)
             : issuer.toString();
-        Map<String, Object> config = (Map<String, Object>) Json.parse(get(URI.create(base + "/.well-known/openid-configuration")));
+        return URI.create(base + "/.well-known/openid-configuration");
+    }
+
+    @SuppressWarnings("unchecked")
+    private URI discover() {
+        Map<String, Object> config = (Map<String, Object>) Json.parse(get(discoveryUri()));
         if (!issuer.toString().equals(config.get("issuer"))) {
             throw new IllegalStateException("the discovery document's issuer is " + config.get("issuer") + ", not " + issuer
                 + "; use exactly the issuer your tokens carry in iss");
