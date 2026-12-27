@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A service added later reaches the dev overlay's settings:** after `marlin add redis` (or
+  another service), `marlin add kubernetes` updated `k8s/overlays/dev/secrets.env.example` but
+  never `secrets.env`, so `kubectl apply -k k8s/overlays/dev` started the app without
+  `REDIS_URL`. The keys `secrets.env` lacks are now appended with the dev services' addresses;
+  lines already there are never changed.
 - **`marlin add deployment` brings `compose.yaml` up to date as well as `k8s/`:** it skipped the
   Docker step whenever the app had a Dockerfile, so an app made with `marlin new` that later got
   `marlin add postgres` or `redis` got the service in its Kubernetes files but not in
