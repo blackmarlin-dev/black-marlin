@@ -16,16 +16,24 @@ services. Here are the parts:
 - **A `@GrpcClient` provider** makes a stub for another service, found by name as
   [HTTP clients](../techniques/http-client.md) are, with deadlines and tokens handled for you.
 
-gRPC is served on the app's port, next to the HTTP routes, by the Helidon engine.
+gRPC is served on the app's port, next to the HTTP routes, by the Helidon engine. Use it when
+another team, or a client in another language, wants a typed contract and streaming. For
+browsers and most public APIs, HTTP routes with [OpenAPI](../apis/openapi.md) are simpler.
+
+## Quick start
 
 ```bash
 marlin add grpc
 marlin g grpc greeter
+marlin dev
+grpcurl -plaintext -d '{"name": "Ada"}' \
+    localhost:6275 com.acme.shop.greeter.Greeter/Hello
 ```
 
 `marlin add grpc` adds marlin-grpc and the protobuf Gradle plugin, with `protoc` and grpc-java's
 code generator set up. `.proto` files go in `src/main/proto`. `marlin g grpc` and
-`marlin g grpc-client` run it for you when the app doesn't have it yet.
+`marlin g grpc-client` run it for you when the app doesn't have it yet. The generated service
+has one rpc, `Hello`, and the call above answers `{"message": "Hello, Ada"}`.
 
 `marlin g grpc greeter` writes three files and lists the service in the nearest module's
 `controllers`:
@@ -86,7 +94,8 @@ public class Greeter {
     }
 
     public HelloReply sayHello(HelloRequest request) {
-        return HelloReply.newBuilder().setMessage(greetings.greet(request.getName())).build();
+        String message = greetings.greet(request.getName());
+        return HelloReply.newBuilder().setMessage(message).build();
     }
 
     public void listGreetings(HelloRequest request, Replies<HelloReply> replies) {
@@ -105,7 +114,8 @@ public class Greeter {
 
     public void chat(Requests<HelloRequest> requests, Replies<HelloReply> replies) {
         for (HelloRequest request : requests) {
-            replies.send(HelloReply.newBuilder().setMessage("Hello, " + request.getName()).build());
+            String message = "Hello, " + request.getName();
+            replies.send(HelloReply.newBuilder().setMessage(message).build());
         }
     }
 }
@@ -133,15 +143,7 @@ Its shape follows the rpc's kind:
 - **Any method can take a `GrpcContext` last.** It has the full method name, the call's metadata
   (`context.header("x-request-id")`), the deadline, and the signed-in caller.
 
-The build fails, naming the fix, when:
-
-- an rpc has no method, and the error gives the signature to write;
-- a method has the wrong shape for its rpc;
-- a public method isn't an rpc (make it private, or add the rpc to the `.proto` file);
-- the class named in `@GrpcService` isn't one `protoc` generated;
-- a class is both a `@Controller` and a `@GrpcService`.
-
-A `@GrpcService` that no module lists gets a warning, as an unlisted controller does.
+The build checks every method against the `.proto` file: see [When it fails](#when-it-fails).
 
 ## Who may call
 
@@ -192,15 +194,13 @@ public class Orders {
 - The access check runs first, then the guards, then the interceptors around the method. A guard
   that returns false ends the call with `PERMISSION_DENIED`. One that throws
   `HttpStatusException(401)` ends it with `UNAUTHENTICATED`.
-- For a unary or client-streaming rpc, `invocation.proceed()` returns the reply. An interceptor
-  can return another reply of the same message type instead. A reply of another type fails the
-  call with `INTERNAL`, and the log names the interceptor.
-- For an rpc that streams its replies, the interceptor runs around the whole call, and
+- `invocation.proceed()` returns the reply of a unary or client-streaming rpc, and an
+  interceptor can return another reply of the same type instead (another type fails the call
+  with `INTERNAL`). For an rpc that streams its replies, it runs around the whole call and
   `proceed()` returns null.
-- `invocation.type()` is `GRPC`, and `invocation.details(GrpcContext.class)` gives the method, the
-  metadata and the deadline. `invocation.payload()` is the request message, for an rpc that takes
-  one. `invocation.route()` is for HTTP only. It throws on an rpc, naming
-  the handler.
+- `invocation.type()` is `GRPC`, `invocation.details(GrpcContext.class)` gives the method,
+  metadata and deadline, and `invocation.payload()` is the request message, when there's one.
+  `invocation.route()` is for HTTP only.
 - `@RateLimit` counts per rpc and answers `RESOURCE_EXHAUSTED`. `@QueryBudget` over its budget
   fails with `INTERNAL` in the `test` profile, as a route fails with 500.
 - The order is the rate limit, then the app's gRPC interceptors, then the budget, then the
@@ -223,7 +223,8 @@ The Dev UI's Routes section lists each rpc's guards and interceptors under its h
 A call ends with a gRPC status. Throw `GrpcException` for any status:
 
 ```java
-throw new GrpcException(Status.Code.ALREADY_EXISTS, "An order with that reference exists.");
+throw new GrpcException(Status.Code.ALREADY_EXISTS,
+    "An order with that reference exists.");
 ```
 
 Your own exceptions with `@ErrorStatus` or an `ErrorMapper` map from the status they give, with
@@ -292,7 +293,10 @@ public class Checkout {
     }
 
     public String pay(Order order) {
-        return billing.charge(ChargeRequest.newBuilder().setCustomerId(order.customerId()).build()).getId();
+        var request = ChargeRequest.newBuilder()
+            .setCustomerId(order.customerId())
+            .build();
+        return billing.charge(request).getId();
     }
 }
 ```
@@ -304,15 +308,16 @@ too.
 - **Where it calls:** `marlin.grpc.clients.billing.url` for one address, `urls` for instances you
   list, or `service` for a name looked up as for HTTP clients: in
   `marlin.discovery.services.<name>`, through a discovery module such as marlin-consul, or as the
-  Kubernetes Service's DNS name (see [Service discovery](service-discovery.md)). Calls spread over the instances, and one that answers
-  `UNAVAILABLE` is skipped for 30 seconds. `https` URLs use TLS with the JVM's trust store.
+  Kubernetes Service's DNS name (see [Service discovery](service-discovery.md)). Calls spread
+  over the instances, and one that answers `UNAVAILABLE` is skipped for 30 seconds. `https` URLs
+  use TLS with the JVM's trust store.
 - **Deadlines:** a call gives up after `deadline` (10s) unless the stub sets its own
   (`billing.withDeadlineAfter(2, SECONDS)`). A call made while the app handles an rpc gets what's
   left of that rpc's deadline when that's sooner, so a slow service doesn't keep working for a
   caller that has given up.
 - **Signing in:** `token` sends a fixed bearer token, and `oauth2.*` fetches tokens with the client
-  credentials grant, as for [HTTP clients](../techniques/http-client.md). A call answered `UNAUTHENTICATED` drops
-  the cached token, so the next call fetches a new one.
+  credentials grant, as for [HTTP clients](../techniques/http-client.md). A call answered
+  `UNAUTHENTICATED` drops the cached token, so the next call fetches a new one.
 - **No retries:** whether an rpc is safe to repeat is your decision. A failed call throws
   `StatusRuntimeException` with the service's status.
 
@@ -351,14 +356,9 @@ name, such as `shop.Greeter`. `Watch` sends the status again when it changes. Ku
 probes and gRPC load balancers use this service.
 
 In `dev`, the reflection service (`grpc.reflection.v1`) answers with the app's services and their
-`.proto` schemas:
-
-```bash
-grpcurl -plaintext localhost:6275 list
-grpcurl -plaintext -d '{"name": "Ada"}' localhost:6275 shop.Greeter/SayHello
-```
-
-Reflection stays off in other profiles unless you set `marlin.grpc.reflection: true`.
+`.proto` schemas, so `grpcurl -plaintext localhost:6275 list` and the call in the
+[Quick start](#quick-start) need no `.proto` file. Reflection stays off in other profiles unless
+you set `marlin.grpc.reflection: true`.
 
 ## Checking the contract
 
@@ -368,8 +368,12 @@ project that serves the service, matched by full service name. It looks at the p
 
 ```text
 orders calls stock over gRPC (acme.stock.v1.Stock): 2 rpcs checked
-  error: rpc Reserve: stock doesn't serve it, so calls answer UNIMPLEMENTED. Put it back in stock, or remove it from src/main/proto/acme/stock/v1/stock.proto and stop calling it.
-  warning: message Item: field `colour` (7) is gone from stock's copy, and the number isn't reserved there, so a later field could reuse it with another meaning. Add `reserved 7;` to Item in src/main/proto/acme/stock/v1/stock.proto.
+  error: rpc Reserve: stock doesn't serve it, so calls answer UNIMPLEMENTED. Put it back
+    in stock, or remove it from src/main/proto/acme/stock/v1/stock.proto and stop calling
+    it.
+  warning: message Item: field `colour` (7) is gone from stock's copy, and the number
+    isn't reserved there, so a later field could reuse it with another meaning. Add
+    `reserved 7;` to Item in src/main/proto/acme/stock/v1/stock.proto.
 1 error, 1 warning
 ```
 
@@ -399,8 +403,10 @@ class GreeterTest {
 
     @Test
     void adminsOnly(TestApp app) {
-        var stub = app.grpcAs(TestUser.of("ada").roles("ADMIN"), GreeterGrpc::newBlockingStub);
-        assertEquals("the secret", stub.secret(HelloRequest.getDefaultInstance()).getMessage());
+        var admin = TestUser.of("ada").roles("ADMIN");
+        var stub = app.grpcAs(admin, GreeterGrpc::newBlockingStub);
+        var reply = stub.secret(HelloRequest.getDefaultInstance());
+        assertEquals("the secret", reply.getMessage());
     }
 }
 ```
@@ -440,15 +446,10 @@ class CheckoutTest {
 
 ## Seeing it
 
-- `marlin routes` lists each rpc as a `GRPC` row, with its access, handler and messages:
-
-  ```text
-  METHOD  PATH                         ACCESS     HANDLER              GUARDS  BODY
-  GET     /orders                      signed in  OrdersController.list
-  GRPC    shop.Greeter/SayHello        PUBLIC     Greeter.sayHello             HelloRequest -> HelloReply
-  GRPC    shop.Greeter/Chat            PUBLIC     Greeter.chat                 stream HelloRequest -> stream HelloReply
-  ```
-
+- `marlin routes` lists each rpc as a `GRPC` row, with its access, handler and messages. The
+  rows for the Greeter above read `GRPC  shop.Greeter/SayHello  PUBLIC  Greeter.sayHello
+  HelloRequest -> HelloReply` and, for a streaming rpc, `stream HelloRequest -> stream
+  HelloReply`.
 - The Dev UI's Routes section lists each rpc after the HTTP routes, marked `gRPC`, with how it
   streams and the method that handles it.
 - Each call logs a line such as `gRPC shop.Greeter/SayHello OK in 3 ms`.
@@ -466,3 +467,58 @@ class CheckoutTest {
 uses marlin-grpc. Ingress controllers and meshes that read it then forward HTTP/2 to the app,
 which gRPC needs. Plain HTTP requests keep working on the same port. If you set
 `marlin.grpc.port`, add that port to the Deployment and the Service yourself.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot (grpc-spring-boot-starter, Spring gRPC) | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@GrpcService` extending `GreeterImplBase`, replying through a `StreamObserver` | `@GrpcMethod('Greeter', 'SayHello')` on a controller method | `@GrpcService(GreeterGrpc.class)`, with methods that return the reply |
+| A separate gRPC port, `grpc.server.port` | A gRPC microservice with `Transport.GRPC` and `protoPath` | The app's own port, next to HTTP routes |
+| Spring Security on the gRPC server | Guards on the controller | `@Public`, `@Authenticated`, `@Roles` or `@Permission`, as on routes |
+| `@GrpcClient("billing")` on a field | `ClientGrpc.getService('Billing')` | A `@GrpcClient("billing")` provider, injected through the constructor |
+| A missing rpc answers `UNIMPLEMENTED` at runtime | A missing method answers `UNIMPLEMENTED` at runtime | A missing method fails the build |
+
+## When it fails
+
+The build checks each `@GrpcService` against its `.proto` file, and each error names the fix:
+
+```text
+GreeterGrpcService.java:18: error: GreeterGrpcService doesn't serve rpc
+Goodbye of com.example.greet.greeter.Greeter. Add `public HelloReply
+goodbye(HelloRequest request)`.
+
+GreeterGrpcService.java:20: error: GreeterGrpcService.hello doesn't fit rpc
+Hello, which is unary (one request, one reply). Write it as `public HelloReply
+hello(HelloRequest request)`, with an optional GrpcContext last.
+
+GreeterGrpcService.java:23: error: GreeterGrpcService.shout is public but
+isn't an rpc of com.example.greet.greeter.Greeter (its rpcs: Hello). Make it
+private, or add the rpc to the .proto file.
+
+GreeterGrpcService.java:19: error: rpc com.example.greet.greeter.Greeter/Hello
+(GreeterGrpcService.hello) doesn't say who may call it, and routes are denied
+by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...) to
+the method or to GreeterGrpcService, or @Authenticated to the root module to
+make signed-in callers the app's default.
+```
+
+The build also fails when the class named in `@GrpcService` isn't one `protoc` generated, and
+when a class is both a `@Controller` and a `@GrpcService`. A `@GrpcService` that no module lists
+gets a warning, as an unlisted controller does; calls to it answer `UNIMPLEMENTED`.
+
+At runtime:
+
+- **`UNIMPLEMENTED` from a client:** the server doesn't have that rpc, or the client's copy of the
+  `.proto` file has another package. `marlin contract check` compares the two copies.
+- **`UNAVAILABLE` from every call:** nothing listens at the client's address, or a proxy in front
+  of the app doesn't speak HTTP/2. Ingress controllers need the h2c port of
+  [Kubernetes](#kubernetes).
+
+## Related pages
+
+- [Service discovery](service-discovery.md): the names `service:` looks up
+- [Kafka](kafka.md): events between services, when the caller doesn't wait for a reply
+- [Guards](../overview/guards.md) and [interceptors](../overview/interceptors.md): the same
+  classes run on rpcs
+- [Errors](../overview/errors.md): the statuses your exceptions map to
+- [Kubernetes](../deployment/kubernetes.md): probes and the h2c Service port
