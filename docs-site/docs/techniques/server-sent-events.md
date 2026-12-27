@@ -189,7 +189,7 @@ live.close();
 - It needs a `fetch` that can stream response bodies, as browsers, Node and Bun have.
 
 The client's query cache uses a stream of its own to refresh screens when anyone changes their
-data: see [Changes made elsewhere](../apis/typescript-client.md#changes-made-elsewhere).
+data: see [Changes made elsewhere](../apis/query-cache.md#changes-made-elsewhere).
 
 ## Testing
 

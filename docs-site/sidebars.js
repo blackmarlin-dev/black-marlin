@@ -100,6 +100,7 @@ module.exports = {
     section('APIs and clients', [
       'apis/openapi',
       'apis/typescript-client',
+      'apis/query-cache',
     ]),
     section('CLI', [
       'cli/overview',

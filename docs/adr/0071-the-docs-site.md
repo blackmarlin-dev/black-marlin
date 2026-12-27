@@ -310,9 +310,21 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   - two providers of one interface added a second error saying the interface wasn't provided;
   - `@Default` on an `int` in a `@Builder` record suggested `if (quantity == null)`;
   - `marlin.server.engine: netty` was told to add `marlin-server-netty`, which doesn't exist.
+- **APIs and clients (2026-12-27).** The OpenAPI page now starts with what most readers come
+  for, the served `/openapi.json` and Swagger UI at `/docs`, which it hadn't mentioned, and a
+  table of what the code puts in the document; the contract commands follow. The TypeScript
+  client page was 782 lines, so the query cache moved to its own page. Each page's examples
+  were run: the spec and every CLI message were captured from a scratch app, and the frontend
+  tests run under Node and type-check with `tsc --strict`. Three messages and one bug were
+  fixed, each with a test:
+  - `contract check --requested` told an unbuilt requested route to "keep it until frontend
+    stops calling it"; it now says to add the route or record an exception;
+  - `marlin scaffold` required a `readOnly` id in request records, so a create without an id
+    answered 400; it now shares lint's rule for fields the server supplies;
+  - `ts-client --from` printed curl's error alone when the app wasn't running.
 - **Left in phase 3:** the Dev UI screenshots for First steps, and the pages not yet brought to
-  the outline in section 3 (Microservices, APIs and clients, CLI, Deployment, and AI and agents).
-  After launch, more recipes.
+  the outline in section 3 (Microservices, CLI, Deployment, and AI and agents). After launch,
+  more recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

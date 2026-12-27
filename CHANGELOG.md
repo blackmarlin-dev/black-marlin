@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The APIs and clients pages follow the docs outline (ADR 0071, phase 3):** the OpenAPI page
+  covers the served `/openapi.json` and Swagger UI and what the code puts in them, before the
+  contract commands. The query cache has its own page, with React, Vue, Svelte and Angular.
+  Both client pages have tests that run in Node with a fake `fetch`.
 - **`marlin ts-client --from` says what to do when the app can't be reached:** it printed curl's
   error alone. It now says to check the address and that the app is running, where `marlin dev`
   serves the contract, and what other profiles need. An unexpected status says to check that
