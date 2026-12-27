@@ -82,6 +82,13 @@ final class GrpcErrors {
                     return new Outcome(Status.ALREADY_EXISTS.withDescription(expose ? cause.getMessage()
                         : "A row with this id or another unique value already exists."), new Metadata());
                 }
+                var down = dev.blackmarlin.core.errors.DatabaseException.unavailableIn(cause);
+                if (down.isPresent()) {
+                    LOG.log(System.Logger.Level.WARNING, method + " answered UNAVAILABLE: " + down.get().store()
+                        + " is unavailable: " + down.get().getMessage());
+                    return new Outcome(Status.UNAVAILABLE.withDescription(expose ? down.get().getMessage()
+                        : dev.blackmarlin.core.http.HttpPipeline.DATABASE_UNAVAILABLE), new Metadata());
+                }
                 LOG.log(System.Logger.Level.ERROR, "Unhandled error in " + method, cause);
                 return new Outcome(Status.INTERNAL.withDescription(expose ? cause.toString() : "Unexpected error. See the server log."),
                     new Metadata());

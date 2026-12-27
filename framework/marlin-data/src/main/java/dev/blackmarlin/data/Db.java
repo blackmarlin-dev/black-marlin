@@ -128,8 +128,9 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             healthy = false;
             throw new DataException("Cannot use the database connection: " + e.getMessage(), e);
         } catch (DataException e) {
-            // Connection errors (SQL state class 08) mean this connection is done; other errors don't.
-            healthy = e.sqlState() == null || !e.sqlState().startsWith("08");
+            // A connection error (SQL state class 08) or a server that ended it (57P01, shutting down)
+            // means this connection is done; other errors don't.
+            healthy = !e.unavailable();
             throw e;
         } finally {
             release(connection, healthy);

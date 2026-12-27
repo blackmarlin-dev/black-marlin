@@ -52,7 +52,17 @@ public final class HttpPipeline implements RequestDispatcher {
         this.readWatch = config == null ? ReadWatch.NONE : ReadWatch.from(config);
         this.compression = Compression.from(config);
         this.etags = config == null || config.getBoolean(ETags.ENABLED, true);
+        this.databaseRetryAfter = String.valueOf(Math.max(1, (config == null ? java.time.Duration.ofSeconds(5)
+            : config.getDuration(DATABASE_RETRY_AFTER, java.time.Duration.ofSeconds(5))).toSeconds()));
     }
+
+    /** How long a client is asked to wait when the database is unavailable (ADR 0082). */
+    static final String DATABASE_RETRY_AFTER = "marlin.data.retry-after";
+
+    /** The detail a 503 for an unavailable database gives outside dev. */
+    public static final String DATABASE_UNAVAILABLE = "The database is unavailable. Try again shortly.";
+
+    private final String databaseRetryAfter;
 
     private final ReadWatch readWatch;
     private final Compression compression;
@@ -398,6 +408,14 @@ public final class HttpPipeline implements RequestDispatcher {
             } catch (Throwable handlerFailure) {
                 cause.addSuppressed(handlerFailure);
             }
+        }
+        var down = dev.blackmarlin.core.errors.DatabaseException.unavailableIn(cause);
+        if (down.isPresent()) {
+            LOG.log(System.Logger.Level.WARNING, ctx.method() + " " + ctx.path() + " answered 503: " + down.get().store()
+                + " is unavailable: " + down.get().getMessage());
+            ctx.header("Retry-After", databaseRetryAfter);
+            sendProblem(ctx, 503, exposeErrors ? down.get().getMessage() : DATABASE_UNAVAILABLE);
+            return;
         }
         LOG.log(System.Logger.Level.ERROR, "Unhandled error on " + ctx.method() + " " + ctx.path(), cause);
         sendProblem(ctx, 500, exposeErrors ? cause.toString() : "Unexpected error. See the server log.");

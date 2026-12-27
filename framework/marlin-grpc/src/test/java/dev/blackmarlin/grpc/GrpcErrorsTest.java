@@ -49,4 +49,24 @@ class GrpcErrorsTest {
             new RuntimeException(new SQLException("violates foreign key", "23503")));
         assertEquals(Status.Code.ABORTED, GrpcErrors.of(foreignKey, "m", false).status().getCode());
     }
+
+    @Test
+    void anUnavailableDatabaseIsUnavailable() {
+        class Down extends dev.blackmarlin.core.errors.DatabaseException {
+            private final boolean unavailable;
+
+            Down(boolean unavailable) {
+                super("Cannot connect to jdbc:postgresql://db/shop", null);
+                this.unavailable = unavailable;
+            }
+
+            @Override public String store() { return "postgres"; }
+
+            @Override public boolean unavailable() { return unavailable; }
+        }
+        GrpcErrors.Outcome down = GrpcErrors.of(new RuntimeException("wrapped", new Down(true)), "m", false);
+        assertEquals(Status.Code.UNAVAILABLE, down.status().getCode());
+        assertEquals("The database is unavailable. Try again shortly.", down.status().getDescription());
+        assertEquals(Status.Code.INTERNAL, GrpcErrors.of(new Down(false), "m", false).status().getCode());
+    }
 }
