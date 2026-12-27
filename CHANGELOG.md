@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Microservices pages follow the docs outline (ADR 0071, phase 3):** Kafka, gRPC and
+  service discovery each have a quick start, a comparison with Spring and NestJS, build and
+  startup errors captured from real runs, and related pages. Service discovery adds a settings
+  table and a test of failover between instances.
 - **Two Kafka build errors name a fix that works:** a `@Consumer` taking a JDK type such as
   `String` was told to add `@Event` to `String`; it's now told to take an `@Event` record
   (`marlin g event <name>`). Two consumers of one topic in the app's group are told the exact

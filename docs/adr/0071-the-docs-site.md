@@ -328,9 +328,15 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   and related pages added. Running `marlin g test` for the page found a generated test that
   failed: the row it made first left out the create route's `Idempotency-Key`. Fixed with a
   test, and `marlin add` now suggests the capability a near miss meant.
+- **Microservices (2026-12-27).** Kafka, gRPC and service discovery each gained a quick start,
+  coming from, captured errors and related pages; service discovery also a settings table and a
+  failover test that was run. The Kafka sample code was corrected (an `OrderPlaced` field it
+  didn't have). Capturing the errors found two Kafka build errors whose fix didn't work: a
+  consumer of `String` was told to add `@Event` to `String`, and a duplicate consumer group named
+  no group. Both now name a fix that works, with tests. Error blocks wrap at 78 columns, the
+  width a code block shows beside the table of contents.
 - **Left in phase 3:** the Dev UI screenshots for First steps, and the pages not yet brought to
-  the outline in section 3 (Microservices, Deployment, and AI and agents). After launch, more
-  recipes.
+  the outline in section 3 (Deployment, and AI and agents). After launch, more recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

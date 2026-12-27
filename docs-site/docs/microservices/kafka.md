@@ -14,9 +14,28 @@ marlin-kafka publishes events to Kafka and consumes them. Here are the parts:
 Each failing event is retried, then set aside on a dead-letter topic, so it never blocks the
 events behind it.
 
+Use events when other services need to hear that something happened, without the publisher
+waiting for them or knowing who they are: an order placed, a payment settled, a user signed up.
+For a question that needs an answer now, call the service over
+[HTTP](../techniques/http-client.md) or [gRPC](grpc.md); for work this app does later on its own,
+use a [queue](../techniques/queues.md).
+
+## Quick start
+
 ```bash
 marlin add kafka
+marlin g event order-placed -p orders --topic orders.placed
+marlin g consumer billing -p orders --event OrderPlaced
+marlin topics
 ```
+
+```text
+TOPIC          EVENT        KEY      CONSUMERS
+orders.placed  OrderPlaced  orderId  BillingConsumer.on
+```
+
+`marlin dev` needs a broker: `marlin add docker`, then `docker compose up -d kafka`. Tests start
+their own ([Testing](#testing)).
 
 `marlin add kafka` adds the dependency and `marlin.kafka.bootstrap-servers`, which reads
 `KAFKA_BOOTSTRAP_SERVERS` and defaults to `localhost:9092`. It also writes `kafka/KafkaModule`,
@@ -31,7 +50,10 @@ An event is a record with `@Event("topic")`:
 
 ```java
 @Event("orders.placed")
-public record OrderPlaced(@Key UUID orderId, @NotBlank String customerId, BigDecimal total) {
+public record OrderPlaced(
+    @Key UUID orderId,
+    @NotBlank String customerId,
+    BigDecimal total) {
 }
 ```
 
@@ -257,8 +279,9 @@ public class SkipTestOrders implements Interceptor {
 
     @Override
     public Object intercept(Invocation invocation) throws Exception {
-        if (invocation.payload().orElse(null) instanceof OrderPlaced order && order.customer().startsWith("test-")) {
-            return null;                  // skipped: the method doesn't run, and the event counts as handled
+        if (invocation.payload().orElse(null) instanceof OrderPlaced order
+                && order.customerId().startsWith("test-")) {
+            return null; // skipped: the method doesn't run; the event counts as handled
         }
         return invocation.proceed();
     }
@@ -305,8 +328,8 @@ Values can come from [secrets](../overview/configuration.md#secrets), such as a 
 
 ### Rotating credentials
 
-A [config reload](../overview/configuration.md#rotating-credentials) can change `marlin.kafka.properties.*`, such as a new SASL
-password, without a restart:
+A [config reload](../overview/configuration.md#rotating-credentials) can change
+`marlin.kafka.properties.*`, such as a new SASL password, without a restart:
 
 1. The reload connects to Kafka with the new settings first. If Kafka refuses them, the reload is
    rejected, nothing changes, and the rejection says what Kafka answered. So give the Kafka user
@@ -334,7 +357,8 @@ try (TestApp app = TestApp.builder(AppModule.class)
          .override(Events.class, events)
          .start()) {
     app.client().post("/orders", Map.of("customerId", "c-1", "total", 25));
-    OrderPlaced placed = events.assertPublished(OrderPlaced.class, e -> e.customerId().equals("c-1"));
+    OrderPlaced placed =
+        events.assertPublished(OrderPlaced.class, e -> e.customerId().equals("c-1"));
     events.deliver();
 }
 ```
@@ -353,8 +377,8 @@ commits, and drops it if the transaction rolls back.
     payload.
 
   It refreshes every two seconds while the outbox has events waiting or a consumer lags.
-- **AsyncAPI.** With [OpenAPI](../fundamentals/dev-mode.md) on (it is in `dev`), the app also serves an AsyncAPI 3
-  document at `/asyncapi.json` (`marlin.asyncapi.path` moves it). It has a channel for each topic
+- **AsyncAPI.** With [OpenAPI](../apis/openapi.md#configuration) on (it is in `dev`), the app
+  also serves an AsyncAPI 3 document at `/asyncapi.json` (`marlin.asyncapi.path` moves it). It has a channel for each topic
   and its `.dlt` topic, the payload schemas, the `marlin-tenant`, `marlin-type` and dead-letter
   headers, the Kafka key, and an operation for each publish and each consumer, with its group.
 - **`marlin topics`** lists the topics with their event, key and consumers. Run it in a folder of
@@ -363,8 +387,8 @@ commits, and drops it if the transaction rolls back.
 
   ```text
   $ marlin topics
-  TOPIC         EVENT        KEY  CONSUMERS
-  order.placed  OrderPlaced  id   BillingConsumer.on
+  TOPIC          EVENT        KEY      CONSUMERS
+  orders.placed  OrderPlaced  orderId  BillingConsumer.on
   ```
 
   In a [workspace](../fundamentals/workspaces.md), an event record in a library is listed under
@@ -409,3 +433,65 @@ commits, and drops it if the transaction rolls back.
   in its `secrets.env`, and its SASL or TLS settings under `marlin.kafka.properties`. Create the
   topics and their `.dlt` topics with the partitions and retention you need before the first
   deploy.
+
+## Coming from Spring Boot or NestJS
+
+| Spring for Apache Kafka | NestJS microservices (Kafka transport) | Black Marlin |
+| --- | --- | --- |
+| `KafkaTemplate.send(topic, key, value)` | `ClientKafka.emit(topic, payload)` | `events.publish(new OrderPlaced(...))`: the topic and key come from the record |
+| `@KafkaListener(topics = "...")` | `@EventPattern("...")` | `@Consumer` on a method taking the event record |
+| Serializers configured per topic | JSON by default | JSON, with the record's validation on both sides |
+| `DefaultErrorHandler` with a `DeadLetterPublishingRecoverer` | Written by hand | Retries with backoff, then `<topic>.dlt`, by default |
+| Transactional outbox from a library (or Debezium) | Written by hand | `DatabaseOutbox` or `MongoOutbox`, written by `marlin add kafka` |
+| Spring Cloud Stream bindings | — | Not needed: one module, one record per topic |
+| `@EmbeddedKafka` | A broker in Docker | Kafka in Docker for the whole test run, or `TestEvents` |
+
+## When it fails
+
+The build stops these, each with the fix:
+
+```text
+OrderShipped.java:7: error: Topic orders.placed has two event types,
+com.example.shop.orders.event.OrderPlaced and
+com.example.shop.orders.event.OrderShipped. A topic carries one type; for
+several, make them records of one sealed interface with
+@Event("orders.placed").
+```
+
+```text
+BillingConsumer.java:19: error: BillingConsumer.onRefund takes String, which
+has no @Event, so there's no topic to read. A consumer takes a record with
+@Event("topic"): write one with `marlin g event <name>`, and take it instead
+of String.
+```
+
+```text
+AuditConsumer.java:9: error: BillingConsumer.on and AuditConsumer.on both
+consume orders.placed in the app's group, so each would get only some of the
+events. Give one its own group: @Consumer(group = "audit").
+```
+
+```text
+BillingConsumer.java:16: error: @UseGuards on BillingConsumer.on can't work:
+an event has no caller to allow or deny, and the publisher was checked when it
+published. Remove it; if the rule is about the event's content, use an
+interceptor that returns without calling proceed() to skip the event.
+```
+
+When it runs:
+
+- **`publish` inside a transaction fails without an outbox**, and says how to add one.
+  `marlin add kafka` writes one when the app has Postgres or MongoDB; for an app that got them
+  later, delete `kafka/KafkaModule.java` and run `marlin add kafka` again.
+- **Startup fails outside `dev` and `test` when a consumer's topic is missing**, naming the
+  topics. Create them, with their `.dlt` topics, or set `marlin.kafka.create-topics: true`.
+- **An event keeps landing on `<topic>.dlt`.** Its `marlin-error` header says why; the Dev UI's
+  Events section shows the dead letters with their payloads.
+
+## Related pages
+
+- [Queues](../techniques/queues.md): background work inside one app
+- [gRPC](grpc.md): calls between services that need an answer
+- [Service discovery](service-discovery.md): finding the services an app calls
+- [Workspaces](../fundamentals/workspaces.md): sharing event records in a library
+- [Outbox with Kafka](../recipes/outbox-with-kafka.md): a recipe from start to finish
