@@ -83,8 +83,11 @@ class MetricsTest {
             + " every time.", assertThrows(IllegalArgumentException.class, () -> metrics.counter("shop.orders", "", "region", "eu")).getMessage());
         assertEquals("Metric shop.orders is already a counter. Give the timer another name.",
             assertThrows(IllegalArgumentException.class, () -> metrics.timer("shop.orders", "", "plan", "pro")).getMessage());
-        assertTrue(assertThrows(IllegalArgumentException.class, () -> metrics.counter("shop.refunds", "", "plan"))
-            .getMessage().startsWith("Tags for metric shop.refunds come in name and value pairs"));
+        assertEquals("Tags for metric shop.refunds come in name and value pairs, but 1 string was given: [plan]. Give each tag"
+            + " name a value, such as \"plan\", \"pro\".",
+            assertThrows(IllegalArgumentException.class, () -> metrics.counter("shop.refunds", "", "plan")).getMessage());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> metrics.counter("shop.refunds", "", "plan", "pro", "eu"))
+            .getMessage().contains("but 3 strings were given: [plan, pro, eu]."));
         assertEquals("A counter only goes up; use a gauge for a value that can fall.",
             assertThrows(IllegalArgumentException.class, () -> metrics.counter("shop.orders", "", "plan", "pro").add(-1)).getMessage());
     }

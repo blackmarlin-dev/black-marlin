@@ -204,7 +204,8 @@ public final class Metrics {
         private List<String> key(String[] tags) {
             if (tags.length % 2 != 0) {
                 throw new IllegalArgumentException("Tags for metric " + name + " come in name and value pairs, but "
-                    + tags.length + " strings were given: " + Arrays.toString(tags) + ".");
+                    + tags.length + (tags.length == 1 ? " string was" : " strings were") + " given: " + Arrays.toString(tags)
+                    + ". Give each tag name a value, such as \"plan\", \"pro\".");
             }
             String[] values = new String[tags.length / 2];
             List<String> known = keys;
