@@ -459,7 +459,17 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
             bail!("'{topic}' isn't a Kafka topic name. Use letters, digits, '.', '_' and '-', such as orders.placed.");
         }
         plan.files.push((dir.join(format!("{simple}.java")), fill(t::EVENT, &[("pkg", &pkg), ("Name", &simple), ("topic", &topic)])));
-        if !uses_kafka(project) {
+        if project.library && !uses_kafka(project) {
+            // A library has no broker of its own; it only needs @Event and @Key to compile. Apps
+            // that publish or consume the event have marlin-kafka from `marlin add kafka`.
+            let build_file = project.root.join("build.gradle.kts");
+            let build = std::fs::read_to_string(&build_file).unwrap_or_default();
+            let updated = crate::capabilities::insert_before(&build, "// marlin:dependencies-end",
+                "compileOnly(\"dev.blackmarlin:marlin-kafka\") // marlin:kafka-events")
+                .with_context(|| "build.gradle.kts has no `// marlin:dependencies-end` marker; add it as the last line of the dependencies block")?;
+            plan.edits.push((build_file, updated));
+            plan.notes.push("the library compiles against marlin-kafka for @Event and @Key; apps that publish or consume the event need `marlin add kafka` (at the workspace's root: `--project <apps>`)".into());
+        } else if !uses_kafka(project) {
             plan.notes.push("run `marlin add kafka` to publish and consume it".into());
         }
         if args.path.is_none() {
@@ -2407,6 +2417,20 @@ mod tests {
 
         let hex = project_in("hexagonal", "-events");
         file(&super::plan(&hex, Kind::Event, &args("order-placed", Some("orders"))).unwrap(), &hex, "orders/domain/OrderPlaced.java");
+    }
+
+    #[test]
+    fn an_event_in_a_library_compiles_against_marlin_kafka_without_a_broker() {
+        let p = project_in("layer", "-library-event");
+        std::fs::write(p.root.join("marlin.yml"), "name: events\nbase-package: com.acme.shop\nkind: library\n").unwrap();
+        std::fs::write(p.root.join("build.gradle.kts"),
+            "dependencies {\n    api(\"dev.blackmarlin:marlin-style-modules\")\n    // marlin:dependencies-end\n}\n").unwrap();
+        let p = Project::load(&p.root).unwrap();
+        let planned = super::plan(&p, Kind::Event, &args("order-placed", None)).unwrap();
+        let build = planned.edits.iter().find(|(f, _)| f.ends_with("build.gradle.kts")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(build.contains("    compileOnly(\"dev.blackmarlin:marlin-kafka\") // marlin:kafka-events\n    // marlin:dependencies-end"), "{build}");
+        assert!(planned.notes.iter().any(|n| n.contains("need `marlin add kafka`")), "{:?}", planned.notes);
+        assert!(!planned.notes.iter().any(|n| n.starts_with("run `marlin add kafka`")), "a library can't add kafka: {:?}", planned.notes);
     }
 
     #[test]

@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin g event` in a library compiles:** it adds `compileOnly("dev.blackmarlin:marlin-kafka")`
+  for `@Event` and `@Key`, and says the apps that publish or consume the event need
+  `marlin add kafka`. Before, it pointed to `marlin add kafka`, which a library refuses.
 - **The Kafka client's start-up lines are quiet by default:** its config dump, version and
   metrics lines for every producer, consumer and admin client no longer fill the console and the
   test reports. `org.apache.kafka` logs at WARN, so connection trouble still shows;

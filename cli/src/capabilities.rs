@@ -2035,7 +2035,7 @@ pub(crate) fn remove_empty_parents(project: &Project, file: &std::path::Path) {
     }
 }
 
-fn insert_before(text: &str, marker: &str, line: &str) -> Option<String> {
+pub(crate) fn insert_before(text: &str, marker: &str, line: &str) -> Option<String> {
     let at = text.find(marker)?;
     let line_start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let indent = &text[line_start..at];
