@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A requested route that isn't built yet is told to be built:** `marlin contract check
+  --requested` told a route the frontend's contract asks for to "keep it on orders until frontend
+  stops calling it", a fix meant for one service calling another. It now says to add the route,
+  or to record the difference in `contract-exceptions.yaml` with a reason.
 - **The Fundamentals pages follow the docs outline (ADR 0071, phase 3):** each has testing, a
   table for readers coming from Spring Boot or NestJS, errors captured from real builds, and
   related pages. The request lifecycle now gives the real order (the access check runs before
