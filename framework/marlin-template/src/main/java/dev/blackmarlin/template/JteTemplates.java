@@ -10,8 +10,16 @@ import gg.jte.resolve.DirectoryCodeResolver;
 import java.lang.invoke.MethodType;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.IOException;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * jte templates: {@code orders/list} is {@code src/main/jte/orders/list.jte}, whose
@@ -29,13 +37,23 @@ import java.util.Map;
  * <p>Settings, under {@code marlin.template}: {@code reload} (default: on in the dev profile),
  * {@code source-dir} (default {@code src/main/jte}) and {@code class-dir}, where reloaded
  * templates are compiled (default {@code build/jte-classes}).
+ *
+ * <p>With reload, a model that leaves out a {@code @param} without a default is logged once per
+ * template and name: jte renders the missing value as nothing, and can't tell it from a
+ * {@code null}.
  */
 public final class JteTemplates implements Templates {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.template");
 
+    /** {@code @param Type name}, with an optional {@code = default}. */
+    private static final Pattern PARAM = Pattern.compile("^\\s*@param\\s+(.+?)\\s+(\\w+)\\s*(=.*)?$");
+
     private final TemplateEngine engine;
     private final Path sourceDir;
+    /** With reload: each template's @param lines without a default, as read at a file time. */
+    private final Map<String, Map.Entry<FileTime, List<String[]>>> required = new ConcurrentHashMap<>();
+    private final Set<String> warned = ConcurrentHashMap.newKeySet();
 
     private JteTemplates(TemplateEngine engine, Path sourceDir) {
         this.engine = engine;
@@ -98,7 +116,52 @@ public final class JteTemplates implements Templates {
         } catch (gg.jte.TemplateException | ClassCastException e) {
             throw new TemplateException("Cannot render '" + template + "': " + explain(name, model, e), e);
         }
+        if (sourceDir != null) {
+            missing(name, model).forEach(message -> LOG.log(System.Logger.Level.WARNING, message));
+        }
         return output.toString();
+    }
+
+    /**
+     * With reload, a message for each {@code @param} of {@code name} without a default that
+     * {@code model} has no key for, and that hasn't been reported before.
+     */
+    List<String> missing(String name, Map<String, ?> model) {
+        List<String> messages = new ArrayList<>();
+        for (String[] param : required(name)) {
+            String type = param[0];
+            String key = param[1];
+            if (!model.containsKey(key) && warned.add(name + "#" + key)) {
+                messages.add(name + " declares @param " + type + " " + key + ", but the model has no " + key
+                    + ", so it renders as nothing. Add .with(\"" + key + "\", ...) to the View, or give it a default: @param "
+                    + type + " " + key + " = " + (type.equals("String") ? "\"\"" : "null") + ".");
+            }
+        }
+        return messages;
+    }
+
+    /** {@code name}'s @param lines without a default, as {type, name}; reread when the file changes. */
+    private List<String[]> required(String name) {
+        Path file = sourceDir.resolve(name);
+        try {
+            FileTime time = Files.getLastModifiedTime(file);
+            var known = required.get(name);
+            if (known != null && known.getKey().equals(time)) {
+                return known.getValue();
+            }
+            List<String[]> params = new ArrayList<>();
+            for (String line : Files.readAllLines(file)) {
+                Matcher m = PARAM.matcher(line);
+                // jte's own types, such as gg.jte.Content, come from @template calls, not the View.
+                if (m.matches() && m.group(3) == null && !m.group(1).startsWith("gg.jte.")) {
+                    params.add(new String[] {m.group(1), m.group(2)});
+                }
+            }
+            required.put(name, Map.entry(time, params));
+            return params;
+        } catch (IOException | RuntimeException unreadable) {
+            return List.of();
+        }
     }
 
     /** Why a render failed: a model value the template's @param lines can't take, else jte's message and its cause. */
