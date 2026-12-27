@@ -29,7 +29,7 @@ Black Marlin bridges that gap:
 - **First-class AI & MCP**: Build tool-using AI agents inside your app (`marlin-ai`), expose tools over HTTP via `McpServer`, and let coding agents drive the CLI via `marlin mcp`.
 
 :::info Current status (0.1)
-The NestJS module style, core runtime, annotation processor, Helidon & JDK HTTP engines, typed config, OpenAPI (`/docs`), Dev UI (`/_marlin`), `marlin-data` (Postgres), JWT/OAuth2/MFA security, `marlin-grpc`, `marlin-kafka`, `marlin-ai`, and the `marlin` CLI are working today. The Express style, in-JVM hot reload, and native builds are on the [roadmap](../project/roadmap.md).
+The NestJS module style, core runtime, annotation processor, Helidon & JDK HTTP engines, typed config, OpenAPI (`/docs`), Dev UI (`/_marlin`), `marlin-data` (Postgres), JWT/OAuth2/MFA security, `marlin-grpc`, `marlin-kafka`, `marlin-ai`, and the `marlin` CLI are working today. Native images build with `marlin add native`. The Express style and in-JVM hot reload are on the [roadmap](../project/roadmap.md).
 :::
 
 ## Architecture overview
