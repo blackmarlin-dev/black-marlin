@@ -107,7 +107,12 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
             for (Job.Schedule schedule : job.schedules()) {
                 String expression = resolve(config, job, schedule.expression());
                 if (!expression.equals("-")) {
-                    triggers.add(trigger(config, job, schedule, expression, defaultZone, clock));
+                    try {
+                        triggers.add(trigger(config, job, schedule, expression, defaultZone, clock));
+                    } catch (IllegalStateException e) {
+                        String keys = settings(schedule);
+                        throw keys.isEmpty() ? e : new IllegalStateException(e.getMessage() + " Its schedule reads " + keys + ".", e);
+                    }
                 }
             }
             entries.add(new Entry(job, triggers.isEmpty() ? null
@@ -117,23 +122,23 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
 
     private static Trigger trigger(Config config, Job job, Job.Schedule schedule, String expression, ZoneId defaultZone,
                                    Clock clock) {
-        ZoneId zone = schedule.zone().isEmpty() ? defaultZone : zone(schedule.zone(), "the zone of job " + job.name(), job);
+        ZoneId zone = schedule.zone().isEmpty() ? defaultZone
+            : zone(schedule.zone(), "The zone of " + label(job).replaceFirst("^Job", "job"), null);
         if (schedule.cron()) {
             CronExpression cron;
             try {
                 cron = CronExpression.parse(expression);
             } catch (IllegalArgumentException e) {
-                throw new IllegalStateException("The schedule of job " + job.name() + " (" + job.source() + ") is wrong: "
-                    + e.getMessage(), e);
+                throw new IllegalStateException("The schedule of " + label(job) + " is wrong: " + e.getMessage(), e);
             }
             Trigger trigger = new Trigger.CronTrigger(cron, zone);
             if (trigger.next(clock.instant()).isEmpty()) {
-                throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") never runs: no date matches \""
+                throw new IllegalStateException(label(job) + " never runs: no date matches \""
                     + expression + "\", such as 30 February. Check the day and month fields.");
             }
             return trigger;
         }
-        String where = "Job " + job.name() + " (" + job.source() + ")";
+        String where = label(job);
         CalendarSpec.Interval interval;
         try {
             interval = CalendarSpec.interval(expression);
@@ -497,7 +502,7 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
         entry.last = last;
         if (failure != null) {
             entry.failures.incrementAndGet();
-            LOG.log(System.Logger.Level.ERROR, "Job " + entry.job.name() + " (" + entry.job.source() + ") failed; it runs again as"
+            LOG.log(System.Logger.Level.ERROR, label(entry.job) + " failed; it runs again as"
                 + " scheduled.", failure);
         } else if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
             LOG.log(System.Logger.Level.DEBUG, "Job " + entry.job.name() + " ran in " + last.get("ms") + " ms");
@@ -520,7 +525,7 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
             String key = m.group(1).strip();
             Optional<String> value = config.get(key);
             if (value.isEmpty() && m.group(2) == null) {
-                throw new IllegalStateException("Job " + job.name() + " (" + job.source() + ") reads its schedule from " + key
+                throw new IllegalStateException(label(job) + " reads its schedule from " + key
                     + ", which isn't set. Set it in application.yml, or give a default: ${" + key + ":0 0 3 * * *}.");
             }
             m.appendReplacement(out, Matcher.quoteReplacement(value.orElse(m.group(2)).strip()));
@@ -530,12 +535,44 @@ public final class Scheduler implements Lifecycle, dev.blackmarlin.core.metrics.
     }
 
 
+    /** "Job Reports.build", with where it's declared when its name doesn't say. */
+    static String label(Job job) {
+        String declared = job.source().replace('#', '.');
+        boolean said = declared.equals(job.name());
+        return "Job " + job.name() + (said ? "" : " (" + job.source() + ")");
+    }
+
+    /** The settings a schedule reads through ${...}, such as "reports.at", or empty. */
+    private static String settings(Job.Schedule schedule) {
+        List<String> keys = new ArrayList<>();
+        List<String> parts = new ArrayList<>(List.of(schedule.expression(), schedule.from()));
+        parts.addAll(schedule.on());
+        parts.addAll(schedule.at());
+        for (String part : parts) {
+            Matcher m = PLACEHOLDER.matcher(part);
+            while (m.find()) {
+                if (!keys.contains(m.group(1).strip())) {
+                    keys.add(m.group(1).strip());
+                }
+            }
+        }
+        return keys.size() < 2 ? String.join("", keys)
+            : String.join(", ", keys.subList(0, keys.size() - 1)) + " and " + keys.getLast();
+    }
+
     private static ZoneId zone(String id, String what, Job job) {
         try {
             return ZoneId.of(id.equalsIgnoreCase("UTC") ? "UTC" : id);
         } catch (DateTimeException e) {
+            String city = "/" + id.strip().replace(' ', '_').toLowerCase(Locale.ROOT);
+            String fix = ZoneId.getAvailableZoneIds().stream()
+                .filter(z -> z.toLowerCase(Locale.ROOT).endsWith(city))
+                .sorted()
+                .findFirst()
+                .map(z -> " Write " + z + ".")
+                .orElse(" Use a region such as Europe/Paris or America/New_York, or UTC.");
             throw new IllegalStateException(what + (job == null ? "" : " (" + job.source() + ")") + " is \"" + id + "\", which isn't"
-                + " a time zone. Use a region such as Europe/Paris or America/New_York, or UTC.", e);
+                + " a time zone." + fix, e);
         }
     }
 }

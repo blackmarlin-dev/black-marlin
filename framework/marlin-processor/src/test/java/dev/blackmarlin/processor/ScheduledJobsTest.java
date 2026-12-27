@@ -209,7 +209,9 @@ class ScheduledJobsTest {
     @Test
     void cronZonesAreChecked() {
         reports("@Cron(value = \"0 0 3 * * *\", zone = \"Paris\") public void nightly() {}")
-            .assertError("@Cron on Reports.nightly: zone \"Paris\" isn't a time zone");
+            .assertError("@Cron on Reports.nightly: zone \"Paris\" isn't a time zone: write Europe/Paris.");
+        reports("@Cron(value = \"0 0 3 * * *\", zone = \"Mars\") public void nightly() {}")
+            .assertError("zone \"Mars\" isn't a time zone. Use a region such as Europe/Paris, or UTC.");
     }
 
     @Test
