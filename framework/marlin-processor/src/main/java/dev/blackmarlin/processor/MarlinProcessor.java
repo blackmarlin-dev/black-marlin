@@ -35,6 +35,7 @@ import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import javax.tools.FileObject;
+import javax.tools.JavaFileObject;
 import javax.tools.StandardLocation;
 
 /**
@@ -3321,7 +3322,20 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         private void fail(Element element, String message) {
             ok = false;
-            error(element, message);
+            error(fromSource(element) ? element : module, message);
+        }
+
+        /**
+         * Whether {@code element} is compiled from source now. In an incremental build, a provider that
+         * didn't change comes from its class file and has no line to point at; the module, which did
+         * change, does.
+         */
+        private boolean fromSource(Element element) {
+            if (element == null) {
+                return false;
+            }
+            JavaFileObject file = processingEnv.getElementUtils().getFileObjectOf(element);
+            return file == null || file.getKind() == JavaFileObject.Kind.SOURCE;
         }
     }
 
