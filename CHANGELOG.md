@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`@Default` on a primitive in a `@Builder` record names a fix that compiles:** the error said
+  to write `if (quantity == null)` for an `int`. It now says to make it `Integer` first, since an
+  unset `int` is 0 and can't be told from one set to 0.
 - **Two providers of one interface give one error:** a provider that asks for an interface two
   providers implement was told to "inject the one you want", and then, wrongly, that the module
   doesn't provide the interface. Now only the first error is reported.
