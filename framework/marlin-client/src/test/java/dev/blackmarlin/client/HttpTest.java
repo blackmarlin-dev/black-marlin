@@ -302,6 +302,20 @@ class HttpTest {
     }
 
     @Test
+    void aFailingServiceNamesTheRetriesSettingOfItsClient() {
+        stub.on("GET", "/down").reply(503);
+        Config config = config("--marlin.clients.github.url=" + stub.url(), "--marlin.clients.github.retries=0");
+        try (Http github = Http.fromConfig(config, "github")) {
+            var e = assertThrows(HttpCallException.Status.class, () -> github.get("/down").send());
+            assertTrue(e.getMessage().endsWith("(marlin.clients.github.retries)."), e.getMessage());
+        }
+        try (Http unnamed = Http.builder().baseUrl(stub.url()).build()) {
+            var e = assertThrows(HttpCallException.Status.class, () -> unnamed.get("/down").retry(Retry.none()).send());
+            assertTrue(e.getMessage().endsWith("(retry(...) on the Http builder)."), e.getMessage());
+        }
+    }
+
+    @Test
     void aMissingUrlNamesTheKey() {
         var e = assertThrows(ConfigException.class, () -> Http.fromConfig(config(), "payments"));
         assertTrue(e.getMessage().contains("Set marlin.clients.payments.url in application.yml"), e.getMessage());
