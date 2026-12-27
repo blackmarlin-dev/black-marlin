@@ -53,6 +53,9 @@ class LogSettingsTest {
         assertEquals(Level.ERROR, resolve(Map.of()).levelFor("org.testcontainers.dockerclient.DockerClientProviderStrategy"));
         assertEquals(Level.INFO, resolve(Map.of("marlin.log.levels.org.testcontainers", "info"))
             .levelFor("org.testcontainers.dockerclient.DockerClientProviderStrategy"));
+        assertEquals(Level.WARN, resolve(Map.of()).levelFor("org.apache.kafka.clients.consumer.ConsumerConfig"));
+        assertEquals(Level.INFO, resolve(Map.of("marlin.log.levels.org.apache.kafka", "info"))
+            .levelFor("org.apache.kafka.clients.consumer.ConsumerConfig"));
     }
 
     @Test
