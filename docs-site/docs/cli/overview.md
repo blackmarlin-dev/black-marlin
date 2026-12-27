@@ -4,50 +4,115 @@ title: The marlin CLI
 
 # The marlin CLI
 
-Every command takes `--json` for machine-readable output and `--project <dir>`, such as `--project apps/orders` in a [workspace](../fundamentals/workspaces.md). In a workspace, `--project orders` finds `apps/orders`, and `marlin add`, `remove`, `dev`, `build`, `test`, `lint` and `clean` also take several (`--project orders,billing`) or every app (`--project all`).
+`marlin` creates Black Marlin apps, generates and removes code, adds capabilities such as
+Postgres or Kafka, runs the app in dev mode, and explains what the build knows: routes, modules,
+topics, config and access. It reads the same metadata the processor writes, so what it says
+about an app is what the app does.
 
-In a terminal, output is in colour, using the same colours as the code on this site: Dracula on a
-dark background, GitHub on a light one. Completed steps start with ✓, warnings with ! and errors
-with ✗, so the colour is never the only signal. marlin asks the terminal for its background
-colour; to choose yourself, set `marlin defaults set theme light` (or `dark`), or `MARLIN_THEME`.
-`--color never` (or `NO_COLOR=1`) turns colour off, and `--color always` (or `CLICOLOR_FORCE=1`)
-keeps it on when output goes to a file or a pipe. Without either, piped output and `--json` stay
-plain text.
+Use it for every change it has a command for, rather than editing build files and modules by
+hand: what it adds, it can also remove. Gradle still builds the app, so `./gradlew` works
+wherever `marlin` isn't installed, such as in CI.
+
+## Quick start
+
+[Getting started](../introduction/getting-started.md) installs it (Homebrew, a script, or
+`cargo install marlin-cli`). Then:
+
+```bash
+marlin new shop --style modules  # or `marlin new` for a wizard
+cd shop
+marlin dev                       # port 6275, restarts on change
+marlin g res orders              # a CRUD feature, with tests
+marlin add postgres              # dependency, config, module
+marlin routes                    # routes and who may call them
+marlin test
+```
+
+`marlin routes`, its first columns:
+
+```text
+METHOD  PATH          ACCESS              HANDLER
+GET     /hello        PUBLIC              HelloController.hello
+GET     /orders       role ORDER_MANAGER  OrdersController.list
+GET     /orders/{id}  role ORDER_MANAGER  OrdersController.find
+POST    /orders       role ORDER_MANAGER  OrdersController.create
+```
+
+Every command takes `--json` for machine-readable output, and `--project <dir>` to work on a
+project other than the nearest folder upwards with a `marlin.yml`.
+
+## Commands
+
+### Create and change code
 
 | Command | What it does |
 | --- | --- |
-| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile, `--auth-default` (with `--features security`) makes [signed-in callers the default](../security/access-rules.md#signed-in-by-default). `--workspace [--apps a,b]` creates a [workspace](../fundamentals/workspaces.md) for several apps and their libraries |
-| `marlin g <kind> <name>` | Generate code and register it. `marlin g client <name>` writes an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](../techniques/http-client.md)); `marlin g event <name> [--topic t]` an `@Event` record and `marlin g consumer <name> --event <Event>` a `@Consumer` and its test ([Kafka events](../microservices/kafka.md)); `marlin g grpc <name>` a `.proto` file, its `@GrpcService` class and a test, and `marlin g grpc-client <name> --proto <file>` a `@GrpcClient` for another service ([gRPC](../microservices/grpc.md)) |
-| `marlin add <capability>...` / `remove` | Several at once, in order: `marlin add redis queue cache` or `redis,queue,cache`. `marlin remove <kind> <name>` [removes generated code](#removing-generated-code). Capabilities: postgres, redis, [kafka](../microservices/kafka.md), [grpc](../microservices/grpc.md), [consul](../microservices/service-discovery.md#consul), [cache](../data/caching.md), security, access, accounts, [mfa](../security/second-factors.md), [otp](../security/one-time-codes.md), [oauth2](../security/social-sign-in.md), cors, http-client, [scheduler](../techniques/scheduler.md), [queue](../techniques/queues.md), [locks](../techniques/locks.md), [storage](../techniques/files.md#storage), [template, handlebars](../techniques/templates.md), [mail](../techniques/mail.md), [secrets](../overview/configuration.md#secrets), [ops](../techniques/ops.md), openapi, ai, dev-ui, native, format |
-| `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses; [deployment](../deployment/overview.md). At a workspace's root, a Dockerfile and Kubernetes files for every app, [one `compose.yaml`](../fundamentals/workspaces.md#docker-images-and-kubernetes) and [one pipeline](../fundamentals/workspaces.md#one-pipeline-for-the-workspace) that publishes an image per app. `marlin remove docker` (and the others) deletes the files again, keeping those you've edited |
-| `marlin add deployment` | Makes the pipeline deploy: `develop` to dev, `staging` to staging, `main` to prod after approval. `--dev-branch`, `--staging-branch` and `--prod-branch` rename them; `--flow trunk` deploys main to staging and `v*` tags to prod; [deployments](../deployment/pipelines.md#deployments). `marlin remove deployment` stops it |
-| `marlin add publish` | In a workspace library: Maven publishing, so other repositories can use it; `marlin remove publish` takes it out ([publish a library](../fundamentals/workspaces.md#publish-a-library)) |
-| `marlin start [profile] [-w]` | Build and run with profiles; `-w` restarts on change |
-| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](../fundamentals/dev-mode.md)). In a folder of services or at a [workspace](../fundamentals/workspaces.md#run-commands)'s root, runs them all; `--project apps/a,apps/b` runs some ([several services](../microservices/service-discovery.md#several-services-on-one-machine)) |
-| `marlin build [--native]` | Distribution in `build/install`, or a native executable |
-| `marlin test [--coverage]`, `lint`, `format`, `clean` | Gradle tasks. `build`, `test`, `lint` and `clean` at a workspace's root cover every project |
-| `marlin package <new.package> [--dry-run]` | Rename the base package: folders, `package` and `import` lines, Gradle, `marlin.yml` and config, then compile ([renaming the base package](#renaming-the-base-package)) |
-| `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` for `marlin new`, and `theme` (dark or light) for the CLI's colours |
-| `marlin routes` | Every route, who may call it, handler and guards, and what its declared exceptions answer ([errors](../overview/errors.md#where-the-answers-show)); gRPC rpcs as `GRPC` rows ([gRPC](../microservices/grpc.md#seeing-it)) |
-| `marlin seed [--count N] [--seed N] [--only t,u] [--skip t] [--tenant id] [--no-rows] [--profile p]` | Fill the dev database with made-up rows from the `@Table` records, after the app's seeders (`marlin g seed <name>`); refuses the prod profile ([seeding](../data/seeding.md)) |
-| `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker, have it check every `@Query`, and write `db/schema.json` (tables, columns, keys and indexes), which the build checks entities, `@Index` and `@Unique`, and queries against |
-| `marlin ts-client [--out FILE.ts\|DIR] [--from URL\|FILE] [--token-env VAR] [--package NAME [--version V]] [--check]` | Write a typed TypeScript client for the routes into a frontend, as one file or a folder; `--from` reads the API from a running app or a contract file instead of this project; `--package` writes an npm package (JavaScript and declarations) into `--out` for CI to publish; `--check` exits 1 when it's out of date ([frontend client](../apis/typescript-client.md)) |
-| `marlin services [--graph]` | The services in this folder (or beside this project): each one's dev port and what its clients call; `--graph` prints a Mermaid flowchart |
-| `marlin contract prompt` / `lint <file>` | Print OpenAPI 3.1 authoring guidance, or check a contract before scaffolding |
-| `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, the Kafka events it consumes with the services that publish them, and its gRPC clients' `.proto` copies with the services that serve them; `--requested <file\|repo#api>` compares this app with the frontend's requested API ([API contracts](../apis/openapi.md), [contracts between services](../techniques/http-client.md#contracts-between-services), [events](../microservices/kafka.md#seeing-it), [gRPC](../microservices/grpc.md#checking-the-contract)) |
-| `marlin scaffold --from <OpenAPI-file> [--dry-run]` | Create controllers, records, data resources and service stubs from an OpenAPI 3.1 contract ([API contracts](../apis/openapi.md)) |
-| `marlin contracts init` / `publish` | Initialize a shared contracts Git repository, or publish this app's OpenAPI and TypeScript client to it ([API contracts](../apis/openapi.md)) |
-| `marlin topics` | The Kafka topics, with each one's event, key and consumers; in a folder of services or a workspace, every topic with who declares and who consumes it ([Kafka](../microservices/kafka.md#seeing-it)) |
-| `marlin security lock` / `diff [--against <ref>]` | Record route and gRPC rpc access in `access.lock.json`; fail when one became more open |
+| `marlin new [name]` | Create a project; a wizard without a name. `--ci github\|gitlab` adds a pipeline, `--no-docker` leaves out the Dockerfile, `--auth-default` (with `--features security`) makes [signed-in callers the default](../security/access-rules.md#signed-in-by-default). `--workspace [--apps a,b]` creates a [workspace](../fundamentals/workspaces.md) |
+| `marlin g <kind> <name>` | Generate code and register it in its module; [the kinds](#generate). `marlin g test` [writes tests](#writing-tests) for code you have |
+| `marlin add <capability>...` | Add capabilities, several at once: `marlin add redis queue cache` ([add and remove](#add-and-remove)) |
+| `marlin remove <capability>...` | Take a capability out again; `marlin remove <kind> <name>` [removes generated code](#removing-generated-code) |
+| `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses ([deployment](../deployment/overview.md)); at a workspace's root, files for every app |
+| `marlin add deployment` | Makes the pipeline deploy: `develop` to dev, `staging` to staging, `main` to prod after approval; `--flow trunk` deploys main to staging and `v*` tags to prod ([deployments](../deployment/pipelines.md#deployments)) |
+| `marlin add publish` | In a workspace library: Maven publishing ([publish a library](../fundamentals/workspaces.md#publish-a-library)) |
+| `marlin scaffold --from <contract>` | Controllers, records, data resources and service stubs from an OpenAPI contract ([OpenAPI](../apis/openapi.md#scaffold-the-backend)) |
+| `marlin package <new.package>` | [Rename the base package](#renaming-the-base-package) |
+
+Capabilities: postgres, [mongo](../data/mongodb.md), redis, [cache](../data/caching.md),
+security, access, accounts, [mfa](../security/second-factors.md),
+[otp](../security/one-time-codes.md), [oauth2](../security/social-sign-in.md),
+[devices and network](../security/devices-and-networks.md),
+[webhooks](../techniques/webhooks.md), [flags](../techniques/feature-flags.md), cors,
+http-client, [kafka](../microservices/kafka.md), [grpc](../microservices/grpc.md),
+[consul](../microservices/service-discovery.md#consul), [scheduler](../techniques/scheduler.md),
+[queue](../techniques/queues.md), [locks](../techniques/locks.md),
+[storage](../techniques/files.md#storage), [template and handlebars](../techniques/templates.md),
+[mail](../techniques/mail.md), [secrets](../overview/configuration.md#secrets),
+[ops](../techniques/ops.md), [openapi](../apis/openapi.md), [ai](../ai/agentic.md), dev-ui,
+native and format.
+
+### Run and build
+
+| Command | What it does |
+| --- | --- |
+| `marlin dev` | `marlin start dev --watch`, with keys: `r` restart, `o` Dev UI, `d` API docs, `h` help, `q` quit ([dev mode](../fundamentals/dev-mode.md)). In a folder of services or a workspace, runs them all |
+| `marlin start [profiles] [-w]` | Build and run with profiles, such as `marlin start prod,eu`; `-w` restarts on change |
+| `marlin build [--native]` | A distribution in `build/install`, or a native executable |
+| `marlin test [--coverage]`, `lint`, `format`, `clean` | The Gradle tasks; at a workspace's root they cover every project |
+
+### Look inside the app
+
+| Command | What it does |
+| --- | --- |
+| `marlin routes` | Every route, who may call it, its handler, guards, interceptors and what its declared exceptions answer; gRPC rpcs as `GRPC` rows |
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
-| `marlin doctor` | JDK, build, config, `.env` safety, metadata freshness |
-| `marlin java` / `java install [25] [--with sdkman\|brew\|winget] [--yes]` / `java use 25 [--global]` | The Java Gradle and your IDE will use, and whether it's new enough; install Java 25 (Temurin) through SDKMAN, Homebrew or winget, offering SDKMAN when there's none; pin a version for the project in `.sdkmanrc`, or make it the default everywhere ([install Java](../introduction/getting-started.md#install-java)) |
-| `marlin config [profile]` | Effective config with sources, and each `@Config` record's keys |
-| `marlin config check [--profile p] [--strict] [--env-file f]` | Unknown keys and values that don't convert, for a profile; with `--strict`, also starts the app in check-only mode, reading secret stores, encrypted secrets and every `@Config` record, then exits before migrations and the port ([checking other profiles](../overview/configuration.md#checking-other-profiles)) |
-| `marlin secrets init\|set\|list\|remove\|add-recipient --profile p` | Secrets kept in git, encrypted with age in `secrets-<profile>.yml` ([secrets](../overview/configuration.md#secrets)); `set <key> --generate` stores 32 random bytes in base64, such as a [column encryption key](../data/encrypted-columns.md) |
-| `marlin ops profile [--url u] [--seconds 30] [--out f] [--profile p]` | Record a profile on a running app, download the `.jfr` and print the hottest methods ([profiles from the terminal](../techniques/ops.md#from-the-terminal)) |
-| `marlin mcp` | MCP server over stdio for coding agents |
+| `marlin topics` | The Kafka topics, each with its event, key and consumers ([Kafka](../microservices/kafka.md#seeing-it)) |
+| `marlin services [--graph]` | The services in this folder: each one's dev port and what its clients call |
+| `marlin security lock` / `diff [--against <ref>]` | Record route and rpc access in `access.lock.json`; fail when one became more open |
+| `marlin doctor` | The JDK, the build, config, `.env` safety and metadata freshness |
+
+### Data, APIs and contracts
+
+| Command | What it does |
+| --- | --- |
+| `marlin db sync [--image <image>]` | Apply the migrations to a throwaway Postgres in Docker and write `db/schema.json`, which the build checks entities and `@Query` SQL against ([schema checks](../data/schema-checks.md)) |
+| `marlin seed [--count N] [--only t,u] [--tenant id]` | Fill the dev database with made-up rows from the `@Table` records; refuses the prod profile ([seeding](../data/seeding.md)) |
+| `marlin ts-client [--out f] [--from url] [--package name] [--check]` | A typed TypeScript client for a frontend ([TypeScript client](../apis/typescript-client.md)) |
+| `marlin contract prompt` / `lint <file>` | Rules for writing an OpenAPI contract, and a check of one ([OpenAPI](../apis/openapi.md#write-and-lint-the-contract)) |
+| `marlin contract check [service]` | This app's clients against the services they call, its routes against the apps that call it, events and gRPC too; `--requested <file>` against the frontend's contract ([between services](../techniques/http-client.md#contracts-between-services)) |
+| `marlin contracts init` / `publish` | A shared contracts repository, and publishing to it ([OpenAPI](../apis/openapi.md#share-contracts-in-a-git-repository)) |
+
+### Config, secrets and operations
+
+| Command | What it does |
+| --- | --- |
+| `marlin config [profile]` | The effective config with where each value came from, and each `@Config` record's keys |
+| `marlin config check [--profile p] [--strict]` | Unknown keys and values that don't convert; `--strict` also starts the app in check-only mode ([checking other profiles](../overview/configuration.md#checking-other-profiles)) |
+| `marlin secrets init\|set\|list\|remove\|add-recipient --profile p` | Secrets in git, encrypted with age ([secrets](../overview/configuration.md#secrets)); `set <key> --generate` stores 32 random bytes |
+| `marlin ops profile [--url u] [--seconds 30]` | Record a profile on a running app and print the hottest methods ([ops](../techniques/ops.md#from-the-terminal)) |
+| `marlin java` / `java install` / `java use 25` | The Java Gradle and your IDE will use; install Java 25 through SDKMAN, Homebrew or winget; pin it for a project ([install Java](../introduction/getting-started.md#install-java)) |
+| `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` and `theme` |
+| `marlin mcp` | An MCP server over stdio, so coding agents can call these commands ([coding agents](../ai/agentic.md#coding-agents-driving-the-framework-marlin-mcp)) |
 
 ## Add and remove
 
@@ -74,18 +139,18 @@ The files `marlin add` creates, such as `redis/RedisModule.java` or a template, 
 `marlin remove <capability> --dry-run` shows all of it first. For apps from before the record, a
 file counts as unedited when it's exactly what this CLI's `marlin add` would write.
 
-Running `marlin add` again is safe. Lines already in `build.gradle.kts`, tagged or written by hand,
-are kept, and anything a newer CLI adds to the capability is filled in. After you upgrade the CLI,
-rerun `marlin add <capability>` to pick up new pieces.
+Running `marlin add` again is safe. Lines already in `build.gradle.kts`, tagged or written by
+hand, are kept, and anything a newer CLI adds to the capability is filled in. After you upgrade
+the CLI, run `marlin add <capability>` again to pick up new pieces.
 
 ### Removing generated code
 
 `marlin remove` with a [generator kind](#generate) and a name takes out what `marlin g` wrote:
 
 ```bash
-marlin remove co OrdersController    # the controller, its test, and its entry in the module
-marlin remove s OrdersService        # the service, its test, and its entries in providers and exports
-marlin remove res customers          # the whole customers package, its tests, and AppModule's import
+marlin remove co OrdersController  # the controller, its test, its entry in the module
+marlin remove s OrdersService      # the service, its test, its providers/exports entries
+marlin remove res customers        # the customers package, its tests, AppModule's import
 ```
 
 The name is the class name or the name you gave `marlin g`. When two classes share it, add
@@ -98,24 +163,16 @@ The name is the class name or the name you gave `marlin g`. When two classes sha
   `marlin g` didn't write there (`--yes` answers for scripts), and refuses when the package holds
   another module, naming it;
 - for `cl` and `grpc-client`, takes out the client's settings in `application.yml` and
-  `.env.example`. For `grpc`, it deletes the `.proto` file `marlin g grpc` wrote, unless other code
-  uses its classes. A `grpc-client` keeps its `.proto`, since another service owns it;
-- keeps migrations, including the one `marlin g res` wrote, and prints the command for a migration
-  that drops the table. `marlin remove mig` is refused for the same reason;
+  `.env.example`. For `grpc`, it deletes the `.proto` file `marlin g grpc` wrote, unless other
+  code uses its classes. A `grpc-client` keeps its `.proto`, since another service owns it;
+- keeps migrations, including the one `marlin g res` wrote, and prints the command for a
+  migration that drops the table. `marlin remove mig` is refused for the same reason;
 - compiles the app afterwards and says whether it still compiles (`--no-check` skips that).
 
-When code that stays still uses a class that would go, nothing is removed:
-
-```
-OrdersService is still used, so nothing was removed:
-  src/main/java/com/example/shop/orders/controller/OrdersController.java:24  private final OrdersService service;
-Change that code first, or pass --force to remove it anyway and fix these lines yourself.
-```
-
-`--force` removes it anyway and leaves those lines for you; code that stays is never edited.
-Like `marlin g`, `marlin remove` needs a clean git tree, so `git restore .` undoes it, and
-`--dry-run` shows everything first. `grpc` is both a kind and a capability: `marlin remove grpc`
-removes the capability, and `marlin remove grpc Greeter` removes that service.
+`--force` removes a class that code you keep still uses, and leaves those lines for you; code
+that stays is never edited. Like `marlin g`, `marlin remove` needs a clean git tree, so
+`git restore .` undoes it. `grpc` is both a kind and a capability: `marlin remove grpc` removes
+the capability, and `marlin remove grpc Greeter` removes that service.
 
 ## Generate
 
@@ -131,13 +188,19 @@ removes the capability, and `marlin remove grpc Greeter` removes that service.
 | middleware | `mi` | register with `.use(...)` in Main |
 | seed | `seeder` | `providers` of `seed/SeedModule`, which the first seeder creates; [seeding](../data/seeding.md#seeders) |
 | entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
-| migration | `mig` | `src/main/resources/db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip); `marlin g migration --list-undeclared` lists the indexes no `@Index` or `@Unique` declares, and writes nothing |
-| mongo-migration | — | `src/main/java/<base-package>/migrations/V<n>Name.java`, a numbered `@Migration` class that runs before the app listens; automatically adds `marlin-mongo` if needed |
+| migration | `mig` | `db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip); `--list-undeclared` lists indexes no `@Index` or `@Unique` declares |
+| mongo-migration | — | `migrations/V<n>Name.java`, a numbered `@Migration` class that runs before the app listens; adds `marlin-mongo` if needed |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
+| client | `cl` | an `@HttpClient` interface, its `marlin.clients.<name>` settings and a test ([calling other services](../techniques/http-client.md)) |
+| event, consumer | — | an `@Event` record, and a `@Consumer` with its test ([Kafka](../microservices/kafka.md)) |
+| grpc, grpc-client | — | a `.proto`, its `@GrpcService` and a test; a `@GrpcClient` for another service ([gRPC](../microservices/grpc.md)) |
 | test | `test c`, `test s`, `test res` | tests for a class that exists; see [writing tests](#writing-tests) |
-| builder, with | — | edits a record that exists: `@Builder` and its import, or `@With` with `implements <Record>With`; `marlin g builder Order --with` does both, and `marlin remove builder\|with Order` takes them away. See [builders and withers](../fundamentals/builders-and-withers.md) |
-| app | — | in a workspace: a new app in `apps/<name>`; takes `--package`, `--arch`, `--server`, `--features` |
-| library | `lib` | in a workspace: a new library in `libs/<name>`; `--into orders,billing` makes those apps use it (`--into all` for every app), `--publish` makes it publishable. See [workspaces](../fundamentals/workspaces.md) |
+| builder, with | — | edits a record: `@Builder`, or `@With` with `implements <Record>With`; `--with` does both ([builders and withers](../fundamentals/builders-and-withers.md)) |
+| app | — | in a workspace: a new app in `apps/<name>` |
+| library | `lib` | in a workspace: a new library in `libs/<name>`; `--into orders,billing` makes those apps use it ([workspaces](../fundamentals/workspaces.md)) |
+
+Generators never overwrite files, and refuse to run on a dirty git tree unless you pass
+`--force`. `--dry-run` shows the plan.
 
 ## Writing tests
 
@@ -153,8 +216,8 @@ marlin g test OrdersController       # the kind found from the name
 For each route it writes:
 
 - **Success:** the request an allowed caller makes, with a valid body, answering the route's
-  status. The caller has the roles and permissions the route needs
-  (`client.as(TestUser.of("test-user").roles("CLERK"))`).
+  status. The caller has the roles and permissions the route needs, and an `@Idempotent` route
+  gets its `Idempotency-Key`.
 - **Validation:** one test per constraint on the body, query and header parameters: the valid
   request with one field missing, empty, too long, not an email, or out of range, answered with
   400 and the field named in the problem.
@@ -163,24 +226,31 @@ For each route it writes:
 
 A route like `GET /orders/{id}` needs an order that exists. When the controller has a `POST` on
 `/orders` that returns a record with an `id`, the test creates one first and uses it. A service
-method that takes an id does the same with the service's own `create...` method.
+method that takes an id does the same with the service's own `create...` method. Two of the
+tests written for the `OrdersController` on the [OpenAPI page](../apis/openapi.md#quick-start),
+with lines wrapped:
 
 ```java
 @Test
-void findOneAnswers200(TestClient client) {
-    Order created = client.as(TestUser.of("test-user")).post("/orders", validCreateOrder()).json(Order.class);
-    TestResponse response = client.as(TestUser.of("test-user")).get("/orders/" + created.id());
+void findAnswers200(TestClient client) {
+    Order created = client.as(TestUser.of("test-user").roles("ORDER_MANAGER"))
+        .withHeader("Idempotency-Key", UUID.randomUUID().toString())
+        .post("/orders", validCreateOrder()).json(Order.class);
+    TestResponse response = client.as(TestUser.of("test-user").roles("ORDER_MANAGER"))
+        .get("/orders/" + created.id());
     assertEquals(200, response.status(), response.body());
     assertNotNull(response.json(Order.class));
 }
 
 @Test
-void createRejectsAnInvalidCustomerEmail(TestClient client) {
+void createRejectsAMissingName(TestClient client) {
     Map<String, Object> body = validCreateOrder();
-    body.put("customerEmail", "not-an-email");
-    TestResponse response = client.as(TestUser.of("test-user").roles("CLERK")).post("/orders", body);
+    body.remove("name");
+    TestResponse response = client.as(TestUser.of("test-user").roles("ORDER_MANAGER"))
+        .withHeader("Idempotency-Key", UUID.randomUUID().toString())
+        .post("/orders", body);
     assertEquals(400, response.status(), response.body());
-    assertTrue(response.body().contains("\"field\":\"customerEmail\""), response.body());
+    assertTrue(response.body().contains("\"field\":\"name\""), response.body());
 }
 ```
 
@@ -210,15 +280,16 @@ there. When the sources are newer than the last build, it compiles the app first
 Paths are packages counted from the base package in `marlin.yml`. Dots and slashes mean the same.
 
 - `-p user.service`: the `user/service/` folder.
-- `-p user`: the `user` folder nearest the base package. Several at the same depth is an error that
-  lists them (a prompt in a terminal); none creates it.
-- No `-p`: inside `src/main/java/...`, the current package; otherwise a folder named after the item
-  (`marlin g s users` writes `users/service/UsersService.java` in the layer layout).
+- `-p user`: the `user` folder nearest the base package. Several at the same depth is an error
+  that lists them (a prompt in a terminal); none creates it.
+- No `-p`: inside `src/main/java/...`, the current package; otherwise a folder named after the
+  item (`marlin g s users` writes `users/service/UsersService.java` in the layer layout).
 - The project's layout then adds its folder for the kind, unless the path already ends in it:
   `-p payments` and `-p payments.service` both write `payments/service/RefundsService.java`.
 - `--flat` writes exactly where `-p` (or the current package) points, with no new folders.
 - `--log` gives each class that does work (controller, service, repository, guard, interceptor,
-  middleware, validator) an SLF4J logger, `log`. See [writing logs](../techniques/logging.md#writing-logs).
+  middleware, validator) an SLF4J logger, `log`. See
+  [writing logs](../techniques/logging.md#writing-logs).
 - The item is registered in the nearest module up the folder tree, else `AppModule`.
 - Names follow Java conventions: `user-service` becomes the package `userservice` and the class
   `UserServiceModule`.
@@ -252,7 +323,8 @@ your IDE afterwards.
 `marlin add accounts` puts `AccountsController` in `accounts/controller/` in the layer layout.
 Marlin never moves existing files, so changing the key only affects files generated afterwards.
 
-Here is `marlin g res payments` in each layout. The module stays at `payments/PaymentsModule.java`.
+Here is `marlin g res payments` in each layout. The module stays at
+`payments/PaymentsModule.java`.
 
 | Class | `layer` (default) | `feature` | `hexagonal` (`hexa`) | `modular` (`mod`) |
 | --- | --- | --- | --- | --- |
@@ -272,12 +344,94 @@ Here is `marlin g res payments` in each layout. The module stays at `payments/Pa
   if a module exports a class from its `internal` package, or another module lists one:
 
   ```text
-  PaymentsModule exports PaymentsRepository from its internal package. Move PaymentsRepository to
-  the module's api package, or remove it from exports.
+  PaymentsModule exports PaymentsRepository from its internal package. Move
+  PaymentsRepository to the module's api package, or remove it from exports.
   ```
 
 Projects created before `--arch` existed have no `architecture` key and keep the flat `feature`
 layout. `marlin doctor` suggests adding the key.
 
-`--dry-run` shows the plan. Generators never overwrite files, and refuse to run on a dirty git tree
-unless you pass `--force`.
+## Configuration
+
+`marlin.yml`, at the project's root, is read by the CLI and never by the app:
+
+```yaml
+name: orders
+base-package: com.example.orders
+style: modules
+architecture: layer        # layer, feature, hexagonal or modular
+framework-version: 0.1.0
+ts-client:
+  out: ../web/src/api.ts   # where `marlin ts-client` writes, kept current by `marlin dev`
+```
+
+Other commands add their own keys: `services` and `consumers` for
+[contracts between services](../techniques/http-client.md#contracts-between-services),
+`contracts.repository` for [shared contracts](../apis/openapi.md#share-contracts-in-a-git-repository),
+and `deploy` for [deployments](../deployment/pipelines.md#deployments).
+
+On this machine, `marlin defaults set <key> <value>` keeps `package-prefix` for `marlin new` and
+`theme` for colours.
+
+In a terminal, output is in colour, using the same colours as the code on this site: Dracula on
+a dark background, GitHub on a light one. Completed steps start with ✓, warnings with ! and
+errors with ✗, so colour is never the only signal.
+
+| Setting | What it does |
+| --- | --- |
+| `marlin defaults set theme light` (or `dark`), `MARLIN_THEME` | Choose the colours instead of asking the terminal for its background |
+| `--color never`, `NO_COLOR=1` | No colour |
+| `--color always`, `CLICOLOR_FORCE=1` | Colour even when output goes to a file or a pipe |
+| `--json` | Machine-readable output, always without colour |
+| `--project <dir>` | Another project; in a workspace, `--project orders,billing` or `all` for `add`, `remove`, `dev`, `build`, `test`, `lint` and `clean` |
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| start.spring.io, or `spring init` | `nest new` | `marlin new` |
+| IDE templates | `nest g resource orders` | `marlin g res orders` |
+| A starter added to the build by hand, then configured | `npm i`, then importing the module | `marlin add redis`: the dependency, its config and a module; `marlin add docker` for compose |
+| Removed by hand | Removed by hand | `marlin remove redis` |
+| `./gradlew bootRun` with DevTools | `nest start --watch` | `marlin dev` |
+| Actuator's `/actuator/mappings` | Third-party packages | `marlin routes`, from the build |
+| — | — | `marlin g test`, `marlin explain`, `marlin doctor` |
+
+## When it fails
+
+**Outside a project:**
+
+```text
+error: no marlin.yml found in /private/tmp or any folder above it. Run this inside a Black
+Marlin project, pass --project <dir>, or create one with `marlin new`.
+```
+
+**Uncommitted changes**, for `marlin g`, `remove` and `package`, so the change is easy to review
+and `git restore .` undoes it:
+
+```text
+error: the git working tree has uncommitted changes. Commit or stash them so this change
+is easy to review, or pass --force.
+```
+
+**A capability that doesn't exist:**
+
+```text
+error: unknown capability 'mongodb'. Did you mean mongo? Available: mongo, postgres, ...
+```
+
+**Code you keep still uses what `marlin remove` would delete.** Nothing is removed:
+
+```text
+OrdersService is still used, so nothing was removed:
+  src/main/java/com/example/shop/orders/controller/OrdersController.java:24
+    private final OrdersService service;
+Change that code first, or pass --force to remove it anyway and fix these lines yourself.
+```
+
+## Related pages
+
+- [Getting started](../introduction/getting-started.md): installing `marlin` and Java
+- [Dev mode](../fundamentals/dev-mode.md): what `marlin dev` does
+- [Workspaces](../fundamentals/workspaces.md): several apps and libraries in one repository
+- [Coding agents](../ai/agentic.md): `marlin mcp`

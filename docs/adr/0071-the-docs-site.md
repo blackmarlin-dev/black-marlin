@@ -322,9 +322,15 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   - `marlin scaffold` required a `readOnly` id in request records, so a create without an id
     answered 400; it now shares lint's rule for fields the server supplies;
   - `ts-client --from` printed curl's error alone when the app wasn't running.
+- **CLI (2026-12-27).** The command table is grouped by task, lists the five capabilities it
+  had left out (mongo, devices, network, webhooks, flags) and the generator kinds it named only
+  in passing; quick start, configuration (`marlin.yml`, colours), coming from, captured errors
+  and related pages added. Running `marlin g test` for the page found a generated test that
+  failed: the row it made first left out the create route's `Idempotency-Key`. Fixed with a
+  test, and `marlin add` now suggests the capability a near miss meant.
 - **Left in phase 3:** the Dev UI screenshots for First steps, and the pages not yet brought to
-  the outline in section 3 (Microservices, CLI, Deployment, and AI and agents). After launch,
-  more recipes.
+  the outline in section 3 (Microservices, Deployment, and AI and agents). After launch, more
+  recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.
