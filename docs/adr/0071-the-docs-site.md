@@ -343,8 +343,14 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   `compose.yaml` when the app had a Dockerfile, and a service added later never reached the dev
   overlay's `secrets.env`. The kind quick start wasn't run (no kind on the machine); it
   follows `scripts/deploy-check.sh`.
-- **Left in phase 3:** the Dev UI screenshots for First steps, and the AI and agents pages. After
-  launch, more recipes.
+- **AI and agents (2026-12-27).** The one page split in two: agents inside the app
+  (marlin-ai) and coding agents (`marlin mcp`, `AGENTS.md`). The old example didn't compile
+  against marlin-ai (`stringParam`, `ToolSet.of` and `args.getString` don't exist); the new one
+  follows `examples/support-agent`, which was run offline for the page, with its MCP endpoint
+  called and its errors captured. The MCP tool table gained `marlin_package`. The page warns
+  that `McpServer.mount` without a guard leaves `/mcp` open, since the app's access rules
+  don't cover it.
+- **Left in phase 3:** the Dev UI screenshots for First steps. After launch, more recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

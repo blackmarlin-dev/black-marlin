@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The AI and agents docs follow the outline (ADR 0071, phase 3):** agents inside your app and
+  coding agents now have a page each. The agent example compiles against marlin-ai (the old one
+  used methods it doesn't have), and the MCP page warns that `/mcp` needs a guard.
 - **The Deployment pages follow the docs outline (ADR 0071, phase 3):** each has a quick start,
   configuration, testing, a comparison with Spring Boot and NestJS, errors captured from real
   runs, and related pages. The Kubernetes page now explains the probes, the drain before a pod

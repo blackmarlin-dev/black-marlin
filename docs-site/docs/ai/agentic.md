@@ -1,138 +1,266 @@
 ---
-title: AI agents & MCP
+title: AI agents, tool calling and MCP servers
 ---
 
-# AI agents & MCP
+# AI agents, tool calling and MCP servers
 
-Black Marlin is agentic in two directions:
-1. **Agents inside your application** (`marlin-ai`): run tool-using LLM agents on virtual threads and expose tools over HTTP using the Model Context Protocol (`McpServer`).
-2. **Coding agents driving your project** (`marlin mcp`): give AI coding assistants structured, metadata-backed tools to inspect routes, module graphs, config, and generate code.
+marlin-ai runs LLM agents inside your app. An agent answers a question by calling tools you
+write, such as looking up an order, and the same tools can be served to other agents (Claude,
+IDE assistants, other services) over the Model Context Protocol.
 
-## Agents inside apps (`marlin-ai`)
+- **A `ChatModel`** talks to the model. `AnthropicChatModel` comes with the module, using only
+  the JDK's HTTP client; the model's name is always configuration.
+- **A `Tool`** has a name, a description, typed parameters and a handler: plain Java that runs
+  when the model asks for it.
+- **An `Agent`** runs the loop: it sends the conversation to the model, runs the tools it asks
+  for (in parallel, on virtual threads), sends back the results, and repeats until the model
+  answers or the step limit is reached.
+- **An `McpServer`** serves a set of tools over HTTP, for other agents to call.
 
-Add AI support to an existing project with the CLI:
+Use it when an answer needs your app's data or actions. For a fixed flow, call your services
+directly: an agent costs tokens and time on every question.
+
+To let coding agents work on your project, see [Coding agents](coding-agents.md) instead.
+
+## Quick start
 
 ```bash
 marlin add ai
 ```
 
-This adds `dev.blackmarlin:marlin-ai` to `build.gradle.kts` and configures `ai.anthropic.*` keys in `application.yml`.
-
-### Defining tools and an `Agent`
-
-A `Tool` wraps a typed parameter schema and a handler function, grouped into a `ToolSet`. An `Agent` runs the multi-step tool-use loop against a `ChatModel` and executes parallel tool calls on virtual threads:
+It adds marlin-ai, and `ai.anthropic.api-key` and `ai.anthropic.model` to `application.yml`,
+read from `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` in `.env`. Provide the model in a module:
 
 ```java
-package com.example.support;
-
-import dev.blackmarlin.ai.Agent;
-import dev.blackmarlin.ai.ChatModel;
-import dev.blackmarlin.ai.Tool;
-import dev.blackmarlin.ai.ToolSet;
-import dev.blackmarlin.ai.mcp.McpServer;
-import dev.blackmarlin.annotations.Module;
-import dev.blackmarlin.annotations.Provides;
-import dev.blackmarlin.core.MarlinApp;
-
-@Module(
-    imports = {OrdersModule.class, AiModule.class},
-    controllers = SupportController.class,
-    providers = OrderTools.class,
-    exports = Agent.class
-)
-public final class SupportModule {
+@Module(exports = ChatModel.class)
+public final class AiModule {
 
     @Provides
-    static ToolSet toolSet(OrderTools orderTools) {
-        return ToolSet.of(
-            Tool.builder("order_status")
-                .description("Look up the current status of an order by ID")
-                .stringParam("orderId", "The UUID of the order", true)
-                .handler(args -> orderTools.status(args.getString("orderId")))
-                .build()
-        );
-    }
-
-    @Provides
-    static Agent supportAgent(ChatModel model, ToolSet tools) {
-        return Agent.builder()
-            .model(model)
-            .system("You help customers with their orders. Use the order_status tool.")
-            .tools(tools)
-            .maxSteps(6)
+    static ChatModel chatModel(Config config) {
+        return AnthropicChatModel.builder()
+            .apiKey(config.require("ai.anthropic.api-key"))
+            .model(config.require("ai.anthropic.model"))
             .build();
     }
-
-    @Provides
-    static McpServer mcpServer(MarlinApp app, ToolSet tools) {
-        return McpServer.builder()
-            .name("support-orders")
-            .tools(tools)
-            .build()
-            .mount(app, "/mcp");
-    }
 }
 ```
 
-### Key building blocks
+The rest of this page builds the support agent in `examples/support-agent`, which runs offline
+with a scripted model when no key is set:
 
-| Type | Purpose |
-| --- | --- |
-| `ChatModel` | Model abstraction (`AnthropicChatModel` included). Model names always come from configuration—never hard-coded. |
-| `Tool` & `ToolSet` | Declarative tool definitions with parameter schemas and handlers. `@AgentTool` marks tool methods; generated `ToolSet` wiring from `@AgentTool` is planned. |
-| `Agent` | Orchestrates the prompt, conversation memory (`Memory` / `InMemoryMemory`), and tool-use loop up to `maxSteps`, running parallel tool calls on virtual threads. |
-| `McpServer` | Exposes any `ToolSet` as an HTTP MCP endpoint (`mount(app, "/mcp")`), optionally protected by Black Marlin guards. |
+```bash
+./gradlew :examples:support-agent:run --args="--profile=dev"
+curl -X POST localhost:6275/support/ask -H 'Content-Type: application/json' \
+  -d '{"question":"Where is order 5b1f6c2e-0d4a-4f8e-9c1b-7a2d3e4f5a60?"}'
+```
 
-### Testing agents deterministically (`FakeChatModel`)
+```text
+{"answer":"Here's the latest on your order: {\"id\":
+\"5b1f6c2e-0d4a-4f8e-9c1b-7a2d3e4f5a60\",\"customer\":\"Ada\",\"status\":
+\"SHIPPED\",\"carrier\":\"DHL\"}","steps":2,"toolsUsed":["order_status"]}
+```
 
-Use `FakeChatModel.scripted(...)` to test tool-calling flows without network calls or API keys:
+The demo model replies with the tool's result as it is; a real model writes a sentence from it.
+
+## Tools
+
+A provider that implements `ToolSet` lists its tools. Each handler gets the model's arguments
+as a map, and returns a String or any value Marlin can write as JSON:
 
 ```java
-var model = FakeChatModel.scripted(
-    FakeChatModel.callTool("order_status", Map.of("orderId", id.toString())),
-    FakeChatModel.reply("Your order has shipped.")
-);
+@Injectable
+public class OrderTools implements ToolSet {
 
-var agent = Agent.builder()
-    .model(model)
-    .tools(tools)
-    .build();
+    private final OrdersService orders;
 
-AgentResult result = agent.run("Where is my order " + id + "?");
-assertEquals("Your order has shipped.", result.text());
-```
-
-See `examples/support-agent` in the repository for a complete runnable example (it runs offline with a demo model when no API key is set).
-
-## Coding agents driving the framework (`marlin mcp`)
-
-Every project created with `marlin new` includes an `AGENTS.md` file describing its conventions and commands, and the `marlin` CLI includes an embedded MCP server:
-
-```json
-{
-  "mcpServers": {
-    "marlin": {
-      "command": "marlin",
-      "args": ["mcp"]
+    public OrderTools(OrdersService orders) {
+        this.orders = orders;
     }
-  }
+
+    @Override
+    public List<Tool> tools() {
+        return List.of(Tool.builder("order_status")
+            .description("Look up an order's status and carrier by its ID")
+            .param("orderId", "string", "The order's UUID", true)
+            .handler(args -> {
+                var id = UUID.fromString((String) args.get("orderId"));
+                return orders.find(id);
+            })
+            .build());
+    }
 }
 ```
 
-`marlin mcp` exposes structured tools backed by `marlin-metadata.json`:
+- `param(name, type, description, required)` takes a JSON Schema type: `string`, `number`,
+  `integer`, `boolean`, `object` or `array`.
+- **A handler that throws** doesn't stop the agent: the model gets `Error: <message>` as the
+  tool's result and can try again or explain. The log has the stack trace.
+- The description is what the model reads to choose a tool, so say what it does and when.
+- Results are written with the app's JSON settings, so [masked fields](../security/masking.md)
+  stay masked.
 
-| MCP Tool | Purpose |
-| --- | --- |
-| `marlin_routes` | List all routes, methods, parameters, and access rules |
-| `marlin_graph` | Inspect the module dependency graph |
-| `marlin_explain` | Explain a module, route, or provider |
-| `marlin_topics` | Inspect Kafka topics and event contracts |
-| `marlin_doctor` | Diagnose build, config, and wiring issues |
-| `marlin_config` / `marlin_config_check` | Inspect and validate configuration keys |
-| `marlin_contract_check` | Verify service/client contracts |
-| `marlin_services` | Inspect registered services |
-| `marlin_ts_client` | Generate the TypeScript frontend client |
-| `marlin_generate` | Scaffold modules, controllers, services, and resources |
-| `marlin_remove_code` | Remove code `marlin g` wrote, with its module entries; refused while other code uses it |
+`@AgentTool` on a method marks it as a tool. Generating `tools()` from those methods is planned;
+until then, write `tools()` as above.
 
-Every CLI inspection command also supports `--json` for scripts and CI pipelines.
+## Agents
+
+```java
+@Provides
+static Agent supportAgent(ChatModel model, OrderTools tools) {
+    return Agent.builder()
+        .model(model)
+        .system("You help customers with their orders. Use the order_status "
+            + "tool; never guess an order's state.")
+        .tools(tools)
+        .maxSteps(6)
+        .build();
+}
+```
+
+`agent.run(question)` returns an `AgentResult`: the answer's `text()`, the `steps()` it took, the
+`toolCalls()` it made, the token `usage()` and the whole `transcript()`. `run(conversationId,
+question)` continues a conversation: the agent loads and saves it through its `Memory`, which
+keeps conversations in memory unless you give it another with `.memory(...)`.
+
+A controller serves the agent like any other provider:
+
+```java
+@Post("/ask")
+public AskResponse ask(@Body AskRequest request) {
+    var result = agent.run(request.conversationId(), request.question());
+    var tools = result.toolCalls().stream()
+        .map(Part.ToolCall::name).distinct().toList();
+    return new AskResponse(result.text(), result.steps(), tools);
+}
+```
+
+Every question costs tokens, so put the route behind `@Authenticated` and a
+[rate limit](../overview/interceptors.md#rate-limits).
+
+## MCP servers
+
+`McpServer` serves tools to MCP clients over Streamable HTTP, with JSON responses. It answers
+`initialize`, `ping`, `tools/list` and `tools/call`; server-sent event streams, resources and
+prompts are planned.
+
+```java
+@Provides
+static McpServer mcpServer(MarlinApp app, OrderTools tools, ApiKeyGuard keys) {
+    return McpServer.builder()
+        .name("support-orders")
+        .version("0.1.0")
+        .tools(tools)
+        .build()
+        .mount(app, "/mcp", keys.asMiddleware());
+}
+```
+
+:::warning
+`mount` registers the route itself, so the app's access rules don't cover it: without a guard,
+anyone who reaches `/mcp` can call every tool. Pass a [guard](../overview/guards.md), such as
+the `ApiKeyGuard` there, as above.
+:::
+
+A client lists the tools, then calls one:
+
+```bash
+curl -X POST localhost:6275/mcp -H 'X-Api-Key: ...' \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"order_status","inputSchema":
+{"type":"object","properties":{"orderId":{"type":"string","description":
+"The order's UUID"}},"required":["orderId"]},"description":"Look up an order's
+status and carrier by its ID"}]}}
+```
+
+## Configuration
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `ai.anthropic.api-key` | `${ANTHROPIC_API_KEY:}` | The API key, from `.env` or the environment |
+| `ai.anthropic.model` | `${ANTHROPIC_MODEL:}` | The model's name, from Anthropic's model list |
+| `Agent.builder().maxSteps(n)` | 8 | Model calls before the agent gives up |
+| `Agent.builder().maxTokens(n)` | 1024 | The longest reply the model may write per step |
+| `AnthropicChatModel.builder().timeout(d)` | 120 seconds | How long one model call may take |
+| `AnthropicChatModel.builder().baseUrl(u)` | `https://api.anthropic.com` | Another endpoint, such as a proxy |
+
+Another provider is a class that implements `ChatModel`'s one method,
+`ChatResponse chat(ChatRequest request)`.
+
+## Testing
+
+`FakeChatModel` replies from a script, never the network, and records every request, so a test
+checks the agent's behaviour without a key or tokens:
+
+```java
+@Test
+void looksUpTheOrderBeforeAnswering() {
+    var id = OrdersService.SAMPLE_ID.toString();
+    var model = FakeChatModel.scripted(
+        FakeChatModel.callTool("order_status", Map.of("orderId", id)),
+        FakeChatModel.reply("Your order has shipped with DHL."));
+    var tools = new OrderTools(new OrdersService());
+    var agent = SupportModule.supportAgent(model, tools);
+
+    var result = agent.run("Where is my order " + id + "?");
+
+    assertEquals("Your order has shipped with DHL.", result.text());
+    assertEquals(2, result.steps());
+    var sent = model.requests().get(1).lastMessage().parts().getFirst();
+    var toolResult = assertInstanceOf(Part.ToolResult.class, sent);
+    assertTrue(toolResult.content().contains("SHIPPED"));
+}
+```
+
+`FakeChatModel.of(request -> ...)` answers from a function instead, for replies that depend on
+what the agent sent.
+
+## Coming from Spring AI or NestJS
+
+| Spring AI | NestJS (Vercel AI SDK, LangChain.js) | Black Marlin |
+| --- | --- | --- |
+| `ChatClient` with a model starter | `generateText` with a provider package | `ChatModel`, such as `AnthropicChatModel` |
+| `@Tool` methods | `tool({ parameters, execute })` | `Tool.builder(...)` in a `ToolSet` |
+| The tool loop inside `ChatClient` | `maxSteps` on `generateText` | `Agent`, with `maxSteps` |
+| `ChatMemory` | Your own store | `Memory`, in memory by default |
+| The MCP server starter | `@modelcontextprotocol/sdk` | `McpServer.mount(app, path, guards)` |
+
+## When it fails
+
+**No model name** stops the app at startup:
+
+```text
+Couldn't start: Missing required config key 'ai.anthropic.model'. Set it in
+application.yml or as the environment variable AI_ANTHROPIC_MODEL.
+```
+
+Set `ANTHROPIC_MODEL` in `.env`, which `application.yml` reads; `ANTHROPIC_API_KEY` the same way.
+
+**The agent runs out of steps:** `run` throws `AiException`, "The agent stopped after 6 steps
+without a final answer. Raise maxSteps or simplify the task." Often a tool's description is
+unclear, so the model keeps calling it.
+
+**An MCP client calls a tool that isn't there:**
+
+```text
+{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":
+"Unknown tool: refund_order"}}
+```
+
+**A tool fails**, such as on an argument it can't read. The client gets the error as the
+tool's result, and the app logs it with the stack trace:
+
+```text
+{"jsonrpc":"2.0","id":4,"result":{"isError":true,"content":[{"type":"text",
+"text":"Error: Invalid UUID string: not-a-uuid"}]}}
+```
+
+## Related pages
+
+- [Coding agents](coding-agents.md): `marlin mcp` and `AGENTS.md`
+- [Guards](../overview/guards.md): protecting the MCP endpoint
+- [Masking](../security/masking.md): what tool results hide
+- [Rate limiting](../overview/interceptors.md#rate-limits): limiting the questions each caller asks

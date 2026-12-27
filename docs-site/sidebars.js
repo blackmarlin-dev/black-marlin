@@ -127,6 +127,7 @@ module.exports = {
     },
     section('AI and agents', [
       'ai/agentic',
+      'ai/coding-agents',
     ]),
     section('Project', [
       'project/roadmap',
