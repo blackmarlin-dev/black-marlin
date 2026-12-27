@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add deployment` brings `compose.yaml` up to date as well as `k8s/`:** it skipped the
+  Docker step whenever the app had a Dockerfile, so an app made with `marlin new` that later got
+  `marlin add postgres` or `redis` got the service in its Kubernetes files but not in
+  `compose.yaml`. It now writes or updates `compose.yaml` for the app's services, and keeps a
+  Dockerfile or `compose.yaml` you've edited.
 - **The Microservices pages follow the docs outline (ADR 0071, phase 3):** Kafka, gRPC and
   service discovery each have a quick start, a comparison with Spring and NestJS, build and
   startup errors captured from real runs, and related pages. Service discovery adds a settings

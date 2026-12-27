@@ -84,6 +84,12 @@ fn has_grpc(project: &Project) -> bool {
     build.contains("dev.blackmarlin:marlin-grpc")
 }
 
+/// Whether the app uses services that its own compose.yaml runs. A workspace app runs from the
+/// workspace's compose.yaml instead.
+pub(crate) fn has_compose_services(project: &Project) -> bool {
+    project.workspace.is_none() && !services(project).is_empty()
+}
+
 fn uses(services: &[&Service], name: &str) -> bool {
     services.iter().any(|s| s.name == name)
 }
