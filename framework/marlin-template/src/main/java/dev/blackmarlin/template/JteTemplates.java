@@ -7,6 +7,7 @@ import gg.jte.TemplateEngine;
 import gg.jte.TemplateNotFoundException;
 import gg.jte.output.StringOutput;
 import gg.jte.resolve.DirectoryCodeResolver;
+import java.lang.invoke.MethodType;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -95,9 +96,38 @@ public final class JteTemplates implements Templates {
                 + "/" + name + ", or fix the name. Built apps use the templates the jte Gradle plugin compiled; rebuild after"
                 + " adding one.", e);
         } catch (gg.jte.TemplateException | ClassCastException e) {
-            throw new TemplateException("Cannot render '" + template + "': " + e.getMessage(), e);
+            throw new TemplateException("Cannot render '" + template + "': " + explain(name, model, e), e);
         }
         return output.toString();
+    }
+
+    /** Why a render failed: a model value the template's @param lines can't take, else jte's message and its cause. */
+    private String explain(String name, Map<String, ?> model, RuntimeException e) {
+        Map<String, Class<?>> params;
+        try {
+            params = engine.getParamInfo(name);
+        } catch (RuntimeException unreadable) {
+            params = Map.of();
+        }
+        for (Map.Entry<String, Class<?>> param : params.entrySet()) {
+            String key = param.getKey();
+            Class<?> type = param.getValue();
+            Object value = model.get(key);
+            String declared = name + " declares @param " + type.getSimpleName() + " " + key;
+            if (value == null && type.isPrimitive()) {
+                return "the model has no " + key + ", and " + declared + ". Add .with(\"" + key + "\", ...) to the View.";
+            }
+            if (value != null && !MethodType.methodType(type).wrap().returnType().isInstance(value)) {
+                return key + " is a " + value.getClass().getSimpleName() + ", but " + declared + ". Pass a "
+                    + type.getSimpleName() + ", or change the @param.";
+            }
+        }
+        Throwable root = e;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        return e.getMessage() + (root == e || root.getMessage() == null ? ""
+            : " (" + root.getClass().getSimpleName() + ": " + root.getMessage() + ")");
     }
 
     @Override

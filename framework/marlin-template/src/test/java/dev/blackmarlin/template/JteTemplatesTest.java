@@ -109,6 +109,21 @@ class JteTemplatesTest {
     }
 
     @Test
+    void aModelValueTheTemplateCantTakeIsNamed() throws IOException {
+        write("stats.jte", """
+            @param long bookmarks
+            <p>${bookmarks} saved</p>
+            """);
+        assertEquals("1 saved", templates.render("stats", Map.of("bookmarks", 1L)).strip().replaceAll("<[^>]+>", ""));
+        var wrongType = assertThrows(TemplateException.class, () -> templates.render("stats", Map.of("bookmarks", "1")));
+        assertEquals("Cannot render 'stats': bookmarks is a String, but stats.jte declares @param long bookmarks. Pass a long,"
+            + " or change the @param.", wrongType.getMessage());
+        var missing = assertThrows(TemplateException.class, () -> templates.render("stats", Map.of("count", 1L)));
+        assertEquals("Cannot render 'stats': the model has no bookmarks, and stats.jte declares @param long bookmarks. Add"
+            + " .with(\"bookmarks\", ...) to the View.", missing.getMessage());
+    }
+
+    @Test
     void namesArePathsUnderTheFolder() {
         assertThrows(IllegalArgumentException.class, () -> templates.render("../etc/passwd", Map.of()));
         assertThrows(IllegalArgumentException.class, () -> templates.render("/abs", Map.of()));
