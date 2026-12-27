@@ -5,7 +5,19 @@ title: Pipelines and environments
 # Pipelines and environments
 
 The pipeline `marlin add github-actions` or `marlin add gitlab-ci` writes builds and tests every
-push. `marlin add deployment` makes it deploy too, to an environment per branch.
+push. `marlin add deployment` makes it deploy too, to an environment per branch, through
+`k8s/deploy.sh`: a script you can read, and run by hand.
+
+## Quick start
+
+```bash
+marlin add deployment
+git push -u origin develop staging
+```
+
+Then, in the repository's settings, create the `dev`, `staging` and `prod` environments, each
+with a `KUBE_CONFIG` secret and the app's settings in `APP_SECRETS`
+([below](#settings-per-environment)). Merging into `develop` now deploys dev.
 
 ## Deployments
 
@@ -26,11 +38,11 @@ feature/*  ──merge──►  develop  ──merge──►  staging  ──m
 | `main` | the image staging ran, when `main`'s source tree is the same | prod, after approval |
 
 ```bash
-marlin add deployment              # GitHub Actions, or the pipeline the app already has
+marlin add deployment              # GitHub Actions, or the app's pipeline
 marlin add deployment gitlab-ci    # GitLab CI
-marlin add deployment --dev-branch dev --prod-branch master   # other branch names
+marlin add deployment --dev-branch dev --prod-branch master   # other names
 marlin add deployment --flow trunk # main deploys staging, a v* tag deploys prod
-marlin remove deployment           # the pipeline stops deploying; Docker and k8s files stay
+marlin remove deployment           # stops deploying; Docker and k8s files stay
 ```
 
 An image is built once per source tree. When merging `staging` into `main` changes nothing else,
@@ -53,7 +65,9 @@ deploys the same image to prod, and dev is only on your machine.
 
 It writes what's missing of the Dockerfile, the `k8s/` files and the pipeline, records
 `deploy: kubernetes` in `marlin.yml`, and adds `k8s/deploy.sh`, which both pipelines run. Before
-the first deployment, set these per environment:
+the first deployment, set these per environment.
+
+### Settings per environment
 
 | | GitHub Actions | GitLab CI |
 | --- | --- | --- |
@@ -104,3 +118,43 @@ the project's registry on GitLab.
 Until Black Marlin is on Maven Central, the pipeline builds it from source first. On GitHub, set
 the `MARLIN_REPOSITORY` variable to the black-marlin repository (`owner/name`) and `MARLIN_TOKEN`
 if it's private; on GitLab, set `MARLIN_REPOSITORY_URL` to a clone URL.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot or NestJS | Black Marlin |
+| --- | --- |
+| A workflow you write: build, test, push an image, `kubectl apply` or `helm upgrade` | A generated pipeline that runs `k8s/deploy.sh` |
+| Rolling back by hand, or with Argo CD | `deploy.sh` rolls back a rollout that doesn't become ready |
+| A new image built for each environment | One image per source tree, promoted from staging to prod |
+
+## When it fails
+
+`k8s/deploy.sh` checks the settings before it touches the cluster, and each error names the
+fix:
+
+```text
+error: no settings for staging. Set APP_SECRETS as a secret of the staging
+environment: the lines of ./k8s/overlays/staging/secrets.env.example, filled in.
+
+error: the staging settings (APP_SECRETS) lack: DB_USER DB_PASSWORD. Add them;
+./k8s/overlays/staging/secrets.env.example lists every key.
+```
+
+The second appears after `marlin add redis` and similar, until the environment's settings get
+the new keys.
+
+- **`KUBE_CONFIG isn't set`:** the environment has no kubeconfig secret, or the job runs in
+  another environment than the one that has it.
+- **`there's no image ...`:** the commit wasn't built by the pipeline, such as one pushed
+  straight to `staging` while its build failed. Deploy a commit the pipeline built.
+- **`didn't become ready in staging, so it's rolled back`:** the new version wasn't ready
+  within `ROLLOUT_TIMEOUT`. `kubectl get pods` and `kubectl logs` on the environment show why;
+  see [Kubernetes](kubernetes.md#when-it-fails).
+
+## Related pages
+
+- [Kubernetes](kubernetes.md): the overlays the pipeline applies
+- [Docker](docker.md): the image it builds
+- [Deployment files](overview.md): every file Black Marlin writes
+- [ADR 0068](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0068-deployments.md):
+  the design, and what's planned

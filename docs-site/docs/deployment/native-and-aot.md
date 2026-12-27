@@ -17,9 +17,11 @@ the image: it's made with the image's JDK and your jars, so it's rebuilt with ev
 
 ```dockerfile
 # After COPY, before USER, so the build can write /app/app.aot:
-RUN MARLIN_PROFILE=prod JAVA_OPTS="-XX:AOTCacheOutput=/app/app.aot" /app/bin/my-api --marlin.aot.train=true
+RUN MARLIN_PROFILE=prod JAVA_OPTS="-XX:AOTCacheOutput=/app/app.aot" \
+    /app/bin/my-api --marlin.aot.train=true
 # And in the ENV line:
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -XX:AOTCache=/app/app.aot"
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError \
+    -XX:AOTCache=/app/app.aot"
 ```
 
 Training (`--marlin.aot.train=true`, or `MARLIN_AOT_TRAIN=true`) wires the app, starts it on a
@@ -39,7 +41,7 @@ starts sooner and uses less memory than the JVM, at the cost of a longer build a
 for one operating system and CPU.
 
 ```bash
-marlin add native            # the GraalVM plugin, and marlin-native on the native-image classpath
+marlin add native            # the GraalVM plugin and marlin-native
 marlin build --native        # writes build/native/nativeCompile/<name>
 ```
 
@@ -64,11 +66,56 @@ result in `src/main/resources/META-INF/native-image/`. The agent comes with Graa
 on GraalVM's Java, use the part that failed, and stop it:
 
 ```bash
+dir=src/main/resources/META-INF/native-image/app
 JAVA_HOME="$GRAALVM_HOME" \
-JAVA_OPTS="-agentlib:native-image-agent=config-output-dir=src/main/resources/META-INF/native-image/app" \
+JAVA_OPTS="-agentlib:native-image-agent=config-output-dir=$dir" \
   build/install/my-api/bin/my-api
 ```
 
 The Dockerfile `marlin add docker` writes runs the JVM build with its AOT cache. The executable
 `marlin build --native` writes on a Mac is a macOS program, so for a Linux container build it on
 Linux: in CI, or in GraalVM's `native-image` container image.
+
+## Testing
+
+Run the executable with the settings the app needs, and ask it whether it's ready:
+
+```bash
+marlin build --native
+MARLIN_PROFILE=dev build/native/nativeCompile/my-api &
+curl -s localhost:6275/health/ready
+```
+
+Then use the parts of the app a native image is most likely to miss: each JSON body, and each
+library that reads classes by reflection. A missing class shows up when the code that needs it
+runs, so a clean start alone doesn't prove the image complete.
+
+## Coming from Spring Boot
+
+| Spring Boot | Black Marlin |
+| --- | --- |
+| Class Data Sharing or the AOT cache, set up by hand | The AOT cache, trained while the image builds |
+| `nativeCompile` with Spring AOT, which generates hints at build time | `marlin build --native`; the processor writes the metadata as it compiles |
+| `RuntimeHints` for a library that reads classes by reflection | Reachability metadata from GraalVM's tracing agent |
+
+## When it fails
+
+**No GraalVM:**
+
+```text
+error: native builds need GraalVM for JDK 25, and native-image wasn't found in
+GRAALVM_HOME, JAVA_HOME or PATH. Install it (`sdk install java
+25.0.1-graalce`, or from graalvm.org) and set GRAALVM_HOME to it.
+```
+
+**A class is missing at runtime** in the native app but not the JVM one: record it with the
+tracing agent ([above](#native-images)) and keep the result.
+
+**Java warns about the AOT cache** at startup: the cache was made with another JDK or other jars,
+such as after `JAVA_OPTS` pointed at an old file. Java starts without it; rebuild the image.
+
+## Related pages
+
+- [Docker](docker.md): the image that trains the AOT cache
+- [Kubernetes](kubernetes.md): running either in a cluster
+- [Health checks and graceful shutdown](../fundamentals/health-and-shutdown.md)
