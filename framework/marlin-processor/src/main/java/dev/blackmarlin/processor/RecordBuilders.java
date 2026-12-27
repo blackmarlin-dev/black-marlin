@@ -20,6 +20,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -107,8 +108,13 @@ final class RecordBuilders {
         if (builder && annotation(type, CONFIG) == null) {
             for (RecordComponentElement c : components) {
                 if (annotation(c, DEFAULT) != null) {
+                    // A primitive left unset is 0 or false, which can't be told from a value set to it.
+                    String boxed = c.asType().getKind().isPrimitive()
+                        ? " Make it " + env.getTypeUtils().boxedClass((PrimitiveType) c.asType())
+                            .getSimpleName() + ", so an unset value is null, and set the default"
+                        : " For a @Builder record, set the default";
                     fail.accept(c, "@Default on " + name + "." + c.getSimpleName() + " is config text, for @Config records."
-                        + " For a @Builder record, set the default in its compact constructor: public " + name
+                        + boxed + " in its compact constructor: public " + name
                         + " { if (" + c.getSimpleName() + " == null) " + c.getSimpleName() + " = ...; }");
                     return;
                 }

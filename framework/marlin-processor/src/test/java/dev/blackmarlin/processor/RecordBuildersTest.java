@@ -217,6 +217,17 @@ class RecordBuildersTest {
     }
 
     @Test
+    void defaultOnAPrimitiveSaysToUseItsWrapperType() {
+        compile("shop.Order", """
+            @Builder
+            public record Order(@Default("1") int quantity) {
+            }
+            """).assertError("@Default on Order.quantity is config text, for @Config records. Make it Integer, so an unset"
+                + " value is null, and set the default in its compact constructor: public Order { if (quantity == null)"
+                + " quantity = ...; }");
+    }
+
+    @Test
     void aClassAlreadyNamedLikeTheBuilderFailsTheBuild() {
         compile("shop.Order", """
             @Builder
