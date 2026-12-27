@@ -1,6 +1,6 @@
 # 0082. Database errors: one exception for every store, and 503 when the database is down
 
-**Status:** proposed, before launch · **Date:** 2026-12-27 · **Builds on:** [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0051](0051-your-exceptions-mapped-once.md)
+**Status:** accepted; built · **Date:** 2026-12-27 · **Builds on:** [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0051](0051-your-exceptions-mapped-once.md)
 
 ## Context
 Each kind of outside failure reaches application code as its own exception:
@@ -93,6 +93,15 @@ One commit for each, each with tests:
 4. The Errors page table, and the Data and MongoDB pages.
 
 Nothing in `marlin-metadata.json` or the CLI changes. OpenAPI doesn't list 503 on every route.
+
+## As built (2026-12-27)
+- Four commits, as planned. A `MongoDataException` message names the operation and the
+  collection, such as "MongoDB failed reading orders: ", then the driver's message.
+- The end-to-end test holds the only connection of a one-connection pool, since stopping the
+  shared Postgres container would break the other test classes; `tests/mongo` points a
+  repository at a port nothing listens on.
+- Found on the way: a pooled connection the server ended (`57P01`) went back to the pool and
+  failed the next request too. `Db` now closes any connection whose error is `unavailable()`.
 
 ## Not doing
 - A `NetworkException` or `ExternalServiceException` parent over every module (section 2).

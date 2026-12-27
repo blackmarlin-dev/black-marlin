@@ -491,6 +491,9 @@ Orders.java:17: error: MongoDB query placeholder ?1 has no method argument. Add 
   remove the placeholder.
 ```
 
+**MongoDB can't be reached**: repositories throw `MongoDataException`, a `DatabaseException`,
+and the request answers 503 with `Retry-After`. See [What Marlin's exceptions answer](../overview/errors.md#what-marlins-exceptions-answer).
+
 ## Related pages
 
 - [Entities](entities.md): the Postgres side, in marlin-data
