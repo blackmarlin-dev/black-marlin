@@ -59,6 +59,8 @@ public final class Config {
 
     private final Map<String, String> values;
     private final Map<String, String> sources;
+    /** Keys whose value is one placeholder, such as {@code ${ANTHROPIC_MODEL:}}, and the variable it reads. */
+    private final Map<String, String> readsFrom;
     private final List<String> profiles;
     // Environment variables and .env entries, for keys no file mentions (see lookup).
     private final Map<String, String> env;
@@ -73,7 +75,8 @@ public final class Config {
 
     private Config(Map<String, String> values, Map<String, String> sources, List<String> profiles,
                    Map<String, String> env, Map<String, String> dotenv, Path workingDir, String[] args, ClassLoader loader,
-                   Secrets secrets, List<Watch> watches) {
+                   Secrets secrets, List<Watch> watches, Map<String, String> readsFrom) {
+        this.readsFrom = Map.copyOf(readsFrom);
         this.secrets = secrets;
         this.watches = watches;
         this.workingDir = workingDir;
@@ -155,12 +158,17 @@ public final class Config {
         Map<String, String> lookup = new LinkedHashMap<>(dotenv);
         lookup.putAll(env);
         boolean training = setting.apply("marlin.aot.train").map("true"::equalsIgnoreCase).orElse(false);
+        Map<String, String> readsFrom = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : values.entrySet()) {
             if (!secrets.keys().contains(e.getKey())) {
+                Matcher whole = PLACEHOLDER.matcher(e.getValue() == null ? "" : e.getValue().strip());
+                if (whole.matches()) {
+                    readsFrom.put(e.getKey(), whole.group(1));
+                }
                 e.setValue(resolvePlaceholders(e.getKey(), e.getValue(), lookup, values, 0, training));
             }
         }
-        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader, secrets, watches);
+        return new Config(values, sources, profiles, env, dotenv, workingDir, args, loader, secrets, watches, readsFrom);
     }
 
     /** A setting from the flags, environment, .env or the YAML read so far; a YAML list reads as comma-separated. */
@@ -631,14 +639,27 @@ public final class Config {
      * @return the value
      */
     public <T> T require(String key, Class<T> type) {
-        return get(key, type).orElseThrow(() -> new ConfigException("Missing required config key '" + key
-            + "'. Set it in application.yml or as the environment variable " + envName(key) + "."));
+        return get(key, type).orElseThrow(() -> missing(key));
     }
 
     /** Returns the value or fails with a message naming the key and the variable that sets it. */
     public String require(String key) {
-        return get(key).orElseThrow(() -> new ConfigException("Missing required config key '" + key
-            + "'. Set it in application.yml or as the environment variable " + envName(key) + "."));
+        return get(key).orElseThrow(() -> missing(key));
+    }
+
+    /**
+     * The error for a required key without a value. When the YAML reads the key from a variable,
+     * as {@code model: ${ANTHROPIC_MODEL:}} does, the fix is to set that variable.
+     */
+    private ConfigException missing(String key) {
+        String variable = readsFrom.get(key);
+        if (variable != null && !variable.equals(envName(key))) {
+            return new ConfigException("Missing required config key '" + key + "'. Set " + variable
+                + " in the environment or .env: " + sources.getOrDefault(key, "application.yml")
+                + " reads the key from ${" + variable + "}.");
+        }
+        return new ConfigException("Missing required config key '" + key
+            + "'. Set it in application.yml or as the environment variable " + envName(key) + ".");
     }
 
     private <T> T parse(String key, String value, java.util.function.Function<String, T> parser, String expected) {

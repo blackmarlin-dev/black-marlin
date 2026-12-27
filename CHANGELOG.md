@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A missing setting read from a variable names that variable:** with `model:
+  ${ANTHROPIC_MODEL:}` in `application.yml`, the error said to set `AI_ANTHROPIC_MODEL`; it now
+  says to set `ANTHROPIC_MODEL`, the variable the file reads.
+
 - **First steps shows the Dev UI:** the Modules section of the new app in part 1, and the SQL
   section with the bookmarks table open in part 2. With them, every page follows the docs
   outline (ADR 0071, phase 3 built).
