@@ -1507,13 +1507,7 @@ pub fn lint(path: &str) -> Result<Output> {
                         .filter_map(Value::as_str)
                     {
                         let definition = &schema["properties"][field];
-                        let server_managed = field == "id"
-                            || definition["readOnly"] == true
-                            || definition["x-marlin-computed"] == true
-                            || definition.get("default").is_some()
-                            || matches!(field, "createdAt" | "updatedAt" | "version" | "tenantId")
-                            || definition["x-marlin-tenant"] == true;
-                        if !server_managed
+                        if !server_managed(field, definition)
                             && !request_properties
                                 .is_some_and(|properties| properties.contains_key(field))
                         {
@@ -1633,6 +1627,18 @@ fn schema_kind(doc: &Value, schema: &Value) -> String {
 }
 
 /// Checks all routes in a requested contract against the compiled app's metadata.
+/// Whether the server supplies a resource field, so a request needn't send it: the id, a
+/// readOnly or computed field, one with a default, the tenant, and the audit fields. Lint and the
+/// scaffold share this, so a field lint lets a request leave out isn't required by the scaffold.
+pub fn server_managed(field: &str, definition: &Value) -> bool {
+    field == "id"
+        || definition["readOnly"] == true
+        || definition["x-marlin-computed"] == true
+        || definition.get("default").is_some()
+        || matches!(field, "createdAt" | "updatedAt" | "version" | "tenantId")
+        || definition["x-marlin-tenant"] == true
+}
+
 pub fn check_requested(project: &Project, path: &str) -> Result<Output> {
     let requested = read_contract(path)?;
     let actual = metadata::compiled(project, "check", "marlin contract check --requested")?;

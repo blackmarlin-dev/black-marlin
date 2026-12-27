@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A scaffolded request no longer requires fields the server supplies:** a required `id`
+  marked `readOnly: true` became `@NotNull UUID id` in the request record, so creating a resource
+  without an id answered 400, though the contract linter had allowed it. `marlin scaffold` now
+  uses the linter's rule: the id, `readOnly`, `x-marlin-computed`, a default, the tenant and the
+  audit fields aren't required.
 - **A requested route that isn't built yet is told to be built:** `marlin contract check
   --requested` told a route the frontend's contract asks for to "keep it on orders until frontend
   stops calling it", a fix meant for one service calling another. It now says to add the route,
