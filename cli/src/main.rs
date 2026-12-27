@@ -1049,7 +1049,17 @@ mod tests {
     fn an_unknown_name_stops_everything_before_any_change() {
         let given = vec!["redis".to_string(), "queu".to_string()];
         let error = capability_names(&given, capabilities::check_name).unwrap_err().to_string();
-        assert!(error.contains("unknown capability 'queu'"), "{error}");
+        assert!(error.contains("unknown capability 'queu'. Did you mean queue?"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_capability_suggests_the_one_it_most_likely_meant() {
+        for (given, meant) in [("mongodb", "mongo"), ("redsi", "redis"), ("postgresql", "postgres"), ("Kafka", "kafka")] {
+            let error = capabilities::check_name(given).unwrap_err().to_string();
+            assert!(error.contains(&format!("Did you mean {meant}?")), "{given}: {error}");
+        }
+        let error = capabilities::check_name("blockchain").unwrap_err().to_string();
+        assert!(!error.contains("Did you mean"), "{error}");
     }
 
     #[test]

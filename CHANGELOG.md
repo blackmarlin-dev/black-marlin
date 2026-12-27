@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add` suggests the capability you meant:** `marlin add mongodb` now says "Did you
+  mean mongo?" before the list of capabilities, as do near misses such as `redsi` and
+  `postgresql`.
 - **The APIs and clients pages follow the docs outline (ADR 0071, phase 3):** the OpenAPI page
   covers the served `/openapi.json` and Swagger UI and what the code puts in them, before the
   contract commands. The query cache has its own page, with React, Vue, Svelte and Angular.
