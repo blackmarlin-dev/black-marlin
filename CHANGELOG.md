@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Recipes in the docs:** five complete apps, each built with the CLI and tested against real
+  services in Docker: a multi-tenant SaaS API, sign-in with Auth0, uploads to S3, the outbox with
+  Kafka, and a workspace of three services. They have their own sidebar section and navbar item.
 - **`marlin dev` and `marlin start` stop their apps when they're stopped:** SIGTERM or SIGHUP,
   such as `kill <pid>` or a closed terminal, now stops each app gracefully before marlin exits.
   Before, only Ctrl+C did, and the apps kept running and holding their ports.
