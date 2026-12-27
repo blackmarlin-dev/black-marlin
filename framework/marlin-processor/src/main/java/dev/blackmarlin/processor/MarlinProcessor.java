@@ -1967,6 +1967,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 return null;
             }
             String type = erasure(method.getReturnType());
+            listedClients.add(type);   // an @HttpClient built here, such as with its own interceptor, is provided
             if (processingEnv.getTypeUtils().asElement(method.getReturnType()) instanceof TypeElement returned
                 && returned.getKind() == ElementKind.CLASS && TransactionalSubclass.applies(returned)) {
                 transactionalProviders.add(type);
