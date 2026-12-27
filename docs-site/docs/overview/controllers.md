@@ -88,7 +88,53 @@ public User create(@Body CreateUserRequest request) {
 }
 ```
 
-For dynamic status codes (for example, returning 200 vs 202 depending on a condition), inject `Context` and call `ctx.status(202)`.
+### Choosing the status as the route runs
+
+When the status depends on what happened, such as 200 when an import finished and 202 when it was
+queued, return `Response<T>` and list the statuses on `@Status`, default first:
+
+```java
+@Post("/imports")
+@Status({200, 202})
+public Response<ImportResult> importUsers(@Body ImportRequest request) {
+    if (request.users().size() <= 100) {
+        return Response.ok(imports.now(request.users()));
+    }
+    return Response.accepted(imports.later(request.users()));
+}
+```
+
+`T` is the body's type, so OpenAPI and the [TypeScript client](../apis/typescript-client.md)
+describe it for each listed status. In the client, `.result()` gives the call's `status`.
+
+| Factory | Status |
+| --- | --- |
+| `Response.ok(body)` | 200 |
+| `Response.created(body, location)` | 201, with `Location` |
+| `Response.accepted(body)` | 202 |
+| `Response.noContent()` | 204, as `Response<Void>` |
+| `Response.redirect(location)`, `Response.seeOther(location)` | 302, 303 |
+| `Response.status(code, body)` | any |
+
+Each wither returns a new response: `.header(name, value)`, `.location(uri)`, `.eTag(tag)`,
+`.cacheControl(value)` and `.cookie(cookie)`.
+
+```java
+return Response.ok(report).eTag("v" + report.version()).cacheControl("max-age=60");
+```
+
+Errors aren't listed: throw them, as `HttpStatusException` or an exception with `@ErrorStatus`,
+so the client gets the app's [problem response](errors.md). In the `dev` and `test` profiles, a
+status the route doesn't list is logged once, with the `@Status` to add:
+
+```text
+WARN  marlin.http  POST /users/imports answered 202, which UsersController.importUsers's
+  @Status doesn't list (it lists 200), so OpenAPI and the TypeScript client don't know
+  about it. Add @Status({200, 202}) to UsersController.importUsers.
+```
+
+`Response<T>` also works as `Promise<Response<T>>`, and `ctx.respond(response)` sends one from
+any handler, such as an [Express-style](../fundamentals/styles.md) route.
 
 ## Request parameters
 
@@ -182,7 +228,7 @@ When you need full control over the HTTP exchange—reading cookies, setting res
 @Get("/export")
 public void export(Context ctx) {
     ctx.header("Content-Disposition", "attachment; filename=\"users.csv\"");
-    ctx.contentType("text/csv");
+    ctx.header("Content-Type", "text/csv; charset=utf-8");
     ctx.send("id,email\n1,ada@example.com\n");
 }
 ```
@@ -314,14 +360,16 @@ class HelloControllerTest {
     void greets(TestClient client) {
         var response = client.get("/hello?name=Marlin");
         assertEquals(200, response.status());
-        assertEquals("Hello, Marlin!", response.json(HelloController.Greeting.class).message());
+        assertEquals("Hello, Marlin!",
+            response.json(HelloController.Greeting.class).message());
     }
 
     @Test
     void greetsByName(TestClient client) {
         var response = client.get("/hello/Ada");
         assertEquals(200, response.status());
-        assertEquals("Hello, Ada!", response.json(HelloController.Greeting.class).message());
+        assertEquals("Hello, Ada!",
+            response.json(HelloController.Greeting.class).message());
     }
 }
 ```
@@ -341,7 +389,8 @@ See [Testing](testing.md) for signed-in callers, fakes and databases.
 | `@RequestHeader` | `@Headers('x-request-id')` | `@Header("X-Request-Id")` |
 | `@RequestBody @Valid` | `@Body()` with `ValidationPipe` | `@Body`: constraints are always checked |
 | `@ResponseStatus(HttpStatus.CREATED)` | `@HttpCode(201)` | `@Status(201)` |
-| `HttpServletRequest`, `ResponseEntity` | `@Req()`, `@Res()` | `Context` |
+| `ResponseEntity<T>` | `@HttpCode` with `@Res({ passthrough: true })` | `Response<T>` |
+| `HttpServletRequest` | `@Req()`, `@Res()` | `Context` |
 | Found by component scanning | Listed in a module's `controllers` | Listed in a module's `controllers` |
 
 The difference from both: a route that doesn't say who may call it doesn't compile.
@@ -386,6 +435,23 @@ HelloController.java:24: error: Route method helloTo must be public and not stat
 ```text
 HelloController.java:26: error: helloTo has more than one HTTP method annotation. Keep
   one, and add a second method for the other HTTP method.
+```
+
+**A `Response` has no body type.** Write the body's type, or `Void`:
+
+```text
+UsersController.java:31: error: UsersController.importUsers returns Response without a
+  body type, so OpenAPI and the TypeScript client can't describe it. Write the body's
+  type, such as Response<Bookmark>, or Response<Void> when there's no body.
+```
+
+**`@Status` lists an error** on a route returning `Response<T>`. A warning: throw it instead.
+
+```text
+UsersController.java:30: warning: @Status on UsersController.find lists 404, an error.
+  Throw it instead, as new HttpStatusException(404, "...") or an exception with
+  @ErrorStatus, so the client gets the app's problem+json; list only the statuses of a
+  success.
 ```
 
 **A controller isn't in any module.** This one is a warning, since the code is valid, but its

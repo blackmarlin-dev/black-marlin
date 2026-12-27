@@ -51,6 +51,18 @@ class SpecBuilderTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void aResponseRouteDocumentsEachStatusItLists() {
+        Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
+        Map<String, Object> archive = responses(spec, "/reports/archive");
+        assertEquals(List.of("200", "202", "303"), archive.keySet().stream().filter(code -> code.compareTo("400") < 0).toList());
+        Map<String, Object> json = Map.of("application/json", Map.of("schema", Map.of("$ref", "#/components/schemas/Summary")));
+        assertEquals(json, ((Map<String, Object>) archive.get("202")).get("content"));
+        assertEquals("Accepted; the work finishes later", ((Map<String, Object>) archive.get("202")).get("description"));
+        assertEquals(Map.of("description", "Redirect to Location"), archive.get("303"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void anEnumFieldListsItsConstants() {
         Map<String, Object> spec = (Map<String, Object>) Json.parse(SpecBuilder.build(Marlin.create(ReportsModule.class)));
         Map<String, Object> schemas = (Map<String, Object>) ((Map<String, Object>) spec.get("components")).get("schemas");

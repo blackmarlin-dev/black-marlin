@@ -104,6 +104,7 @@ answers 400. The `DatabaseModule` here is what `marlin add postgres` writes.
 | `@Controller('cats')`, `@Get(':id')` | `@Controller("/cats")`, `@Get("/{id}")` | |
 | `@Param`, `@Query`, `@Headers`, `@Body` | `@Param`, `@Query`, `@Header`, `@Body` | |
 | `@HttpCode(201)` | `@Status(201)` | |
+| `@Res({ passthrough: true })` to set the status or headers | [`Response<T>`](../overview/controllers.md#choosing-the-status-as-the-route-runs) | `Response.accepted(body)`, `.header(...)` |
 | DTO classes with class-validator | Records with constraints | Always validated; no `ValidationPipe` to set up |
 | Pipes | Typed parameters and constraints; `@ParamSource` for your own | |
 | Custom parameter decorators (`@User()`) | `@ParamSource`; `@CurrentUser` is built in | |

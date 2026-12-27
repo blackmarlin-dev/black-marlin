@@ -519,6 +519,7 @@ pub fn routes(project: &Project) -> Result<Output> {
             route_interceptors(&r).join(", "),
             route_body(&r),
             route_errors(&r).join(", "),
+            route_statuses(&r),
         ]);
         let mut entry = r.clone();
         entry["path"] = json!(path);
@@ -535,6 +536,7 @@ pub fn routes(project: &Project) -> Result<Output> {
             String::new(),
             String::new(),
             rpc_body(r),
+            String::new(),
             String::new(),
         ]);
     }
@@ -554,6 +556,9 @@ pub fn routes(project: &Project) -> Result<Output> {
     if rows.iter().any(|r| !r[7].is_empty()) {
         columns.push((7, "ERRORS"));
     }
+    if rows.iter().any(|r| !r[8].is_empty()) {
+        columns.push((8, "STATUSES"));
+    }
     let widths: Vec<usize> = columns
         .iter()
         .map(|(i, h)| rows.iter().map(|r| r[*i].len()).chain([h.len()]).max().unwrap_or(0))
@@ -568,6 +573,14 @@ pub fn routes(project: &Project) -> Result<Output> {
     }
     text.push_str(stale_note(&m));
     Ok(Output::new(json!({ "routes": out, "rpcs": rpcs, "globalPrefix": prefix, "stale": m.stale }), text))
+}
+
+/// The statuses a `Response<T>` route lists on `@Status` when it can answer more than one
+/// (ADR 0075), such as `200, 202`. Empty for other routes.
+fn route_statuses(route: &Value) -> String {
+    let listed: Vec<String> = route["statuses"].as_array().into_iter().flatten().filter_map(Value::as_u64)
+        .map(|s| s.to_string()).collect();
+    if route["response"] == true && listed.len() > 1 { listed.join(", ") } else { String::new() }
 }
 
 /// What a route reads from the request body: `JSON CreateOrder`, `form SignIn` or
@@ -982,6 +995,13 @@ mod tests {
         ]});
         assert_eq!(route_errors(&route), ["404 OrderNotFound", "PaymentDeclined (PaymentErrors)"]);
         assert!(route_errors(&json!({ "guards": [] })).is_empty(), "metadata from before ADR 0051");
+    }
+
+    #[test]
+    fn a_response_route_lists_the_statuses_it_answers() {
+        assert_eq!(route_statuses(&json!({ "status": 200, "statuses": [200, 202], "response": true })), "200, 202");
+        assert_eq!(route_statuses(&json!({ "status": 201, "statuses": [201], "response": true })), "");
+        assert_eq!(route_statuses(&json!({ "status": 200 })), "", "metadata from before ADR 0075");
     }
 
     #[test]
