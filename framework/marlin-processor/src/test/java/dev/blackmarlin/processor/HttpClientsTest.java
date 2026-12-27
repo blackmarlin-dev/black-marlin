@@ -143,7 +143,10 @@ class HttpClientsTest {
     @Test
     void everyParameterSaysWhereItGoes() {
         github("@Get(\"/repos/{owner}\") Repo repo(@Param String owner, String token);")
-            .assertError("Parameter token of GitHub.repo has no @Param, @Query, @Header or @Body");
+            .assertError("Parameter token of GitHub.repo has no @Param, @Query, @Header or @Body",
+                "@Query(\"token\") sends it as ?token=..., @Header as a header, @Body as the JSON body.");
+        github("@Get(\"/repos/{owner}\") Repo repo(String owner);")
+            .assertError("Parameter owner of GitHub.repo has no @Param", "@Param fills {owner} in the path.");
     }
 
     @Test
