@@ -169,7 +169,9 @@ final class HttpClientGenerator {
             int kinds = (pathParam != null ? 1 : 0) + (query != null ? 1 : 0) + (header != null ? 1 : 0) + (bodyParam != null ? 1 : 0);
             if (kinds == 0) {
                 fail.accept(p, "Parameter " + param + " of " + where + " has no @Param, @Query, @Header or @Body, so Black Marlin"
-                    + " doesn't know where to send it. Add one: @Param fills {" + param + "} in the path.");
+                    + " doesn't know where to send it. Add one: " + (placeholders.contains(param)
+                        ? "@Param fills {" + param + "} in the path."
+                        : "@Query(\"" + param + "\") sends it as ?" + param + "=..., @Header as a header, @Body as the JSON body."));
                 ok = false;
                 continue;
             }
