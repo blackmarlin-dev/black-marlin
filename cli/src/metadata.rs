@@ -463,12 +463,13 @@ pub fn topics(project: &Project) -> Result<Output> {
     Ok(Output::new(json!({ "topics": json }), text))
 }
 
-/// `marlin topics` in a folder of services: each topic with the services that declare it and those that consume it.
-pub fn topics_in(folder: &Path) -> Result<Output> {
+/// `marlin topics` over these projects, such as a folder of services or a workspace's apps: each
+/// topic with the services that declare it and those that consume it.
+pub fn topics_of(projects: &[std::path::PathBuf]) -> Result<Output> {
     let mut by_topic: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> = std::collections::BTreeMap::new();
     let mut unbuilt = Vec::new();
-    for dir in crate::services::projects_in(folder) {
-        let Ok(project) = Project::load(&dir) else { continue };
+    for dir in projects {
+        let Ok(project) = Project::load(dir) else { continue };
         let Ok(m) = load(&project) else {
             unbuilt.push(project.name.clone());
             continue;
@@ -900,7 +901,7 @@ mod tests {
         std::fs::create_dir_all(root.join("search")).unwrap();
         std::fs::write(root.join("search/marlin.yml"), "name: search\nbase-package: com.acme.search\n").unwrap();
 
-        let out = topics_in(&root).unwrap();
+        let out = topics_of(&crate::services::projects_in(&root)).unwrap();
         assert!(out.text.contains("orders.placed  billing (OrderPlaced), orders (OrderPlaced)  billing: Billing.on (group audit)"), "{}", out.text);
         assert!(out.text.contains("Not built yet, so not listed: search."), "{}", out.text);
         assert_eq!(out.json["topics"][0]["consumedBy"][0], "billing: Billing.on (group audit)");

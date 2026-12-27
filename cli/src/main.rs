@@ -779,8 +779,8 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                     Some(d) => d.to_path_buf(),
                     None => std::env::current_dir()?,
                 };
-                match services::folder(&start) {
-                    Some(folder) => metadata::topics_in(&folder).map(Some),
+                match services::service_projects(&start) {
+                    Some((_, projects)) => metadata::topics_of(&projects).map(Some),
                     None => Err(e),
                 }
             }
