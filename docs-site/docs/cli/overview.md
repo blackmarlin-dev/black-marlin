@@ -112,7 +112,7 @@ native and format.
 | `marlin ops profile [--url u] [--seconds 30]` | Record a profile on a running app and print the hottest methods ([ops](../techniques/ops.md#from-the-terminal)) |
 | `marlin java` / `java install` / `java use 25` | The Java Gradle and your IDE will use; install Java 25 through SDKMAN, Homebrew or winget; pin it for a project ([install Java](../introduction/getting-started.md#install-java)) |
 | `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` and `theme` |
-| `marlin mcp` | An MCP server over stdio, so coding agents can call these commands ([coding agents](../ai/agentic.md#coding-agents-driving-the-framework-marlin-mcp)) |
+| `marlin mcp` | An MCP server over stdio, so coding agents can call these commands ([coding agents](../ai/coding-agents.md)) |
 
 ## Add and remove
 
@@ -434,4 +434,4 @@ Change that code first, or pass --force to remove it anyway and fix these lines 
 - [Getting started](../introduction/getting-started.md): installing `marlin` and Java
 - [Dev mode](../fundamentals/dev-mode.md): what `marlin dev` does
 - [Workspaces](../fundamentals/workspaces.md): several apps and libraries in one repository
-- [Coding agents](../ai/agentic.md): `marlin mcp`
+- [Coding agents](../ai/coding-agents.md): `marlin mcp`
