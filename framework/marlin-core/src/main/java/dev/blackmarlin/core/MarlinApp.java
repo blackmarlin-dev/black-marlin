@@ -679,12 +679,14 @@ public final class MarlinApp {
         authenticators = distinct(dev.blackmarlin.core.access.Authenticator.class);
         if (authenticators.isEmpty()) {
             declared.stream()
-                .filter(r -> r.middlewares().stream().anyMatch(dev.blackmarlin.core.access.AccessCheck.class::isInstance))
+                .flatMap(r -> r.middlewares().stream()
+                    .filter(dev.blackmarlin.core.access.AccessCheck.class::isInstance)
+                    .map(m -> java.util.Map.entry(r, (dev.blackmarlin.core.access.AccessCheck) m)))
                 .findFirst()
-                .ifPresent(r -> {
-                    throw new IllegalStateException(r.source() + " needs a signed-in caller, but no Authenticator is provided,"
-                        + " so every call would get 401. Provide one, for example JwtAuthenticator from marlin-security"
-                        + " (`marlin add security`), or mark the route @Public.");
+                .ifPresent(e -> {
+                    throw new IllegalStateException(e.getKey().source() + " needs a signed-in caller, but no Authenticator is"
+                        + " provided, so every call would get 401. Provide one, for example JwtAuthenticator from marlin-security"
+                        + " (`marlin add security`), or " + e.getValue().howToOpen() + ".");
                 });
         }
         List<dev.blackmarlin.core.access.AccessSource> sources = distinct(dev.blackmarlin.core.access.AccessSource.class);

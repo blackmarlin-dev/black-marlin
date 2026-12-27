@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **MCP servers deny by default, like routes (ADR 0006, amended):** `McpServer.mount(app, path)`
+  registered its route without the app's access check, so a server mounted without a guard let
+  anyone call every tool. `mount(app, path)` now needs a signed-in caller, `mount(app, path,
+  rule)` takes an `AccessRule` such as `AccessRule.authenticated().anyRole("AGENT")`, and
+  `mountPublic(app, path, guards...)` is the explicit way to serve it without one. The
+  `mount(app, path, guards...)` overload is gone: pass a rule, or use `mountPublic` with the
+  same guards. The support-agent example signs MCP clients in with an API key.
 - **`marlin add ai` writes `ai/AiModule`,** which provides the `ChatModel` from
   `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`, and gives tests placeholder values so they start.
   Before, every app wrote that module by hand.

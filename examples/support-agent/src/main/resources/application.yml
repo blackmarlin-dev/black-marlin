@@ -8,6 +8,11 @@ ai:
     api-key: ${ANTHROPIC_API_KEY:}
     model: ${ANTHROPIC_MODEL:}
 
+support:
+  # The hash of the API key MCP clients send as X-Api-Key. The default is the hash of the demo key
+  # demo-mcp-key-for-this-example-only: set MCP_KEY_HASH to your own key's hash anywhere else.
+  mcp-key-hash: ${MCP_KEY_HASH:sha256:0d5bb788a3fbf817cff39dfa04c438952e88ac5fd03a5b7fe59daf90a546a7e5}
+
 marlin:
   server:
     port: 6275

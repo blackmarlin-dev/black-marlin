@@ -29,7 +29,8 @@ marlin add ai
 ```
 
 It adds marlin-ai, and `ai.anthropic.api-key` and `ai.anthropic.model` to `application.yml`,
-read from `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` in `.env`. Provide the model in a module:
+read from `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` in `.env`. It also writes `ai/AiModule`,
+which provides the model, and imports it in `AppModule`:
 
 ```java
 @Module(exports = ChatModel.class)
@@ -44,6 +45,10 @@ public final class AiModule {
     }
 }
 ```
+
+Set both variables in `.env` before the app starts. Tests start without them: `marlin add ai`
+gives `application-test.yml` placeholder values, and a test replaces `ChatModel` with a
+[`FakeChatModel`](#testing).
 
 The rest of this page builds the support agent in `examples/support-agent`, which runs offline
 with a scripted model when no key is set:
@@ -143,28 +148,45 @@ Every question costs tokens, so put the route behind `@Authenticated` and a
 `initialize`, `ping`, `tools/list` and `tools/call`; server-sent event streams, resources and
 prompts are planned.
 
+Like a route, it denies by default. `mount(app, path)` needs a signed-in caller, as
+`@Authenticated` does, and an `AccessRule` asks for more, as `@Roles` and `@Permission` do:
+
 ```java
 @Provides
-static McpServer mcpServer(MarlinApp app, OrderTools tools, ApiKeyGuard keys) {
+static McpServer mcpServer(MarlinApp app, OrderTools tools) {
     return McpServer.builder()
         .name("support-orders")
         .version("0.1.0")
         .tools(tools)
         .build()
-        .mount(app, "/mcp", keys.asMiddleware());
+        .mount(app, "/mcp", AccessRule.authenticated().anyRole("AGENT"));
 }
 ```
 
-:::warning
-`mount` registers the route itself, so the app's access rules don't cover it: without a guard,
-anyone who reaches `/mcp` can call every tool. Pass a [guard](../overview/guards.md), such as
-the `ApiKeyGuard` there, as above.
-:::
+MCP clients are usually other programs, so the example signs them in with an
+[API key](../security/sign-in.md#api-keys), as the `AGENT` role:
 
-A client lists the tools, then calls one:
+```java
+@Provides
+static ApiKeyAuthenticator apiKeys(Config config) {
+    return ApiKeyAuthenticator.builder()
+        .key(config.require("support.mcp-key-hash"),
+            Principal.of("mcp-client", "AGENT"))
+        .build();
+}
+```
+
+Users who sign in with a JWT or a session reach the server the same way, if the rule allows
+them. `mountPublic(app, path, guards...)` skips the access check, like `@Public`: only the
+[guards](../overview/guards.md) you pass stand in front of the tools, and without one anyone who
+reaches the path can call every tool.
+
+A client lists the tools, then calls one. The example's `application.yml` accepts a demo key
+until you set `MCP_KEY_HASH`:
 
 ```bash
-curl -X POST localhost:6275/mcp -H 'X-Api-Key: ...' \
+curl -X POST localhost:6275/mcp \
+  -H 'X-Api-Key: demo-mcp-key-for-this-example-only' \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
@@ -226,18 +248,34 @@ what the agent sent.
 | `@Tool` methods | `tool({ parameters, execute })` | `Tool.builder(...)` in a `ToolSet` |
 | The tool loop inside `ChatClient` | `maxSteps` on `generateText` | `Agent`, with `maxSteps` |
 | `ChatMemory` | Your own store | `Memory`, in memory by default |
-| The MCP server starter | `@modelcontextprotocol/sdk` | `McpServer.mount(app, path, guards)` |
+| The MCP server starter | `@modelcontextprotocol/sdk` | `McpServer.mount(app, path, rule)` |
 
 ## When it fails
 
-**No model name** stops the app at startup:
+**No model name** stops the app at startup, and a missing key does the same:
 
 ```text
-Couldn't start: Missing required config key 'ai.anthropic.model'. Set it in
-application.yml or as the environment variable AI_ANTHROPIC_MODEL.
+Couldn't start: Missing required config key 'ai.anthropic.model'. Set
+ANTHROPIC_MODEL in the environment or .env: application.yml reads the key from
+${ANTHROPIC_MODEL}.
 ```
 
-Set `ANTHROPIC_MODEL` in `.env`, which `application.yml` reads; `ANTHROPIC_API_KEY` the same way.
+**An MCP server in an app nobody can sign in to** stops it too, since every call would get 401:
+
+```text
+Couldn't start: marlin-ai#mcp:orders needs a signed-in caller, but no
+Authenticator is provided, so every call would get 401. Provide one, for
+example JwtAuthenticator from marlin-security (`marlin add security`), or
+serve it with McpServer.mountPublic(app, path, guards), behind a guard such as
+an API key.
+```
+
+**An MCP client without a key** gets 401, and one with an unknown key gets "Invalid X-Api-Key.":
+
+```text
+{"type":"about:blank","title":"Unauthorized","status":401,"detail":"Sign in
+first: send an X-Api-Key header."}
+```
 
 **The agent runs out of steps:** `run` throws `AiException`, "The agent stopped after 6 steps
 without a final answer. Raise maxSteps or simplify the task." Often a tool's description is
@@ -261,6 +299,7 @@ tool's result, and the app logs it with the stack trace:
 ## Related pages
 
 - [Coding agents](coding-agents.md): `marlin mcp` and `AGENTS.md`
-- [Guards](../overview/guards.md): protecting the MCP endpoint
+- [Sign-in](../security/sign-in.md#api-keys): API keys for MCP clients
+- [Guards](../overview/guards.md): checks of your own in front of `mountPublic`
 - [Masking](../security/masking.md): what tool results hide
 - [Rate limiting](../overview/interceptors.md#rate-limits): limiting the questions each caller asks
