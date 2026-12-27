@@ -21,15 +21,31 @@ public final class AccessCheck implements Middleware {
     private final AccessRule rule;
     private final Supplier<List<Authenticator>> authenticators;
     private final Supplier<AccessSource> source;
+    private final String howToOpen;
 
     public AccessCheck(AccessRule rule, Supplier<List<Authenticator>> authenticators, Supplier<AccessSource> source) {
+        this(rule, authenticators, source, "mark the route @Public");
+    }
+
+    /**
+     * @param howToOpen how the route's author makes it public instead, for the startup error when
+     *                  the app has no Authenticator, such as {@code "mark the route @Public"}
+     */
+    public AccessCheck(AccessRule rule, Supplier<List<Authenticator>> authenticators, Supplier<AccessSource> source,
+                       String howToOpen) {
         this.rule = Objects.requireNonNull(rule);
         this.authenticators = authenticators;
         this.source = source;
+        this.howToOpen = Objects.requireNonNull(howToOpen);
     }
 
     public AccessRule rule() {
         return rule;
+    }
+
+    /** How to make the route public instead, such as "mark the route @Public". */
+    public String howToOpen() {
+        return howToOpen;
     }
 
     @Override

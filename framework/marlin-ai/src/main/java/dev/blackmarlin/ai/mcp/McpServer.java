@@ -3,6 +3,8 @@ package dev.blackmarlin.ai.mcp;
 import dev.blackmarlin.ai.Tool;
 import dev.blackmarlin.ai.ToolSet;
 import dev.blackmarlin.core.MarlinApp;
+import dev.blackmarlin.core.access.AccessCheck;
+import dev.blackmarlin.core.access.AccessRule;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpMethod;
 import dev.blackmarlin.core.http.HttpStatusException;
@@ -16,12 +18,16 @@ import java.util.Map;
 
 /**
  * Exposes tools to MCP clients (Claude, IDE agents, other services) over Streamable HTTP, using
- * JSON responses. Mount it on an app, optionally behind guards:
+ * JSON responses. Like a route, it denies by default: {@link #mount(MarlinApp, String)} needs a
+ * signed-in caller, the way an {@code @Authenticated} route does.
  *
  * <pre>{@code
  * McpServer.builder().name("orders").version("1.0.0").tools(orderTools).build()
- *     .mount(app, "/mcp", jwtGuard.asMiddleware());
+ *     .mount(app, "/mcp", AccessRule.authenticated().anyRole("SUPPORT"));
  * }</pre>
+ *
+ * <p>{@link #mountPublic(MarlinApp, String, Middleware...)} skips the access check, for a server
+ * behind its own guard (an API key) or one that is meant to be open.
  *
  * <p>Supports {@code initialize}, {@code ping}, {@code tools/list} and {@code tools/call}.
  * Server-sent event streams and resources/prompts are planned.
@@ -44,10 +50,39 @@ public final class McpServer {
         return new Builder();
     }
 
+    /**
+     * Serves the tools at {@code path} to signed-in callers: 401 for anyone else, as for an
+     * {@code @Authenticated} route. The app needs an Authenticator, such as marlin-security's.
+     */
+    public McpServer mount(MarlinApp app, String path) {
+        return mount(app, path, AccessRule.authenticated());
+    }
+
+    /**
+     * Serves the tools at {@code path} to callers the rule allows, such as
+     * {@code AccessRule.authenticated().anyRole("SUPPORT")}, then through the guards.
+     */
+    public McpServer mount(MarlinApp app, String path, AccessRule rule, Middleware... guards) {
+        List<Middleware> chain = new ArrayList<>();
+        chain.add(new AccessCheck(rule, app::authenticators, app::accessSource,
+            "serve it with McpServer.mountPublic(app, path, guards), behind a guard such as an API key"));
+        chain.addAll(List.of(guards));
+        return register(app, path, chain);
+    }
+
+    /**
+     * Serves the tools at {@code path} without the app's access check, like a {@code @Public}
+     * route: only the guards stand in front of it. Without a guard, anyone who can reach the path
+     * can call every tool.
+     */
+    public McpServer mountPublic(MarlinApp app, String path, Middleware... guards) {
+        return register(app, path, List.of(guards));
+    }
+
     /** Registers POST (JSON-RPC) and GET (405: no SSE stream yet) on the path. */
-    public McpServer mount(MarlinApp app, String path, Middleware... guards) {
-        app.route(HttpMethod.POST, path, List.of(guards), this::handle, "marlin-ai#mcp:" + name);
-        app.route(HttpMethod.GET, path, List.of(guards), ctx -> {
+    private McpServer register(MarlinApp app, String path, List<Middleware> chain) {
+        app.route(HttpMethod.POST, path, chain, this::handle, "marlin-ai#mcp:" + name);
+        app.route(HttpMethod.GET, path, chain, ctx -> {
             throw new HttpStatusException(405, "This MCP server doesn't offer an SSE stream; POST JSON-RPC requests.");
         }, "marlin-ai#mcp-get:" + name);
         return this;
