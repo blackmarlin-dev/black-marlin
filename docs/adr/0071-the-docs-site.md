@@ -335,8 +335,16 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   consumer of `String` was told to add `@Event` to `String`, and a duplicate consumer group named
   no group. Both now name a fix that works, with tests. Error blocks wrap at 78 columns, the
   width a code block shows beside the table of contents.
-- **Left in phase 3:** the Dev UI screenshots for First steps, and the pages not yet brought to
-  the outline in section 3 (Deployment, and AI and agents). After launch, more recipes.
+- **Deployment (2026-12-27).** The five pages gained quick starts, configuration, testing,
+  coming from, captured errors and related pages; Kubernetes grew from a table to a page that
+  explains the probes, the drain, the container and the settings. The image was built and run
+  with compose for the page, and `deploy.sh`, kustomize and native-build errors were captured.
+  Doing so found two gaps, both fixed with tests: `marlin add deployment` skipped
+  `compose.yaml` when the app had a Dockerfile, and a service added later never reached the dev
+  overlay's `secrets.env`. The kind quick start wasn't run (no kind on the machine); it
+  follows `scripts/deploy-check.sh`.
+- **Left in phase 3:** the Dev UI screenshots for First steps, and the AI and agents pages. After
+  launch, more recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

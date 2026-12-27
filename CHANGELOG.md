@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Deployment pages follow the docs outline (ADR 0071, phase 3):** each has a quick start,
+  configuration, testing, a comparison with Spring Boot and NestJS, errors captured from real
+  runs, and related pages. The Kubernetes page now explains the probes, the drain before a pod
+  stops, the locked-down container, resources and settings.
 - **A service added later reaches the dev overlay's settings:** after `marlin add redis` (or
   another service), `marlin add kubernetes` updated `k8s/overlays/dev/secrets.env.example` but
   never `secrets.env`, so `kubectl apply -k k8s/overlays/dev` started the app without
