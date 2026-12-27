@@ -217,7 +217,7 @@ gzipped uploads without compressing its answers.
 
 Every JSON answer to a GET or HEAD gets an `ETag`, a hash of its body. A request that sends it
 back in `If-None-Match` and would get the same body is answered `304 Not Modified`, with no
-body. The [TypeScript client's cache](../apis/typescript-client.md#unchanged-data) does this when it
+body. The [TypeScript client's cache](../apis/query-cache.md#unchanged-data) does this when it
 refreshes data, so unchanged data costs a request but no download.
 
 - Only `200` answers with a JSON type (`application/json` or `…+json`). Errors, files, streams

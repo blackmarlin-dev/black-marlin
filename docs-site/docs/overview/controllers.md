@@ -215,7 +215,7 @@ See [Validation & parameter binding](validation-and-binding.md) for the full lis
 
 ## Telling clients what a change refreshes
 
-The TypeScript client's [query cache](../apis/typescript-client.md#what-refreshes-after-a-change)
+The TypeScript client's [query cache](../apis/query-cache.md#what-refreshes-after-a-change)
 refreshes the GET routes under a path after a change under it. Where paths don't say it, tag the
 routes: `@Changes("stock")` on the route that changes data, `@Reads("stock")` on the routes that
 show it. On a controller, `@Reads` covers its GET routes and `@Changes` the others.

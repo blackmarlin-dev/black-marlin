@@ -19,6 +19,33 @@ keeps it in the browser's storage and sends it as `X-Device-Id` on every request
 `X-Marlin-Device`. Other clients send a random key of 22 to 128 letters, digits, `-` or `_` per
 device. The server keeps only a hash of the key.
 
+React Native has no `localStorage` and no browser details, so give the client storage and the
+native details, here from `react-native-device-info`:
+
+```ts
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import DeviceInfo from "react-native-device-info";
+import { Platform } from "react-native";
+
+const api = createClient({
+  baseUrl,
+  device: {
+    storage: AsyncStorage,
+    appVersion: DeviceInfo.getVersion(),
+    info: async () => ({
+      platform: Platform.OS,
+      osVersion: DeviceInfo.getSystemVersion(),
+      model: DeviceInfo.getModel(),
+      manufacturer: await DeviceInfo.getManufacturer(),
+      emulator: await DeviceInfo.isEmulator(),
+    }),
+  },
+});
+```
+
+`device: false` sends neither header. The key isn't a secret and proves nothing on its own: it
+tells the account's devices apart.
+
 `marlin add devices` writes `DevicesController`, which you can edit like your own code:
 
 | Route | What it does |

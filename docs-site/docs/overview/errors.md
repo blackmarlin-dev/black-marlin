@@ -209,7 +209,7 @@ public Order find(@Param UUID id) throws OrderNotFound {
 - **The TypeScript client** exports `errors`, so `ApiError.is(e, errors.OrderNotFound)` matches
   it ([frontend client](../apis/typescript-client.md#errors-a-route-declares)).
 - **`marlin contract check --requested`** warns when the contract lists a 4xx the route won't give
-  ([API contracts](../apis/openapi.md#check-backend-progress-against-the-contract)).
+  ([API contracts](../apis/openapi.md#check-the-backend-against-the-contract)).
 
 A mapper decides its status when it runs, so its exceptions are listed with the mapper's name but
 not as a response or in the client's `errors`. Exceptions with neither a status nor a mapper

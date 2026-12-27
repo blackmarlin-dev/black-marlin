@@ -142,7 +142,7 @@ public Product product(@Param long id) {
 With live changes on (`marlin.client.changes.enabled: true`), each eviction is also sent to the
 TypeScript client's caches as a tag named after the cache. Screens that show routes with
 `@Reads("products")` refresh when `@CacheEvict("products")` runs, on any instance and from any
-code, routes or jobs. See [Changes made elsewhere](../apis/typescript-client.md#changes-made-elsewhere).
+code, routes or jobs. See [Changes made elsewhere](../apis/query-cache.md#changes-made-elsewhere).
 
 ## Using caches directly
 
