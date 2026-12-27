@@ -106,24 +106,24 @@ class EventStreamsTest {
     @Test
     void aStreamRouteReturnsNothing() {
         app("@Get(\"/feed\") public String feed(EventStream stream) { return \"x\"; }")
-            .assertError("feed opens an event stream, so its answer is the events it sends.", "Make it return void");
+            .assertError("Live.feed opens an event stream, so its answer is the events it sends.", "Make it return void");
     }
 
     @Test
     void aRouteOpensOneStream() {
         app("@Get(\"/feed\") public void feed(EventStream one, EventStream two) {}")
-            .assertError("feed takes two EventStream parameters.", "remove the second");
+            .assertError("Live.feed takes two EventStream parameters.", "remove the second");
     }
 
     @Test
     void aStreamAlwaysAnswers200() {
         app("@Get(\"/feed\") @Status(201) public void feed(EventStream stream) {}")
-            .assertError("@Status on feed has no effect: an event stream always answers 200.", "Remove @Status");
+            .assertError("@Status on Live.feed has no effect: an event stream always answers 200.", "Remove @Status");
     }
 
     @Test
     void aStreamReadsNoBody() {
         app("record Filter(String tag) {}\n@Get(\"/feed\") public void feed(@Body Filter filter, EventStream stream) {}")
-            .assertError("feed opens an event stream, so it can't read a request body.", "@Param or @Query");
+            .assertError("Live.feed opens an event stream, so it can't read a request body.", "@Param or @Query");
     }
 }
