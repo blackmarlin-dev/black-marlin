@@ -1057,8 +1057,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                         RoundElements.current(processingEnv, element));
                 }
             });
+            // A provider whose @Scheduled, @OnChange, @Leader, @Worker or @Consumer method failed a check isn't
+            // wired, though a module lists it: say only the error, not that it's unlisted.
             seenJobOwners.forEach((name, element) -> {
-                if (sawModule && !wiredJobOwners.contains(name)) {
+                if (sawModule && reported.isEmpty() && !wiredJobOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has scheduled jobs but no @Module lists it in providers,"
                             + " so they never run. Add it to a module's providers.",
@@ -1066,7 +1068,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             });
             seenChangeOwners.forEach((name, element) -> {
-                if (sawModule && !wiredChangeOwners.contains(name)) {
+                if (sawModule && reported.isEmpty() && !wiredChangeOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @OnChange methods but no @Module lists it in providers,"
                             + " so they never run. Add it to a module's providers.",
@@ -1074,7 +1076,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             });
             seenLeaderOwners.forEach((name, element) -> {
-                if (sawModule && !wiredLeaderOwners.contains(name)) {
+                if (sawModule && reported.isEmpty() && !wiredLeaderOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Leader methods but no @Module lists it in providers,"
                             + " so they never run. Add it to a module's providers.",
@@ -1082,7 +1084,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             });
             seenWorkerOwners.forEach((name, element) -> {
-                if (sawModule && !wiredWorkerOwners.contains(name)) {
+                if (sawModule && reported.isEmpty() && !wiredWorkerOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Worker methods but no @Module lists it in providers,"
                             + " so their jobs never run. Add it to a module's providers.",
@@ -1090,7 +1092,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             });
             seenConsumerOwners.forEach((name, element) -> {
-                if (sawModule && !wiredConsumerOwners.contains(name)) {
+                if (sawModule && reported.isEmpty() && !wiredConsumerOwners.contains(name)) {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Consumer methods but no @Module lists it in providers,"
                             + " so they never consume. Add it to a module's providers.",
@@ -1620,7 +1622,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     String source = type.getQualifiedName() + "#" + job.method().getSimpleName();
                     String other = jobNames.putIfAbsent(job.name(), source);
                     if (other != null && !other.equals(source)) {
-                        fail(job.method(), "Two jobs are named " + job.name() + ": " + other + " and " + source
+                        fail(job.method(), "Two jobs are named " + job.name() + ": " + shown(other) + " and " + shown(source)
                             + ". Give one another name with name = \"...\".");
                         continue;
                     }
@@ -1636,7 +1638,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     String source = type.getQualifiedName() + "#" + worker.method().getSimpleName();
                     String other = workerQueues.putIfAbsent(worker.queue(), source);
                     if (other != null && !other.equals(source)) {
-                        fail(worker.method(), "Queue " + worker.queue() + " has two workers: " + other + " and " + source
+                        fail(worker.method(), "Queue " + worker.queue() + " has two workers: " + shown(other) + " and " + shown(source)
                             + ". A queue has one worker method; give the other its own queue.");
                         continue;
                     }
@@ -1652,7 +1654,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     String source = type.getQualifiedName() + "#" + leader.method().getSimpleName();
                     String other = leaderNames.putIfAbsent(leader.name(), source);
                     if (other != null && !other.equals(source)) {
-                        fail(leader.method(), "Two @Leader methods use lock " + leader.name() + ": " + other + " and " + source
+                        fail(leader.method(), "Two @Leader methods use lock " + leader.name() + ": " + shown(other) + " and " + shown(source)
                             + ". Give one another name, so each has its own lock.");
                         continue;
                     }
@@ -1668,7 +1670,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     String source = type.getQualifiedName() + "#" + listener.method().getSimpleName();
                     String other = changeNames.putIfAbsent(listener.name(), source);
                     if (other != null && !other.equals(source)) {
-                        fail(listener.method(), "Two @OnChange listeners are named " + listener.name() + ": " + other + " and " + source
+                        fail(listener.method(), "Two @OnChange listeners are named " + listener.name() + ": " + shown(other) + " and " + shown(source)
                             + ". Give one another name with @OnChange(name = \"...\"): its position is saved under the name.");
                         continue;
                     }
@@ -1693,7 +1695,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     String key = consumer.event().topic() + " in " + (consumer.group().isEmpty() ? "the app's group" : "group " + consumer.group());
                     String other = consumerGroups.putIfAbsent(key, source);
                     if (other != null && !other.equals(source)) {
-                        fail(consumer.method(), other + " and " + source + " both consume " + key + ", so each would get only some"
+                        fail(consumer.method(), shown(other) + " and " + shown(source) + " both consume " + key + ", so each would get only some"
                             + " of the events. Give one its own group = \"...\".");
                         continue;
                     }
@@ -3946,6 +3948,11 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     private static String guardList(List<String> expressions) {
         return expressions.isEmpty() ? "List.of()" : "List.of(" + String.join(", ", expressions) + ")";
+    }
+
+    /** com.example.shop.Feed#read as Feed.read, for messages. */
+    static String shown(String source) {
+        return source.replaceAll("\\b[a-z]\\w*\\.", "").replace('#', '.');
     }
 
     static String simple(String qualified) {

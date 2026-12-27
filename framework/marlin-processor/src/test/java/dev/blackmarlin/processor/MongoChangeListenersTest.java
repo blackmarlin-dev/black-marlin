@@ -121,7 +121,7 @@ class MongoChangeListenersTest {
                 @OnChange(name = "orders") public void mail(DocumentChange<Order> change) {}
             }
             """);
-        Compilation.compile(sources).assertError("Two @OnChange listeners are named orders: shop.OrderAudit#audit and shop.OrderMail#mail",
+        Compilation.compile(sources).assertError("Two @OnChange listeners are named orders: OrderAudit.audit and OrderMail.mail",
             "Give one another name with @OnChange(name = \"...\")");
     }
 
