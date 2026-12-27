@@ -102,7 +102,9 @@ Give each app its own connections with `marlin add ... --project all`, rather th
 
 Use libraries for code the apps share: event and request records, gRPC contracts, clients of another service, and services such as `AuthService`.
 
-When `marlin dev` runs several apps, each app learns the others' addresses as `marlin.discovery.services.<name>`, so a client with `service: billing` reaches the `billing` app. See [service discovery](../microservices/service-discovery.md).
+When `marlin dev` runs several apps, each app learns the others' addresses as `marlin.discovery.services.<name>`, so a client with `service: billing` reaches the `billing` app. `marlin g client billing` in another app of the workspace writes `service: billing` for you, with an address in `application-test.yml` that a test which calls billing points at a `StubServer`. See [service discovery](../microservices/service-discovery.md).
+
+Event records the apps share go in a library too: `marlin g event order-placed` in `libs/events` compiles it against marlin-kafka without a broker of its own, and `marlin g consumer invoicing --event OrderPlaced` in an app that uses the library finds the record there.
 
 ## Docker images and Kubernetes
 
