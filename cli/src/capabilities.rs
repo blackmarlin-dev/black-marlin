@@ -504,8 +504,33 @@ fn find(name: &str) -> Result<&'static Capability> {
         bail!("'{name}' is planned but not built yet. It arrives once it ships in the framework.");
     }
     let known: Vec<&str> = CAPABILITIES.iter().map(|c| c.name).collect();
-    bail!("unknown capability '{name}'. Available: {}; deployment files: {}.", known.join(", "),
+    let guess = closest(name, &known).map(|c| format!(" Did you mean {c}?")).unwrap_or_default();
+    bail!("unknown capability '{name}'.{guess} Available: {}; deployment files: {}.", known.join(", "),
         crate::deploy::TARGETS[..6].join(", "))
+}
+
+/// The capability a mistyped or longer name most likely meant: `mongodb` is `mongo`, `queu` is
+/// `queue`, `redsi` is `redis`.
+fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+    let name = name.to_lowercase();
+    let aliases = [("postgresql", "postgres"), ("pg", "postgres"), ("oauth", "oauth2"), ("auth", "security")];
+    if let Some((_, to)) = aliases.iter().find(|(from, _)| *from == name) {
+        return known.iter().copied().find(|k| k == to);
+    }
+    known
+        .iter()
+        .copied()
+        .filter(|k| k.len() >= 3 && name.len() >= 3 && (name.starts_with(k) || k.starts_with(&name)))
+        .max_by_key(|k| k.len())
+        .or_else(|| {
+            known
+                .iter()
+                .copied()
+                .map(|k| (crate::config_cmd::distance(&name, k), k))
+                .filter(|(d, k)| *d <= 2 && *d < k.len())
+                .min_by_key(|(d, _)| *d)
+                .map(|(_, k)| k)
+        })
 }
 
 /// Capabilities that connect an app to a service, which `marlin add` refuses in a library.
