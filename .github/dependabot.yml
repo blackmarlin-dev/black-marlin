@@ -11,6 +11,11 @@ updates:
     groups:
       gradle-minor-and-patch:
         update-types: [minor, patch]
+    # Helidon's next major line (27) needs Java 27; Marlin's baseline is Java 25 (ADR 0005).
+    # Take this out when the baseline moves.
+    ignore:
+      - dependency-name: "io.helidon*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: cargo
     directory: /cli
