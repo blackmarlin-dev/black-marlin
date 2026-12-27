@@ -2672,6 +2672,12 @@ public final class MarlinProcessor extends AbstractProcessor {
             if (inherited == null && appDefault) {
                 return Access.appDefault();
             }
+            if (inherited == null && (annotation(method, VERIFY_WEBHOOK) != null || annotation(controller, VERIFY_WEBHOOK) != null)) {
+                fail(method, route + " (" + controller.getSimpleName() + "." + method.getSimpleName() + ") receives webhooks,"
+                    + " and their senders don't sign in. Add @Public to the route or to " + controller.getSimpleName()
+                    + "; @VerifyWebhook checks the signature, which proves the sender.");
+                return null;
+            }
             if (inherited == null) {
                 fail(method, route + " (" + controller.getSimpleName() + "." + method.getSimpleName() + ") doesn't say who may"
                     + " call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...)"
