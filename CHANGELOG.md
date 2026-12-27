@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Test an API that takes Auth0 or Keycloak tokens with real tokens:**
+  `StubOidcProvider.accessToken(user, audience)` signs an access token with the stub's key, so an
+  app whose `auth.issuer-uri` is the stub checks it the way it checks the provider's: discovery,
+  signature, issuer, audience, expiry, and the roles and permissions claims you map.
 - **A duplicate's 409 reads as words, or as your own message:** "Another bookmark already has
   this owner ID and URL." instead of "Another Bookmark already has this ownerId and url", on
   Postgres and MongoDB, and `@Unique(message = "You've already saved this link.")` replaces it.
