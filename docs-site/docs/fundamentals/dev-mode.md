@@ -187,8 +187,8 @@ The workspace is built so that switching it on by mistake can't hurt anything:
 marlin:
   dev:
     console:
-      enabled: true    # on with the Dev UI in dev; false removes the SQL section and its routes
-      writes: false    # true: insert, update, delete and DDL too, committed when you say so
+      enabled: true    # on with the Dev UI in dev; false removes the SQL section
+      writes: false    # true: insert, update, delete and DDL too, committed when you say
       timeout: 5s
       max-rows: 500
 ```
@@ -269,7 +269,7 @@ The browser follows the SQL workspace's rules, plus a few of its own:
 marlin:
   dev:
     documents:
-      enabled: true       # on with the Dev UI in dev; false removes the Browse tab and its routes
+      enabled: true       # on with the Dev UI in dev; false removes the Browse tab
       timeout: 5s
       max-documents: 50   # at most 500
 ```
@@ -333,7 +333,25 @@ another site can't trigger them. None of these routes, and no log buffer, exist 
 `marlin-dev` should be `runtimeOnly` and is meant for development; leave it out of production
 images.
 
-## Coming next
+## Not in dev mode yet
 
-In-JVM live reload (class-loader swap), Dev Services (PostgreSQL started automatically in a
-container when no URL is configured), and continuous testing.
+A restart rebuilds and starts the JVM again; there's no reloading of changed classes in place.
+`marlin dev` doesn't start a database for you: `docker compose up -d postgres` starts the one
+in the `compose.yaml` that `marlin add docker` writes ([Docker](../deployment/docker.md)). It
+doesn't rerun tests on save either; run `marlin test`.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| DevTools restart | `nest start --watch` | `marlin dev` |
+| springdoc's `/swagger-ui.html` | `@nestjs/swagger`'s `SwaggerModule` | `/docs`, from `marlin add openapi` |
+| Actuator endpoints in a browser | — | The Dev UI at `/_marlin` |
+| `spring.profiles.active=dev` | `NODE_ENV=development` | The `dev` profile, which `marlin dev` sets |
+
+## Related pages
+
+- [Configuration](../overview/configuration.md): profiles and `.env`
+- [Health and shutdown](health-and-shutdown.md): how a restart drains requests
+- [OpenAPI](../apis/openapi.md): the spec behind `/docs`
+- [Logging](../techniques/logging.md): the logs the Dev UI keeps

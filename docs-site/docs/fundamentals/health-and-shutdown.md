@@ -2,7 +2,10 @@
 title: Health and graceful shutdown
 ---
 
-# Health and graceful shutdown
+# Health checks and graceful shutdown
+
+Every app answers Kubernetes' liveness and readiness probes, runs your own checks for the services
+it depends on, and stops without cutting requests off. Nothing to install: it's in core.
 
 ## Health endpoints
 
@@ -18,7 +21,16 @@ Otherwise they answer 503. `/health/live` runs no checks, so a slow database mak
 unready rather than getting it restarted.
 
 ```json
-{"status":"DOWN","checks":{"db":{"status":"DOWN","durationMs":2003,"reason":"the database didn't answer within 2 s"}}}
+{
+  "status": "DOWN",
+  "checks": {
+    "db": {
+      "status": "DOWN",
+      "durationMs": 2003,
+      "reason": "the database didn't answer within 2 s"
+    }
+  }
+}
 ```
 
 Health routes ignore the global prefix and skip global interceptors. The request logger writes
@@ -29,6 +41,12 @@ them at DEBUG, so probes don't fill the log.
 Implement `HealthCheck` on any provider. Black Marlin finds every provider that implements it:
 
 ```java
+package com.example.shop.broker;
+
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.core.health.Health;
+import dev.blackmarlin.core.health.HealthCheck;
+
 @Injectable
 public class BrokerHealth implements HealthCheck {
 
@@ -40,7 +58,9 @@ public class BrokerHealth implements HealthCheck {
 
     @Override
     public Health check() {
-        return broker.ping() ? Health.up().with("queued", broker.queued()) : Health.down("broker unreachable");
+        return broker.ping()
+            ? Health.up().with("queued", broker.queued())
+            : Health.down("broker unreachable");
     }
 }
 ```
@@ -71,8 +91,8 @@ On Ctrl+C, `SIGTERM` (`docker stop`, a Kubernetes pod deletion) or `RunningApp.s
    them.
 
 ```text
-11:20:41.002  INFO    marlin                    Shutting down: finishing 2 requests (up to 10 s)
-11:20:41.310  INFO    marlin                    Stopped in 308 ms
+11:20:41.002  INFO    marlin    Shutting down: finishing 2 requests (up to 10 s)
+11:20:41.310  INFO    marlin    Stopped in 308 ms
 ```
 
 `marlin dev` restarts your app the same way, so a restart doesn't cut a request off midway.
@@ -119,3 +139,50 @@ readinessProbe:
   periodSeconds: 5
 terminationGracePeriodSeconds: 30   # more than drain-delay plus shutdown-grace
 ```
+
+## Testing
+
+A check is a plain class, so test it with `new`:
+
+```java
+@Test
+void anUnreachableBrokerIsDown() {
+    var health = new BrokerHealth(new UnreachableBroker()).check();
+
+    assertFalse(health.isUp());
+}
+```
+
+To check that it takes the app out of rotation, override the broker in a `TestApp` and ask
+`/health/ready`. The `test` profile shows each check's details:
+
+```java
+@Test
+void anUnreachableBrokerMakesTheAppUnready() {
+    try (TestApp app = TestApp.builder(AppModule.class)
+            .override(Broker.class, new UnreachableBroker())
+            .start()) {
+        var ready = app.client().get("/health/ready");
+
+        assertEquals(503, ready.status());
+        assertTrue(ready.body().contains("broker unreachable"));
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot (Actuator) | NestJS (Terminus) | Black Marlin |
+| --- | --- | --- |
+| `/actuator/health/liveness`, `/readiness` | Routes you add with `@HealthCheck()` | `/health/live`, `/health/ready`, built in |
+| `HealthIndicator` | `HealthIndicator` | `HealthCheck`, found among your providers |
+| `management.endpoint.health.show-details` | — | `marlin.health.details` |
+| `server.shutdown: graceful` | `app.enableShutdownHooks()` | Always on; `marlin.server.shutdown-grace` |
+| `SmartLifecycle.stop()`, `@PreDestroy` | `onModuleDestroy()` | `Lifecycle.onStop()` |
+
+## Related pages
+
+- [HTTP servers](servers.md): ports and the other server settings
+- [Kubernetes](../deployment/kubernetes.md): the probes `marlin add kubernetes` writes
+- [Ops](../techniques/ops.md): metrics and the ops view
+- [Dev mode](dev-mode.md): the Dev UI's Health section

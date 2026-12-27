@@ -100,4 +100,32 @@ isn't a config record, the build points you to the compact constructor instead.
   couldn't reach it. Records declared inside a method aren't seen by the build at all, so give
   them their own file or put them in a class.
 
-The decision and what was left out (setters, Lombok, collection adders) are in ADR 0067.
+## Coming from Lombok
+
+| Lombok | Black Marlin |
+| --- | --- |
+| `@Builder` on a class or record | `@Builder` on a record; the builder is `OrderBuilder.builder()` |
+| `@With` | `@With`, plus `implements OrderWith` on the record |
+| `@Builder(toBuilder = true)` | `order.toBuilder()`, when the record has both |
+| `@Builder.Default` | The record's compact constructor |
+| `@Singular` adders | Not generated: set the whole list |
+
+Lombok changes your class inside the compiler. Marlin writes ordinary source files you can open,
+read and step into, so it needs no IDE plugin.
+
+## When it fails
+
+| Mistake | Error |
+| --- | --- |
+| `@With` without the `implements` clause | ``Order has @With, so it implements OrderWith, the generated interface its withers come from: record Order(...) implements OrderWith { }. Or run `marlin g with Order`.`` |
+| `@Default` on a builder record | `@Default on Order.quantity is config text, for @Config records. Make it Integer, so an unset value is null, and set the default in its compact constructor: public Order { if (quantity == null) quantity = ...; }` |
+| A private record | ``Order is private, so the classes @Builder generates can't reach it. Make it package-private (drop `private`).`` |
+| A `@NotNull` component left unset | `Order.customer is @NotNull: call customer(...) before build().`, thrown by `build()` |
+
+## Related pages
+
+- [Validation and binding](../overview/validation-and-binding.md): constraints such as `@NotNull`
+- [Compile-time wiring](compile-time-wiring.md): the other files the processor writes
+- [Configuration](../overview/configuration.md): `@Config` records and `@Default`
+- ADR 0067 in the repository: the decision, and what was left out (setters, Lombok, collection
+  adders)
