@@ -1699,7 +1699,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     String other = consumerGroups.putIfAbsent(key, source);
                     if (other != null && !other.equals(source)) {
                         fail(consumer.method(), shown(other) + " and " + shown(source) + " both consume " + key + ", so each would get only some"
-                            + " of the events. Give one its own group = \"...\".");
+                            + " of the events. Give one its own group: @Consumer(group = \"" + groupFor(type) + "\").");
                         continue;
                     }
                     if (annotation(consumer.method(), A + "UseGuards") != null) {
@@ -4050,6 +4050,12 @@ public final class MarlinProcessor extends AbstractProcessor {
 
     private static String guardList(List<String> expressions) {
         return expressions.isEmpty() ? "List.of()" : "List.of(" + String.join(", ", expressions) + ")";
+    }
+
+    /** A group name for a second consumer of a topic, from its class: AuditConsumer is "audit". */
+    private static String groupFor(TypeElement type) {
+        String name = type.getSimpleName().toString().replaceAll("(Consumer|Listener|Handler)$", "");
+        return (name.isEmpty() ? type.getSimpleName().toString() : name).replaceAll("([a-z0-9])([A-Z])", "$1-$2").toLowerCase();
     }
 
     /** com.example.shop.Feed#read as Feed.read, for messages. */

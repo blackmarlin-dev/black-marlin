@@ -220,6 +220,13 @@ class KafkaEventsTest {
     }
 
     @Test
+    void aConsumerOfAJdkTypeIsToldToTakeAnEventRecord() {
+        billing("@Consumer public void on(String text) {}")
+            .assertError("Billing.on takes String, which has no @Event, so there's no topic to read. A consumer takes a record"
+                + " with @Event(\"topic\"): write one with `marlin g event <name>`, and take it instead of String.");
+    }
+
+    @Test
     void aConsumerOfOneRecordOfASealedEventTakesTheInterface() {
         compile("OrderEvent", """
             @Event("orders")
@@ -242,7 +249,7 @@ class KafkaEventsTest {
     @Test
     void twoConsumersOfOneTopicNeedTheirOwnGroups() {
         billing("@Consumer public void on(OrderPlaced event) {}\n@Consumer public void again(OrderPlaced event) {}")
-            .assertError("both consume orders.placed in the app's group", "Give one its own group");
+            .assertError("both consume orders.placed in the app's group", "Give one its own group: @Consumer(group = \"billing\").");
     }
 
     @Test
