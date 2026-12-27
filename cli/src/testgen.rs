@@ -1010,7 +1010,13 @@ fn controller_tests(meta: &Value, controller: &str, notes: &mut Vec<String>) -> 
                     let record = type_ref(&returned, &mut imports);
                     let parent = create["path"].as_str().unwrap_or("/");
                     let form = create["bodyMedia"].as_str().is_some_and(|m| m != "application/json");
-                    let call = request("POST", &create_who.expr, &java_string(parent), body.as_deref(), form);
+                    // The create route's own requirements apply to the setup call too, or it answers 400.
+                    let mut create_client = create_who.expr.clone();
+                    if create["idempotent"]["required"].as_bool().unwrap_or(false) {
+                        imports.insert("java.util.UUID".into());
+                        create_client.push_str(".withHeader(\"Idempotency-Key\", UUID.randomUUID().toString())");
+                    }
+                    let call = request("POST", &create_client, &java_string(parent), body.as_deref(), form);
                     setup.push_str(&format!("        {record} created = {call}.json({record}.class);\n"));
                     path_values.insert(name.clone(), format!("created.{name}()"));
                     blocker = blocker.or(create_who.blocker);
@@ -1392,7 +1398,8 @@ mod tests {
         ), "{source}");
         assert!(source.contains("assertNotNull(response.json(Order.class));") && source.contains("import com.acme.orders.Order;"), "{source}");
         // The id comes from a created order.
-        assert!(source.contains("Order created = client.as(TestUser.of(\"test-user\").roles(\"CLERK\")).post(\"/orders\", validCreateOrder()).json(Order.class);"), "{source}");
+        // The create route needs an Idempotency-Key, so the call that makes an order for GET needs it too.
+        assert!(source.contains("Order created = client.as(TestUser.of(\"test-user\").roles(\"CLERK\")).withHeader(\"Idempotency-Key\", UUID.randomUUID().toString()).post(\"/orders\", validCreateOrder()).json(Order.class);"), "{source}");
         assert!(source.contains(".get(\"/orders/\" + created.id());"), "{source}");
         // Validation tests break one field.
         assert!(source.contains("body.put(\"customerEmail\", \"not-an-email\");"), "{source}");
