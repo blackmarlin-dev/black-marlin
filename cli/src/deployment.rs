@@ -299,12 +299,13 @@ pub fn add_to_workspace(root: &Path, force: bool, dry_run: bool) -> Result<Outpu
     Ok(Output::new(json, text))
 }
 
-/// The Dockerfile when it's missing, and the Kubernetes files, written or brought up to date. The
-/// lines of each step that matter here: what was written, deleted or kept.
+/// The Dockerfile when it's missing, compose.yaml for the app's services, and the Kubernetes
+/// files, written or brought up to date (files you've edited are kept). The lines of each step that matter here: what was
+/// written, deleted or kept.
 fn app_files(project: &Project, force: bool, dry_run: bool, workspace_too: bool) -> Result<String> {
     let mut text = String::new();
     let wanted = |line: &&str| !line.starts_with("Next:") && !line.starts_with("Up to date:");
-    if !project.root.join("Dockerfile").is_file() {
+    if !project.root.join("Dockerfile").is_file() || deploy::has_compose_services(project) {
         let out = deploy::add_in(project, "docker", force, dry_run, workspace_too)?;
         text.extend(out.text.lines().filter(wanted).map(|l| format!("{l}\n")));
     }
@@ -1048,6 +1049,31 @@ mod tests {
             .unwrap()
             .status;
         assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn services_added_after_the_dockerfile_reach_compose_yaml() {
+        let root = temp("compose");
+        app(&root, "shop", true);
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "init"]);
+        let project = Project::load(&root).unwrap();
+        let out = add_to_app(&project, false, false).unwrap();
+        let compose = std::fs::read_to_string(root.join("compose.yaml")).unwrap_or_default();
+        assert!(compose.contains("postgres:"), "{}", out.text);
+        assert_eq!(std::fs::read_to_string(root.join("Dockerfile")).unwrap(), "FROM scratch\n");
+        // Redis later: compose.yaml is brought up to date, as k8s/ is.
+        let build = std::fs::read_to_string(root.join("build.gradle.kts")).unwrap();
+        let build = build.replace("dependencies {\n", "dependencies {\n    implementation(\"dev.blackmarlin:marlin-redis\")\n");
+        std::fs::write(root.join("build.gradle.kts"), build).unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "redis"]);
+        let project = Project::load(&root).unwrap();
+        let out = add_to_app(&project, false, false).unwrap();
+        let compose = std::fs::read_to_string(root.join("compose.yaml")).unwrap();
+        assert!(compose.contains("redis:") && compose.contains("postgres:"), "{}", out.text);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
