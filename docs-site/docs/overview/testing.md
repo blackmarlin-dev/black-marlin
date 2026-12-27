@@ -143,7 +143,7 @@ classpath. `start(config)` returns the config the app needs to reach the resourc
 
 ## Event streams
 
-`client.events(path)` opens a route's [server-sent events](../techniques/server-sent-events.md#in-tests), and
+`client.events(path)` opens a route's [server-sent events](../techniques/server-sent-events.md#testing), and
 `next()` waits for each one.
 
 ## Without JUnit's extension

@@ -4,35 +4,124 @@ title: Files
 
 # Files
 
-Send files and large responses as streams, take uploads and forms, keep files on disk or in S3
-with one API, and limit the size of request bodies.
+Send files and large responses as streams, take uploads and forms, and keep files on disk or in
+S3 behind one `Storage` API. Use it for avatars, attachments, exports and imports: anything
+larger than a JSON field.
 
-## Sending a file
+## Quick start
 
-Return a `Download` from a route:
+```bash
+marlin add storage
+```
+
+```text
+Updated build.gradle.kts
+Updated src/main/resources/application.yml
+Updated src/main/resources/application-test.yml
+Updated .env.example
+Created src/main/java/com/example/shelf/storage/StorageModule.java
+Updated src/main/java/com/example/shelf/AppModule.java
+Updated .gitignore
+```
+
+`storage/StorageModule` provides `Storage`, with files in `storage/files` until you configure S3.
+A form record, a controller that stores the upload and serves it back, and a module that imports
+`StorageModule`:
 
 ```java
+package com.example.shelf.avatars;
+
+import dev.blackmarlin.core.http.Upload;
+import dev.blackmarlin.validation.ContentType;
+import dev.blackmarlin.validation.MaxSize;
+import dev.blackmarlin.validation.NotNull;
+
+public record AvatarForm(
+    @NotNull @MaxSize("2MB") @ContentType({"image/png", "image/jpeg", "image/webp"})
+    Upload image) {
+}
+```
+
+```java
+package com.example.shelf.avatars;
+
+import dev.blackmarlin.annotations.Authenticated;
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Form;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Status;
+import dev.blackmarlin.core.access.CurrentUser;
+import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.http.Download;
+import dev.blackmarlin.storage.Storage;
 
 @Authenticated
-@Controller("/invoices")
-public class InvoicesController {
+@Controller("/avatars")
+public class AvatarsController {
 
-    private final InvoiceFiles invoices;   // your own service that renders PDFs
+    private final Storage storage;
 
-    public InvoicesController(InvoiceFiles invoices) {
-        this.invoices = invoices;
+    public AvatarsController(Storage storage) {
+        this.storage = storage;
     }
 
-    @Get("/{id}.pdf")
-    public Download invoice(@Param UUID id) {
-        return Download.file(invoices.pdfPath(id)).filename("invoice-" + id + ".pdf");
+    @Post
+    @Status(204)
+    public void upload(@CurrentUser Principal caller, @Form AvatarForm form) {
+        storage.put(key(caller), form.image());   // replaces the caller's last avatar
+    }
+
+    @Get("/me")
+    public Download mine(@CurrentUser Principal caller) {
+        return storage.download(key(caller));      // 404 until there's one
+    }
+
+    private static String key(Principal caller) {
+        return "avatars/" + caller.subject();
     }
 }
 ```
 
-Marlin sends the file as it reads it, so a large file never sits in memory whole. A `Download`
-can come from four sources:
+```java
+package com.example.shelf.avatars;
+
+import com.example.shelf.storage.StorageModule;
+import dev.blackmarlin.annotations.Module;
+
+@Module(imports = StorageModule.class, controllers = AvatarsController.class)
+public final class AvatarsModule {
+}
+```
+
+Import `AvatarsModule` in `AppModule`. A browser posts the form as `multipart/form-data`; a file
+that isn't a PNG, JPEG or WebP, or is over 2 MB, is refused before it's stored.
+
+## Sending a file
+
+Return a `Download` from a route. This one writes a CSV export as it's sent, so it never sits in
+memory whole:
+
+```java
+@Get("/export.csv")
+public Download exportCsv(@CurrentUser Principal caller) {
+    List<Bookmark> rows = service.findAll(caller.subject());
+    return Download.stream("text/csv", -1, out -> {
+        var csv = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
+        csv.println("url,title");
+        for (Bookmark row : rows) {
+            csv.println(quoted(row.url()) + "," + quoted(row.title()));
+        }
+        csv.flush();
+    }).filename("bookmarks.csv");
+}
+
+private static String quoted(String value) {
+    return "\"" + value.replace("\"", "\"\"") + "\"";
+}
+```
+
+A `Download` can come from four sources:
 
 | Source | Use it for | Range requests |
 | --- | --- | --- |
@@ -76,41 +165,8 @@ In OpenAPI, a route that returns `Download` is documented with an
 
 ## Uploads and forms
 
-Describe the form as a record and bind it with `@Form`:
-
-```java
-import dev.blackmarlin.annotations.Form;
-import dev.blackmarlin.core.http.Upload;
-import dev.blackmarlin.validation.*;
-
-public record NewAvatar(
-    @NotBlank @Size(max = 80) String caption,
-    @NotNull @MaxSize("5MB") @ContentType({"image/png", "image/jpeg", "image/webp"}) Upload image) {
-}
-
-@Authenticated
-@Controller("/avatars")
-public class AvatarsController {
-
-    private static final Path AVATARS_DIR = Path.of("data/avatars");
-
-    private final Avatars avatars;   // your own repository
-
-    public AvatarsController(Avatars avatars) {
-        this.avatars = avatars;
-    }
-
-    @Post
-    @Status(201)
-    public Avatar upload(@Form NewAvatar form, @CurrentUser User user) {
-        Path target = AVATARS_DIR.resolve(user.id() + "." + form.image().extension());
-        Path saved = form.image().transferTo(target);
-        return avatars.save(user, form.caption(), saved);
-    }
-}
-```
-
-The build generates the code that reads the form (`NewAvatar_Form`), so there's no reflection.
+Describe the form as a record, as `AvatarForm` above, and bind it with `@Form`. The build
+generates the code that reads it (`AvatarForm_Form`), so there's no reflection.
 
 ### Component types
 
@@ -187,54 +243,12 @@ a `@Form` route is documented as `multipart/form-data` when it takes files, and
 
 `marlin-storage` keeps files by key on local disk, in an S3 bucket or in memory, behind one
 `Storage` interface. Code written against it runs on each of them, so an app can keep files in a
-folder during development and in S3 in production by changing config. `marlin add storage` adds
-it, with this module:
+folder during development and in S3 in production by changing configuration. The
+`StorageModule` that `marlin add storage` writes provides it with
+`Storage.fromConfig(config, "files")`, which reads the settings under `marlin.storage.files`.
+For a second storage, such as one for exports, provide another with its own name.
 
-```java
-@Module(exports = Storage.class)
-public final class StorageModule {
-
-    @Provides
-    static Storage storage(Config config) {
-        return Storage.fromConfig(config, "files");   // settings under marlin.storage.files
-    }
-}
-```
-
-### Storing and serving files
-
-```java
-public record AvatarForm(@MaxSize("2MB") @ContentType("image/*") Upload image) {
-}
-
-@Controller("/users")
-public class UserAvatarsController {
-
-    private final Storage storage;   // from the provider above
-    private final Users users;       // your own repository
-
-    public UserAvatarsController(Storage storage, Users users) {
-        this.storage = storage;
-        this.users = users;
-    }
-
-    @Put("/{id}/avatar")
-    @Authenticated
-    public void upload(@Param UUID id, @Form AvatarForm form) {
-        // such as avatars/2026/12/18/<uuid>.png
-        String key = Keys.unique("avatars", form.image().extension());
-        storage.put(key, form.image());
-        users.setAvatarKey(id, key);
-    }
-
-    @Get("/{id}/avatar")
-    @Public
-    public Download avatar(@Param UUID id) {
-        // 404 when missing; Range requests and 304s work
-        return storage.download(users.avatarKey(id));
-    }
-}
-```
+### Storing and reading files
 
 | Method | Does |
 | --- | --- |
@@ -300,15 +314,15 @@ S3 errors name the setting to fix: a wrong secret, a missing bucket or a bucket 
 through the app:
 
 ```java
-@Post("/{id}/avatar-upload")
-@Authenticated
-public PresignedUpload avatarUpload(@Param UUID id) {
-    return storage.uploadUrl("avatars/" + id + ".png", "image/png", Duration.ofMinutes(10));
+@Post("/upload-link")
+public PresignedUpload uploadLink(@CurrentUser Principal caller) {
+    return storage.uploadUrl(key(caller), "image/png", Duration.ofMinutes(10));
 }
 ```
 
 ```js
-const { url, method, headers } = await fetch(`/users/${id}/avatar-upload`, { method: 'POST' }).then(r => r.json());
+const { url, method, headers } = await fetch('/avatars/upload-link', { method: 'POST' })
+  .then(r => r.json());
 await fetch(url, { method, headers, body: file });   // must send the signed Content-Type
 ```
 
@@ -320,21 +334,6 @@ await fetch(url, { method, headers, body: file });   // must send the signed Con
   stored only with the `Content-Type` it was signed for, up to `max-upload-size`, and answers
   204. Without a `signing-key`, nothing is served there.
 
-### Health and tests
-
-- `/health/ready` checks each storage under its name: a local storage that its folder is
-  writable, an S3 storage that its bucket answers.
-- `marlin add storage` makes tests keep files in memory (`type: memory` in
-  `application-test.yml`).
-- When a test profile uses `type: s3`, marlin-testcontainers starts an S3 server (RustFS) in
-  Docker, creates the bucket, and points the storage at it. Set
-  `marlin.test.storage.enabled: false` to keep your own endpoint.
-- `TestClient.postForm(path, fields)` posts a form with files:
-
-```java
-client.postForm("/avatars", Map.of("image", TestClient.file("me.png", "image/png", bytes)));
-```
-
 ### Signing other AWS calls
 
 `SigV4` (`dev.blackmarlin.aws`, in marlin-aws, which marlin-storage brings) signs requests for
@@ -342,7 +341,8 @@ any AWS API, with credentials from the same chain S3 uses. With marlin-client:
 
 ```java
 SigV4 aws = new SigV4(AwsCredentialsProvider.standard(), "eu-west-1", "sqs");
-Http sqs = Http.builder().baseUrl("https://sqs.eu-west-1.amazonaws.com").intercept(aws.interceptor()).build();
+Http sqs = Http.builder().baseUrl("https://sqs.eu-west-1.amazonaws.com")
+    .intercept(aws.interceptor()).build();
 ```
 
 ## Request body size
@@ -362,17 +362,146 @@ marlin:
 ### Reading a large body as a stream
 
 `ctx.bodyStream()` reads the body as it arrives instead of holding it in memory. The same limit
-applies, and the body can be read only once:
+applies, and the body can be read only once. Here it goes straight into storage:
 
 ```java
-@Put("/imports/{id}")
-@Authenticated
-public void upload(@Param UUID id, Context ctx) throws IOException {
+@Put("/original")
+@Status(204)
+public void original(@CurrentUser Principal caller, Context ctx) throws IOException {
     try (InputStream in = ctx.bodyStream()) {
-        imports.save(id, in);   // imports: the controller's own service
+        storage.put(key(caller) + "-original", in, -1, "image/png");
     }
 }
 ```
 
 `ctx.bodyStream(limit, setting)` gives a route its own limit. A body over it is refused with 413,
 naming `setting` as the key to raise.
+
+## Testing
+
+`marlin add storage` makes tests keep files in memory (`type: memory` in `application-test.yml`).
+`TestClient.postForm` posts a form, and `TestClient.file` makes a file for it:
+
+```java
+package com.example.shelf.avatars;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class AvatarsTest {
+
+    // The first bytes of a PNG file: enough for the type check, which reads them.
+    static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+
+    @Test
+    void storesTheUploadAndServesItBack(TestClient client) {
+        var ada = client.as(TestUser.of("ada"));
+        var form = Map.of("image", TestClient.file("me.png", "image/png", PNG));
+
+        assertEquals(404, ada.get("/avatars/me").status());
+        assertEquals(204, ada.postForm("/avatars", form).status());
+
+        var avatar = ada.get("/avatars/me");
+        assertEquals(200, avatar.status());
+        assertEquals("image/png", avatar.header("Content-Type").orElseThrow());
+    }
+
+    @Test
+    void refusesAFileThatIsntAnImageWhateverItsName(TestClient client) {
+        var html = "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8);
+        var form = Map.of("image", TestClient.file("cat.png", "image/png", html));
+
+        var bob = client.as(TestUser.of("bob"));
+        assertEquals(400, bob.postForm("/avatars", form).status());
+    }
+
+    @Test
+    void refusesALargeFile(TestClient client) {
+        byte[] big = Arrays.copyOf(PNG, 3 * 1024 * 1024);
+        var form = Map.of("image", TestClient.file("big.png", "image/png", big));
+
+        var cy = client.as(TestUser.of("cy"));
+        assertEquals(413, cy.postForm("/avatars", form).status());
+    }
+}
+```
+
+- `/health/ready` checks each storage under its name: a local storage that its folder is
+  writable, an S3 storage that its bucket answers.
+- When a test profile uses `type: s3`, marlin-testcontainers starts an S3 server (RustFS) in
+  Docker, creates the bucket, and points the storage at it. Set
+  `marlin.test.storage.enabled: false` to keep your own endpoint.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `MultipartFile` with `@RequestParam` | `FileInterceptor` and `@UploadedFile()` (Multer) | An `Upload` component in a `@Form` record |
+| `@ModelAttribute` form objects | A DTO with `@Body()` on a urlencoded body | `@Form` record, read by generated code |
+| `ResponseEntity<Resource>` | `StreamableFile` | `Download`, with ranges and 304s built in |
+| `spring.servlet.multipart.max-file-size` | Multer's `limits.fileSize` | `@MaxSize("5MB")` or `marlin.uploads.max-file-size` |
+| Spring Cloud AWS `S3Template` | `@aws-sdk/client-s3` | `Storage`, the same on disk, S3 and in memory |
+
+## When it fails
+
+**A form field that's an object.** A form holds text and files only:
+
+```text
+AvatarForm.java:10: error: Form field 'crop' of AvatarForm can't be AvatarForm.Crop.
+  Use String, a number, boolean, UUID, an enum, BigDecimal, LocalDate, LocalTime,
+  LocalDateTime, Upload, or a List of one of these. Nested objects need a JSON @Body
+  instead.
+```
+
+**A file in a `@Body` record**:
+
+```text
+AvatarsController.java:26: error: @Body AvatarForm has an Upload component, 'image',
+  but a JSON body can't carry files. Use @Form instead of @Body; the client then sends
+  multipart/form-data.
+```
+
+**A size the build can't read**:
+
+```text
+AvatarForm.java:9: error: @MaxSize("2 megabytes") on AvatarForm.image isn't a size.
+  Write it like 512KB, 5MB or 2GB.
+```
+
+**An upload that fails its checks** gets a 400 or a 413 naming the field:
+
+```text
+400  image must be image/png, image/jpeg or image/webp, but 'cat.png' is text/html
+413  File 'big.png' in field 'image' is larger than 2MB. Send a smaller file, or raise
+     its @MaxSize.
+413  The request body is larger than 10MB. Send a smaller one, or raise
+     marlin.server.max-body-size.
+```
+
+**Storage settings the app can't use** stop it as it starts:
+
+```text
+ConfigException: Config key 'marlin.storage.files.type' is 's4'. Use local, s3 or
+  memory.
+ConfigException: Config key 'marlin.storage.files.signing-key' is too short (9
+  characters). Use at least 32 random characters.
+ConfigException: Storage 'files' is type s3 but has no bucket. Set
+  marlin.storage.files.bucket, such as my-app-files.
+```
+
+## Related pages
+
+- [Validation and binding](../overview/validation-and-binding.md): the other constraints a form
+  can use
+- [CORS and headers](../security/cors-and-headers.md): a bucket's CORS rule for browser uploads
+- [Servers](../fundamentals/servers.md): ETags and conditional requests for other responses
+- [Mail](mail.md): attachments

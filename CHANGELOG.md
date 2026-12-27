@@ -5,6 +5,45 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Techniques pages follow the docs outline (ADR 0071, phase 3):** each has a quick start with
+  the real `marlin add` output, an example and test from the First steps app, a table for readers
+  coming from Spring Boot or NestJS, and the real messages for common mistakes.
+- **`Metrics` can be injected without a provider:** the app registers it at startup and the Ops
+  page said to inject it, but the build failed with "doesn't provide it".
+- **A failed jte render names the model value:** "bookmarks is a String, but pages/stats.jte
+  declares @param long bookmarks", or "the model has no bookmarks", instead of "error at
+  pages/stats.jte:1". It's checked only after a render fails, so params with defaults are fine.
+- **A bad schedule from configuration names its setting:** the startup error ends "Its schedule
+  reads shelf.report.at.", and names the job once. A zone given as a city, such as `Lagos`, is
+  answered with its region, `Africa/Lagos`, in the build and at startup.
+- **A webhook route without access rules is told to be `@Public`:** senders don't sign in, and
+  `@VerifyWebhook` checks the signature. A refused signature's log line also names the
+  `marlin.webhooks.incoming.<name>.secret` setting to check; the sender's 401 doesn't.
+- **`@Worker` errors suggest the worker's own payload:** `run(ImportJob job)` rather than
+  `run(Email email)`, and payload types are shown without packages ("a List<CreateBookmarkRequest>
+  payload", "an int payload").
+- **Event stream route errors name the controller:** "BookmarkEventsController.watch opens an event
+  stream", like the other route checks.
+- **A metric tag without a value says how to give one:** "1 string was given: [via]. Give each tag
+  name a value, such as "plan", "pro"."
+- **Modules `marlin add` creates have their imports in order:** the app's own imports came after
+  `dev.blackmarlin` ones in FlagsModule, LocksModule and MailModule, and MailModule had no blank
+  line before its comment.
+- **Duplicate job, worker, leader and listener names read `Feed.read`,** not `com.x.Feed#read`, and
+  a class that fails a check isn't also warned as unlisted.
+- **A validated list as a `@Body` is one error, without packages:** "@Body List<String> isn't
+  supported yet", with the record to write instead.
+- **A client parameter without an annotation suggests `@Query`** when the path has no place for
+  it, along with `@Header` and `@Body`.
+- **An `@HttpClient` a module builds with `@Provides` isn't warned as unlisted.**
+- **A failing service names the client's retries setting:** a 5xx from a named client points at
+  `marlin.clients.<name>.retries`.
+- **A file of the wrong type lists the accepted ones readably:** "image/png, image/jpeg or
+  image/webp".
+- **A nested form field's type is named without packages:** "can't be AvatarForm.Crop".
+- **A missing provider in an incremental build points at the module:** javac reads unchanged
+  classes from class files, which have no position, so the error had no file or line.
+
 - **The Data pages follow the docs outline (ADR 0071, phase 3):** each has a quick start, testing,
   a table for readers coming from Spring Boot or NestJS, and the real messages for common mistakes.
   The Caching page's test now stores a product before reading it twice.

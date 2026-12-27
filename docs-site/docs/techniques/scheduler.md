@@ -5,38 +5,60 @@ title: Scheduled jobs (cron)
 # Scheduled jobs (cron)
 
 marlin-scheduler runs methods on a schedule: at fixed intervals, on the calendar ("every three
-months on the last day at 18:00"), or at times written as cron expressions. There is no proxy or classpath scan: the build finds `@Cron` and `@Every`, checks
-them, and writes the code that registers each job.
+months on the last day at 18:00"), or at times written as cron expressions. It's the Black
+Marlin counterpart of Spring's `@Scheduled` and NestJS's `@Cron`. There is no proxy or classpath
+scan: the build finds `@Cron` and `@Every`, checks them, and writes the code that registers each
+job.
+
+## Quick start
 
 ```bash
 marlin add scheduler
 ```
 
-`marlin add scheduler` adds the dependency and `marlin.scheduler.zone`. If the app has Redis or
-Postgres, it also writes `scheduler/SchedulerModule`, which provides a
-[lock](#several-instances).
+```text
+Updated build.gradle.kts
+Updated src/main/resources/application.yml
+Created src/main/resources/db/migration/V9__marlin_scheduler.sql
+Created src/main/java/com/example/shelf/scheduler/SchedulerModule.java
+Updated src/main/java/com/example/shelf/AppModule.java
+```
+
+It adds the dependency and `marlin.scheduler.zone`. If the app has Redis or Postgres, it also
+writes `scheduler/SchedulerModule`, which provides a [lock](#several-instances), so each run
+happens on one instance. Run `marlin db sync` afterwards, as it asks.
 
 ## A job
 
-Put `@Cron` or `@Every` on a public method of a provider:
+The shelf app from [First steps](../introduction/first-steps/index.md) rebuilds a CSV report
+of every bookmark each night. Put `@Cron` or `@Every` on a public method of a provider:
 
 ```java
-public class Reports {
+package com.example.shelf.bookmarks.service;
 
-    private final ReportStore store;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.scheduler.Every;
+import dev.blackmarlin.scheduler.JobContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-    public Reports(ReportStore store) {
-        this.store = store;
+/** Rebuilds reports/bookmarks.csv nightly; admins can also POST /bookmarks/report. */
+@Injectable
+public class NightlyReport {
+
+    private static final Logger log = LoggerFactory.getLogger(NightlyReport.class);
+
+    private final BookmarksReport report;
+
+    public NightlyReport(BookmarksReport report) {
+        this.report = report;
     }
 
-    @Cron("0 0 3 * * *")                    // every day at 03:00
-    public void nightly() {
-        store.buildDailyReport();
-    }
-
-    @Every("5m")                            // every 5 minutes
-    public void refreshTotals(JobContext job) {
-        store.refreshTotals(job.scheduledAt());
+    @Every(value = "1d", at = "${shelf.report.at:03:00}")
+    public void rebuild(JobContext run) {
+        if (!report.rebuildIfFree()) {
+            log.info("Skipped the {} run: an admin is rebuilding it", run.scheduledAt());
+        }
     }
 }
 ```
@@ -45,15 +67,17 @@ List the class in a module's `providers`, as with any service. A job method take
 parameters, or one `JobContext`, which holds the job's name, the time the run was due and
 whether it was started by hand. Inject everything else into the constructor.
 
-The build fails with the fix when:
+The time comes from `shelf.report.at`, 03:00 unless it's set (see
+[Schedules from configuration](#schedules-from-configuration)). The job calls
+`BookmarksReport.rebuildIfFree()`, which holds a [lock](locks.md) while it writes, because an
+admin can also start the same rebuild with `POST /bookmarks/report`.
 
-- a schedule is wrong (`the minute 61 is outside 0-59`, `on = "FEB 30": February has no day 30.`);
-- a zone doesn't exist;
-- the method is private, static or takes other parameters;
-- the job is on a controller instead of a provider;
-- two jobs share a name.
+At startup the log says how many jobs there are:
 
-It warns when no module lists the class, because then the jobs never run.
+```text
+INFO  marlin.scheduler  Scheduled 1 job; a run holds a lock, so jobs don't overlap across
+  instances.
+```
 
 ## Cron expressions
 
@@ -92,7 +116,8 @@ instance alike, whenever the app started.
 For a time of day, give a whole number of days and `at`. `at` takes several times:
 
 ```java
-@Every(value = "1d", at = {"09:00", "18:30"}, zone = "Africa/Lagos")   // twice a day
+// twice a day
+@Every(value = "1d", at = {"09:00", "18:30"}, zone = "Africa/Lagos")
 public void digest() { ... }
 ```
 
@@ -105,12 +130,12 @@ so every instance agrees on which days a `10d` job runs.
 `"1 year"`. `on` says which days:
 
 ```java
-@Every(value = "1w", on = {"MON", "THU"}, at = "09:00")            // Mondays and Thursdays
-@Every(value = "1mo", on = "15", at = "08:00")                     // the 15th of each month
-@Every(value = "1mo", on = "last", at = "23:00")                   // the last day of each month
-@Every(value = "1mo", on = "first MON", at = "10:00")              // the first Monday
-@Every(value = "3 months", on = "last FRI", at = "18:00")          // quarterly, last Friday
-@Every(value = "1y", on = "MAR 15")                                // every 15 March at 00:00
+@Every(value = "1w", on = {"MON", "THU"}, at = "09:00")    // Mondays and Thursdays
+@Every(value = "1mo", on = "15", at = "08:00")             // the 15th of each month
+@Every(value = "1mo", on = "last", at = "23:00")           // the last day of the month
+@Every(value = "1mo", on = "first MON", at = "10:00")      // the first Monday
+@Every(value = "3 months", on = "last FRI", at = "18:00")  // quarterly, last Friday
+@Every(value = "1y", on = "MAR 15")                        // every 15 March at 00:00
 ```
 
 | With | `on` takes | Without `on` |
@@ -129,8 +154,10 @@ in the zone. So `3mo` runs in January, April, July and October, `6mo` in January
 `2w` in alternate weeks. To start the cycle somewhere else, give `from`:
 
 ```java
-@Every(value = "2w", on = "MON", at = "09:00", from = "2027-01-11")   // every other Monday from 11 January
-@Every(value = "3mo", from = "2027-02-01")                            // February, May, August, November
+// every other Monday, from 11 January
+@Every(value = "2w", on = "MON", at = "09:00", from = "2027-01-11")
+// February, May, August, November
+@Every(value = "3mo", from = "2027-02-01")
 ```
 
 Nothing runs before `from`.
@@ -176,9 +203,9 @@ Cron stays the better fit for patterns within a day, such as every 15 minutes du
 Stack the annotations. The job runs at each of the schedules:
 
 ```java
-@Cron("0 0 9 * * TUE")                                  // every Tuesday at 09:00
-@Cron("0 30 18 * * SUN")                                // every Sunday at 18:30
-@Cron("0 0 23 L * *")                                   // the last day of each month at 23:00
+@Cron("0 0 9 * * TUE")         // every Tuesday at 09:00
+@Cron("0 30 18 * * SUN")       // every Sunday at 18:30
+@Cron("0 0 23 L * *")          // the last day of each month at 23:00
 @Every(value = "10d", at = "10:00", zone = "Africa/Lagos")
 public void sendDigest(JobContext job) { ... }
 ```
@@ -195,11 +222,13 @@ and `from`:
 @Cron("${reports.cron:0 0 3 * * *}")
 public void nightly() { ... }
 
-@Every(value = "${billing.every:1mo}", on = "${billing.on:last}", at = "${billing.at:18:00}")
+@Every(value = "${billing.every:1mo}", on = "${billing.on:last}",
+    at = "${billing.at:18:00}")
 public void invoice() { ... }
 ```
 
-Values from configuration are checked when the app starts, with the same messages as the build.
+Values from configuration are checked when the app starts, with the same messages as the build,
+plus the setting they came from (see [When it fails](#when-it-fails)).
 
 A value of `-` turns that schedule off, so `reports.cron: "-"` in `application-prod.yml` stops the
 job in production. A placeholder without a default that isn't set stops startup and names the key.
@@ -217,6 +246,15 @@ So does a cron expression that never matches, such as 30 February.
 - **Shutdown.** On shutdown, running jobs get `marlin.server.shutdown-grace` (10 s by default) to
   finish, then they're interrupted.
 - **Name.** A job's name is `Class.method` unless `name` sets one.
+
+A run that throws is logged, and the job runs again at its next time:
+
+```text
+ERROR  marlin.scheduler  Job NightlyReport.rebuild failed; it runs again as scheduled.
+       IllegalStateException: Storage is full
+         at com.example.shelf.bookmarks.service.NightlyReport.rebuild(...java:24)
+         … 8 more frames (MARLIN_LOG_FRAMES=all shows them)
+```
 
 ## Several instances
 
@@ -253,19 +291,43 @@ There's nothing to configure: a job never runs twice at once, on one instance or
 For work that should stay running on one instance, rather than run on a schedule, use a
 [`@Leader` method](locks.md#a-leader-on-one-instance).
 
-## Tests
+## Testing
 
 Jobs don't run on their schedule in the `test` profile, so they don't fire in the middle of
 other tests. Test a job by calling its method:
 
 ```java
+package com.example.shelf.bookmarks.controller;
+
+import static com.example.shelf.bookmarks.controller.BookmarksControllerTest.signedIn;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.service.NightlyReport;
+import dev.blackmarlin.scheduler.JobContext;
+import dev.blackmarlin.storage.Storage;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
 @MarlinTest(AppModule.class)
-class ReportsTest {
+class NightlyReportTest {
 
     @Test
-    void buildsTheDailyReport(Reports reports, ReportStore store) {
-        reports.nightly();
-        assertEquals(1, store.dailyReports().size());
+    void theNightlyRunWritesTheReport(TestClient client, NightlyReport job,
+                                      Storage storage) {
+        var kai = signedIn(client, "kai@mail.test");
+        var jeps = Map.of("url", "https://openjdk.org/jeps", "title", "JEPs");
+        kai.post("/bookmarks", jeps);
+
+        job.rebuild(new JobContext("NightlyReport.rebuild", Instant.now(), true));
+
+        byte[] report = storage.bytes("reports/bookmarks.csv");
+        String csv = new String(report, StandardCharsets.UTF_8);
+        assertTrue(csv.contains(",https://openjdk.org/jeps\n"), csv);
     }
 }
 ```
@@ -283,7 +345,34 @@ The Dev UI's **Jobs** section lists every job, with:
 - how often it has run, failed or been skipped.
 
 **Run now** starts a run straight away; the list refreshes while it's going.
-`GET /_marlin/api/jobs` returns the same data as JSON.
+`GET /_marlin/api/jobs` returns the same data as JSON:
+
+```json
+{
+    "enabled": true,
+    "lock": "DatabaseJobLock",
+    "overlapLock": "DatabaseLocks",
+    "jobs": [
+        {
+            "name": "NightlyReport.rebuild",
+            "source": "NightlyReport#rebuild",
+            "schedule": "every day at 03:00 (UTC)",
+            "next": "2026-12-28T03:00:00Z",
+            "upcoming": [
+                "2026-12-28T03:00:00Z",
+                "2026-12-29T03:00:00Z",
+                "2026-12-30T03:00:00Z"
+            ],
+            "running": false,
+            "runs": 0,
+            "failures": 0,
+            "skipped": 0,
+            "elsewhere": 0,
+            "last": null
+        }
+    ]
+}
+```
 
 ## Configuration
 
@@ -293,7 +382,93 @@ The Dev UI's **Jobs** section lists every job, with:
 | `marlin.scheduler.enabled` | `false` in the test profile, else `true` | whether jobs run on their schedule |
 | `marlin.server.shutdown-grace` | `10s` | how long shutdown waits for running jobs |
 
-## Not yet
+## Coming from Spring Boot or NestJS
 
-Jobs don't record runs that were missed while the app was down. For work that needs retries,
-delays or priorities, add it to a [queue](queues.md) from the scheduled job.
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `@EnableScheduling` | `ScheduleModule.forRoot()` | `marlin add scheduler` |
+| `@Scheduled(cron = "0 0 3 * * *")` | `@Cron('0 0 3 * * *')` | `@Cron("0 0 3 * * *")` |
+| `@Scheduled(fixedRate = 300000)` | `@Interval(300000)` | `@Every("5m")`, on the clock |
+| `@Scheduled(cron = "${reports.cron}")` | `@Cron(process.env.REPORTS_CRON)` | `@Cron("${reports.cron:0 0 3 * * *}")`, `-` turns it off |
+| `zone = "Europe/Paris"` | `timeZone: 'Europe/Paris'` | `zone = "Europe/Paris"`, or `marlin.scheduler.zone` |
+| ShedLock | A lock you write | `JobLock`, written by `marlin add scheduler` |
+| A wrong cron fails at startup | A wrong cron fails at startup | A wrong schedule fails the build |
+
+Calendar schedules such as "the last Friday of each month" or "every other Monday" have no cron
+form; `@Every` writes them directly.
+
+## When it fails
+
+The build checks every schedule and names the fix.
+
+**A time of day that doesn't exist**, such as `at = "25:00"`:
+
+```text
+error: @Every on NightlyReport.rebuild: "25:00" isn't a time of day. Use 10:00, 22:30,
+  10am or 6:30pm.
+```
+
+**`1M`**, which could be either unit:
+
+```text
+error: @Every on NightlyReport.rebuild: "1M" could mean minutes or months. Write 1m for
+  minutes or 1mo for months.
+```
+
+**Days of the week on a daily job**, such as `@Every(value = "1d", on = "MON")`:
+
+```text
+error: @Every on NightlyReport.rebuild: on = "MON" needs an interval in weeks, months or
+  years, such as 1w or 3mo. For days, leave on out.
+```
+
+**A cron field out of range**, such as `@Cron("0 61 3 * * *")`:
+
+```text
+error: @Cron on NightlyReport.rebuild: the minute 61 is outside 0-59.
+```
+
+**A day the month never has**, such as `@Every(value = "1y", on = "FEB 30")`:
+
+```text
+error: @Every on NightlyReport.rebuild: on = "FEB 30": February has no day 30.
+```
+
+**A city where a zone goes**:
+
+```text
+error: @Every on NightlyReport.rebuild: zone "Lagos" isn't a time zone: write
+  Africa/Lagos.
+```
+
+**Parameters other than `JobContext`**:
+
+```text
+error: NightlyReport.rebuild is a scheduled job, so it takes no parameters, or one
+  JobContext. Inject what it needs into NightlyReport's constructor.
+```
+
+**A class no module lists** is a warning, because its jobs never run:
+
+```text
+warning: NightlyReport has scheduled jobs but no @Module lists it in providers, so they
+  never run. Add it to a module's providers.
+```
+
+The build also fails for a private or static method, a job on a controller, and two jobs with
+one name.
+
+**A wrong value from configuration**, such as `shelf.report.at: "3 in the morning"`, stops the
+app as it starts, and names the setting:
+
+```text
+IllegalStateException: Job NightlyReport.rebuild runs at "3 in the morning", which isn't a
+  time of day. Use 10:00, 22:30, 10am or 6:30pm. Its schedule reads shelf.report.at.
+```
+
+## Related pages
+
+- [Queues](queues.md): a job that adds work to a queue, for retries and delays
+- [Locks](locks.md): `tryRun`, and a `@Leader` method that stays running on one instance
+- [Metrics and operations](ops.md): `scheduler.runs`, `failures`, `skipped` and `elsewhere`
+- [Configuration](../overview/configuration.md): profiles, and where `shelf.report.at` can be set
