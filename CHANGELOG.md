@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin dev` and `marlin start` stop their apps when they're stopped:** SIGTERM or SIGHUP,
+  such as `kill <pid>` or a closed terminal, now stops each app gracefully before marlin exits.
+  Before, only Ctrl+C did, and the apps kept running and holding their ports.
 - **`marlin services` and `marlin topics` in a workspace list its apps,** from its root, an app
   or a library. Before, they listed the folders beside the workspace, with the workspace as one
   service.

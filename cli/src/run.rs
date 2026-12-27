@@ -126,11 +126,21 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
     let moved = moved_dev_port(project, profile);
     let args: Vec<String> = moved.iter().map(|p| format!("--marlin.server.port={p}")).collect();
     let port = moved.map(|p| p.to_string()).unwrap_or_else(|| app_port(project, profile));
+    watch_stop_signals();
     if !watch {
         let Spawned::Running(mut child) = spawn(project, &launcher, profile, None, &args, None)? else {
             bail!("the build failed");
         };
-        let status = child.wait()?;
+        let status = loop {
+            if stop_requested() {
+                stop_gracefully(&mut child);
+                return Ok(());
+            }
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
         if !status.success() {
             bail!("the app exited with {status}");
         }
@@ -159,6 +169,7 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
                 None
             }
         };
+        let pressed = if stop_requested() { Some(Key::Quit) } else { pressed };
         let reason = match pressed {
             Some(Key::Restart) => Some("Restarting"),
             Some(Key::Quit) => {
@@ -289,6 +300,30 @@ pub(crate) fn port_number(value: &str) -> Option<String> {
 fn config_value(project: &Project, profile: Option<&str>, key: &str) -> Option<String> {
     let out = crate::config_cmd::run(project, profile).ok()?;
     out.json["values"].as_array()?.iter().find(|r| r["key"] == key)?["value"].as_str().map(str::to_string)
+}
+
+/// Set by SIGTERM or SIGHUP while marlin runs apps, such as `kill <pid>` or a closed terminal, so
+/// the apps it started stop with it rather than keep their ports without it. (Ctrl+C reaches the
+/// apps already: the terminal sends SIGINT to the whole process group.)
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn request_stop(_: libc::c_int) {
+    STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// From now on, SIGTERM and SIGHUP ask marlin to stop its apps and exit, instead of ending it at once.
+fn watch_stop_signals() {
+    #[cfg(unix)]
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        libc::signal(libc::SIGTERM, request_stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        libc::signal(libc::SIGHUP, request_stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+}
+
+fn stop_requested() -> bool {
+    STOP.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Stops the app the way Ctrl+C or a container stop does (SIGTERM), so its graceful shutdown runs:
@@ -501,6 +536,7 @@ fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()
     }
     eprintln!("Clients with `service: <name>` find these by name.\n");
 
+    watch_stop_signals();
     let keys = Keys::listen();
     for r in &mut runners {
         if !restart(r, keys.as_ref())? {
@@ -521,6 +557,7 @@ fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()
                 None
             }
         };
+        let pressed = if stop_requested() { Some(Key::Quit) } else { pressed };
         match pressed {
             Some(Key::Quit) => {
                 eprintln!("\nStopping…");
