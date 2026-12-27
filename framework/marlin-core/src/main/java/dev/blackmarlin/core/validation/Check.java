@@ -179,11 +179,19 @@ public final class Check {
                 ok |= dev.blackmarlin.core.http.MediaTypes.matches(upload.contentType(), pattern);
             }
             if (!ok) {
-                out.add(field, or(message, "must be " + String.join(" or ", accepted) + ", but '" + upload.filename()
+                out.add(field, or(message, "must be " + oneOf(accepted) + ", but '" + upload.filename()
                     + "' is " + dev.blackmarlin.core.http.MediaTypes.essence(upload.contentType())));
                 return;
             }
         }
+    }
+
+    /** image/png, image/jpeg or image/webp. */
+    private static String oneOf(String[] accepted) {
+        if (accepted.length < 2) {
+            return String.join("", accepted);
+        }
+        return String.join(", ", List.of(accepted).subList(0, accepted.length - 1)) + " or " + accepted[accepted.length - 1];
     }
 
     private static List<dev.blackmarlin.core.http.Upload> uploads(Object value) {

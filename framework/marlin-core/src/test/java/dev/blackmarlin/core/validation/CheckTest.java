@@ -29,6 +29,13 @@ class CheckTest {
     }
 
     @Test
+    void aFileOfAnotherTypeListsTheAcceptedOnes() {
+        var html = dev.blackmarlin.core.http.Upload.of("cat.png", "text/html", "<html><script></script>".getBytes());
+        assertEquals(List.of("image must be image/png, image/jpeg or image/webp, but 'cat.png' is text/html"), run(out ->
+            Check.contentType(out, "image", html, new String[]{"image/png", "image/jpeg", "image/webp"}, "")));
+    }
+
+    @Test
     void nullPassesTheOtherChecks() {
         assertEquals(List.of(), run(out -> {
             Check.size(out, "a", null, 1, 3, "");
