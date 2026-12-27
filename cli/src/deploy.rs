@@ -84,6 +84,38 @@ fn has_grpc(project: &Project) -> bool {
     build.contains("dev.blackmarlin:marlin-grpc")
 }
 
+/// The keys the dev overlay's secrets.env.example has and its secrets.env lacks, such as REDIS_URL
+/// after `marlin add redis`, appended with the example's values: they're the addresses of the
+/// services the dev overlay runs. Lines already there are never changed.
+fn add_dev_settings(project: &Project, files: &[(PathBuf, String)], dry_run: bool) -> Result<Vec<String>> {
+    let settings = project.root.join("k8s/overlays/dev/secrets.env");
+    let Ok(existing) = std::fs::read_to_string(&settings) else { return Ok(Vec::new()) };
+    let Some((_, example)) = files.iter().find(|(path, _)| path.ends_with("overlays/dev/secrets.env.example")) else {
+        return Ok(Vec::new());
+    };
+    let has = |key: &str| existing.lines().any(|line| line.split_once('=').is_some_and(|(k, _)| k.trim() == key));
+    let missing: Vec<&str> = example
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter(|line| line.split_once('=').is_some_and(|(key, _)| !has(key.trim())))
+        .collect();
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !dry_run {
+        let mut text = existing.clone();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        for line in &missing {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(&settings, text)?;
+    }
+    Ok(missing.iter().filter_map(|line| line.split_once('=').map(|(key, _)| key.trim().to_string())).collect())
+}
+
 /// Whether the app uses services that its own compose.yaml runs. A workspace app runs from the
 /// workspace's compose.yaml instead.
 pub(crate) fn has_compose_services(project: &Project) -> bool {
@@ -149,10 +181,12 @@ pub(crate) fn add_in(project: &Project, target: &str, force: bool, dry_run: bool
         write_generated(&project.root, &path, &content, force, dry_run, &mut report)?;
     }
     let mut stale = Vec::new();
+    let mut dev_settings_added = Vec::new();
     if matches!(target, "kubernetes" | "k8s") {
         ignore(project, "k8s/overlays/*/secrets.env", dry_run, &mut report)?;
         let files = kubernetes(project);
         prune_k8s(project, &files, dry_run, &mut stale)?;
+        dev_settings_added = add_dev_settings(project, &files, dry_run)?;
     }
     // A new Dockerfile joins the workspace's pipeline, which publishes an image per app; new
     // Kubernetes files join its k8s/dev, and its deployments when it deploys.
@@ -202,6 +236,13 @@ pub(crate) fn add_in(project: &Project, target: &str, force: bool, dry_run: bool
             .to_string(),
     };
     let mut text = report.text(dry_run);
+    if !dev_settings_added.is_empty() {
+        text.push_str(&format!(
+            "{} {} to k8s/overlays/dev/secrets.env, with the values of the services the dev overlay runs\n",
+            if dry_run { "Would add" } else { "Added" },
+            dev_settings_added.join(", ")
+        ));
+    }
     for f in &stale {
         text.push_str(&format!("{} {f}: {}\n", if dry_run { "Would delete" } else { "Deleted" },
             if project.workspace.is_some() { "the workspace's k8s/dev runs the services now" } else { "no longer needed" }));
@@ -221,7 +262,7 @@ pub(crate) fn add_in(project: &Project, target: &str, force: bool, dry_run: bool
     text.push_str(&format!("Next: {next}\n"));
     Ok(Output::new(
         json!({ "target": target, "dryRun": dry_run, "written": report.written, "unchanged": report.unchanged,
-                "kept": report.kept, "deleted": stale, "services": found.iter().map(|s| s.name).collect::<Vec<_>>(), "next": next,
+                "kept": report.kept, "deleted": stale, "devSettingsAdded": dev_settings_added, "services": found.iter().map(|s| s.name).collect::<Vec<_>>(), "next": next,
                 "workspacePipeline": pipeline.written }),
         text,
     ))
@@ -2053,6 +2094,34 @@ mod tests {
         assert_eq!(unedited(&file), Some(true));
         assert_eq!(unedited(&file.replace("shop", "store")), Some(false));
         assert_eq!(unedited("name: shop\n"), None, "a file marlin didn't write counts as edited");
+    }
+
+    #[test]
+    fn a_service_added_later_reaches_the_dev_settings_without_changing_yours() {
+        let root = std::env::temp_dir().join(format!("marlin-deploy-dev-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        std::fs::write(root.join("build.gradle.kts"), "dependencies {\n    implementation(\"org.postgresql:postgresql\")\n}\n").unwrap();
+        std::fs::write(root.join(".env.example"), "DB_URL=x\nDB_USER=x\nDB_PASSWORD=x\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        add(&project, "kubernetes", false, false).unwrap();
+        let settings = root.join("k8s/overlays/dev/secrets.env");
+        let mine = std::fs::read_to_string(&settings).unwrap().replace("DB_PASSWORD=postgres", "DB_PASSWORD=mine");
+        std::fs::write(&settings, &mine).unwrap();
+
+        std::fs::write(root.join("build.gradle.kts"),
+            "dependencies {\n    implementation(\"org.postgresql:postgresql\")\n    implementation(\"dev.blackmarlin:marlin-redis\")\n}\n").unwrap();
+        std::fs::write(root.join(".env.example"), "DB_URL=x\nDB_USER=x\nDB_PASSWORD=x\nREDIS_URL=x\nREDIS_PASSWORD=\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let out = add(&project, "kubernetes", false, false).unwrap();
+        let after = std::fs::read_to_string(&settings).unwrap();
+        assert!(after.starts_with(&mine), "{after}");
+        assert!(after.contains("\nREDIS_URL=redis://redis:6379\n"), "{after}");
+        assert!(out.text.contains("Added REDIS_URL, REDIS_PASSWORD to k8s/overlays/dev/secrets.env"), "{}", out.text);
+        let again = add(&project, "kubernetes", false, false).unwrap();
+        assert!(!again.text.contains("to k8s/overlays/dev/secrets.env"), "{}", again.text);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
