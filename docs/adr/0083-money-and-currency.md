@@ -1,0 +1,161 @@
+# 0083. Money and Currency in `marlin-money`
+
+**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
+
+## Context
+Fintech apps are a large share of what Marlin will be used for: payments, wallets, lending,
+payroll, invoicing. Today an amount is a `BigDecimal`, and Marlin treats it as any number:
+
+- **JSON and clients.** Jackson writes it as a JSON number, the OpenAPI document calls it
+  `type: number` (`SpecBuilder`), and the TypeScript client types it `number` (`tsclient.rs`).
+  In a browser, a JSON number is a double: `1234567890123.45` can arrive changed, silently.
+- **Currency travels separately**, if at all, so nothing stops adding naira to dollars.
+- **Rounding is whatever the code wrote.** `BigDecimal.multiply` and `divide` need a rounding
+  choice at some point, and a missing one is a bug found in production or an
+  `ArithmeticException`.
+- **Splitting loses money.** Dividing a fee three ways and rounding each share loses or invents
+  a minor unit; every team rewrites the allocation.
+- **Precision is unchecked.** An entity's amount and its column's `numeric(p,s)` can disagree;
+  the schema check (ADR 0014) sees `numeric` and nothing more.
+- **Payment providers use minor units.** Paystack, Flutterwave and Stripe send and expect
+  integers in kobo or cents; conversion code is written per app.
+
+JSR 354 (Moneta) is Java's money standard, but it finds currency, rate and format providers at
+runtime through `ServiceLoader`, which Marlin's wiring rule forbids, and it's large for what an
+app needs.
+
+## Decision
+
+### 1. A module, `marlin-money`
+`marlin add money` adds it. Core stays as it is; the module installs its JSON codecs, validators
+and data mappings through the `Feature` SPI, and the processor recognises its types when the
+module is on the class path.
+
+### 2. `Currency`
+```java
+Currency ngn = Currency.of("NGN");   // code NGN, numeric 566, minor units 2
+ngn.code(); ngn.numericCode(); ngn.scale();
+```
+- The ISO 4217 table is generated into the module at build time (a sorted array and a switch),
+  so lookups read no file and use no reflection. Its source and date are in the module's README,
+  and a release updates it.
+- **Declared currencies** for what ISO doesn't cover, such as points, airtime units and
+  stablecoins: `marlin.money.currencies.USDT.scale: 6` (and `name`). An unknown code fails with
+  the codes that exist and how to declare one.
+- It's `dev.blackmarlin.money.Currency`. `java.util.Currency` exists, but can't hold declared
+  currencies; `currency.toJdk()` converts an ISO one when a library needs it.
+
+### 3. `Money`
+An immutable amount and currency, the amount always at the currency's scale.
+
+```java
+Money price = Money.of("1250.00", ngn);           // or Money.of("1250", "NGN")
+Money fromProvider = Money.ofMinor(125_000, ngn);  // kobo
+long kobo = price.minorUnits();                    // 125000
+Money.zero(ngn);
+```
+
+- **One currency at a time.** `plus`, `minus`, `compareTo`, `min`, `max` and `isGreaterThan`
+  take Money of the same currency, or throw `CurrencyMismatch` naming both currencies and saying
+  to convert with an `ExchangeRate` first.
+- **No silent rounding.** An operation that can produce more digits than the currency has needs
+  a `RoundingMode`: `price.times(quantity)` for an integer, `price.times(rate, HALF_EVEN)` for a
+  decimal, `price.dividedBy(4, HALF_EVEN)`. `Money.of("12.345", ngn)` throws: the amount has more
+  decimals than NGN; pass a rounding mode or a currency with more.
+- **Splits that never lose a minor unit.** `amount.split(3)` returns parts that differ by at most
+  one minor unit and sum to the amount (100.00 → 33.34, 33.33, 33.33). `amount.allocate(70, 30)`
+  and `allocate(List<BigDecimal>)` split by ratios, the remainder going to the largest parts
+  first.
+- **Percentages and basis points:** `amount.percent("1.5", HALF_EVEN)`, `amount.bps(25, HALF_UP)`.
+- **Exchange rates are values, not a service.**
+  ```java
+  ExchangeRate rate = ExchangeRate.of(usd, ngn, "1545.20", Instant.now(), "CBN");
+  Money naira = dollars.convert(rate, HALF_EVEN);
+  ```
+  Converting with a rate for other currencies throws. There's no global rate provider; an app
+  that fetches rates writes a provider of its own. A later ADR can add one.
+- **Formatting:** `price.format(Locale.of("en", "NG"))` gives `₦1,250.00`; `Money.parse(text,
+  locale)` reads it back. `toString()` is `NGN 1250.00`, for logs.
+- `equals` compares currency and amount at scale (`NGN 5.00` equals `NGN 5`); `hashCode` agrees.
+
+### 4. JSON: the amount is a string
+```json
+{"amount": "1250.00", "currency": "NGN"}
+```
+- A string can't be turned into a double on the way, in any language. Reading accepts a string
+  or a number; a number with more decimals than the currency is a 400 naming the field.
+- `marlin.money.json: minor-units` switches the app to `{"amount": 125000, "currency": "NGN"}`
+  for APIs that follow the payment providers. It's one setting for the whole app, so a client
+  never sees both.
+- A request body field can fix the currency with `@Currency("NGN")`; then a bare `"1250.00"` is
+  accepted and a different currency is a 400.
+
+### 5. Validation
+- `@Positive` and `@PositiveOrZero` work on Money.
+- `@MinMoney("0.01")` and `@MaxMoney("5000000.00")`, in the field's currency.
+- `@Currencies({"NGN", "USD", "GHS"})` limits the currencies a field accepts.
+- The 400 names the field and what was wrong, as validation does today.
+
+### 6. OpenAPI and the TypeScript client
+- OpenAPI gets a `Money` component: `amount` a string with a decimal pattern, `currency` a
+  string (an enum when the field has `@Currencies` or `@Currency`). With `minor-units`, `amount`
+  is an integer with `format: int64`.
+- The TypeScript client gets `type Money = { amount: string; currency: string }`. It doesn't do
+  arithmetic; the docs show using it with a decimal library on the client.
+- Plain `BigDecimal` keeps writing numbers. `marlin.json.big-decimal-as-string: true` (off by
+  default) makes it a string, with OpenAPI and the TS client following, for apps that want it
+  everywhere.
+
+### 7. Databases
+- **Postgres, MySQL, Oracle (marlin-data).** A `Money total` component is two columns:
+  `total_amount numeric(19,4)` and `total_currency char(3)` (`varchar(12)` once declared
+  currencies are in play). `@Decimal(precision = 19, scale = 4)` changes the numeric. With
+  `@Currency("NGN")` on the component it's one column, `total numeric(19,2)`, which most
+  single-currency ledgers want.
+- **The schema check** (ADR 0014) checks both: the build fails when the migration's
+  `numeric(p,s)` can't hold the component (a smaller scale, or fewer integer digits), naming the
+  column and the type to use. Drafted migrations (`marlin g migration`) write the right types.
+- **MongoDB** stores `{amount: Decimal128, currency: "NGN"}`, or a bare `Decimal128` with
+  `@Currency`. The generated validator requires both fields.
+- **Repositories.** A derived query on a Money component compares within one currency
+  (`findByTotalGreaterThan(Money)` filters on the currency too). `sumTotalByStatus` style finders
+  return `Map<Currency, Money>`, or `Money` with `@Currency`.
+
+### 8. A warning for floating-point money
+The processor warns when a `double`, `float`, `Double` or `Float` component named `amount`,
+`price`, `balance`, `fee`, `total`, `cost` or `salary` (or ending in one of them) is in an entity
+or a request body: "use Money (marlin add money) or BigDecimal; a double can't hold 0.10
+exactly." `@SuppressWarnings("marlin:money")` silences it. It's a warning, never an error.
+
+### 9. Tests
+`Money` and `Currency` need no app to test. `marlin-testing` adds nothing: `TestClient` sends and
+reads Money as the app does, and `assertEquals(Money.of("33.34", ngn), parts.getFirst())` works.
+
+## Plan
+After launch, in two phases, each with its own commits and tests:
+1. **The types and the wire:** `Currency` with the generated ISO table and declared currencies;
+   `Money` with arithmetic, splits, rates and formatting; JSON in both modes; validation;
+   OpenAPI and the TypeScript client; `marlin add money`; the Money page in the docs.
+2. **Storage:** marlin-data columns and `@Decimal`, the schema check and drafted migrations,
+   MongoDB, repository comparisons and sums; the floating-point warning, with a failing-build
+   test for each processor check.
+
+`marlin-metadata.json` gains Money components and their currency rules; `cli/src/metadata.rs`
+and the OpenAPI builder change with it.
+
+## Not doing
+- JSR 354 as the base (Context). An adapter (`toMonetary()`, `fromMonetary()`) can come later
+  if apps ask.
+- `Money<NGN>` with the currency as a type parameter: it catches mixing at compile time, but it's
+  awkward in records, JSON and generics, and most apps know the currency only at runtime.
+- A built-in exchange rate provider or a rates cache.
+- Arithmetic in the TypeScript client.
+- Changing what plain `BigDecimal` writes by default; that would break existing clients.
+
+## Consequences
+- An amount's currency, scale and rounding are part of its type, so the common money bugs stop
+  compiling or fail loudly at the first test.
+- JSON money can't be corrupted by a client's floats, and clients see one documented shape.
+- Columns that can't hold the amounts fail the build, before a deploy truncates a value.
+- `marlin-money` is one more module to keep current, including the ISO 4217 table.
+- The ledger (ADR 0084) builds on it.
