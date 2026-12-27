@@ -2258,7 +2258,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                         // An event stream (ADR 0064): the method runs once the stream is open, with the
                         // other arguments bound and checked first, so a bad request still gets a 400.
                         if (streamLocal != null) {
-                            fail(parameter, method.getSimpleName() + " takes two EventStream parameters. A route opens one"
+                            fail(parameter, controller.getSimpleName() + "." + method.getSimpleName() + " takes two EventStream parameters. A route opens one"
                                 + " stream; remove the second.");
                         }
                         streamLocal = local;
@@ -2346,15 +2346,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                             + " Make it a @Get route; send what the stream needs as @Param or @Query.");
                     }
                     if (method.getReturnType().getKind() != TypeKind.VOID) {
-                        fail(method, method.getSimpleName() + " opens an event stream, so its answer is the events it sends."
+                        fail(method, controller.getSimpleName() + "." + method.getSimpleName() + " opens an event stream, so its answer is the events it sends."
                             + " Make it return void and send values with stream.send(...).");
                     }
                     if (status != null) {
-                        fail(method, "@Status on " + method.getSimpleName() + " has no effect: an event stream always answers 200."
+                        fail(method, "@Status on " + controller.getSimpleName() + "." + method.getSimpleName() + " has no effect: an event stream always answers 200."
                             + " Remove @Status.");
                     }
                     if (bodyType != null) {
-                        fail(method, method.getSimpleName() + " opens an event stream, so it can't read a request body. Send"
+                        fail(method, controller.getSimpleName() + "." + method.getSimpleName() + " opens an event stream, so it can't read a request body. Send"
                             + " what the stream needs as @Param or @Query.");
                     }
                 }
