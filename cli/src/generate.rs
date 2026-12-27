@@ -1865,6 +1865,42 @@ pub fn add_import(source: &str, fqn: &str) -> String {
     joined
 }
 
+/// Puts a Java file's imports in order: static imports first, each group sorted with duplicates
+/// dropped, and one blank line after the block. A file whose import block holds anything but
+/// imports and blank lines is returned unchanged.
+pub fn sort_imports(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let is_import = |l: &str| l.starts_with("import ");
+    let (Some(first), Some(last)) = (lines.iter().position(|l| is_import(l)), lines.iter().rposition(|l| is_import(l))) else {
+        return source.to_string();
+    };
+    if lines[first..=last].iter().any(|l| !l.trim().is_empty() && !is_import(l)) {
+        return source.to_string();
+    }
+    let mut statics: Vec<&str> = lines[first..=last].iter().copied().filter(|l| l.starts_with("import static ")).collect();
+    let mut others: Vec<&str> = lines[first..=last].iter().copied().filter(|l| is_import(l) && !l.starts_with("import static ")).collect();
+    for group in [&mut statics, &mut others] {
+        group.sort();
+        group.dedup();
+    }
+    let mut out: Vec<&str> = lines[..first].to_vec();
+    out.extend(&statics);
+    if !statics.is_empty() && !others.is_empty() {
+        out.push("");
+    }
+    out.extend(&others);
+    let rest: Vec<&str> = lines[last + 1..].iter().copied().skip_while(|l| l.trim().is_empty()).collect();
+    if !rest.is_empty() {
+        out.push("");
+    }
+    out.extend(rest);
+    let mut joined = out.join("\n");
+    if source.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
 // ---------------------------------------------------------------- AGENTS.md
 
 /// Rewrites the module list between the marlin markers in AGENTS.md.
@@ -1906,6 +1942,18 @@ fn collect_modules(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sort_imports_puts_statics_first_and_leaves_a_line_before_the_class() {
+        let java = "package a;\n\nimport dev.x.Y;\nimport com.b.C;\nimport static org.Z.z;\nimport com.b.C;\n/** Doc. */\nclass A {}\n";
+        assert_eq!(
+            super::sort_imports(java),
+            "package a;\n\nimport static org.Z.z;\n\nimport com.b.C;\nimport dev.x.Y;\n\n/** Doc. */\nclass A {}\n"
+        );
+        let mixed = "package a;\n\nimport b.B;\nclass Odd {}\nimport a.A;\n";
+        assert_eq!(super::sort_imports(mixed), mixed, "anything but imports in the block leaves the file alone");
+        assert_eq!(super::sort_imports("package a;\n\nclass A {}\n"), "package a;\n\nclass A {}\n");
+    }
+
     #[test]
     fn unregister_takes_a_module_out_of_imports() {
         let app = "package a;\n\nimport a.b.B;\nimport a.c.C;\nimport dev.blackmarlin.annotations.Module;\n\n@Module(imports = {A.class, B.class, C.class})\nclass App {}\n";
