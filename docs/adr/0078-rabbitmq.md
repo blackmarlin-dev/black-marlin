@@ -1,6 +1,6 @@
 # 0078. RabbitMQ in marlin-rabbitmq
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md)
 
 ## Context
 Marlin has two ways to move work and events: marlin-queue (jobs on Postgres, Redis or memory)

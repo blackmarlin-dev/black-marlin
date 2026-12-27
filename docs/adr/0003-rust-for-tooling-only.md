@@ -1,6 +1,6 @@
 # 0003. Rust for tooling, Java for the runtime
 
-**Status:** accepted · **Date:** 2026-12-06
+**Status:** Principle · **Date:** 2026-12-06
 
 ## Context
 The project wants Rust where it brings a measurable advantage, without making the framework

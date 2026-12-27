@@ -1,6 +1,6 @@
 # 0020. Queue: @Worker methods, typed queues, Postgres, Redis or memory
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 Apps need work done outside the request, with retries: email, invoices, calls to slow services.

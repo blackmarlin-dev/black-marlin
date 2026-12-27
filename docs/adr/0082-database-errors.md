@@ -1,6 +1,6 @@
 # 0082. Database errors: one exception for every store, and 503 when the database is down
 
-**Status:** accepted; built · **Date:** 2026-12-27 · **Builds on:** [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0051](0051-your-exceptions-mapped-once.md)
+**Status:** Built · **Date:** 2026-12-27 · **Builds on:** [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0051](0051-your-exceptions-mapped-once.md)
 
 ## Context
 Each kind of outside failure reaches application code as its own exception:

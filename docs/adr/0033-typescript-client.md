@@ -1,6 +1,6 @@
 # 0033. A TypeScript client generated from the app
 
-**Status:** accepted, built · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 A frontend that calls a Marlin API repeats what the backend already knows. Each route's path,

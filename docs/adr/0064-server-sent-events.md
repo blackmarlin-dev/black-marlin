@@ -1,6 +1,6 @@
 # 0064. Server-sent events
 
-**Status:** accepted; built · **Date:** 2026-12-24 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0043](0043-client-query-cache.md)
+**Status:** Built · **Date:** 2026-12-24 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0043](0043-client-query-cache.md)
 
 ## Context
 Apps need to push to browsers and mobile clients: an order's status, a job's progress, a

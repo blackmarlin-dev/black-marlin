@@ -1,6 +1,6 @@
 # 0071. The docs site: structure, depth and design
 
-**Status:** accepted, phases 1–2 built · **Date:** 2026-12-26
+**Status:** In progress: phase 2 of 4 built · **Date:** 2026-12-26
 
 ## Context
 The docs site (`docs-site/`, Docusaurus 3) has 48 pages and about 12,000 lines. The content is

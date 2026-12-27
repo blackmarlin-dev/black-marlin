@@ -1,6 +1,6 @@
 # 0054. Locks and leader election for app code
 
-**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0036](0036-kafka-events-and-outbox.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** Built · **Date:** 2026-12-22 · **Builds on:** [0016](0016-redis-stores-then-kafka-with-outbox.md), [0036](0036-kafka-events-and-outbox.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 Several parts of Marlin already make sure only one instance does something:

@@ -1,6 +1,6 @@
 # 0016. Redis as the shared store first; Kafka after the data layer, with an outbox
 
-**Status:** accepted; marlin-redis built · **Date:** 2026-12-17 · Moves Redis, caching, Kafka and the
+**Status:** Built · **Date:** 2026-12-17 · Moves Redis, caching, Kafka and the
 outbox out of the vision's "later, if users ask" list
 
 ## Context

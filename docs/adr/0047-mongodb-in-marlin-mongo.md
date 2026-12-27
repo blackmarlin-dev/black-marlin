@@ -1,6 +1,6 @@
 # 0047. MongoDB in its own module, marlin-mongo
 
-**Status:** accepted; M1–M3 built · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
+**Status:** Built · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0042](0042-dev-ui-data-section.md)
 
 ## Context
 Marlin's audience includes NestJS teams, and many of them use MongoDB through Mongoose: a schema

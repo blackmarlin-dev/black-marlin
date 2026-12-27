@@ -1,6 +1,6 @@
 # 0049. A contextual logging facade for application code
 
-**Status:** declined · **Date:** 2026-12-22 · **Builds on:** [0008](0008-slf4j-api-with-marlins-own-console.md), [0029](0029-metrics-ops-view-and-profiling.md)
+**Status:** Declined · **Date:** 2026-12-22 · **Builds on:** [0008](0008-slf4j-api-with-marlins-own-console.md), [0029](0029-metrics-ops-view-and-profiling.md)
 
 ## Context
 Application classes currently declare an SLF4J logger field for their class. `marlin g --log`

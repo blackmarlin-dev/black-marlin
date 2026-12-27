@@ -1,6 +1,6 @@
 # 0030. Enum values stored as codes
 
-**Status:** accepted, built · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 marlin-data stores an enum as its constant's name in a `text` column, with a check constraint the

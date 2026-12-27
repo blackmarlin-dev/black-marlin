@@ -1,6 +1,6 @@
 # 0050. Guards and interceptors on gRPC services and Kafka consumers
 
-**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0015](0015-security-deny-by-default.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
+**Status:** Built · **Date:** 2026-12-22 · **Builds on:** [0015](0015-security-deny-by-default.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
 
 ## Context
 Routes have NestJS's request pipeline: middleware, then `Guard`s (`@UseGuards`), then

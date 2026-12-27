@@ -1,6 +1,6 @@
 # 0023. Mail: rendered when written, sent over SMTP now or from the queue
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 The user asked for marlin-mail with first-class templates, sent through marlin-queue. Templates

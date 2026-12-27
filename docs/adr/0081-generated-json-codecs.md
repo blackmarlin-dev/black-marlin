@@ -1,6 +1,6 @@
 # 0081. Generated JSON codecs for request and response records
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0007](0007-jackson-3-and-snakeyaml-engine.md), [0046](0046-performance-programme.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0007](0007-jackson-3-and-snakeyaml-engine.md), [0046](0046-performance-programme.md)
 
 ## Context
 Marlin reads request bodies and writes responses with Jackson 3 (ADR 0007), configured by core's

@@ -1,6 +1,6 @@
 # 0059. Devices, network, locations and risk
 
-**Status:** accepted; phase 1 built; phases 2 and 3 after launch · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-24 · **Builds on:** [0033](0033-typescript-client.md), [0053](0053-hashing-and-encryption-for-every-app.md)
 
 ## Context
 Apps that handle money or personal data all end up building the same things:

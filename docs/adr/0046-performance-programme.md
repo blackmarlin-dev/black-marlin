@@ -1,6 +1,6 @@
 # 0046. The performance programme: measure first, then the hot path, startup and the data path
 
-**Status:** accepted, phases 1–3 built, phase 4 being built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+**Status:** In progress: phase 3 of 4 built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
 
 ## Context
 Marlin's design should make it fast and small: wiring generated at build time instead of

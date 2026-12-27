@@ -1,6 +1,6 @@
 # 0083. Money and Currency in `marlin-money`
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
 
 ## Context
 Fintech apps are a large share of what Marlin will be used for: payments, wallets, lending,

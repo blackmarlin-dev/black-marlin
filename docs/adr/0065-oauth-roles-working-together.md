@@ -1,6 +1,6 @@
 # 0065. OAuth roles working together: identity in the workspace, one scope vocabulary, calls on a user's behalf
 
-**Status:** proposed · **Date:** 2026-12-25 · **Builds on:** [0015](0015-security-deny-by-default.md), [0027](0027-oauth2-sign-in-and-service-tokens.md), [0032](0032-service-names-and-contracts.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0066](0066-marlin-gateway.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-25 · **Builds on:** [0015](0015-security-deny-by-default.md), [0027](0027-oauth2-sign-in-and-service-tokens.md), [0032](0032-service-names-and-contracts.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0066](0066-marlin-gateway.md)
 
 ## Context
 OAuth 2.0 split one job into roles, so that an app never sees a user's password and a token can

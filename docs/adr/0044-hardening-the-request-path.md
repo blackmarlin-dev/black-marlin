@@ -1,6 +1,6 @@
 # 0044. Hardening the request path: hostile input, server limits and fuzzing
 
-**Status:** accepted; built, except the outside review before 1.0 · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
+**Status:** Built · **Date:** 2026-12-21 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md)
 
 ## Context
 A web framework sits on the open internet, and the usual doubt about a fast new one is that it's

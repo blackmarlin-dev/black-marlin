@@ -1,6 +1,6 @@
 # 0051. Your own exceptions, mapped once for HTTP, gRPC, events and jobs
 
-**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
+**Status:** Built · **Date:** 2026-12-22 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md), [0050](0050-guards-and-interceptors-beyond-http.md)
 
 ## Context
 Marlin already turns its own exceptions into answers:

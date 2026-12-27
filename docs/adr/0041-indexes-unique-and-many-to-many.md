@@ -1,6 +1,6 @@
 # 0041. Indexes, unique values and many-to-many in marlin-data, and what Postgres features come later
 
-**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md)
+**Status:** Built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md)
 
 ## Context
 An entity says which columns it has, but not which indexes or unique rules the table needs.

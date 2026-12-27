@@ -1,6 +1,6 @@
 # 0052. Response compression
 
-**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
+**Status:** Built · **Date:** 2026-12-22 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0044](0044-hardening-the-request-path.md)
 
 ## Context
 Marlin sends every response uncompressed. Large JSON lists and HTML pages cost bandwidth, and

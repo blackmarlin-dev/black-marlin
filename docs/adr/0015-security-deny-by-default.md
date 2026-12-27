@@ -1,6 +1,6 @@
 # 0015. Security: deny by default, access checked at build time
 
-**Status:** accepted; S1–S5 built · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Context
 Broken access control tops OWASP's ranking of web application risks. In NestJS a route is public

@@ -1,6 +1,6 @@
 # 0018. HTTP client: generated interfaces and a fluent client on java.net.http
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 Apps call payment providers, identity providers and their own other services. Spring offers

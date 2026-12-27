@@ -1,6 +1,6 @@
 # 0035. Choosing and renaming the base package
 
-**Status:** accepted, built · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 `marlin new orders` writes `com.example.orders` unless `--package` is passed or the wizard's

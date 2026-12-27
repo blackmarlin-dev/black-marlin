@@ -1,6 +1,6 @@
 # 0061. Audit logs on data
 
-**Status:** proposed, first after launch · **Date:** 2026-12-24 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0025](0025-encrypted-columns-and-masked-values.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-24 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0025](0025-encrypted-columns-and-masked-values.md)
 
 ## Context
 Regulated apps must answer "who changed this, when, and what was it before?" Marlin has
@@ -42,3 +42,4 @@ hand, and miss bulk updates and failed attempts.
 - "Who changed what, when, and what was it before" becomes `marlin add audit` and one setting.
 - Writes to audited tables cost an extra row each, and with `advanced`, the before-values read in
   the same round trip. Apps that don't turn auditing on pay nothing.
+- It is the first ADR to build after launch.

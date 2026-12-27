@@ -1,6 +1,6 @@
 # 0013. Two engines; more protocols through Helidon
 
-**Status:** accepted; engines built · **Date:** 2026-12-17 · Updates [0004](0004-jdk-engine-for-the-skeleton.md)
+**Status:** Built · **Date:** 2026-12-17 · Updates [0004](0004-jdk-engine-for-the-skeleton.md)
 
 ## Context
 The JDK server (`com.sun.net.httpserver`) speaks HTTP/1.1 only and isn't built for heavy

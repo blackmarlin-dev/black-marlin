@@ -1,6 +1,6 @@
 # 0011. Migrations, health, graceful shutdown and the log format
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 - **Migrations:** Flyway, in a new `marlin-flyway` module that `marlin add postgres` adds. It runs

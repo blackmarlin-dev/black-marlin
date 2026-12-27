@@ -1,6 +1,6 @@
 # 0077. Tenants from subdomains
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0015](0015-security-deny-by-default.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0015](0015-security-deny-by-default.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 `Tenants` (marlin-data, and `MongoTenants`) scopes every query to the current tenant. The

@@ -1,6 +1,6 @@
 # 0032. Service names, discovery and contracts between services
 
-**Status:** accepted, built · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 An app calls another service through an `@HttpClient("payments")` interface (ADR 0018), whose

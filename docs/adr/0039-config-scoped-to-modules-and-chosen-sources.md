@@ -1,6 +1,6 @@
 # 0039. Config scoped to modules, and choosing where config comes from
 
-**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md)
+**Status:** Built · **Date:** 2026-12-20 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md)
 
 ## Context
 People coming from NestJS look for `ConfigModule` and `ConfigService`. Most of what they offer is

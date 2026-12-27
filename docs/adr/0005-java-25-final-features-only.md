@@ -1,6 +1,6 @@
 # 0005. Java 25, final features only
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Principle · **Date:** 2026-12-17
 
 ## Decision
 Java 25 (the current LTS) is the minimum. Framework code uses final language and library features

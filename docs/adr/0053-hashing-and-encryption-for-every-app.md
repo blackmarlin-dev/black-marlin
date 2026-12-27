@@ -1,6 +1,6 @@
 # 0053. Password hashing and encryption for every app, and encrypted MongoDB fields
 
-**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0025](0025-encrypted-columns-and-masked-values.md), [0026](0026-second-factors-and-one-time-codes.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** Built · **Date:** 2026-12-22 · **Builds on:** [0025](0025-encrypted-columns-and-masked-values.md), [0026](0026-second-factors-and-one-time-codes.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 NestJS's "Encryption and hashing" page points at Node's `crypto` for AES and at bcrypt or argon2

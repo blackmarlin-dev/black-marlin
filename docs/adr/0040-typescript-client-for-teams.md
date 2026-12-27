@@ -1,6 +1,6 @@
 # 0040. The TypeScript client for teams: one file, from a running app, as a package
 
-**Status:** accepted; built (T1–T3) · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md)
+**Status:** Built · **Date:** 2026-12-20 · **Builds on:** [0033](0033-typescript-client.md)
 
 ## Context
 `marlin ts-client` (ADR 0033) writes six files into a frontend folder from the backend's compiled

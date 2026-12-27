@@ -1,6 +1,6 @@
 # 0058. Removing generated code
 
-**Status:** accepted; built · **Date:** 2026-12-23
+**Status:** Built · **Date:** 2026-12-23
 
 ## Context
 `marlin g` writes a class, its test and its registration in a module: `controllers`, `providers`,
