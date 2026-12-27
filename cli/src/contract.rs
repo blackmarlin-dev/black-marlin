@@ -625,18 +625,28 @@ fn compare(calls: &[Call], routes: &[Route], service: &str, consumer: &str) -> V
                 .filter(|r| r.method == call.method && likeness(&r.path, &call.path) >= 10)
                 .max_by_key(|r| likeness(&r.path, &call.path))
                 .or_else(|| routes.iter().find(|r| same_path(&r.path, &call.path)));
-            cx.error(format!(
-                "it calls {} {}, which {} doesn't serve.{} Point the client at a route {} has, or keep {} {} on {} until {} stops calling it.",
-                call.method,
-                call.path,
-                service,
-                near.map(|r| format!(" Closest: {} {}.", r.method, r.path)).unwrap_or_default(),
-                service,
-                call.method,
-                call.path,
-                service,
-                cx.consumer
-            ));
+            let closest = near.map(|r| format!(" Closest: {} {}.", r.method, r.path)).unwrap_or_default();
+            if call.client == "requested" {
+                // A requested contract asks for routes that may not be built yet: build it, or record why not.
+                cx.error(format!(
+                    "the contract requests {} {}, which {} doesn't serve yet.{} Add the route to {}, or record the \
+                     difference in contract-exceptions.yaml with a reason.",
+                    call.method, call.path, service, closest, service
+                ));
+            } else {
+                cx.error(format!(
+                    "it calls {} {}, which {} doesn't serve.{} Point the client at a route {} has, or keep {} {} on {} until {} stops calling it.",
+                    call.method,
+                    call.path,
+                    service,
+                    closest,
+                    service,
+                    call.method,
+                    call.path,
+                    service,
+                    cx.consumer
+                ));
+            }
             continue;
         };
         for p in route
@@ -2288,6 +2298,35 @@ components:
                 .any(|problem| problem.text.contains("as text")
                     && problem.text.contains("expects a whole number")),
             "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_requested_route_that_isnt_built_says_to_build_it_or_record_an_exception() {
+        let requested = Call {
+            client: "requested".into(),
+            name: "POST /orders/{id}/cancel".into(),
+            method: "POST".into(),
+            path: "/orders/{id}/cancel".into(),
+            params: vec![],
+            body: None,
+            returns: None,
+        };
+        let served = Route {
+            method: "POST".into(),
+            path: "/orders".into(),
+            params: vec![],
+            body: None,
+            body_required: false,
+            form: false,
+            response: None,
+        };
+        let problems = compare(&[requested], &[served], "orders", "frontend");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(
+            problems[0].text,
+            "the contract requests POST /orders/{id}/cancel, which orders doesn't serve yet. Closest: POST /orders. \
+             Add the route to orders, or record the difference in contract-exceptions.yaml with a reason."
         );
     }
 
