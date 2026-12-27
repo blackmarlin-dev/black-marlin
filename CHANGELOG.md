@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The CLI page follows the docs outline (ADR 0071, phase 3):** commands grouped by task, every
+  capability listed, a quick start, `marlin.yml` and colour settings, a comparison with the Nest
+  CLI and Spring's tools, and errors captured from real runs.
 - **Generated tests of a route that needs an existing row pass when its create is
   idempotent:** `marlin g test` made the row with a POST that left out the `Idempotency-Key`
   header the create route requires, so the setup got 400 and the test failed. The setup call now
