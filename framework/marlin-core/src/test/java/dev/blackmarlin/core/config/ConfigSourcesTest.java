@@ -129,5 +129,15 @@ class ConfigSourcesTest {
             + " LocalTime, ZoneId, Secret or an enum, or read a @Config record.", type.getMessage());
     }
 
+    @Test
+    void aMissingKeyReadFromAVariableNamesThatVariable() throws IOException {
+        write("config/application.yml", "ai:\n  anthropic:\n    model: ${ANTHROPIC_MODEL:}\n");
+        Config config = load(Map.of());
+        ConfigException missing = assertThrows(ConfigException.class, () -> config.require("ai.anthropic.model"));
+        assertEquals("Missing required config key 'ai.anthropic.model'. Set ANTHROPIC_MODEL in the environment or .env:"
+            + " config/application.yml reads the key from ${ANTHROPIC_MODEL}.", missing.getMessage());
+        assertEquals("claude-test", load(Map.of("ANTHROPIC_MODEL", "claude-test")).require("ai.anthropic.model"));
+    }
+
     enum Mode { LIVE, TEST_ONLY }
 }
