@@ -76,7 +76,8 @@ public abstract sealed class HttpCallException extends HttpStatusException
                 case 401, 403 -> " Check the credentials in " + settings(client) + " (token, username and password, or headers).";
                 case 404 -> " Check the path and the values in it.";
                 case 429 -> " The service is limiting calls: make fewer, or catch HttpCallException.Status and use retryAfter().";
-                default -> status >= 500 ? " The service failed; Black Marlin retries calls that are safe to repeat (marlin.clients.<name>.retries)."
+                default -> status >= 500 ? " The service failed; Black Marlin retries calls that are safe to repeat ("
+                    + (client == null ? "retry(...) on the Http builder" : settings(client) + ".retries") + ")."
                     : " The service rejected the request: see what it said.";
             };
             return method + " " + target + " answered " + status + (text.isEmpty() ? "." : ": " + text + (body.length > 500 ? "…" : "") + ".") + hint;
