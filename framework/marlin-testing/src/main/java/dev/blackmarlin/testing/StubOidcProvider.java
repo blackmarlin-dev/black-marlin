@@ -153,6 +153,35 @@ public final class StubOidcProvider implements AutoCloseable {
         return q.get("redirect_uri") + "?error=access_denied&state=" + encode(q.get("state"));
     }
 
+    /**
+     * An access token for an API, as the provider would issue one to a client calling it: signed
+     * with the key at {@code /jwks}, with {@code iss}, {@code sub}, {@code aud}, {@code iat}, an
+     * {@code exp} ten minutes ahead, and the user's claims, such as roles or permissions. An app
+     * whose {@code auth.issuer-uri} is {@link #issuer()} and whose {@code auth.audience} is
+     * {@code audience} accepts it:
+     *
+     * <pre>{@code
+     * String token = idp.accessToken(idp.user("auth0|ada").claim("permissions", List.of("read:notes")),
+     *     "https://api.example.com");
+     * client.withHeader("Authorization", "Bearer " + token).get("/notes");
+     * }</pre>
+     *
+     * @param user     the caller; {@link User#claim} adds or replaces claims, such as a past {@code exp}
+     * @param audience the API's identifier, as the app's {@code auth.audience}
+     * @return a signed RS256 token
+     */
+    public String accessToken(User user, String audience) {
+        long now = Instant.now().getEpochSecond();
+        Map<String, Object> claims = new LinkedHashMap<>();
+        claims.put("iss", issuer());
+        claims.put("sub", user.subject);
+        claims.put("aud", audience);
+        claims.put("iat", now);
+        claims.put("exp", now + 600);
+        claims.putAll(user.claims);
+        return sign(claims);
+    }
+
     /** The form of each token request, oldest first. */
     public List<Map<String, String>> tokenRequests() {
         return List.copyOf(tokenRequests);
