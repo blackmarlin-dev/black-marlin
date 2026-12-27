@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin ts-client --from` says what to do when the app can't be reached:** it printed curl's
+  error alone. It now says to check the address and that the app is running, where `marlin dev`
+  serves the contract, and what other profiles need. An unexpected status says to check that
+  `--from` is the app's own address.
 - **A scaffolded request no longer requires fields the server supplies:** a required `id`
   marked `readOnly: true` became `@NotNull UUID id` in the request record, so creating a resource
   without an id answered 400, though the contract linter had allowed it. `marlin scaffold` now
