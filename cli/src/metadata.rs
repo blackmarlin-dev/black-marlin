@@ -428,7 +428,7 @@ pub struct LibraryEvent {
 pub fn library_events(workspace: &Path, libraries: &[PathBuf]) -> Vec<LibraryEvent> {
     let mut out = Vec::new();
     for library in libraries {
-        let label = library.strip_prefix(workspace).unwrap_or(library).display().to_string();
+        let label = library.strip_prefix(workspace).unwrap_or(library).display().to_string().replace('\\', "/");
         let mut stack = vec![library.join("src/main/java")];
         while let Some(dir) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };

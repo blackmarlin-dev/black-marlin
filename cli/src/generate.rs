@@ -1044,7 +1044,7 @@ fn find_event(project: &Project, event: &str) -> Result<(PathBuf, String)> {
                 // <library>/src/main/java
                 let library = r.ancestors().nth(3).unwrap_or(r);
                 let workspace = project.workspace.as_deref().unwrap_or(&project.root);
-                library.strip_prefix(workspace).unwrap_or(library).display().to_string()
+                library.strip_prefix(workspace).unwrap_or(library).display().to_string().replace('\\', "/")
             }).collect::<Vec<_>>().join(", "),
             names::kebab(event)
         ),
