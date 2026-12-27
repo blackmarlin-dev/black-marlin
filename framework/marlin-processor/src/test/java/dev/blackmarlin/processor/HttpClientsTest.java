@@ -210,6 +210,23 @@ class HttpClientsTest {
     }
 
     @Test
+    void aClientAModuleBuildsItselfIsProvided() {
+        Compilation c = compile("Repo", REPO,
+            "GitHub", "@HttpClient(\"github\")\npublic interface GitHub { @Get(\"/x\") Repo x(); }",
+            "AppModule", """
+                @Module
+                public final class AppModule {
+                    @Provides
+                    static GitHub github(dev.blackmarlin.core.config.Config config) {
+                        return new GitHub_Client(dev.blackmarlin.client.Http.fromConfig(config, "github"));
+                    }
+                }
+                """);
+        c.assertSucceeded();
+        assertTrue(c.warnings().stream().noneMatch(w -> w.contains("no @Module lists it")), c.warnings().toString());
+    }
+
+    @Test
     void aServiceInjectsTheInterface() {
         compile("Repo", REPO,
             "GitHub", "@HttpClient(\"github\")\npublic interface GitHub { @Get(\"/x\") Repo x(); }",
