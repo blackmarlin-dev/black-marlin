@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin add` and `marlin g` keep `@Module(...)` readable:** when a class
+  added to a module would make a line longer than 100 characters, each key goes on its own line,
+  and a list still too long goes one class per line, where later classes join it. Before, the
+  annotation grew on one line. Generated `Main` and `RedisModule` comments fit in 100 too.
 - **Recipes in the docs:** five complete apps, each built with the CLI and tested against real
   services in Docker: a multi-tenant SaaS API, sign-in with Auth0, uploads to S3, the outbox with
   Kafka, and a workspace of three services. They have their own sidebar section and navbar item.

@@ -1689,11 +1689,66 @@ pub fn register(source: &str, key: &str, simple: &str, fqn: &str, module_pkg: &s
     } else {
         format!("{}({key} = {entry}){}", &source[..after], &source[after..])
     };
+    updated = wrap_module(&updated);
     let class_pkg = fqn.rsplit_once('.').map(|(p, _)| p).unwrap_or("");
     if class_pkg != module_pkg && !updated.contains(&format!("import {fqn};")) {
         updated = add_import(&updated, fqn);
     }
     Ok(Some(updated))
+}
+
+/// The widest line [`register`] leaves in an @Module annotation.
+const MODULE_WIDTH: usize = 100;
+
+/// Keeps an @Module annotation readable: when a line in it is longer than [`MODULE_WIDTH`], each
+/// key goes on its own line, and a list that's still too long goes one class per line. An
+/// annotation that fits, or that has comments inside, is left as it is.
+fn wrap_module(source: &str) -> String {
+    let unchanged = || source.to_string();
+    let Some(at) = module_annotation(source) else { return unchanged() };
+    let after = at + "@Module".len();
+    if !source[after..].trim_start().starts_with('(') {
+        return unchanged();
+    }
+    let open = after + source[after..].find('(').unwrap_or(0);
+    let Some(close) = matching(source, open, b'(', b')') else { return unchanged() };
+    let line_start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = source[close..].find('\n').map_or(source.len(), |i| close + i);
+    if source[line_start..line_end].lines().all(|l| l.chars().count() <= MODULE_WIDTH) {
+        return unchanged();
+    }
+    let args = &source[open + 1..close];
+    let indent = &source[line_start..at];
+    if args.contains("//") || args.contains("/*") || !indent.trim().is_empty() {
+        return unchanged();
+    }
+    let inner = format!("{indent}    ");
+    let tidy = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut keys = Vec::new();
+    for (a, b) in top_level_items(args) {
+        let Some((key, value)) = args[a..b].split_once('=') else { return unchanged() };
+        let (key, value) = (key.trim(), value.trim());
+        let classes: Option<Vec<String>> = value
+            .strip_prefix('{')
+            .and_then(|v| v.strip_suffix('}'))
+            .map(|list| top_level_items(list).iter().map(|&(x, y)| tidy(&list[x..y])).collect());
+        let one_line = match &classes {
+            Some(classes) => format!("{key} = {{{}}}", classes.join(", ")),
+            None => format!("{key} = {}", tidy(value)),
+        };
+        match classes {
+            Some(classes) if inner.len() + one_line.len() + 1 > MODULE_WIDTH => {
+                let mut lines = format!("{inner}{key} = {{\n");
+                for class in classes {
+                    lines.push_str(&format!("{inner}    {class},\n"));
+                }
+                lines.push_str(&format!("{inner}}}"));
+                keys.push(lines);
+            }
+            _ => keys.push(format!("{inner}{one_line}")),
+        }
+    }
+    format!("{}(\n{}\n{indent}){}", &source[..after], keys.join(",\n"), &source[close + 1..])
 }
 
 /// The reverse of [`register`]: `source` without `simple.class` in the @Module's `key` list, and
@@ -1813,10 +1868,19 @@ fn add_to_args(args: &str, key: &str, entry: &str) -> String {
                     if args.as_bytes().get(v) == Some(&b'{') {
                         let close = matching(args, v, b'{', b'}').unwrap_or(args.len() - 1);
                         let inner = &args[v + 1..close];
+                        let body = inner.trim_end();
                         let insert = if inner.trim().is_empty() {
                             entry.to_string()
+                        } else if body.contains('\n') {
+                            // One class per line: the new one goes on its own line, in the list's style.
+                            let last = body.rsplit('\n').next().unwrap_or_default();
+                            let indent = &last[..last.len() - last.trim_start().len()];
+                            match body.strip_suffix(',') {
+                                Some(_) => format!("{body}\n{indent}{entry},"),
+                                None => format!("{body},\n{indent}{entry}"),
+                            }
                         } else {
-                            format!("{}, {entry}", inner.trim_end())
+                            format!("{body}, {entry}")
                         };
                         let tail_ws = &inner[inner.trim_end().len()..];
                         return format!("{}{{{}{}}}{}", &args[..v], insert, if inner.trim().is_empty() { "" } else { tail_ws }, &args[close + 1..]);
@@ -2160,6 +2224,30 @@ mod tests {
         assert!(with_logger("package a;\n\npublic interface Payments {\n}\n").is_none());
         assert!(with_logger("package a;\n\n@Module(providers = X.class)\npublic final class PaymentsModule {\n}\n").is_none());
         assert!(with_logger("package a;\n\npublic class PaymentNotFoundException extends HttpStatusException {\n}\n").is_none());
+    }
+
+    #[test]
+    fn register_wraps_a_module_line_that_grows_too_long() {
+        let src = "package a;\n\n@Module(imports = {DatabaseModule.class, KafkaModule.class}, controllers = ProductsController.class)\nfinal class M {}\n";
+        let out = register(src, "providers", "ProductsService", "a.ProductsService", "a").unwrap().unwrap();
+        assert!(out.contains("@Module(\n    imports = {DatabaseModule.class, KafkaModule.class},\n    controllers = ProductsController.class,\n    providers = ProductsService.class\n)\nfinal class M {}"), "{out}");
+        assert!(out.lines().all(|l| l.len() <= MODULE_WIDTH), "{out}");
+
+        // A list too long for one line goes one class per line, and the next class joins it there.
+        let many: Vec<String> = (1..=8).map(|i| format!("FeatureNumber{i}Module.class")).collect();
+        let src = format!("package a;\n\n@Module(imports = {{{}}})\nfinal class M {{}}\n", many.join(", "));
+        let out = register(&src, "imports", "Last", "a.Last", "a").unwrap().unwrap();
+        assert!(out.contains("@Module(\n    imports = {\n        FeatureNumber1Module.class,\n"), "{out}");
+        assert!(out.contains("        Last.class,\n    }\n)\nfinal class M {}"), "{out}");
+        let again = register(&out, "imports", "More", "a.More", "a").unwrap().unwrap();
+        assert!(again.contains("        Last.class,\n        More.class,\n    }\n)"), "{again}");
+        assert!(!again.contains(",,"), "{again}");
+        let back = super::unregister(&again, "imports", "More", "a.More").unwrap();
+        assert_eq!(back, out, "unregister undoes it");
+
+        // A short annotation stays on one line.
+        let out = register("package a;\n@Module(imports = X.class)\nfinal class M {}\n", "providers", "S", "a.S", "a").unwrap().unwrap();
+        assert!(out.contains("@Module(imports = X.class, providers = S.class)\n"), "{out}");
     }
 
     #[test]
