@@ -1,6 +1,6 @@
 # 0009. @Transactional through generated subclasses
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 For a provider with `@Transactional` methods, the processor generates

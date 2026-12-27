@@ -1,6 +1,6 @@
 # 0024. Config: typed records, live values, and secrets that rotate
 
-**Status:** accepted; C1–C5 built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 Config is read by key name at runtime (`config.getString("payments.url", ...)`). Nothing knows

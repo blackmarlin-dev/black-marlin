@@ -1,6 +1,6 @@
 # 0073. Installing Java: `marlin java`
 
-**Status:** accepted, phases 1–2 built · **Date:** 2026-12-26 · **Builds on:** [0071](0071-the-docs-site.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-26 · **Builds on:** [0071](0071-the-docs-site.md)
 
 ## Context
 Many of the developers Black Marlin is for come from NestJS and Node. There, `nvm install 22` gets

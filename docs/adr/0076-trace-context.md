@@ -1,6 +1,6 @@
 # 0076. Trace context across every hop
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0011](0011-operations-basics.md), [0029](0029-metrics-ops-view-and-profiling.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0011](0011-operations-basics.md), [0029](0029-metrics-ops-view-and-profiling.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
 
 ## Context
 Every request has an id today:

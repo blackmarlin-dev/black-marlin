@@ -1,6 +1,6 @@
 # 0070. Records from a field list: `marlin g entity Transaction id:uuid type:enum ...`
 
-**Status:** proposed · **Date:** 2026-12-25 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0067](0067-builders-and-withers-for-records.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-25 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0067](0067-builders-and-withers-for-records.md)
 
 ## Context
 `marlin g entity Transaction` writes `record Transaction(UUID id) {}`, and `marlin g dto` an empty

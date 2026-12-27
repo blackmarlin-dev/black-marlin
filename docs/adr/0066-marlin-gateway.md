@@ -1,6 +1,6 @@
 # 0066. marlin-gateway: the workspace's front door, configured like the apps behind it
 
-**Status:** proposed · **Date:** 2026-12-25 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0024](0024-typed-config-live-values-and-secrets.md), [0044](0044-hardening-the-request-path.md), [0046](0046-performance-programme.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0065](0065-oauth-roles-working-together.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-25 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0024](0024-typed-config-live-values-and-secrets.md), [0044](0044-hardening-the-request-path.md), [0046](0046-performance-programme.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0065](0065-oauth-roles-working-together.md)
 
 ## Context
 Teams with several services put one gateway in front of them for routing, authentication,

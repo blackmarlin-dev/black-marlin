@@ -1,6 +1,6 @@
 # 0067. Builders and withers for records, generated at build time
 
-**Status:** accepted · **Date:** 2026-12-25 · **Builds on:** [0002](0002-readable-compile-time-wiring.md), [0005](0005-java-25-final-features-only.md)
+**Status:** Built · **Date:** 2026-12-25 · **Builds on:** [0002](0002-readable-compile-time-wiring.md), [0005](0005-java-25-final-features-only.md)
 
 ## Context
 Marlin apps model data as records: request bodies, entities, events, config. Records already have

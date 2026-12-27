@@ -1,6 +1,6 @@
 # 0019. Scheduler: checked annotations, generated registration, optional locks
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 Apps need recurring work: nightly reports, cleanups, digests, syncs. Spring has `@Scheduled`,

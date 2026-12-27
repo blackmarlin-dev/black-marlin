@@ -1,6 +1,6 @@
 # 0042. A Data section in the Dev UI: entities, repositories and a SQL console
 
-**Status:** accepted; built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
+**Status:** Built · **Date:** 2026-12-20 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md)
 
 ## Context
 To see how the app maps to its database, or to look at the data, people open a separate client

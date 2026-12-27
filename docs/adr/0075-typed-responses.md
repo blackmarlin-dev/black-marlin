@@ -1,6 +1,6 @@
 # 0075. Typed responses: `Response<T>`
 
-**Status:** accepted; built · **Date:** 2026-12-27 · **Builds on:** [0002](0002-readable-compile-time-wiring.md), [0033](0033-typescript-client.md)
+**Status:** Built · **Date:** 2026-12-27 · **Builds on:** [0002](0002-readable-compile-time-wiring.md), [0033](0033-typescript-client.md)
 
 ## Context
 A route answers with its return value and one status: 200, or the `@Status` on the method. For a

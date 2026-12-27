@@ -20,7 +20,9 @@ Guidance for AI coding agents working on the Black Marlin repository itself. (Ap
 
 ## Rules
 
-- Read `docs/01-vision.md` and `docs/adr/` before changing behaviour.
+- Read `docs/01-vision.md` and `docs/adr/` before changing behaviour. When you build part of an
+  ADR, update its status and its index row (statuses in `docs/adr/README.md`), then run
+  `python3 scripts/check-adrs.py`.
 - Java: final features only, no preview APIs in framework code. No reflection, scanning or proxies
   in wiring; generated code must stay readable.
 - Every error message names the fix. Every processor check has a failing-build test in

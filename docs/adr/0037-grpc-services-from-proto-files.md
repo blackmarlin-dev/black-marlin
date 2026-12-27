@@ -1,6 +1,6 @@
 # 0037. gRPC: services from `.proto` files, checked at build time, on the Helidon engine
 
-**Status:** accepted; built (G1–G3) · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
+**Status:** Built · **Date:** 2026-12-19 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0032](0032-service-names-and-contracts.md)
 
 ## Context
 ADR 0013 left protocols to the engines and the programming model to Marlin, with gRPC last in

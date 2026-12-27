@@ -1,6 +1,6 @@
 # 0060. Batteries
 
-**Status:** accepted; phase 1 being built (webhooks and flags done) · **Date:** 2026-12-24 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0033](0033-typescript-client.md)
+**Status:** In progress: phase 1 of 4 built · **Date:** 2026-12-24 · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0033](0033-typescript-client.md)
 
 ## Context
 Marlin covers the plumbing: HTTP, data, security, queues, events, mail, files, locks. Above that

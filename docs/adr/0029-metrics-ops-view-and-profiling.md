@@ -1,6 +1,6 @@
 # 0029. Metrics, the ops view and profiling
 
-**Status:** accepted · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 The Dev UI (`/_marlin`, dev profile only) shows queries, routes, config, jobs, queues and mail.

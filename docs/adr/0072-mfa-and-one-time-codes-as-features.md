@@ -1,6 +1,6 @@
 # 0072. Second factors and one-time codes as features of their own
 
-**Status:** accepted · **Date:** 2026-12-25 · **Amends:** [0026](0026-second-factors-and-one-time-codes.md) (F1, F5) · **Builds on:** [0015](0015-security-deny-by-default.md), [0059](0059-devices-and-risk.md)
+**Status:** Built · **Date:** 2026-12-25 · **Amends:** [0026](0026-second-factors-and-one-time-codes.md) (F1, F5) · **Builds on:** [0015](0015-security-deny-by-default.md), [0059](0059-devices-and-risk.md)
 
 ## Context
 `marlin add accounts` gives every app second factors: `MfaController`, five second-factor routes

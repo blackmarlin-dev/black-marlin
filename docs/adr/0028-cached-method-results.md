@@ -1,6 +1,6 @@
 # 0028. @Cached: method results cached from generated code
 
-**Status:** accepted · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 Apps cache to spare the database and slow services: a product by id, a price list, a token

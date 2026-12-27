@@ -1,6 +1,6 @@
 # 0002. Readable compile-time wiring
 
-**Status:** accepted · **Date:** 2026-12-06
+**Status:** Principle · **Date:** 2026-12-06
 
 ## Context
 Runtime proxies, classpath scanning and reflection make other frameworks hard to debug and slow

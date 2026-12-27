@@ -1,6 +1,6 @@
 # 0079. The risk engine, every part the developer's choice
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0059](0059-devices-and-risk.md), [0026](0026-second-factors-and-one-time-codes.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0059](0059-devices-and-risk.md), [0026](0026-second-factors-and-one-time-codes.md)
 
 ## Context
 ADR 0059 planned risk for phase 2: `RiskSignal` providers, per-action thresholds,

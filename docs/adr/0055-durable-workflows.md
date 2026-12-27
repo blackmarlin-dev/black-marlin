@@ -1,6 +1,6 @@
 # 0055. Durable workflows
 
-**Status:** proposed, after launch · **Date:** 2026-12-22 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0054](0054-locks-and-leader-election.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-22 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0054](0054-locks-and-leader-election.md)
 
 ## Context
 Some business processes span minutes to weeks and several systems: take payment, reserve stock,

@@ -1,6 +1,6 @@
 # 0080. Batch processing in marlin-batch
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0019](0019-scheduler-from-annotations-with-optional-locks.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0054](0054-locks-and-leader-election.md), [0055](0055-durable-workflows.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0019](0019-scheduler-from-annotations-with-optional-locks.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0054](0054-locks-and-leader-election.md), [0055](0055-durable-workflows.md)
 
 ## Context
 Apps regularly process large sets: import a 2-million-row CSV, recompute balances overnight,

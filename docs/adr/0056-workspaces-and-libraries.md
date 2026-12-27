@@ -1,6 +1,6 @@
 # 0056. Workspaces and libraries
 
-**Status:** accepted; built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
+**Status:** Built · **Date:** 2026-12-22 · **Builds on:** [0010](0010-project-layouts-chosen-at-creation.md), [0032](0032-service-names-and-contracts.md), [0039](0039-config-scoped-to-modules-and-chosen-sources.md)
 
 ## Context
 Spring Boot teams split a codebase into Maven or Gradle subprojects to enforce boundaries, share

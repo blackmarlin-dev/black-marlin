@@ -1,6 +1,6 @@
 # 0006. Agentic in two directions
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 1. **Agents inside apps** (`marlin-ai`): `ChatModel` with an Anthropic provider first, tools,

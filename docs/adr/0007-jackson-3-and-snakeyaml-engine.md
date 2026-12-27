@@ -1,6 +1,6 @@
 # 0007. Jackson 3 for JSON, SnakeYAML Engine for config
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 `marlin-core` uses Jackson 3 (`tools.jackson`) for JSON and SnakeYAML Engine (YAML 1.2) for

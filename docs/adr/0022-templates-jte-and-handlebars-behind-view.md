@@ -1,6 +1,6 @@
 # 0022. Templates: `View` in core, jte by default, Handlebars as the alternative
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 The user asked for server-rendered templates like Spring's Thymeleaf or Flask's Jinja2. The same

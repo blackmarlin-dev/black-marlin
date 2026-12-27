@@ -18,6 +18,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew build
 
+  adrs:
+    name: ADR statuses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check-adrs.py
+
   jmh:
     name: Micro-benchmarks (smoke)
     runs-on: ubuntu-latest

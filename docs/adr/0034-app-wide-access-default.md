@@ -1,6 +1,6 @@
 # 0034. An app-wide access default
 
-**Status:** accepted; built · **Date:** 2026-12-19 · **Amends:** [0015](0015-security-deny-by-default.md)
+**Status:** Built · **Date:** 2026-12-19 · **Amends:** [0015](0015-security-deny-by-default.md)
 
 ## Context
 ADR 0015 denies by default. Every route, directly or through its controller, declares `@Public`,

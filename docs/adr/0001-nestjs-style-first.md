@@ -1,6 +1,6 @@
 # 0001. NestJS-style modules first
 
-**Status:** accepted · **Date:** 2026-12-06
+**Status:** Built · **Date:** 2026-12-06
 
 ## Context
 Black Marlin offers more than one programming style over one core. Building several styles at

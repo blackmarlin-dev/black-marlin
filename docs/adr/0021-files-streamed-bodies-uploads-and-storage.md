@@ -1,6 +1,6 @@
 # 0021. Files: streamed bodies, uploads, and storage
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 Until now both engines read the whole request body into memory, with no size limit, and sent

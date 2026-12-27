@@ -1,6 +1,6 @@
 # 0014. A data layer generated at build time and checked against the schema
 
-**Status:** accepted; phase A built (A1–A3), phase B built (B1–B2), phase C built (C1), phase D built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
+**Status:** Built · **Date:** 2026-12-17 · Narrows the vision's "no ORM" non-goal
 
 ## Context
 Developers on TypeORM and Spring Data JPA hit the same problems: typos in columns and queries

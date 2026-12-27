@@ -1,6 +1,6 @@
 # 0017. Deployment files generated from the app's capabilities, never overwriting edits
 
-**Status:** accepted; built · **Date:** 2026-12-18
+**Status:** Built · **Date:** 2026-12-18
 
 ## Context
 Teams want a Dockerfile, a way to run the app's services locally, Kubernetes manifests and a CI

@@ -1,6 +1,6 @@
 # 0074. The Dev UI's SQL workspace, and a retouch of the Dev UI
 
-**Status:** accepted, W1 and W2 built · **Date:** 2026-12-26 · **Amends:** [0042](0042-dev-ui-data-section.md) · **Builds on:** [0071](0071-the-docs-site.md)
+**Status:** Built · **Date:** 2026-12-26 · **Amends:** [0042](0042-dev-ui-data-section.md) · **Builds on:** [0071](0071-the-docs-site.md)
 
 ## Context
 ADR 0042 gave the Dev UI a SQL console with careful limits. It uses a connection of its own,

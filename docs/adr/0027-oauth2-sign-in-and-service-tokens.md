@@ -1,6 +1,6 @@
 # 0027. OAuth2: sign-in with providers, and tokens for calls between services
 
-**Status:** accepted · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 Marlin apps already accept tokens from an identity provider: `JwtAuthenticator` discovers an OIDC

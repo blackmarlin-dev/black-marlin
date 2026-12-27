@@ -1,6 +1,6 @@
 # 0057. Global modules
 
-**Status:** accepted; built · **Date:** 2026-12-24 · **Builds on:** [0039](0039-config-scoped-to-modules-and-chosen-sources.md), [0056](0056-workspaces-and-libraries.md)
+**Status:** Built · **Date:** 2026-12-24 · **Builds on:** [0039](0039-config-scoped-to-modules-and-chosen-sources.md), [0056](0056-workspaces-and-libraries.md)
 
 ## Context
 In Marlin, a provider can inject another module's provider only when its module imports a

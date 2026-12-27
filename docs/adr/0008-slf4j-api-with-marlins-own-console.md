@@ -1,6 +1,6 @@
 # 0008. SLF4J as the logging API, rendered by Marlin's own console backend
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 Apps write logs with the SLF4J 2 API (`LoggerFactory.getLogger(MyService.class)`). A new module,

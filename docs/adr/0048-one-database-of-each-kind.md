@@ -1,6 +1,6 @@
 # 0048. One database of each kind: Postgres, MySQL or Oracle, beside MongoDB
 
-**Status:** proposed · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0047](0047-mongodb-in-marlin-mongo.md)
+**Status:** Accepted · **Date:** 2026-12-21 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0041](0041-indexes-unique-and-many-to-many.md), [0047](0047-mongodb-in-marlin-mongo.md)
 
 ## Context
 marlin-data supports Postgres only ([0014](0014-compile-time-data-layer.md)), and the roadmap

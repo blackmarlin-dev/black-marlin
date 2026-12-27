@@ -1,6 +1,6 @@
 # 0010. Project layouts chosen at creation
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 `marlin new <name> --arch <key>` picks the folder layout and saves it in `marlin.yml` as

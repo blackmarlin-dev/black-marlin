@@ -1,6 +1,6 @@
 # 0062. Marlin's port: 6275
 
-**Status:** accepted; built · **Date:** 2026-12-24 · **Builds on:** [0056](0056-workspaces-and-libraries.md)
+**Status:** Built · **Date:** 2026-12-24 · **Builds on:** [0056](0056-workspaces-and-libraries.md)
 
 ## Context
 New apps listened on 8080. On a developer's machine 8080 is usually taken already: by Tomcat and

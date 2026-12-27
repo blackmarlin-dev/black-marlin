@@ -1,6 +1,6 @@
 # 0025. Encrypted columns and masked values
 
-**Status:** accepted · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 Apps keep values that a database dump, a backup or a read replica shouldn't reveal: national ids,

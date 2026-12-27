@@ -1,6 +1,6 @@
 # 0084. A double-entry ledger in `marlin-ledger`
 
-**Status:** proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0061](0061-audit-logs-on-data.md), [0079](0079-risk-engine.md), [0083](0083-money-and-currency.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0036](0036-kafka-events-and-outbox.md), [0061](0061-audit-logs-on-data.md), [0079](0079-risk-engine.md), [0083](0083-money-and-currency.md)
 
 ## Context
 Wallets, lending, payouts, escrow and marketplaces all keep balances, and most keep them as a

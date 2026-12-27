@@ -1,6 +1,6 @@
 # 0031. Tests generated from the app's metadata
 
-**Status:** accepted, built · **Date:** 2026-12-19
+**Status:** Built · **Date:** 2026-12-19
 
 ## Context
 `marlin g co` and `marlin g res` write a test next to each new class, but it only covers what the

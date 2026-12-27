@@ -1,6 +1,6 @@
 # 0012. The testing kit
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** Built · **Date:** 2026-12-17
 
 ## Decision
 - **@MarlinTest(Module.class)** is a JUnit 5 extension in `marlin-testing`. It starts one

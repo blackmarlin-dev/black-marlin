@@ -1,6 +1,6 @@
 # 0068. Deployments: from an image to staging and production, in one repository or many
 
-**Status:** accepted (phase 1 and the branch flow before launch; phases 2–6 after) · **Date:** 2026-12-25, amended 2026-12-25 (branches per environment) · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0056](0056-workspaces-and-libraries.md), [0024](0024-typed-config-live-values-and-secrets.md)
+**Status:** In progress: phase 1 of 6 built · **Date:** 2026-12-25, amended 2026-12-25 (branches per environment) · **Builds on:** [0017](0017-deployment-files-from-capabilities.md), [0056](0056-workspaces-and-libraries.md), [0024](0024-typed-config-live-values-and-secrets.md)
 
 ## Context
 `marlin add docker`, `kubernetes`, `github-actions` and `gitlab-ci` write the files that build an

@@ -1,6 +1,6 @@
 # 0063. Firebase
 
-**Status:** proposed, after launch · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
 
 ## Context
 Many mobile and web apps start on Firebase. The client signs users in with Firebase
