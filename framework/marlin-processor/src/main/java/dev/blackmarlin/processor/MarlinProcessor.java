@@ -1825,6 +1825,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                                 + ". Name the one its transactions run on: " + String.join(" or ", candidates.stream()
                                     .map(c -> "@Transactional(" + simple(c) + ".class)").toList()) + ".");
                         } else if (candidates.size() > 1) {
+                            ambiguous.add(node.type() + "->" + dep);
                             fail(node.origin(), simple(node.type()) + " needs " + simple(dep) + ", and "
                                 + String.join(" and ", candidates.stream().map(MarlinProcessor::simple).toList())
                                 + " are all " + simple(dep) + ". Inject the one you want by its class, or keep one of"

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -489,6 +490,19 @@ class MarlinProcessorTest {
             "A", "public class A { public A(B b) {} }",
             "B", "public class B { public B(A a) {} }")
             .assertError("Dependency cycle: A -> B -> A", "moving shared logic into a third provider");
+    }
+
+    @Test
+    void twoProvidersOfAnInterfaceAreAmbiguous() {
+        var build = compile(
+            "AppModule", "@Module(providers = {Greeter.class, WarmTone.class, PlainTone.class}) public final class AppModule {}",
+            "Tone", "public interface Tone {}",
+            "WarmTone", "public class WarmTone implements Tone { public WarmTone() {} }",
+            "PlainTone", "public class PlainTone implements Tone { public PlainTone() {} }",
+            "Greeter", "public class Greeter { public Greeter(Tone tone) {} }");
+        build.assertError("Greeter needs Tone, and WarmTone and PlainTone are all Tone", "Inject the one you want by its class");
+        // Tone is provided twice, not missing: one error, not a second that says to add it.
+        assertEquals(List.of(), build.errors().stream().filter(e -> e.contains("doesn't provide it")).toList());
     }
 
     @Test

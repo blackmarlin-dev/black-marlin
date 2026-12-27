@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Two providers of one interface give one error:** a provider that asks for an interface two
+  providers implement was told to "inject the one you want", and then, wrongly, that the module
+  doesn't provide the interface. Now only the first error is reported.
 - **A workspace that can't download Black Marlin is told how to use Maven Local:** `marlin build`
   and `marlin remove` in a workspace whose `settings.gradle.kts` reads Maven Central only now say
   the version isn't on Maven Central yet and to add `mavenLocal()` there, as standalone apps were
