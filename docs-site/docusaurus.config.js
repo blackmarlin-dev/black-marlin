@@ -51,6 +51,7 @@ const config = {
         logo: {alt: 'Black Marlin', src: 'img/marlin-leap.svg', srcDark: 'img/marlin-leap-dark.svg'},
         items: [
           {type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs'},
+          {to: '/docs/recipes', label: 'Recipes', position: 'left'},
           {to: '/docs/cli/overview', label: 'CLI', position: 'left'},
           {to: '/docs/ai/agentic', label: 'Agentic', position: 'left'},
           {href: 'https://github.com/blackmarlin-dev/black-marlin', label: 'GitHub', position: 'right'},

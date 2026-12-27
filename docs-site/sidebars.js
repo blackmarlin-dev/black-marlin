@@ -111,6 +111,19 @@ module.exports = {
       'deployment/pipelines',
       'deployment/native-and-aot',
     ]),
+    {
+      type: 'category',
+      label: 'Recipes',
+      collapsed: true,
+      link: {type: 'doc', id: 'recipes/index'},
+      items: [
+        'recipes/multi-tenant-saas-api',
+        'recipes/auth0-sign-in',
+        'recipes/uploads-to-s3',
+        'recipes/outbox-with-kafka',
+        'recipes/workspace-of-three-services',
+      ],
+    },
     section('AI and agents', [
       'ai/agentic',
     ]),
