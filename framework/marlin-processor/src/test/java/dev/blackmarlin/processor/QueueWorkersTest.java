@@ -96,7 +96,7 @@ class QueueWorkersTest {
     @Test
     void aQueueHasOneWorker() {
         mailer("@Worker(\"emails\") public void a(Email email) {}\n@Worker(\"emails\") public void b(Email email) {}")
-            .assertError("Queue emails has two workers: shop.Mailer#a and shop.Mailer#b");
+            .assertError("Queue emails has two workers: Mailer.a and Mailer.b");
     }
 
     @Test

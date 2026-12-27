@@ -54,8 +54,10 @@ class LeaderMethodsTest {
 
     @Test
     void aLeaderTakesNothing() {
-        feed("@Leader(\"feed\") public void read(String from) {}")
-            .assertError("Feed.read is a @Leader, so it takes nothing: read(). Inject what it needs into Feed's constructor.");
+        Compilation c = feed("@Leader(\"feed\") public void read(String from) {}");
+        c.assertError("Feed.read is a @Leader, so it takes nothing: read(). Inject what it needs into Feed's constructor.");
+        // AppModule lists Feed: the mistake is the parameter, not a missing provider.
+        assertTrue(c.warnings().stream().noneMatch(w -> w.contains("no @Module lists it")), c.warnings().toString());
     }
 
     @Test
@@ -76,7 +78,7 @@ class LeaderMethodsTest {
     @Test
     void aLockHasOneLeader() {
         feed("@Leader(\"feed\") public void a() {}\n@Leader(\"feed\") public void b() {}")
-            .assertError("Two @Leader methods use lock feed: shop.Feed#a and shop.Feed#b");
+            .assertError("Two @Leader methods use lock feed: Feed.a and Feed.b");
     }
 
     @Test
