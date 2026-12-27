@@ -179,10 +179,26 @@ pub fn run(project: &Project, args: &Args) -> Result<Output> {
                 "The app doesn't compile now:\n{errors}\nFix those lines, or run `git restore .` to bring the files back.\n"
             ));
         }
-        Some(Compiled::Unchecked(why)) => text.push_str(&format!(
-            "Couldn't check that the app still compiles, because Gradle failed before compiling:\n{why}\nFix that, then run \
-             `./gradlew classes`.\n"
-        )),
+        Some(Compiled::Unchecked(why)) => {
+            // A framework version Gradle can't download: the fix is Maven Local, not the app.
+            let advice = why
+                .contains("Could not find dev.blackmarlin:")
+                .then(|| crate::run::maven_local_advice(project.workspace.as_deref().unwrap_or(&project.root)))
+                .flatten();
+            match advice {
+                Some(advice) => {
+                    let first = why.lines().take(6).collect::<Vec<_>>().join("\n");
+                    text.push_str(&format!(
+                        "Couldn't check that the app still compiles, because Gradle couldn't download Black Marlin:\n{first}\n\
+                         {advice}. Then run `./gradlew classes`.\n"
+                    ));
+                }
+                None => text.push_str(&format!(
+                    "Couldn't check that the app still compiles, because Gradle failed before compiling:\n{why}\nFix that, then run \
+                     `./gradlew classes`.\n"
+                )),
+            }
+        }
         None => {}
     }
     let out = Output::new(
