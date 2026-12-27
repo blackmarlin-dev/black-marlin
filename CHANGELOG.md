@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin services` and `marlin topics` in a workspace list its apps,** from its root, an app
+  or a library. Before, they listed the folders beside the workspace, with the workspace as one
+  service.
 - **`marlin g client catalog` in a workspace with a `catalog` app finds it by name:** it writes
   `service: catalog`, which `marlin dev`, a discovery module or Kubernetes resolves, and the
   catalog's address in `application-test.yml` for tests to replace with a `StubServer`. Before,

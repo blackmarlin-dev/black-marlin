@@ -56,6 +56,20 @@ pub fn folder(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The projects `marlin services` and `marlin topics` look at from `start`, and the folder they're
+/// in: a workspace's apps when `start` is in a workspace, else the projects `folder` finds.
+pub fn service_projects(start: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
+    if let Some(root) = crate::workspace::containing(start) {
+        let apps = crate::workspace::projects(&root, "apps");
+        if !apps.is_empty() {
+            return Some((root, apps));
+        }
+    }
+    let dir = folder(start)?;
+    let projects = projects_in(&dir);
+    Some((dir, projects))
+}
+
 /// The subfolders of `dir` with a marlin.yml, by folder name.
 pub fn projects_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -141,14 +155,14 @@ fn url_target(url: &str, ports: &BTreeMap<u16, String>) -> Target {
 }
 
 pub fn run(start: &Path, graph: bool) -> Result<Output> {
-    let Some(dir) = folder(start) else {
+    let Some((dir, projects)) = service_projects(start) else {
         bail!(
             "{} has no Black Marlin projects beside or below it. Run `marlin services` in the folder that holds \
              your services (each a folder with a marlin.yml), or in one of them.",
             start.display()
         );
     };
-    let members = members(&dir)?;
+    let members = members_of(&projects)?;
     let names: Vec<&str> = members.iter().map(|m| m.service.as_str()).collect();
     let edges: Vec<(String, String, Target)> = members
         .iter()
@@ -296,6 +310,32 @@ mod tests {
         assert!(graph.text.contains("  orders --> payments"), "{}", graph.text);
         assert!(graph.text.contains("  orders -->|stock gRPC| stock"), "{}", graph.text);
         assert!(graph.text.contains("  orders -.->|ledger| ext_ledger_example_com([\"ledger.example.com\"])"), "{}", graph.text);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn in_a_workspace_the_services_are_its_apps_not_the_folders_beside_it() {
+        let dir = std::env::temp_dir().join(format!("marlin-services-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write(&dir, "notes", "app:\n  name: notes\n");
+        let shop = dir.join("shop");
+        std::fs::create_dir_all(&shop).unwrap();
+        std::fs::write(shop.join("marlin.yml"), "workspace: shop\nbase-package: com.acme\n").unwrap();
+        write(&shop.join("apps"), "catalog", "app:\n  name: catalog\nmarlin:\n  server:\n    port: 6275\n");
+        write(&shop.join("apps"), "orders",
+            "app:\n  name: orders\nmarlin:\n  server:\n    port: 6276\n  clients:\n    catalog:\n      service: catalog\n");
+        std::fs::create_dir_all(shop.join("libs/events")).unwrap();
+        std::fs::write(shop.join("libs/events/marlin.yml"), "name: events\nbase-package: com.acme.events\nkind: library\n").unwrap();
+
+        for start in [shop.clone(), shop.join("apps/orders"), shop.join("libs/events")] {
+            let (folder, projects) = service_projects(&start).unwrap();
+            assert_eq!(folder, shop.canonicalize().unwrap(), "from {}", start.display());
+            let names: Vec<_> = projects.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+            assert_eq!(names, vec!["catalog", "orders"], "the apps, without notes beside it or the library");
+        }
+        let out = run(&shop, false).unwrap();
+        assert!(out.text.starts_with("2 services in "), "{}", out.text);
+        assert!(out.text.contains("calls catalog") && !out.text.contains("notes"), "{}", out.text);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
