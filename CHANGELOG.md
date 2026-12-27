@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Two Kafka build errors name a fix that works:** a `@Consumer` taking a JDK type such as
+  `String` was told to add `@Event` to `String`; it's now told to take an `@Event` record
+  (`marlin g event <name>`). Two consumers of one topic in the app's group are told the exact
+  annotation, such as `@Consumer(group = "audit")`, named after the second consumer's class.
 - **The CLI page follows the docs outline (ADR 0071, phase 3):** commands grouped by task, every
   capability listed, a quick start, `marlin.yml` and colour settings, a comparison with the Nest
   CLI and Spring's tools, and errors captured from real runs.

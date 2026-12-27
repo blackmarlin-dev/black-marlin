@@ -344,8 +344,12 @@ final class KafkaEvents {
                     return null;
                 }
             }
+            String name = event.getQualifiedName().toString();
+            boolean yours = event.getKind() == ElementKind.RECORD && !name.startsWith("java.") && !name.startsWith("javax.");
             fail.accept(m, where + " takes " + event.getSimpleName() + ", which has no @Event, so there's no topic to read."
-                + " Add @Event(\"topic\") to " + event.getSimpleName() + ".");
+                + (yours ? " Add @Event(\"topic\") to " + event.getSimpleName() + "."
+                    : " A consumer takes a record with @Event(\"topic\"): write one with `marlin g event <name>`,"
+                        + " and take it instead of " + event.getSimpleName() + "."));
             return null;
         }
         Info info = ensure(event, fail);
