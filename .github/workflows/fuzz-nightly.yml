@@ -21,16 +21,16 @@ jobs:
       matrix:
         target: [paths, ranges, multipart, queries, cookies, mediaTypes, forwardedFor, requestBodies]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - run: scripts/fuzz.sh "${{ inputs.duration || '20m' }}" "${{ matrix.target }}"
       - name: Keep the inputs that failed
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-findings-${{ matrix.target }}
           path: tests/fuzz/src/test/resources/
