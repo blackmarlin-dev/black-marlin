@@ -61,6 +61,14 @@ class IncomingWebhooksTest {
     }
 
     @Test
+    void aRefusedSignatureNamesTheSecretInTheLog() {
+        assertEquals("Refused a github webhook: The webhook's signature doesn't match. If every delivery is refused, check that"
+            + " marlin.webhooks.incoming.github.secret is the secret the sender signs with.",
+            VerifyWebhookInterceptor.refusal("github", IncomingWebhook.MISMATCH));
+        assertEquals("Refused a github webhook: Too old.", VerifyWebhookInterceptor.refusal("github", "Too old."));
+    }
+
+    @Test
     void standardWebhooksAreCheckedAndARepeatIsntHandledTwice() {
         long now = Instant.now().getEpochSecond();
         int before = handled().size();
