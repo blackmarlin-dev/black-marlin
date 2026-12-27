@@ -224,6 +224,43 @@ public interface Context {
         bytes(new byte[0], "text/plain; charset=utf-8");
     }
 
+    /**
+     * Sends {@code response}: its status, headers and cookies, then its body as JSON, or no body
+     * when it has none. A route that returns a {@link Response} does this.
+     *
+     * @param response the response to send
+     */
+    default void respond(Response<?> response) {
+        if (response == null) {
+            throw new IllegalStateException("A null Response can't be sent. Return Response.noContent() for an answer"
+                + " without a body.");
+        }
+        status(response.status());
+        response.headers().forEach(header -> header(header.getKey(), header.getValue()));
+        response.cookies().forEach(this::cookie);
+        if (response.status() == 204) {
+            noContent();
+        } else if (response.body() == null) {
+            bytes(new byte[0], "text/plain; charset=utf-8");
+        } else {
+            json(response.body());
+        }
+    }
+
+    /**
+     * Sends {@code response} for the route {@code route}, as {@link #respond(Response)} does. In the
+     * dev and test profiles, a status the route's {@code @Status} doesn't list is logged once, with
+     * the fix, so the contract and the code don't drift (ADR 0075). Generated routes call this.
+     *
+     * @param response the response to send
+     * @param route    the route's method, such as {@code BookmarksController.importAll}
+     * @param listed   the statuses its {@code @Status} lists
+     */
+    default void respond(Response<?> response, String route, int... listed) {
+        respond(response);
+        ResponseStatuses.check(this, response.status(), route, listed);
+    }
+
     boolean responded();
 
     // ------------------------------------------------------------ request-scoped data

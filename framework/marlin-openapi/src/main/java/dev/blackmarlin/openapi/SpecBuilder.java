@@ -112,6 +112,16 @@ final class SpecBuilder {
             } else if ("dev.blackmarlin.core.http.View".equals(route.get("returns"))) {
                 responses.put(status, Map.of("description", "An HTML page",
                     "content", Map.of("text/html", Map.of("schema", Map.of("type", "string")))));
+            } else if (Boolean.TRUE.equals(route.get("response")) && route.get("statuses") instanceof List<?> listed) {
+                // A Response<T> (ADR 0075): every status @Status lists, each with the body unless it has none.
+                for (Object listedCode : listed) {
+                    int code = ((Number) listedCode).intValue();
+                    boolean hasBody = route.get("returns") != null && code != 204 && code != 304 && (code < 300 || code >= 400);
+                    responses.put(String.valueOf(code), hasBody
+                        ? Map.of("description", describe(code), "content",
+                            Map.of("application/json", Map.of("schema", schema((String) route.get("returns")))))
+                        : Map.of("description", describe(code)));
+                }
             } else if (route.get("returns") != null) {
                 responses.put(status, Map.of("description", "Success",
                     "content", Map.of("application/json", Map.of("schema", schema((String) route.get("returns"))))));
@@ -300,6 +310,19 @@ final class SpecBuilder {
             case "IP" -> "per client address";
             case "ROUTE" -> "for all callers together";
             default -> "per caller";
+        };
+    }
+
+    /** A listed status's description in OpenAPI. */
+    private static String describe(int code) {
+        return switch (code) {
+            case 200 -> "OK";
+            case 201 -> "Created; Location names the new resource";
+            case 202 -> "Accepted; the work finishes later";
+            case 204 -> "No content";
+            case 301, 302, 303, 307, 308 -> "Redirect to Location";
+            case 304 -> "Not modified";
+            default -> code < 300 ? "Success" : code < 400 ? "Redirect" : "Error";
         };
     }
 }

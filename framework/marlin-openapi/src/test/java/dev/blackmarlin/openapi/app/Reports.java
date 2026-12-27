@@ -11,6 +11,7 @@ import dev.blackmarlin.annotations.SecondFactor;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.core.http.Download;
 import dev.blackmarlin.core.http.EventStream;
+import dev.blackmarlin.core.http.Response;
 import dev.blackmarlin.core.http.Upload;
 import dev.blackmarlin.core.http.View;
 
@@ -47,6 +48,13 @@ public class Reports {
     @Status(201)
     public Summary upload(@Form NewReport form) {
         return new Summary(form.title(), Period.DAILY);
+    }
+
+    /** Done now, or queued and done later (ADR 0075). */
+    @Get("/archive")
+    @Status({200, 202, 303})
+    public Response<Summary> archive() {
+        return Response.ok(new Summary("Q3", Period.MONTHLY));
     }
 
     @Get("/latest")

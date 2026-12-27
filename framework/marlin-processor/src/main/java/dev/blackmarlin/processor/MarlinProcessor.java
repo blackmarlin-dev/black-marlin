@@ -246,6 +246,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String RATE_LIMIT = "dev.blackmarlin.core.http.RateLimitInterceptor";
     private static final String PARAM_RESOLVER = "dev.blackmarlin.core.http.ParamResolver";
     private static final String PROMISE = "dev.blackmarlin.core.async.Promise";
+    private static final String RESPONSE = "dev.blackmarlin.core.http.Response";
     private static final String CHECK = "dev.blackmarlin.core.validation.Check";
     private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
     private static final String EVENT_STREAM = "dev.blackmarlin.core.http.EventStream";
@@ -2331,7 +2332,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 interceptorExprs.addAll(classInterceptors);
                 interceptorExprs.addAll(interceptors(method, provided, external));
                 AnnotationMirror status = annotation(method, A + "Status");
-                int statusCode = status == null ? 0 : (Integer) value(status, "value").getValue();
+                List<Integer> statuses = status == null ? List.of() : statusCodes(controller, method, status);
+                int statusCode = statuses.isEmpty() ? 0 : statuses.getFirst();
 
                 String ruleCheck = access.rules().isEmpty() ? null
                     : ruleCheck(controller, method, access, locals, provided, external, taken);
@@ -2399,8 +2401,41 @@ public final class MarlinProcessor extends AbstractProcessor {
                     && !erasure(valueType).equals("java.lang.Void");
                 boolean download = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.Download");
                 boolean view = returnsValue && erasure(valueType).equals("dev.blackmarlin.core.http.View");
+                boolean response = returnsValue && erasure(valueType).equals(RESPONSE);
+                // A Response<T>'s body: T, or null for Response<Void> (ADR 0075).
+                TypeMirror responseBody = response ? responseBody(controller, method, valueType) : null;
+                if (response) {
+                    if (statusCode == 0) {
+                        statusCode = responseBody == null ? 204 : 200;
+                        statuses = List.of(statusCode);
+                    }
+                    List<Integer> errors = statuses.stream().filter(listed -> listed >= 400).toList();
+                    if (!errors.isEmpty()) {
+                        processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, "@Status on "
+                            + controller.getSimpleName() + "." + method.getSimpleName() + " lists " + errors.getFirst()
+                            + ", an error. Throw it instead, as new HttpStatusException(" + errors.getFirst()
+                            + ", \"...\") or an exception with @ErrorStatus, so the client gets the app's problem+json;"
+                            + " list only the statuses of a success.", method);
+                    }
+                } else if (statuses.size() > 1 && call != null) {
+                    String body = returnsValue ? MarlinProcessor.shown(valueType.toString()) : "Void";
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, "@Status on "
+                        + controller.getSimpleName() + "." + method.getSimpleName() + " lists " + statuses.size()
+                        + " statuses, but the method returns " + (returnsValue ? body : "nothing") + ", so it always answers "
+                        + statusCode + ". Return Response<" + body + "> to choose the status as it runs, or list one"
+                        + " status.", method);
+                }
                 if (call == null) {
                     // An event stream: ctx.events(...) above sends the response.
+                } else if (response) {
+                    // A Response<T>: its status, headers and body, as the method chose them.
+                    lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
+                    lambda.append("            ").append(ctxVar).append(".respond(").append(resultVar).append(", ")
+                        .append(q(controller.getSimpleName() + "." + method.getSimpleName())).append(", ")
+                        .append(statuses.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", "))).append(");\n");
+                    if (responseBody != null) {
+                        collectSchema(responseBody);
+                    }
                 } else if (view) {
                     // A page: rendered by the app's template engine and sent as HTML.
                     lambda.append("            var ").append(resultVar).append(" = ").append(call).append(";\n");
@@ -2447,8 +2482,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + ",\"params\":[" + String.join(",", paramJson) + "]"
                     + ",\"body\":" + (bodyType == null ? "null" : q(bodyType))
                     + ",\"bodyMedia\":" + (bodyType == null ? "null" : q(bodyMedia))
-                    + ",\"returns\":" + (returnsValue ? q(valueType.toString()) : "null")
+                    + ",\"returns\":" + (response ? (responseBody == null ? "null" : q(responseBody.toString()))
+                        : returnsValue ? q(valueType.toString()) : "null")
                     + ",\"status\":" + (statusCode > 0 ? statusCode : returnsValue || streamLocal != null ? 200 : 204)
+                    + (response ? ",\"statuses\":" + statuses + ",\"response\":true" : "")
                     + (streamLocal != null ? ",\"events\":true" : "")
                     + ",\"stub\":" + (annotation(method, A + "ContractStub") != null)
                     + ",\"reads\":" + qList(reads) + ",\"changes\":" + qList(changes)
@@ -3822,6 +3859,62 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
         }
         return null;
+    }
+
+    /**
+     * The codes {@code @Status} lists, default first, after reporting an empty list, a code
+     * that isn't an HTTP status or one listed twice.
+     */
+    private List<Integer> statusCodes(TypeElement controller, ExecutableElement method, AnnotationMirror status) {
+        String where = controller.getSimpleName() + "." + method.getSimpleName();
+        List<Integer> codes = new ArrayList<>();
+        Object raw = value(status, "value").getValue();
+        List<?> values = raw instanceof List<?> list ? list : List.of(raw);
+        for (Object item : values) {
+            int code = ((Number) (item instanceof AnnotationValue av ? av.getValue() : item)).intValue();
+            if (code < 100 || code > 599) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "@Status on " + where + " lists " + code
+                    + ", which isn't an HTTP status. Use codes from 100 to 599, such as 201.", method);
+            } else if (codes.contains(code)) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "@Status on " + where + " lists " + code
+                    + " twice. List each status once, default first.", method);
+            } else {
+                codes.add(code);
+            }
+        }
+        if (values.isEmpty()) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "@Status on " + where + " lists no status."
+                + " List the statuses of a success, default first, such as @Status(201), or remove @Status.", method);
+        }
+        return codes;
+    }
+
+    /**
+     * The body type of a route's {@code Response<T>}: {@code T}, or null for {@code Response<Void>}
+     * or after reporting a missing or wildcard type, or a body that sends itself (ADR 0075).
+     */
+    private TypeMirror responseBody(TypeElement controller, ExecutableElement method, TypeMirror type) {
+        String where = controller.getSimpleName() + "." + method.getSimpleName();
+        List<? extends TypeMirror> arguments = ((DeclaredType) type).getTypeArguments();
+        if (arguments.isEmpty() || arguments.getFirst().getKind() == TypeKind.WILDCARD) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, where + " returns " + shown(type.toString())
+                + " without a body type, so OpenAPI and the TypeScript client can't describe it. Write the body's"
+                + " type, such as Response<Bookmark>, or Response<Void> when there's no body.", method);
+            return null;
+        }
+        TypeMirror body = arguments.getFirst();
+        String erased = erasure(body);
+        if (erased.equals("java.lang.Void")) {
+            return null;
+        }
+        if (erased.equals("dev.blackmarlin.core.http.Download") || erased.equals("dev.blackmarlin.core.http.View")) {
+            String simple = erased.substring(erased.lastIndexOf('.') + 1);
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, where + " returns Response<" + simple + ">, but a "
+                + simple + " sends itself with its own headers. Return the " + simple + " and set the status with @Status"
+                + (simple.equals("View") ? ", or call ctx.status(...).render(view)." : "; headers go on the Download."), method);
+            return null;
+        }
+        return body;
     }
 
     /** For {@code Promise<T>} or any {@code CompletionStage<T>}, the {@code T}; otherwise null. */

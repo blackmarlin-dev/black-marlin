@@ -5,6 +5,18 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`Response<T>` (ADR 0075):** a route chooses its status and headers as it runs with
+  `Response.ok`, `created`, `accepted`, `noContent`, `redirect`, `seeOther` or `status`, and
+  `.header`, `.location`, `.eTag`, `.cacheControl` and `.cookie`. `@Status({200, 202})` lists the
+  statuses it answers, default first; OpenAPI documents each with the body's type, `marlin routes`
+  shows them, and a status the route doesn't list is warned about once in dev and test. The build
+  rejects `Response` without a body type, `Response<View>` and `Response<Download>`, and a
+  `@Status` list that's empty, repeats a code or holds a code that isn't an HTTP status; it warns
+  when `@Status` lists an error or several statuses on a route that can't choose. `ctx.respond`
+  sends one from any handler.
+- **Docs:** the Controllers page's CSV example set its type with `ctx.contentType`, which doesn't
+  exist; it sets the `Content-Type` header.
+
 - **The Techniques pages follow the docs outline (ADR 0071, phase 3):** each has a quick start with
   the real `marlin add` output, an example and test from the First steps app, a table for readers
   coming from Spring Boot or NestJS, and the real messages for common mistakes.

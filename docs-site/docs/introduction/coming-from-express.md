@@ -102,6 +102,7 @@ public final class NotesModule {
 | `express.Router()` | A controller, or a module of them |
 | `req.params`, `req.query`, `req.headers`, `req.body` | `@Param`, `@Query`, `@Header`, `@Body` parameters |
 | `res.status(201).json(x)` | `@Status(201)` and `return x` |
+| `res.status(cond ? 200 : 202).json(x)` | [`Response<T>`](../overview/controllers.md#choosing-the-status-as-the-route-runs): `return Response.accepted(x)` |
 | Middleware `(req, res, next)` | `Middleware`: `(ctx, next) -> { ...; next.run(); }` |
 | Error middleware `(err, req, res, next)` | `ErrorMapper` |
 | `express.json()` | Built in |

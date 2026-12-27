@@ -110,6 +110,7 @@ moved one at a time. See [Modules](../overview/modules.md).
 | `@GetMapping`, `@PostMapping`, ... | `@Get`, `@Post`, `@Put`, `@Patch`, `@Delete` | |
 | `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@RequestBody` | `@Param`, `@Query`, `@Header`, `@Body` | |
 | `@ResponseStatus` | `@Status` | |
+| `ResponseEntity<T>` | [`Response<T>`](../overview/controllers.md#choosing-the-status-as-the-route-runs) | The body's type stays in OpenAPI; `@Status({200, 202})` lists what it answers |
 | `@Valid` with Bean Validation | Constraints on records, always checked | `@NotBlank`, `@Size`, `@Email`, ... |
 | `@ControllerAdvice`, `@ExceptionHandler` | `ErrorMapper`, `@ErrorStatus` | Errors are RFC 9457 problems |
 | `HandlerMethodArgumentResolver` | `@ParamSource` | |

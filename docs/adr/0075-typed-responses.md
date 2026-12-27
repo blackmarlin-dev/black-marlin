@@ -1,6 +1,6 @@
 # 0075. Typed responses: `Response<T>`
 
-**Status:** accepted; before launch · **Date:** 2026-12-27 · **Builds on:** [0002](0002-readable-compile-time-wiring.md), [0033](0033-typescript-client.md)
+**Status:** accepted; built · **Date:** 2026-12-27 · **Builds on:** [0002](0002-readable-compile-time-wiring.md), [0033](0033-typescript-client.md)
 
 ## Context
 A route answers with its return value and one status: 200, or the `@Status` on the method. For a
@@ -65,8 +65,8 @@ naming the exception to throw instead.
 - `T` is the body's schema in OpenAPI for every listed 2xx; `Response<Void>` and `noContent()`
   have none. `marlin-metadata.json` gets `"statuses": [200, 202]` and `"response": true` for the
   route; the CLI's metadata reader and the OpenAPI builder change with it (AGENTS.md).
-- The TypeScript client still returns the body. Routes with several 2xx statuses also get
-  `withStatus()`, which returns `{ status, data }`, for screens that act on 202.
+- The TypeScript client still returns the body. Screens that act on a 202 use the existing
+  `.result()`, which gives `status`, `data` and the response's headers.
 - `Promise<Response<T>>` works like `Promise<T>`.
 - The processor rejects `Response` without a type argument, `Response<?>`, and a
   `Response<Download>`, `Response<View>` or `Response` on an event stream route, each naming the
@@ -86,3 +86,20 @@ the same type.
 - Metadata, the CLI's reader, OpenAPI and the TypeScript client change together in one release.
 - The Controllers page replaces "inject `Context` and call `ctx.status(202)`" with `Response<T>`
   as the first answer for dynamic statuses and headers.
+
+## As built
+- `Response<T>` and `ctx.respond(response)` are in marlin-core (`dev.blackmarlin.core.http`).
+  `Response.status(...)` refuses a code outside 100 to 599 and a body on 204 or 304; `.header`
+  refuses `Set-Cookie` and points at `.cookie(...)`. Generated routes call
+  `ctx.respond(result, "Controller.method", 200, 202)`, which sends it and, in dev and test,
+  logs a status the route doesn't list once per route and status on `marlin.http`.
+- `@Status` takes `int[]`; `@Status(201)` is unchanged at the source level. The build fails on
+  an empty list, a repeated code or one outside 100 to 599, and warns when a `Response` route
+  lists a 4xx or 5xx, or when a route that can't choose lists several.
+- A `Response<T>` route without `@Status` lists 200, or 204 for `Response<Void>`.
+- Metadata: `returns` is `T` (null for `Void`), `status` the default, plus `statuses` and
+  `"response": true`. The OpenAPI builder and `marlin contract`'s writer document each listed
+  status, with the body except on 204, 304 and redirects; `marlin routes` adds a STATUSES column
+  when a route lists more than one.
+- The TypeScript client needed no change: calls return the body, and `.result()` already gives
+  the status and headers.

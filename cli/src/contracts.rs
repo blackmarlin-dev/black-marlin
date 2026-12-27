@@ -191,6 +191,25 @@ fn with_version(mut doc: Value, version: &str) -> Value {
     doc
 }
 
+/// A route's success responses: every status a `Response<T>` route lists (ADR 0075), or the one
+/// status of any other route, each with the body's schema unless the status has no body.
+fn responses(meta: &Value, route: &Value) -> Map<String, Value> {
+    let statuses: Vec<u64> = match route["statuses"].as_array() {
+        Some(listed) if route["response"] == true => listed.iter().filter_map(Value::as_u64).collect(),
+        _ => vec![route["status"].as_u64().unwrap_or(200)],
+    };
+    let mut responses = Map::new();
+    for status in statuses {
+        let mut response = json!({"description":"Generated from Black Marlin route metadata"});
+        let has_body = status != 204 && status != 304 && !(300..400).contains(&status);
+        if let (Some(returns), true) = (route["returns"].as_str(), has_body) {
+            response["content"] = json!({"application/json":{"schema":java_schema(meta,returns)}});
+        }
+        responses.insert(status.to_string(), response);
+    }
+    responses
+}
+
 fn openapi(project: &Project, meta: &Value) -> Value {
     let prefix = crate::metadata::global_prefix(project);
     let mut paths = Map::new();
@@ -207,14 +226,7 @@ fn openapi(project: &Project, meta: &Value) -> Value {
         if let Some(body) = route["body"].as_str() {
             operation.insert("requestBody".into(), json!({"required":true,"content":{"application/json":{"schema":java_schema(meta,body)}}}));
         }
-        let mut responses = Map::new();
-        let status = route["status"].as_u64().unwrap_or(200).to_string();
-        let mut response = json!({"description":"Generated from Black Marlin route metadata"});
-        if let Some(returns) = route["returns"].as_str() {
-            response["content"] = json!({"application/json":{"schema":java_schema(meta,returns)}});
-        }
-        responses.insert(status, response);
-        operation.insert("responses".into(), Value::Object(responses));
+        operation.insert("responses".into(), Value::Object(responses(meta, route)));
         let access = &route["access"];
         if access["public"] == true { operation.insert("security".into(), json!([])); }
         else { operation.insert("security".into(), json!([{"bearerAuth":[]}])) ; }
@@ -378,6 +390,18 @@ mod tests {
         let pinned = published_client(&format!("{}#orders-api@v1", root.display())).unwrap();
         assert!(pinned.contains("\"app\":\"orders\""), "{pinned}");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_response_route_documents_every_status_it_lists() {
+        let meta = json!({"schemas":{}, "enums":{}});
+        let route = json!({"returns":"shop.Import", "status":200, "statuses":[200, 202, 303], "response":true});
+        let listed = responses(&meta, &route);
+        assert_eq!(listed.keys().cloned().collect::<Vec<_>>(), vec!["200", "202", "303"]);
+        assert!(listed["202"]["content"].is_object());
+        assert!(listed["303"].get("content").is_none(), "a redirect has no body");
+        let plain = json!({"returns":"shop.Import", "status":201, "statuses":[201, 202]});
+        assert_eq!(responses(&meta, &plain).keys().cloned().collect::<Vec<_>>(), vec!["201"]);
     }
 
     #[test]
