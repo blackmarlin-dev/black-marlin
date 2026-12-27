@@ -77,6 +77,24 @@ On Ctrl+C, `SIGTERM` (`docker stop`, a Kubernetes pod deletion) or `RunningApp.s
 
 `marlin dev` restarts your app the same way, so a restart doesn't cut a request off midway.
 
+## When the app can't start
+
+A Marlin startup error, such as a setting it can't read, a database that doesn't answer or a
+failed migration, says what failed and the fix. It's logged on one line, without Java's stack
+trace, and the app exits with code 1:
+
+```text
+06:07:51.574  ERROR   marlin   Couldn't start: Can't connect to the database at
+  jdbc:postgresql://127.0.0.1:55499/tech1 to run migrations: Connection refused (connect
+  failed). Start the database, check db.url, db.user and db.password (DB_URL, DB_USER,
+  DB_PASSWORD in .env), or turn migrations off with marlin.flyway.enabled: false.
+  (MARLIN_STARTUP_TRACE=true shows the stack trace.)
+```
+
+A bug in your code, such as a `NullPointerException` in a constructor, keeps its stack trace.
+`MARLIN_STARTUP_TRACE=true` (or `--marlin.startup.trace=true`) shows the stack trace for
+Marlin's errors too. This applies to an app started from `main`; tests still see the exception.
+
 ## Settings
 
 ```yaml

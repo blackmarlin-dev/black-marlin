@@ -52,6 +52,8 @@ public final class Marlin {
      * @return the app, not yet listening
      */
     public static MarlinApp create(Class<?> root, java.util.function.Consumer<MarlinApp> beforeWiring, String... args) {
+        // Started from main: a startup error that names its fix is logged without the stack trace.
+        StartupFailure.install(args);
         boolean check = ConfigCheck.requested(args);
         if (!check && !AotTraining.requested(args)) {
             return wire(root, beforeWiring, args);

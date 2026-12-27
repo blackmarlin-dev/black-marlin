@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A failed start reads as one line:** an app started from `main` logs Marlin's own startup
+  errors (a setting it can't read, a database that doesn't answer, a failed migration) as
+  `Couldn't start: <message>` without the stack trace, and exits with 1 even when threads have
+  started. Bugs such as a `NullPointerException` keep their stack trace;
+  `MARLIN_STARTUP_TRACE=true` shows it for every error.
 - **`Response<T>` (ADR 0075):** a route chooses its status and headers as it runs with
   `Response.ok`, `created`, `accepted`, `noContent`, `redirect`, `seeOther` or `status`, and
   `.header`, `.location`, `.eTag`, `.cacheControl` and `.cookie`. `@Status({200, 202})` lists the
