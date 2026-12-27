@@ -1,6 +1,6 @@
 # 0071. The docs site: structure, depth and design
 
-**Status:** In progress: phase 2 of 4 built · **Date:** 2026-12-26
+**Status:** In progress: phase 3 of 4 built · **Date:** 2026-12-26
 
 ## Context
 The docs site (`docs-site/`, Docusaurus 3) has 48 pages and about 12,000 lines. The content is
@@ -210,7 +210,7 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     table headers kept a fill, and a two-value `--ifm-pre-padding` moved code blocks' copy
     buttons below the block.
 
-## Phase 3 so far (2026-12-26)
+## Phase 3 as built (2026-12-26 to 2026-12-27)
 
 - **First steps** is seven pages under Introduction: an overview and six parts that build
   **Shelf**, a bookmarks API. The parts are the six section 4 planned, with the resource on
@@ -350,7 +350,13 @@ These already run in CI's docs job and stay: the build, broken links and broken 
   called and its errors captured. The MCP tool table gained `marlin_package`. The page warns
   that `McpServer.mount` without a guard leaves `/mcp` open, since the app's access rules
   don't cover it.
-- **Left in phase 3:** the Dev UI screenshots for First steps. After launch, more recipes.
+- **Dev UI screenshots (2026-12-27).** Part 1 shows the Modules section of the new app, part 2
+  the SQL section with the `bookmarks` table open. Both come from the Shelf app at those parts'
+  commits, run for the page with the tutorial's own requests. They're taken at twice the pixel
+  density, without the Dev UI's sidebar, so the text stays readable at the page's width; the
+  SQL one links to the full image. The Overview section was left out because it shows request
+  times, and the pages make no performance claims.
+- **After launch,** more recipes, as pages need them; phase 4 is the generated reference.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

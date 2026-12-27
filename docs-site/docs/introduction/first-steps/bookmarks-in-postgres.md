@@ -358,8 +358,10 @@ curl -X POST localhost:6275/bookmarks -H 'Content-Type: application/json' \
  "errors":[{"message":"is required","field":"title"}]}
 ```
 
-To look at the rows, open the Dev UI's **SQL** section at `/_marlin`: the `bookmarks` table opens
-in a tab, and you can query it.
+To look at the rows, open the Dev UI's **SQL** section at `/_marlin` and pick the `bookmarks`
+table: it opens in a tab, read-only, and **Open as SQL** turns it into a query you can change.
+
+[![The Dev UI's SQL section with the bookmarks table open: three rows with their id, url, title and note](/img/docs/dev-ui-sql.webp)](pathname:///img/docs/dev-ui-sql.webp)
 
 ## Test it
 
