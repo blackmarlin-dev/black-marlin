@@ -158,6 +158,8 @@ class TokensTest {
         TestResponse response = call(jwt, Jwt.sign(claims(Map.of("iss", issuer)), JwtAlgorithm.RS256, RSA.getPrivate(), "rsa-1"));
         assertEquals(503, response.status());
         assertTrue(response.body().contains("the discovery document's issuer is https://someone-else.test/"), response.body());
+        // The issuer ends in a slash; the address in the message has one before .well-known, as fetched.
+        assertTrue(response.body().contains("keys at " + issuer + ".well-known/openid-configuration can't"), response.body());
     }
 
     @Test
