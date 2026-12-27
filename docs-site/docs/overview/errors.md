@@ -72,6 +72,42 @@ Black Marlin automatically translates framework and data-layer errors into Probl
 - **Unmatched route / method**: Returns `404 Not Found` when no route matches the path, or `405 Method Not Allowed` with an `Allow` header when the path exists for other HTTP methods.
 - **Access denied**: Missing/invalid credentials return `401 Unauthorized` with `WWW-Authenticate`; insufficient roles/permissions or a `false` guard return `403 Forbidden`.
 - **Database constraint violations**: In `marlin-data`, unique, foreign-key, or check constraint violations and stale `@Version` optimistic locking conflicts are mapped to `409 Conflict`.
+- **A database that's down**: no connection free, a refused connection, or a server shutting
+  down answers `503 Service Unavailable` with `Retry-After: 5`. Other database errors answer 500.
+
+### What Marlin's exceptions answer
+
+Uncaught in a route or an rpc, unless a mapper or `@ErrorStatus` of yours answers first:
+
+| Exception | Module | HTTP | gRPC |
+| --- | --- | --- | --- |
+| `HttpStatusException` | core | its status | the matching code |
+| `ValidationException` | core | 400, or 409 for a taken value | `INVALID_ARGUMENT`, `ALREADY_EXISTS` |
+| `HttpCallException`, another service failed | marlin-client | 502; 504 for `Timeout` | `INTERNAL`; `DEADLINE_EXCEEDED` |
+| `DatabaseException`: `DataException`, `MongoDataException` | core, marlin-data, marlin-mongo | 503 when `unavailable()`, else 500 | `UNAVAILABLE`, else `INTERNAL` |
+| `LockUnavailable` | marlin-locks | 409 | `ABORTED` |
+| `ObjectNotFoundException` | marlin-storage | 404 | `NOT_FOUND` |
+| `GrpcException` | marlin-grpc | 500 | its code |
+| `StorageException`, `MailException`, `EventPublishException`, `TemplateException` | their modules | 500 | `INTERNAL` |
+
+`DatabaseException` is the parent of every store's exception, so one mapper covers Postgres and
+MongoDB. Its message can hold SQL and values, so outside dev the client only gets "The database
+is unavailable. Try again shortly." or the generic 500 detail:
+
+```java
+public final class DatabaseErrors implements ErrorMapper<DatabaseException> {
+
+    @Override
+    public ErrorAnswer map(DatabaseException e) {
+        return e.unavailable()
+            ? ErrorAnswer.status(503).detail("Orders are paused. Try again shortly.")
+            : ErrorAnswer.status(500).detail("We couldn't save that. Try again.");
+    }
+}
+```
+
+`marlin.data.retry-after` sets the `Retry-After` value (a duration, `5s` by default). A mapper's
+own answer has no `Retry-After` unless you add it in a middleware.
 
 ## Your own exceptions
 

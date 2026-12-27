@@ -188,6 +188,12 @@ row a foreign key points at, or a duplicate id** answers 409. The problem's `det
 409  Another customer already has this ID or another unique value (customers_pkey).
 ```
 
+**The database is down, or no connection was free** within 5 seconds: the request answers 503
+with `Retry-After: 5`, and the log has the reason, such as `No database connection free after
+5000 ms. Raise db.pool-size or shorten transactions.` In code, it's a `DataException` whose
+`unavailable()` is true. Catch `DatabaseException` to handle every store the app has; see
+[What Marlin's exceptions answer](../overview/errors.md#what-marlins-exceptions-answer).
+
 ## Related pages
 
 - [Entities](entities.md): the record a repository reads and writes
