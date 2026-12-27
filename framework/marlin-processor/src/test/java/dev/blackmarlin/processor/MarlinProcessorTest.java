@@ -330,6 +330,18 @@ class MarlinProcessorTest {
     }
 
     @Test
+    void aProviderFromAnEarlierBuildIsReportedOnTheModule() {
+        // As in an incremental build: Service didn't change, so javac reads its class file, which has no lines.
+        Compilation earlier = compile(
+            "Service", "public class Service { public Service(Repository repository) {} }",
+            "Repository", "public class Repository { public Repository() {} }");
+        Compilation compilation = Compilation.compileAgainst(earlier, app(
+            "AppModule", "@Module(providers = Service.class) public final class AppModule {}"));
+        compilation.assertError("Service needs Repository, but AppModule doesn't provide it");
+        assertTrue(compilation.errorLine("Service needs Repository") > 0, "the error points at AppModule");
+    }
+
+    @Test
     void exportThatIsNotProvided() {
         compile(
             "AppModule", "@Module(exports = Service.class) public final class AppModule {}",
