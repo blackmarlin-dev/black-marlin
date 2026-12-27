@@ -611,6 +611,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
 
     let (files, lock_note, mail_note) = capability_files(project, name, &build)?;
     writes.extend(files);
+    // Templates fill imports in from several places; a new Java file gets them in order.
+    for (path, text) in &mut writes {
+        if path.extension().is_some_and(|e| e == "java") && !path.exists() {
+            *text = crate::generate::sort_imports(text);
+        }
+    }
     // The app won't start with ops on and nobody able to reach it: give dev a token when it can be
     // kept encrypted, or say how.
     let ops_token = (name == "ops").then(|| ops_dev_token(project, &build));
@@ -2342,6 +2348,7 @@ mod tests {
             let module = read(&project, &format!("{main}/flags/FlagsModule.java"));
             assert!(module.contains("import com.acme.shop.database.DatabaseModule;") && module.contains("new DatabaseFlagStore(db)"), "{module}");
             assert_eq!(module.contains(&format!("import {pkg}.FlagsController;")), !folder.is_empty(), "{module}");
+            assert_eq!(module, crate::generate::sort_imports(&module), "a new file's imports are in order");
             assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.flags.FlagsModule;"));
             assert!(project.resources().join("db/migration/V1__marlin_flags.sql").exists());
             assert!(read(&project, "src/main/resources/application.yml").contains("# dark-mode: true"));
