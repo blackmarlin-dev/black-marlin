@@ -413,6 +413,87 @@ fn consumer_label(c: &EventConsumer) -> String {
 }
 
 /// The `@Key` components of a topic's records, as `orderId`; "none" without one.
+/// An `@Event` type in a workspace library. Apps publish it without declaring it, so their
+/// metadata doesn't list it; `marlin topics` reads it from the library's sources.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryEvent {
+    pub topic: String,
+    pub event_type: String,
+    pub key: Option<String>,
+    /// The library's folder in the workspace, such as `libs/events`.
+    pub library: String,
+}
+
+/// The `@Event` records and sealed interfaces in these libraries' `src/main/java`.
+pub fn library_events(workspace: &Path, libraries: &[PathBuf]) -> Vec<LibraryEvent> {
+    let mut out = Vec::new();
+    for library in libraries {
+        let label = library.strip_prefix(workspace).unwrap_or(library).display().to_string();
+        let mut stack = vec![library.join("src/main/java")];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "java") {
+                    continue;
+                }
+                let Ok(source) = std::fs::read_to_string(&path) else { continue };
+                let Some(topic) = event_topic(&source) else { continue };
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                let package = source.lines().map(str::trim).find_map(|l| l.strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_string());
+                let event_type = match package {
+                    Some(package) => format!("{package}.{stem}"),
+                    None => stem,
+                };
+                out.push(LibraryEvent { topic, event_type, key: event_key(&source), library: label.clone() });
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.topic, &a.event_type).cmp(&(&b.topic, &b.event_type)));
+    out
+}
+
+/// The workspace libraries an app's build.gradle.kts depends on.
+pub fn app_libraries(project: &Project) -> Vec<PathBuf> {
+    let Some(workspace) = &project.workspace else { return Vec::new() };
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for rest in build.split("project(\":libs:").skip(1) {
+        let Some(name) = rest.split('"').next() else { continue };
+        let dir = workspace.join("libs").join(name.replace(':', "/"));
+        if dir.is_dir() && !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// Java source lines outside comments.
+fn code_lines(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().map(str::trim).filter(|l| !(l.starts_with("//") || l.starts_with("/*") || l.starts_with('*')))
+}
+
+/// The topic in `@Event("orders.placed")` or `@Event(value = "orders.placed")`.
+fn event_topic(source: &str) -> Option<String> {
+    let line = code_lines(source).find(|l| l.starts_with("@Event("))?;
+    let rest = line["@Event(".len()..].trim_start();
+    let rest = rest.strip_prefix("value").map(|r| r.trim_start().trim_start_matches('=').trim_start()).unwrap_or(rest);
+    rest.strip_prefix('"')?.split('"').next().map(str::to_string)
+}
+
+/// The component marked `@Key`, if any.
+fn event_key(source: &str) -> Option<String> {
+    let code: Vec<&str> = code_lines(source).collect();
+    let code = code.join(" ");
+    let rest = code.split("@Key").nth(1)?;
+    let component = rest.split([',', ')']).next()?;
+    component.split_whitespace().last().map(str::to_string)
+}
+
 fn topic_keys(value: &Value, topic: &str) -> String {
     let keys: Vec<String> = value["events"]
         .as_array()
@@ -432,11 +513,17 @@ fn topic_keys(value: &Value, topic: &str) -> String {
 pub fn topics(project: &Project) -> Result<Output> {
     let value = compiled(project, "list", "marlin topics")?;
     let events = events(&value);
-    if events.is_empty() {
+    let workspace = project.workspace.clone().unwrap_or_default();
+    // Library events the app's own metadata doesn't list: it can publish them, but declares none.
+    let shared: Vec<LibraryEvent> = library_events(&workspace, &app_libraries(project))
+        .into_iter()
+        .filter(|l| !events.iter().any(|e| e.event_type == l.event_type))
+        .collect();
+    if events.is_empty() && shared.is_empty() {
         return Ok(Output::new(json!({ "topics": [] }),
             "No topics. Write an event with `marlin g event order-placed` (after `marlin add kafka`).\n"));
     }
-    let rows: Vec<Vec<String>> = events
+    let mut rows: Vec<Vec<String>> = events
         .iter()
         .map(|e| {
             let records = if e.records.len() > 1 {
@@ -448,11 +535,27 @@ pub fn topics(project: &Project) -> Result<Output> {
             vec![e.topic.clone(), records, topic_keys(&value, &e.topic), consumers]
         })
         .collect();
+    for l in &shared {
+        rows.push(vec![
+            l.topic.clone(),
+            format!("{} ({})", simple(&l.event_type), l.library),
+            l.key.clone().unwrap_or_else(|| "none".into()),
+            "-".into(),
+        ]);
+    }
     let mut text = table(&["TOPIC", "EVENT", "KEY", "CONSUMERS"], &rows);
     if events.iter().any(|e| !e.consumers.is_empty()) {
         text.push_str("Consumers without a group of their own read in the app's group (marlin.kafka.group-id, else app.name).\n");
     }
-    let json = events
+    if !shared.is_empty() {
+        let mut libraries: Vec<&str> = shared.iter().map(|l| l.library.as_str()).collect();
+        libraries.dedup();
+        text.push_str(&format!(
+            "Events from {} can be published here. `marlin topics` at the workspace's root shows who consumes them.\n",
+            libraries.join(", ")
+        ));
+    }
+    let mut json = events
         .iter()
         .map(|e| json!({
             "topic": e.topic, "type": e.event_type, "records": e.records,
@@ -460,12 +563,16 @@ pub fn topics(project: &Project) -> Result<Output> {
                 "attempts": c.attempts })).collect::<Vec<_>>(),
         }))
         .collect::<Vec<_>>();
+    for l in &shared {
+        json.push(json!({ "topic": l.topic, "type": l.event_type, "records": [l.event_type], "consumers": [], "library": l.library }));
+    }
     Ok(Output::new(json!({ "topics": json }), text))
 }
 
 /// `marlin topics` over these projects, such as a folder of services or a workspace's apps: each
-/// topic with the services that declare it and those that consume it.
-pub fn topics_of(projects: &[std::path::PathBuf]) -> Result<Output> {
+/// topic with the services that declare it and those that consume it. An event declared in one of
+/// the workspace's libraries is listed under the library, with or without consumers.
+pub fn topics_of(projects: &[std::path::PathBuf], libraries: &[LibraryEvent]) -> Result<Output> {
     let mut by_topic: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> = std::collections::BTreeMap::new();
     let mut unbuilt = Vec::new();
     for dir in projects {
@@ -476,11 +583,25 @@ pub fn topics_of(projects: &[std::path::PathBuf]) -> Result<Output> {
         };
         for e in events(&m.value) {
             let entry = by_topic.entry(e.topic.clone()).or_default();
-            entry.0.push(format!("{} ({})", project.name, simple(&e.event_type)));
+            let owner = libraries.iter().find(|l| l.event_type == e.event_type).map_or(project.name.as_str(), |l| l.library.as_str());
+            let declared = format!("{owner} ({})", simple(&e.event_type));
+            if !entry.0.contains(&declared) {
+                entry.0.push(declared);
+            }
             for c in &e.consumers {
                 entry.1.push(format!("{}: {}", project.name, consumer_label(c)));
             }
         }
+    }
+    for l in libraries {
+        let entry = by_topic.entry(l.topic.clone()).or_default();
+        let declared = format!("{} ({})", l.library, simple(&l.event_type));
+        if !entry.0.contains(&declared) {
+            entry.0.push(declared);
+        }
+    }
+    for (declared, _) in by_topic.values_mut() {
+        declared.sort();
     }
     let mut text = if by_topic.is_empty() {
         "No topics in these services.\n".to_string()
@@ -901,10 +1022,54 @@ mod tests {
         std::fs::create_dir_all(root.join("search")).unwrap();
         std::fs::write(root.join("search/marlin.yml"), "name: search\nbase-package: com.acme.search\n").unwrap();
 
-        let out = topics_of(&crate::services::projects_in(&root)).unwrap();
+        let out = topics_of(&crate::services::projects_in(&root), &[]).unwrap();
         assert!(out.text.contains("orders.placed  billing (OrderPlaced), orders (OrderPlaced)  billing: Billing.on (group audit)"), "{}", out.text);
         assert!(out.text.contains("Not built yet, so not listed: search."), "{}", out.text);
         assert_eq!(out.json["topics"][0]["consumedBy"][0], "billing: Billing.on (group audit)");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_workspace_lists_library_events_under_the_library() {
+        let root = std::env::temp_dir().join(format!("marlin-topics-libs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let events = root.join("libs/events/src/main/java/com/acme/events");
+        std::fs::create_dir_all(&events).unwrap();
+        std::fs::write(events.join("OrderPlaced.java"), "package com.acme.events;\n\n/** Sent by orders. Not {@code @Event(\"x\")}. */\n\
+            @Event(\"orders.placed\")\npublic record OrderPlaced(\n    @Key UUID orderId,\n    String sku) {\n}\n").unwrap();
+        std::fs::write(events.join("OrderShipped.java"), "package com.acme.events;\n@Event(value = \"orders.shipped\")\npublic record OrderShipped(String id) {}\n").unwrap();
+        std::fs::write(events.join("Money.java"), "package com.acme.events;\npublic record Money(long cents) {}\n").unwrap();
+        let found = library_events(&root, &[root.join("libs/events")]);
+        assert_eq!(found, vec![
+            LibraryEvent { topic: "orders.placed".into(), event_type: "com.acme.events.OrderPlaced".into(), key: Some("orderId".into()), library: "libs/events".into() },
+            LibraryEvent { topic: "orders.shipped".into(), event_type: "com.acme.events.OrderShipped".into(), key: None, library: "libs/events".into() },
+        ]);
+
+        // billing consumes OrderPlaced, so its metadata lists it; orders publishes it and lists nothing.
+        let write = |name: &str, events: Value| {
+            let dir = root.join("apps").join(name);
+            std::fs::create_dir_all(dir.join("build/classes/java/main/META-INF/marlin")).unwrap();
+            std::fs::write(dir.join("marlin.yml"), format!("name: {name}\nbase-package: com.acme.{name}\n")).unwrap();
+            std::fs::write(dir.join(CANDIDATES[0]), json!({ "events": events }).to_string()).unwrap();
+        };
+        write("orders", json!([]));
+        write("billing", json!([{ "topic": "orders.placed", "type": "com.acme.events.OrderPlaced",
+            "records": ["com.acme.events.OrderPlaced"], "keys": ["com.acme.events.OrderPlaced.orderId"],
+            "consumers": [{ "source": "com.acme.billing.Invoicing#on", "group": null, "concurrency": 1, "attempts": 3 }] }]));
+        let out = topics_of(&crate::services::projects_in(&root.join("apps")), &found).unwrap();
+        assert!(out.text.contains("orders.placed   libs/events (OrderPlaced)   billing: Invoicing.on"), "{}", out.text);
+        assert!(out.text.contains("orders.shipped  libs/events (OrderShipped)  -"), "a library event nobody consumes yet: {}", out.text);
+        assert!(!out.text.contains("billing (OrderPlaced)"), "{}", out.text);
+
+        // In orders, which uses the library, the event shows with its key and no consumers.
+        std::fs::write(root.join("marlin.yml"), "workspace: shop\n").unwrap();
+        std::fs::write(root.join("apps/orders/build.gradle.kts"), "dependencies {\n    implementation(project(\":libs:events\"))\n}\n").unwrap();
+        let mut orders = Project::load(&root.join("apps/orders")).unwrap();
+        orders.workspace = Some(root.clone());
+        let out = topics(&orders).unwrap();
+        assert!(out.text.contains("orders.placed   OrderPlaced (libs/events)   orderId  -"), "{}", out.text);
+        assert!(out.text.contains("Events from libs/events can be published here."), "{}", out.text);
+        assert_eq!(out.json["topics"][0]["library"], "libs/events");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
