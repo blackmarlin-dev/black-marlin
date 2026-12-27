@@ -51,7 +51,10 @@ record LogSettings(Level root, Map<String, Level> levels, boolean color, boolean
         "tc", Level.WARN,
         "com.github.dockerjava", Level.WARN,
         // Helidon's feature list and per-socket lines; Marlin's banner says what's listening.
-        "io.helidon", Level.WARN);
+        "io.helidon", Level.WARN,
+        // The Kafka client's full config, version and metrics lines for each producer, consumer
+        // and admin client it opens. Connection trouble is logged at WARN, so it still shows.
+        "org.apache.kafka", Level.WARN);
 
     LogSettings {
         levels = Map.copyOf(levels);

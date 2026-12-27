@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The Kafka client's start-up lines are quiet by default:** its config dump, version and
+  metrics lines for every producer, consumer and admin client no longer fill the console and the
+  test reports. `org.apache.kafka` logs at WARN, so connection trouble still shows;
+  `marlin.log.levels.org.apache.kafka: info` brings the rest back.
 - **Test an API that takes Auth0 or Keycloak tokens with real tokens:**
   `StubOidcProvider.accessToken(user, audience)` signs an access token with the stub's key, so an
   app whose `auth.issuer-uri` is the stub checks it the way it checks the provider's: discovery,
