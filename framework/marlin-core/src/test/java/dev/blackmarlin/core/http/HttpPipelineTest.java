@@ -45,8 +45,39 @@ class HttpPipelineTest {
         requests.removeHandler(capture);
     }
 
+    /** A store's exception, as DataException and MongoDataException are. */
+    static final class DatabaseDown extends dev.blackmarlin.core.errors.DatabaseException {
+        private final boolean unavailable;
+
+        DatabaseDown(String message, boolean unavailable) {
+            super(message, null);
+            this.unavailable = unavailable;
+        }
+
+        @Override
+        public String store() {
+            return "postgres";
+        }
+
+        @Override
+        public boolean unavailable() {
+            return unavailable;
+        }
+    }
+
     private static HttpPipeline pipeline(Middleware... global) {
+        return pipeline(new String[0], global);
+    }
+
+    private static HttpPipeline pipeline(String[] args, Middleware... global) {
         Router router = new Router();
+        router.add(new Route(HttpMethod.GET, "/db-down", List.of(), ctx -> {
+            throw new IllegalStateException("couldn't load the order",
+                new DatabaseDown("Cannot connect to jdbc:postgresql://db:5432/shop: Connection refused", true));
+        }, "test", false));
+        router.add(new Route(HttpMethod.GET, "/db-error", List.of(), ctx -> {
+            throw new DatabaseDown("select * from orders where secret = 'x': syntax error", false);
+        }, "test", false));
         router.add(new Route(HttpMethod.GET, "/ok", List.of(), ctx -> ctx.text("ok"), "test", false));
         router.add(new Route(HttpMethod.GET, "/boom", List.of(), ctx -> {
             throw new IllegalStateException("boom");
@@ -58,7 +89,7 @@ class HttpPipelineTest {
             throw new dev.blackmarlin.core.validation.ValidationException(409, "A User with this email already exists.",
                 List.of(new dev.blackmarlin.core.validation.Violation("email", "is already taken")), null);
         }, "test", false));
-        Config config = Config.load(Path.of("build/no-config-here"), new String[0], Map.of(),
+        Config config = Config.load(Path.of("build/no-config-here"), args, Map.of(),
             HttpPipelineTest.class.getClassLoader());
         return new HttpPipeline(router, List.of(global), null, config, false);
     }
@@ -108,5 +139,23 @@ class HttpPipelineTest {
 
         FakeExchange unsafe = get(pipeline(), "/ok", Map.of("X-Request-Id", "bad id\r\nX-Injected: 1"));
         assertTrue(unsafe.headers.get("X-Request-Id").matches("[0-9a-f]{8}"), "an id that isn't plausible is replaced");
+    }
+
+    @Test
+    void anUnavailableDatabaseAnswers503WithRetryAfterAndNoInternals() {
+        FakeExchange down = get(pipeline(), "/db-down", Map.of());
+        assertEquals(503, down.status);
+        assertEquals("5", down.headers.get("Retry-After"));
+        String body = down.bodyText();
+        assertTrue(body.contains("\"status\":503") && body.contains("The database is unavailable. Try again shortly."), body);
+        assertTrue(!body.contains("jdbc:postgresql"), "the connection string stays in the log: " + body);
+
+        FakeExchange broken = get(pipeline(), "/db-error", Map.of());
+        assertEquals(500, broken.status, "a failed statement is still the server's fault");
+        assertTrue(!broken.bodyText().contains("secret"), broken.bodyText());
+        assertEquals(null, broken.headers.get("Retry-After"));
+
+        FakeExchange longer = get(pipeline(new String[] {"--marlin.data.retry-after=30s"}), "/db-down", Map.of());
+        assertEquals("30", longer.headers.get("Retry-After"));
     }
 }

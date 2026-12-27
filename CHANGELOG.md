@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A database that's down answers 503, and one exception covers every store** (ADR 0082):
+  - `DatabaseException` (core) is the parent of `DataException` and the new `MongoDataException`,
+    so one `catch` or `ErrorMapper` handles Postgres and MongoDB. MongoDB repositories and
+    transactions no longer let the driver's `MongoException` or an `IllegalStateException` out.
+  - When it's `unavailable()` (no connection free, a refused connection, SQLSTATE class 08,
+    `53300`, `57P01`, `57P03`, or MongoDB with no server in time), an uncaught one answers 503
+    with `Retry-After: 5` (`marlin.data.retry-after`) and gRPC `UNAVAILABLE`, instead of 500.
+    Outside dev the detail is "The database is unavailable. Try again shortly."
+  - A pooled connection the server ended (`57P01`) is closed instead of going back to the pool.
 - **`marlin add` and `marlin g` keep `@Module(...)` readable:** when a class
   added to a module would make a line longer than 100 characters, each key goes on its own line,
   and a list still too long goes one class per line, where later classes join it. Before, the
