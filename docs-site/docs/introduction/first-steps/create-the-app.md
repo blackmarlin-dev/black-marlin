@@ -64,6 +64,8 @@ marlin dev
 - [/_marlin](http://localhost:6275/_marlin), the [Dev UI](../../fundamentals/dev-mode.md): routes,
   modules, configuration and logs. It exists only in the `dev` profile.
 
+![The Dev UI's Modules section for the new app: AppModule imports HelloModule, which has HelloController](/img/docs/dev-ui-modules.webp)
+
 Port 6275 spells MARL on a phone keypad. If another app has it, `marlin dev` takes the next free one.
 
 ## What's in the project

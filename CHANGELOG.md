@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **First steps shows the Dev UI:** the Modules section of the new app in part 1, and the SQL
+  section with the bookmarks table open in part 2. With them, every page follows the docs
+  outline (ADR 0071, phase 3 built).
 - **The AI and agents docs follow the outline (ADR 0071, phase 3):** agents inside your app and
   coding agents now have a page each. The agent example compiles against marlin-ai (the old one
   used methods it doesn't have), and the MCP page warns that `/mcp` needs a guard.
