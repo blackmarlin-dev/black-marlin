@@ -44,7 +44,7 @@ final class Indexes {
      * @param label      how messages name it, such as {@code @Unique on User.email}
      */
     record Declared(String name, List<String> components, List<String> columns, List<Boolean> descending, boolean unique,
-                    String method, String where, Element element, String label) {
+                    String method, String where, Element element, String label, String message) {
 
         /** {@code (tenant_id, created_at desc)}, with the method and predicate when they aren't the defaults. */
         String definition() {
@@ -123,6 +123,35 @@ final class Indexes {
         return out;
     }
 
+    /**
+     * A Java name as words, as marlin-data's {@code Repositories.words} writes them at runtime:
+     * {@code BookmarkList} is "bookmark list", {@code ownerId} "owner ID".
+     */
+    static String words(String name) {
+        List<String> words = new ArrayList<>();
+        for (String word : name.split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_")) {
+            String lower = word.toLowerCase(Locale.ROOT);
+            if (!lower.isEmpty()) {
+                words.add(ACRONYMS.contains(lower) ? lower.toUpperCase(Locale.ROOT) : lower);
+            }
+        }
+        return String.join(" ", words);
+    }
+
+    private static final java.util.Set<String> ACRONYMS = java.util.Set.of("id", "url", "uri", "ip", "sku", "iban", "isbn",
+        "api", "dns", "vat", "ean", "upc");
+
+    /** The 409 details unique indexes' {@code @Unique(message)} give, by the index's name in the database. */
+    static Map<String, String> conflicts(List<Declared> declared, Map<String, String> actualNames) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Declared d : declared) {
+            if (d.unique() && !d.message().isEmpty()) {
+                out.put(actualNames.getOrDefault(d.name(), d.name()), d.message());
+            }
+        }
+        return out;
+    }
+
     /** The unique indexes, by name, with their components: what a 409 names. */
     static Map<String, List<String>> uniques(List<Declared> declared, Map<String, String> actualNames) {
         Map<String, List<String>> out = new LinkedHashMap<>();
@@ -173,6 +202,7 @@ final class Indexes {
             : "btree";
         String where = String.valueOf(values.getOrDefault("where", "")).strip();
         String name = String.valueOf(values.getOrDefault("name", "")).strip();
+        String message = String.valueOf(values.getOrDefault("message", "")).strip();
 
         if (component != null && !entries.isEmpty()) {
             fail.accept(element, label + " covers that component, so it takes no names, but it has {\"" + String.join("\", \"",
@@ -248,6 +278,6 @@ final class Indexes {
                 return null;
             }
         }
-        return new Declared(name, components, cols, descending, unique, method, where, element, label);
+        return new Declared(name, components, cols, descending, unique, method, where, element, label, message);
     }
 }

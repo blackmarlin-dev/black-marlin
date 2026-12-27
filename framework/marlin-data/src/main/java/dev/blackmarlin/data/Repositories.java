@@ -39,26 +39,55 @@ public final class Repositories {
      * @param unique the entity's unique indexes by name, with their components
      */
     public static RuntimeException translate(DataException e, String entity, Map<String, List<String>> unique) {
+        return translate(e, entity, unique, Map.of());
+    }
+
+    /**
+     * Like {@link #translate(DataException, String, Map)}, with the 409 detail each index's
+     * {@code @Unique(message)} gives, by index name. Without one, the detail is the entity and
+     * fields in words: "Another bookmark already has this owner ID and URL."
+     *
+     * @param unique    the entity's unique indexes by name, with their components
+     * @param conflicts the messages its @Unique annotations give, by index name
+     */
+    public static RuntimeException translate(DataException e, String entity, Map<String, List<String>> unique,
+                                             Map<String, String> conflicts) {
         List<String> fields = "23505".equals(e.sqlState()) && e.constraint() != null ? unique.get(e.constraint()) : null;
         if (fields == null) {
             return translate(e, entity);
         }
         List<dev.blackmarlin.core.validation.Violation> taken = fields.stream()
             .map(f -> new dev.blackmarlin.core.validation.Violation(f, "is already taken")).toList();
-        return new dev.blackmarlin.core.validation.ValidationException(409, "Another " + entity + " already has this "
-            + String.join(" and ", fields) + ".", taken, e);
+        String detail = conflicts.getOrDefault(e.constraint(), "Another " + words(entity) + " already has this "
+            + String.join(" and ", fields.stream().map(Repositories::words).toList()) + ".");
+        return new dev.blackmarlin.core.validation.ValidationException(409, detail, taken, e);
     }
+
+    /** A Java name as words for a message: {@code BookmarkList} is "bookmark list", {@code ownerId} "owner ID". */
+    static String words(String name) {
+        List<String> words = new java.util.ArrayList<>();
+        for (String word : name.split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_")) {
+            String lower = word.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.isEmpty()) {
+                words.add(ACRONYMS.contains(lower) ? lower.toUpperCase(java.util.Locale.ROOT) : lower);
+            }
+        }
+        return String.join(" ", words);
+    }
+
+    private static final java.util.Set<String> ACRONYMS = java.util.Set.of("id", "url", "uri", "ip", "sku", "iban", "isbn",
+        "api", "dns", "vat", "ean", "upc");
 
     /** A constraint violation as 409 naming the constraint; other errors unchanged. */
     public static RuntimeException translate(DataException e, String entity) {
         String constraint = e.constraint() == null ? "" : " (" + e.constraint() + ")";
         return switch (e.sqlState() == null ? "" : e.sqlState()) {
             // The database error stays the cause, so gRPC can answer ALREADY_EXISTS instead of ABORTED.
-            case "23505" -> new HttpStatusException(409, "Another " + entity + " already has this id or another unique"
+            case "23505" -> new HttpStatusException(409, "Another " + words(entity) + " already has this ID or another unique"
                 + " value" + constraint + ".", e);
-            case "23503" -> HttpStatusException.conflict("This " + entity + " refers to a row that doesn't exist, or other"
+            case "23503" -> HttpStatusException.conflict("This " + words(entity) + " refers to a row that doesn't exist, or other"
                 + " rows still refer to it" + constraint + ".");
-            case "23514" -> HttpStatusException.conflict("This " + entity + " breaks a check in the database" + constraint + ".");
+            case "23514" -> HttpStatusException.conflict("This " + words(entity) + " breaks a check in the database" + constraint + ".");
             default -> e;
         };
     }

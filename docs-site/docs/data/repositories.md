@@ -183,9 +183,9 @@ row a foreign key points at, or a duplicate id** answers 409. The problem's `det
 404  No Order with id 0c4c4f53-dbad-48a2-8a37-45f2f9f872e6.
 409  Order 01a2b3f3-c46f-7be5-bf4a-5f03bf2e5621 was changed by someone else after you read
   it (you had version 0). Load it again and reapply your change.
-409  This Order refers to a row that doesn't exist, or other rows still refer to it
+409  This order refers to a row that doesn't exist, or other rows still refer to it
   (orders_customer_id_fkey).
-409  Another Customer already has this id or another unique value (customers_pkey).
+409  Another customer already has this ID or another unique value (customers_pkey).
 ```
 
 ## Related pages

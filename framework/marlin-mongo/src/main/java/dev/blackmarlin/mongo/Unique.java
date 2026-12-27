@@ -7,7 +7,10 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** A unique index on one component or on the named components of a document. */
+/**
+ * A unique index on one component or on the named components of a document. A duplicate answers
+ * 409 with a detail such as "Another user already has this email.", or {@link #message()}.
+ */
 @Documented
 @Retention(RetentionPolicy.CLASS)
 @Target({ElementType.TYPE, ElementType.RECORD_COMPONENT})
@@ -16,6 +19,9 @@ public @interface Unique {
     String[] value() default {};
     String where() default "";
     String name() default "";
+
+    /** The 409's detail when a value is taken. Default: the entity and fields in words. */
+    String message() default "";
 
     @Documented
     @Retention(RetentionPolicy.CLASS)

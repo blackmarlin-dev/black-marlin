@@ -33,6 +33,8 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
     private final DocumentMapper<T> mapper;
     private final Map<String, String> fields;
     private final Map<String, List<String>> uniqueIndexes;
+    /** The 409 detail each unique index's @Unique(message) gives, by index name. */
+    private final Map<String, String> conflicts;
     /** The first field of each kind, looked up on every write. */
     private final Map<DocumentField.Kind, DocumentField> byKind = new java.util.EnumMap<>(DocumentField.Kind.class);
     private final MongoTenants tenants;
@@ -54,6 +56,8 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         for (DocumentField field : metadata) byKind.putIfAbsent(field.kind(), field);
         this.tenants = tenants;
         this.uniqueIndexes = uniqueIndexes(indexes, fields);
+        this.conflicts = indexes.stream().filter(i -> i.unique() && !i.message().isBlank())
+            .collect(java.util.stream.Collectors.toUnmodifiableMap(IndexSpec::name, IndexSpec::message, (a, b) -> a));
         this.entity = mapper.getEncoderClass().getSimpleName();
         this.encrypted = mapper.encrypted();
         if (!encrypted.isEmpty() && mongo.encryptor().isEmpty()) {
@@ -484,12 +488,14 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
             String duplicate = duplicateKeyMessage(e);
             if (duplicate != null) {
                 String message = duplicate;
-                if (message.contains("index: _id_ ")) throw HttpStatusException.conflict("Another " + entity + " already has this id.");
+                String another = "Another " + words(entity) + " already has this ";
+                if (message.contains("index: _id_ ")) throw HttpStatusException.conflict(another + "ID.");
                 for (Map.Entry<String, List<String>> index : uniqueIndexes.entrySet()) {
-                    if (message.contains("index: " + index.getKey() + " ")) throw HttpStatusException.conflict("Another " + entity
-                        + " already has this " + String.join(" and ", index.getValue()) + ".");
+                    if (message.contains("index: " + index.getKey() + " ")) throw HttpStatusException.conflict(conflicts.getOrDefault(
+                        index.getKey(), another + String.join(" and ", index.getValue().stream().map(DocumentRepository::words)
+                            .toList()) + "."));
                 }
-                throw HttpStatusException.conflict("Another " + entity + " already has this id or another unique value.");
+                throw HttpStatusException.conflict(another + "ID or another unique value.");
             }
             throw e;
         }
@@ -509,6 +515,21 @@ public abstract class DocumentRepository<T, ID> implements CrudRepository<T, ID>
         if (e.getCode() != 11000) return null;
         return e.getMessage() == null ? "" : e.getMessage();
     }
+
+    /** A Java name as words for a message: {@code BookmarkList} is "bookmark list", {@code ownerId} "owner ID". */
+    static String words(String name) {
+        List<String> words = new java.util.ArrayList<>();
+        for (String word : name.split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_")) {
+            String lower = word.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.isEmpty()) {
+                words.add(ACRONYMS.contains(lower) ? lower.toUpperCase(java.util.Locale.ROOT) : lower);
+            }
+        }
+        return String.join(" ", words);
+    }
+
+    private static final java.util.Set<String> ACRONYMS = java.util.Set.of("id", "url", "uri", "ip", "sku", "iban", "isbn",
+        "api", "dns", "vat", "ean", "upc");
 
     private static Map<String, List<String>> uniqueIndexes(List<IndexSpec> indexes, Map<String, String> fields) {
         Map<String, String> components = new java.util.HashMap<>();

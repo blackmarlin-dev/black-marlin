@@ -1184,28 +1184,29 @@ final class MongoRepositoryGenerator {
                 List<String> names = texts(mirror, "value");
                 if (names.isEmpty()) names = List.of(field.javaName());
                 addIndex(result, described, entity, field.component(), names, bool(mirror, "unique"), string(mirror, "where"),
-                    string(mirror, "expireAfter"), string(mirror, "name"), fail);
+                    string(mirror, "expireAfter"), string(mirror, "name"), "", fail);
             }
             for (AnnotationMirror mirror : repeated(field.component(), PACKAGE + "Unique")) {
                 List<String> names = texts(mirror, "value");
                 if (names.isEmpty()) names = List.of(field.javaName());
-                addIndex(result, described, entity, field.component(), names, true, string(mirror, "where"), "", string(mirror, "name"), fail);
+                addIndex(result, described, entity, field.component(), names, true, string(mirror, "where"), "", string(mirror, "name"),
+                    string(mirror, "message"), fail);
             }
         }
         for (AnnotationMirror mirror : repeated(entity.type(), PACKAGE + "Index")) {
             addIndex(result, described, entity, entity.type(), texts(mirror, "value"), bool(mirror, "unique"), string(mirror, "where"),
-                string(mirror, "expireAfter"), string(mirror, "name"), fail);
+                string(mirror, "expireAfter"), string(mirror, "name"), "", fail);
         }
         for (AnnotationMirror mirror : repeated(entity.type(), PACKAGE + "Unique")) {
             addIndex(result, described, entity, entity.type(), texts(mirror, "value"), true, string(mirror, "where"), "",
-                string(mirror, "name"), fail);
+                string(mirror, "name"), string(mirror, "message"), fail);
         }
         return result;
     }
 
     private void addIndex(List<String> out, List<MongoCatalog.Index> described, Entity entity, Element on,
                           List<String> requested, boolean unique,
-                          String partial, String expiry, String name, BiConsumer<Element, String> fail) {
+                          String partial, String expiry, String name, String message, BiConsumer<Element, String> fail) {
         if (requested.isEmpty()) {
             fail.accept(on, "@Index on " + entity.simple() + " needs component names. Add @Index(\"field\") on a component or name fields.");
             return;
@@ -1278,7 +1279,7 @@ final class MongoRepositoryGenerator {
             }
         }
         out.add("new IndexSpec(" + document + ", " + MarlinProcessor.q(indexName) + ", " + unique + ", "
-            + MarlinProcessor.q(partial) + ", " + duration + ")");
+            + MarlinProcessor.q(partial) + ", " + duration + (message.isBlank() ? "" : ", " + MarlinProcessor.q(message.strip())) + ")");
         described.add(new MongoCatalog.Index(indexName, "{" + keys.stream().map(key -> {
             int at = key.lastIndexOf(':');
             return SchemaCheck.quote(key.substring(0, at)) + ": " + key.substring(at + 1);
