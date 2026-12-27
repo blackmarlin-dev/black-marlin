@@ -37,7 +37,7 @@ plain text.
 | `marlin contract check [service]` | Compare this app's `@HttpClient` calls with the services it calls, its routes with the apps that call it, the Kafka events it consumes with the services that publish them, and its gRPC clients' `.proto` copies with the services that serve them; `--requested <file\|repo#api>` compares this app with the frontend's requested API ([API contracts](../apis/openapi.md), [contracts between services](../techniques/http-client.md#contracts-between-services), [events](../microservices/kafka.md#seeing-it), [gRPC](../microservices/grpc.md#checking-the-contract)) |
 | `marlin scaffold --from <OpenAPI-file> [--dry-run]` | Create controllers, records, data resources and service stubs from an OpenAPI 3.1 contract ([API contracts](../apis/openapi.md)) |
 | `marlin contracts init` / `publish` | Initialize a shared contracts Git repository, or publish this app's OpenAPI and TypeScript client to it ([API contracts](../apis/openapi.md)) |
-| `marlin topics` | The Kafka topics, with each one's event, key and consumers; in a folder of services, every topic with who declares and who consumes it ([Kafka](../microservices/kafka.md#seeing-it)) |
+| `marlin topics` | The Kafka topics, with each one's event, key and consumers; in a folder of services or a workspace, every topic with who declares and who consumes it ([Kafka](../microservices/kafka.md#seeing-it)) |
 | `marlin security lock` / `diff [--against <ref>]` | Record route and gRPC rpc access in `access.lock.json`; fail when one became more open |
 | `marlin graph [--format mermaid]` | The module graph |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |

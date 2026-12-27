@@ -358,13 +358,19 @@ commits, and drops it if the transaction rolls back.
   and its `.dlt` topic, the payload schemas, the `marlin-tenant`, `marlin-type` and dead-letter
   headers, the Kafka key, and an operation for each publish and each consumer, with its group.
 - **`marlin topics`** lists the topics with their event, key and consumers. Run it in a folder of
-  services instead, and it lists every topic with the services that declare and consume it:
+  services or at a workspace's root instead, and it lists every topic with the services that
+  declare and consume it:
 
   ```text
   $ marlin topics
   TOPIC         EVENT        KEY  CONSUMERS
   order.placed  OrderPlaced  id   BillingConsumer.on
   ```
+
+  In a [workspace](../fundamentals/workspaces.md), an event record in a library is listed under
+  the library, such as `libs/events (OrderPlaced)`, even before an app consumes it. In an app
+  that uses the library, its events show with their key and no consumers, since the app can
+  publish them.
 - **`marlin contract check`** also compares events between services. For each topic a service
   consumes, it checks the publisher's records against the consumer's. These are errors:
   - a field the consumer needs that the publisher doesn't send;

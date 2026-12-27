@@ -177,8 +177,8 @@ enum Command {
     /// List every route with who may call it, its handler and guards.
     Routes,
 
-    /// List the Kafka topics: each one's event, key and consumers. In a folder of services, which
-    /// services declare and consume each topic.
+    /// List the Kafka topics: each one's event, key and consumers. In a folder of services or a
+    /// workspace, which services or libraries declare each topic and who consumes it.
     Topics,
 
     /// Record who may call each route in access.lock.json, or fail when a route became more open.
@@ -773,15 +773,24 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             metadata::routes(&project).map(Some)
         }
         Command::Topics => match project::Project::find(dir.as_deref()) {
-            Ok(project) => metadata::topics(&project).map(Some),
-            Err(e) => {
+            // A library has no consumers or metadata of its own: show the workspace's apps.
+            Ok(project) if !(project.library && project.workspace.is_some()) => metadata::topics(&project).map(Some),
+            found => {
                 let start = match dir.as_deref() {
                     Some(d) => d.to_path_buf(),
                     None => std::env::current_dir()?,
                 };
                 match services::service_projects(&start) {
-                    Some((_, projects)) => metadata::topics_of(&projects).map(Some),
-                    None => Err(e),
+                    Some((_, projects)) => {
+                        let libraries = match workspace::containing(&start) {
+                            Some(ws) => metadata::library_events(&ws, &workspace::projects(&ws, "libs")),
+                            None => Vec::new(),
+                        };
+                        metadata::topics_of(&projects, &libraries).map(Some)
+                    }
+                    None => Err(found.err().unwrap_or_else(|| {
+                        anyhow::anyhow!("this workspace has no apps yet. Add one with `marlin g app <name>`.")
+                    })),
                 }
             }
         },

@@ -301,6 +301,13 @@ restarts the apps that use it. `marlin services` shows who calls whom:
   orders   http://localhost:6276   orders/   calls catalog
 ```
 
+`marlin topics` shows where each event is declared and who consumes it:
+
+```text
+TOPIC          DECLARED IN                CONSUMED BY
+orders.placed  libs/events (OrderPlaced)  billing: InvoicingConsumer.on
+```
+
 ## Test each service alone
 
 Each app's tests start only that app. orders replaces catalog with a `StubServer` and Kafka with

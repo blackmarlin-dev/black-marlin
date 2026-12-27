@@ -11,9 +11,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 - **`marlin dev` and `marlin start` stop their apps when they're stopped:** SIGTERM or SIGHUP,
   such as `kill <pid>` or a closed terminal, now stops each app gracefully before marlin exits.
   Before, only Ctrl+C did, and the apps kept running and holding their ports.
+- **`marlin topics` in a workspace lists events from its libraries:** a record in `libs/events`
+  is listed as declared there, not in the app that consumes it, and shows even before anyone
+  consumes it. In an app, the library events it can publish are listed with their keys; in a
+  library, `marlin topics` lists the workspace's topics. Before, an event the apps shared through
+  a library showed under its consumer only, and in a library the command failed.
 - **`marlin services` and `marlin topics` in a workspace list its apps,** from its root, an app
-  or a library. Before, they listed the folders beside the workspace, with the workspace as one
-  service.
+  or a library (`marlin topics` in an app shows that app's topics). Before, they listed the
+  folders beside the workspace, with the workspace as one service.
 - **`marlin g client catalog` in a workspace with a `catalog` app finds it by name:** it writes
   `service: catalog`, which `marlin dev`, a discovery module or Kubernetes resolves, and the
   catalog's address in `application-test.yml` for tests to replace with a `StubServer`. Before,
