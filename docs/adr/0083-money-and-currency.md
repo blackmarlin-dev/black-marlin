@@ -1,4 +1,4 @@
-# 0083. Money and Currency in `marlin-money`
+# 0083. Money and Currency in `marlin-money`, and column rules on `@Column`
 
 **Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
 
@@ -17,6 +17,11 @@ payroll, invoicing. Today an amount is a `BigDecimal`, and Marlin treats it as a
   a minor unit; every team rewrites the allocation.
 - **Precision is unchecked.** An entity's amount and its column's `numeric(p,s)` can disagree;
   the schema check (ADR 0014) sees `numeric` and nothing more.
+- **`@Column` holds only a name.** Teams coming from JPA write
+  `@Column(precision = 19, scale = 4, nullable = false, unique = true, ...)` and find that
+  marlin-data takes none of it: a scale, a length, a comment or a read-only column can be said
+  only in the migration, so nothing checks that the record and the column agree, and
+  `marlin g migration` drafts a `BigDecimal` as a bare `numeric`.
 - **Payment providers use minor units.** Paystack, Flutterwave and Stripe send and expect
   integers in kobo or cents; conversion code is written per app.
 
@@ -109,7 +114,7 @@ Money.zero(ngn);
 ### 7. Databases
 - **Postgres, MySQL, Oracle (marlin-data).** A `Money total` component is two columns:
   `total_amount numeric(19,4)` and `total_currency char(3)` (`varchar(12)` once declared
-  currencies are in play). `@Decimal(precision = 19, scale = 4)` changes the numeric. With
+  currencies are in play). `@Column(precision = 19, scale = 4)` changes the numeric (section 10). With
   `@Currency("NGN")` on the component it's one column, `total numeric(19,2)`, which most
   single-currency ledgers want.
 - **The schema check** (ADR 0014) checks both: the build fails when the migration's
@@ -131,14 +136,62 @@ exactly." `@SuppressWarnings("marlin:money")` silences it. It's a warning, never
 `Money` and `Currency` need no app to test. `marlin-testing` adds nothing: `TestClient` sends and
 reads Money as the app does, and `assertEquals(Money.of("33.34", ngn), parts.getFirst())` works.
 
+### 10. `@Column` rules, checked against the migration
+`@Column` in marlin-data gains JPA's attributes. They don't create anything: each is a rule the
+build checks against `db/schema.json`, and what `marlin g migration` writes in a draft.
+
+```java
+@Table("accounts")
+public record Account(
+    @Id UUID id,
+    @Column(precision = 19, scale = 4, comment = "Current available balance")
+    BigDecimal accountBalance,
+    @Column(name = "account_no", length = 20, unique = true) String accountNumber,
+    @Column(insertable = false, updatable = false) Instant lastActivityAt) {
+}
+```
+
+| Attribute | The build checks | A drafted migration writes |
+| --- | --- | --- |
+| `name` (or `value`, as today) | The column exists; setting both is an error | The column's name |
+| `nullable` | `true`: the column allows null, like `@Nullable`. Default `false`, as today: `NOT NULL` | `not null` unless `true` |
+| `unique` | A unique index on that one column, like `@Unique`; a duplicate answers 409 | `create unique index` |
+| `length` (text) | A `varchar(n)` column has `n` ≥ `length`; `text` passes | `varchar(length)` |
+| `precision`, `scale` (`BigDecimal`, `Money`) | `numeric(p,s)` holds them: the same scale, and at least as many integer digits | `numeric(precision, scale)` |
+| `columnDefinition` | The column's type is the type the definition starts with, as Postgres prints it | The definition as written, such as `numeric(19,4) default 0` |
+| `insertable = false` | A `NOT NULL` column has a default, since inserts leave it out | — |
+| `updatable = false` | — | — |
+| `comment` | A warning when the column's comment differs | `comment on column ... is '...'` |
+
+- `insertable = false` leaves the column out of the generated `INSERT`, and `updatable = false`
+  out of `UPDATE`; with both it's read-only, filled by a default or a trigger, and it may map a
+  `generated always as` column, which the schema check rejects today.
+- `nullable` keeps Marlin's default, `NOT NULL`, which differs from JPA's `true`. A JPA habit
+  of writing `nullable = false` everywhere is harmless; leaving it out doesn't make a column
+  nullable.
+- `length` on a record that's also a request body doesn't validate requests: `@Size(max = ...)`
+  does, as today, so the 400 and the column's limit can differ on purpose.
+- Every mismatch names the column, what the record says and what the migration has, and to
+  change one or the other: "accounts.account_balance is numeric(12,2), but
+  Account.accountBalance has @Column(precision = 19, scale = 4). Change the column in a new
+  migration (`marlin g migration` drafts it), or change the attribute."
+- An attribute on a component of the wrong type, such as `scale` on a `String`, fails the build
+  with the types it applies to.
+- MySQL and Oracle (ADR 0048) get the same rules with their own type names when their schema
+  snapshots arrive. MongoDB has no columns; `@Column` there is a build error naming `@Field`.
+
 ## Plan
 After launch, in two phases, each with its own commits and tests:
 1. **The types and the wire:** `Currency` with the generated ISO table and declared currencies;
    `Money` with arithmetic, splits, rates and formatting; JSON in both modes; validation;
    OpenAPI and the TypeScript client; `marlin add money`; the Money page in the docs.
-2. **Storage:** marlin-data columns and `@Decimal`, the schema check and drafted migrations,
-   MongoDB, repository comparisons and sums; the floating-point warning, with a failing-build
-   test for each processor check.
+2. **Storage:** marlin-data Money columns, the schema check and drafted migrations, MongoDB,
+   repository comparisons and sums; the floating-point warning, with a failing-build test for
+   each processor check.
+3. **`@Column` rules (section 10)** for every column, not only Money: the attributes, their
+   checks against `db/schema.json` (which `marlin db sync` extends with lengths, precision,
+   scale, defaults and comments), drafted migrations, and insert and update lists in the
+   generated repositories. It doesn't need phases 1 and 2, so it can be built first.
 
 `marlin-metadata.json` gains Money components and their currency rules; `cli/src/metadata.rs`
 and the OpenAPI builder change with it.
@@ -151,6 +204,11 @@ and the OpenAPI builder change with it.
 - A built-in exchange rate provider or a rates cache.
 - Arithmetic in the TypeScript client.
 - Changing what plain `BigDecimal` writes by default; that would break existing clients.
+- **Creating or changing tables from `@Column` when the app starts** (Hibernate's `ddl-auto`).
+  Migrations stay the schema's only author (ADR 0014); `@Column` states what the record expects,
+  the build checks it, and `marlin g migration` drafts the SQL for you to read and commit.
+- **`@Column(table = ...)`**, JPA's secondary tables: a record maps one table. Data from another
+  table is a [relation](0014-compile-time-data-layer.md) result shape or a `@Query`.
 
 ## Consequences
 - An amount's currency, scale and rounding are part of its type, so the common money bugs stop
@@ -159,3 +217,6 @@ and the OpenAPI builder change with it.
 - Columns that can't hold the amounts fail the build, before a deploy truncates a value.
 - `marlin-money` is one more module to keep current, including the ISO 4217 table.
 - The ledger (ADR 0084) builds on it.
+- A record says what its columns must be, in the attributes JPA users know, and the build holds
+  the migration to it; JPA's default `nullable = true` is not Marlin's, which the docs say
+  where `@Column` is introduced.
