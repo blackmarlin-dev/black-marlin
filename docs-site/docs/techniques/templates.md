@@ -313,9 +313,19 @@ TemplateException: No template 'pages/stat': create src/main/jte/pages/stat.jte,
   adding one.
 ```
 
-**A missing value of an object type isn't an error.** A `String` or record the model leaves out
-renders as nothing, because jte can't tell it from a value that's `null`. Give such params a
-default (`@param String note = ""`), and test the pages that matter.
+**A missing value of an object type is a warning, in dev.** A `String` or record the model leaves
+out renders as nothing, because jte can't tell it from a value that's `null`. With reload on
+(the `dev` profile), Marlin reads the template's `@param` lines and logs each one the model has
+no key for, once:
+
+```text
+WARN  marlin.template  pages/stats.jte declares @param String owner, but the model has no
+  owner, so it renders as nothing. Add .with("owner", ...) to the View, or give it a
+  default: @param String owner = "".
+```
+
+A param with a default, or a key the View sets to `null`, isn't reported. Built apps render
+the precompiled templates and don't check.
 
 ## Related pages
 

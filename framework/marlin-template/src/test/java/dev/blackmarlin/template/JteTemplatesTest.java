@@ -124,6 +124,35 @@ class JteTemplatesTest {
     }
 
     @Test
+    void aParamTheModelLeavesOutIsReportedOnceWithReload() throws IOException {
+        write("profile.jte", """
+            @param String name
+            @param String bio = ""
+            @param java.util.Map<String, Integer> counts
+            <h1>${name}</h1><p>${bio}</p>
+            """);
+        JteTemplates jte = (JteTemplates) templates;
+        assertEquals("<h1></h1><p></p>", jte.render("profile", Map.of()).strip());
+        assertEquals(List.of(), jte.missing("profile.jte", Map.of()), "each is reported once");
+        assertEquals(List.of(), jte.missing("orders/show.jte", Map.of("order", "x")), "note has a default");
+
+        write("card.jte", """
+            @param String title
+            @param java.util.Map<String, Integer> counts
+            <h2>${title}</h2>
+            """);
+        assertEquals(List.of("card.jte declares @param String title, but the model has no title, so it renders as"
+            + " nothing. Add .with(\"title\", ...) to the View, or give it a default: @param String title = \"\".",
+            "card.jte declares @param java.util.Map<String, Integer> counts, but the model has no counts, so it renders as"
+            + " nothing. Add .with(\"counts\", ...) to the View, or give it a default: @param java.util.Map<String, Integer>"
+            + " counts = null."), jte.missing("card.jte", Map.of()));
+        var withNull = new java.util.HashMap<String, Object>();
+        withNull.put("title", null);
+        write("card2.jte", "@param String title\n<h2>${title}</h2>\n");
+        assertEquals(List.of(), jte.missing("card2.jte", withNull), "a null that was given is the View's choice");
+    }
+
+    @Test
     void namesArePathsUnderTheFolder() {
         assertThrows(IllegalArgumentException.class, () -> templates.render("../etc/passwd", Map.of()));
         assertThrows(IllegalArgumentException.class, () -> templates.render("/abs", Map.of()));

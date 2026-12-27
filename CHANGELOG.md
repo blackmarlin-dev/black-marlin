@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **jte: a param the model leaves out is a warning in dev.** With reload on, a `@param` without
+  a default that the View has no key for is logged once, with `.with(...)` and the default to
+  add, instead of rendering as nothing without a word.
 - **Audit lines on the console don't repeat themselves:** `account.sign-in failure  target=acc-1
   reason=wrong-password`, without `action=` and `outcome=` after the summary that already says
   them. JSON logs and the Dev UI keep every field.
