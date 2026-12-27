@@ -525,11 +525,18 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         )),
         Kind::Client => {
             plan.files.push((project.test_dir_for(&dir).join(format!("{class}Test.java")), fill(t::CLIENT_TEST, &values)));
-            plan.edits.extend(client_settings(project, &key)?);
-            plan.notes.push(format!(
-                "set {} in .env to the {lower} service's URL, and replace the example calls in {class} with its own",
-                client_env(&key)
-            ));
+            if let Some(app) = workspace_app(project, &key) {
+                plan.edits.extend(sibling_client_settings(project, &key, &app)?);
+                plan.notes.push(format!(
+                    "{key} is an app in this workspace, so the client finds it by name (service: {key}): `marlin dev` tells each app where the others are, and in Kubernetes {key} is its Service. Tests reach it at marlin.discovery.services.{key}; point that at a StubServer in a test that calls it. Replace the example calls in {class} with {key}'s own"
+                ));
+            } else {
+                plan.edits.extend(client_settings(project, &key)?);
+                plan.notes.push(format!(
+                    "set {} in .env to the {lower} service's URL, and replace the example calls in {class} with its own",
+                    client_env(&key)
+                ));
+            }
         }
         _ => {}
     }
@@ -1536,6 +1543,43 @@ fn client_settings(project: &Project, key: &str) -> Result<Vec<(PathBuf, String)
     Ok(edits)
 }
 
+/// The other app of this workspace named `key`, such as apps/catalog for `marlin g client catalog`.
+fn workspace_app(project: &Project, key: &str) -> Option<Project> {
+    let dir = project.workspace.as_ref()?.join("apps").join(key);
+    let same = dir.canonicalize().ok()? == project.root.canonicalize().unwrap_or_else(|_| project.root.clone());
+    if same || !dir.join(crate::project::PROJECT_FILE).is_file() {
+        return None;
+    }
+    Project::load(&dir).ok().filter(|app| !app.library)
+}
+
+/// A client of another app in the workspace: `service: <key>` in application.yml, which
+/// `marlin dev`, a discovery module or Kubernetes resolves, and an address in the test profile
+/// so the app starts in tests that don't call it. No URL goes in .env.example.
+fn sibling_client_settings(project: &Project, key: &str, app: &Project) -> Result<Vec<(PathBuf, String)>> {
+    let marker = format!("client-{key}");
+    let mut edits = Vec::new();
+    let yml = project.resources().join("application.yml");
+    let text = std::fs::read_to_string(&yml).unwrap_or_default();
+    let flat = crate::yaml::flatten(&text);
+    if !["url", "urls", "service"].iter().any(|k| flat.contains_key(&format!("marlin.clients.{key}.{k}"))) {
+        let block = format!(
+            "marlin:\n  clients:\n    {key}:\n      # The {key} app of this workspace, found by name: marlin dev, a discovery module or Kubernetes.\n      service: {key}\n      # Per attempt; calls that are safe to repeat are retried on 429, 502, 503, 504 and failed connections.\n      timeout: 10s\n      retries: 2\n"
+        );
+        edits.push((yml, crate::capabilities::merge_yaml(&text, &block, &marker)));
+    }
+    let test_yml = project.resources().join("application-test.yml");
+    let text = std::fs::read_to_string(&test_yml).unwrap_or_default();
+    if !crate::yaml::flatten(&text).keys().any(|k| k.starts_with(&format!("marlin.discovery.services.{key}"))) {
+        let port = crate::run::app_port(app, Some("dev"));
+        let block = format!(
+            "marlin:\n  discovery:\n    services:\n      # Tests don't run {key}. One that calls it points this at a StubServer.\n      {key}: [http://localhost:{port}]\n"
+        );
+        edits.push((test_yml, crate::capabilities::merge_yaml(&text, &block, &marker)));
+    }
+    Ok(edits)
+}
+
 fn has_postgres(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-data"))
 }
@@ -2308,6 +2352,41 @@ mod tests {
         let env = planned.edits.iter().find(|(f, _)| f.ends_with(".env.example")).unwrap();
         assert!(env.1.contains("PAYMENTS_API_URL=http://localhost:6276"), "{}", env.1);
         assert_eq!(planned.registrations[0].key, "providers");
+    }
+
+    #[test]
+    fn a_client_of_another_app_in_the_workspace_finds_it_by_name() {
+        let root = std::env::temp_dir().join(format!("marlin-gen-test-sibling-client-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::write({ std::fs::create_dir_all(&root).unwrap(); root.join("marlin.yml") }, "workspace: shop\nbase-package: com.acme\n").unwrap();
+        for (app, port) in [("catalog", 6275), ("orders", 6276)] {
+            let dir = root.join("apps").join(app);
+            std::fs::create_dir_all(dir.join("src/main/resources")).unwrap();
+            std::fs::create_dir_all(dir.join(format!("src/main/java/com/acme/{app}"))).unwrap();
+            std::fs::write(dir.join("marlin.yml"), format!("name: {app}\nbase-package: com.acme.{app}\n")).unwrap();
+            std::fs::write(dir.join(format!("src/main/java/com/acme/{app}/AppModule.java")),
+                format!("package com.acme.{app};\n\n@Module\npublic final class AppModule {{}}\n")).unwrap();
+            std::fs::write(dir.join("src/main/resources/application.yml"), format!("marlin:\n  server:\n    port: {port}\n")).unwrap();
+            std::fs::write(dir.join("src/main/resources/application-test.yml"), "marlin:\n  server:\n    port: 0\n").unwrap();
+        }
+        let orders = Project::load(&root.join("apps/orders")).unwrap();
+        let planned = super::plan(&orders, Kind::Client, &args("catalog", None)).unwrap();
+        let yml = planned.edits.iter().find(|(f, _)| f.ends_with("application.yml")).unwrap();
+        let flat = crate::yaml::flatten(&yml.1);
+        assert_eq!(flat.get("marlin.clients.catalog.service").map(String::as_str), Some("catalog"), "{}", yml.1);
+        assert!(!flat.contains_key("marlin.clients.catalog.url"), "{}", yml.1);
+        let test = planned.edits.iter().find(|(f, _)| f.ends_with("application-test.yml")).unwrap();
+        assert!(test.1.contains("      catalog: [http://localhost:6275]\n"), "the catalog's dev port: {}", test.1);
+        assert!(!planned.edits.iter().any(|(f, _)| f.ends_with(".env.example")), "no URL to set");
+        assert!(planned.notes.iter().any(|n| n.contains("app in this workspace") && n.contains("StubServer")), "{:?}", planned.notes);
+
+        // A name that isn't an app here is an outside service with a URL, as before.
+        let outside = super::plan(&orders, Kind::Client, &args("stripe", None)).unwrap();
+        let yml = outside.edits.iter().find(|(f, _)| f.ends_with("application.yml")).unwrap();
+        assert!(crate::yaml::flatten(&yml.1).contains_key("marlin.clients.stripe.url"), "{}", yml.1);
+        // And an app's client named after itself isn't a sibling.
+        let own = super::plan(&orders, Kind::Client, &args("orders", None)).unwrap();
+        assert!(own.edits.iter().any(|(f, c)| f.ends_with("application.yml") && c.contains("url: ${ORDERS_URL")), "{:?}", own.edits);
     }
 
     #[test]

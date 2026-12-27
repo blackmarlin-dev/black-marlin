@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin g client catalog` in a workspace with a `catalog` app finds it by name:** it writes
+  `service: catalog`, which `marlin dev`, a discovery module or Kubernetes resolves, and the
+  catalog's address in `application-test.yml` for tests to replace with a `StubServer`. Before,
+  it wrote `url: ${CATALOG_URL:http://localhost:6276}`, which in a workspace could be the app's
+  own port.
 - **`marlin g consumer --event OrderPlaced` finds an event in a workspace library** the app
   uses, such as `libs/events`, and imports it from there. Before, it only looked in the app.
 - **`marlin g event` in a library compiles:** it adds `compileOnly("dev.blackmarlin:marlin-kafka")`

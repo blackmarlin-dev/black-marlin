@@ -160,7 +160,8 @@ A client with no address stops startup with the keys to set.
 ### Calling a service by name
 
 For services you run, a client can name the service (`service: payments`) or list its instances
-(`urls: [...]`) instead of giving one URL. How names are looked up (config, Consul or
+(`urls: [...]`) instead of giving one URL. In a [workspace](../fundamentals/workspaces.md),
+`marlin g client payments` writes `service: payments` when `payments` is one of its apps. How names are looked up (config, Consul or
 Kubernetes), how calls spread over instances, and running several services on one machine are in
 [Service discovery](../microservices/service-discovery.md).
 
