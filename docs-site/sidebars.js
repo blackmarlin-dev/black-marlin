@@ -117,6 +117,7 @@ module.exports = {
     section('Project', [
       'project/roadmap',
       'project/companies',
+      'project/faq',
     ]),
   ],
 };

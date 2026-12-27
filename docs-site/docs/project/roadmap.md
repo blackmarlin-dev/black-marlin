@@ -11,7 +11,8 @@ changes within a major version.
 
 - **Core:** the NestJS style, modules and providers checked at build time, validation,
   `async`/`await` on virtual threads, interceptors, `@Transactional`, `@Idempotent`.
-- **Servers:** Helidon and JDK engines.
+- **Servers:** Helidon and JDK engines, native images with GraalVM (`marlin add native`), and the
+  AOT cache in the Dockerfile for faster starts on the JVM.
 - **Operations:** config profiles with `.env`, text or JSON logs, health endpoints, graceful
   shutdown, metrics for requests, the JVM, pools, queues, caches and calls, a production ops view
   of one instance, profiles with Java Flight Recorder, pinned virtual threads and thread dumps,
@@ -167,7 +168,6 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
 - Agent tools generated from annotations.
 - WebSockets on the Helidon engine (server-sent events are built on both engines, ADR 0064).
 - Live reload inside the JVM, and Dev Services (databases started for `marlin dev`).
-- Native images with GraalVM.
 - Email: transports for providers' HTTP APIs, CSS inlining, and template previews with sample
   data.
 - Queues: flows, per-queue rate limits, progress events and pausing.
@@ -181,7 +181,7 @@ and Oracle (ADR 0048) and durable workflows (ADR 0055).
 
 ## Known limitations
 
-- Postgres is the only database the data layer supports.
+- Postgres is the only relational database the data layer supports; MongoDB has its own module.
 - Queued jobs reach other instances by polling, once a second by default.
 - Multipart forms need the CSRF token in the `X-CSRF-Token` header, not a form field.
 - gRPC: the message size limit is checked after Helidon has read the message, so it doesn't
