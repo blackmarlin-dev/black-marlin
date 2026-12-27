@@ -794,7 +794,7 @@ fn plan_consumer(project: &Project, args: &GenerateArgs, mut plan: Plan, dir: &P
     };
     let event = names::pascal(event);
     let (event_file, event_source) = find_event(project, &event)?;
-    let event_pkg = project.package_of(event_file.parent().unwrap_or(dir));
+    let event_pkg = declared_package(&event_source).unwrap_or_else(|| project.package_of(event_file.parent().unwrap_or(dir)));
     let event_import = if event_pkg == pkg { String::new() } else { format!("import {event_pkg}.{event};\n") };
     let class = format!("{simple}Consumer");
     let values = [("pkg", pkg), ("Name", simple), ("Event", event.as_str()), ("eventImport", event_import.as_str())];
@@ -988,10 +988,34 @@ fn uses_grpc(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-grpc"))
 }
 
+/// The source folders a consumer's event can come from: the project's own, then, in a workspace,
+/// those of the libraries its build uses (`implementation(project(":libs:events"))`), where
+/// apps keep the events they share.
+fn event_source_roots(project: &Project) -> Vec<PathBuf> {
+    let mut roots = vec![project.java_main()];
+    if let Some(workspace) = &project.workspace {
+        let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+        for rest in build.split("project(\":libs:").skip(1) {
+            let Some(name) = rest.split('"').next() else { continue };
+            let dir = workspace.join("libs").join(name.replace(':', "/")).join("src/main/java");
+            if dir.is_dir() && !roots.contains(&dir) {
+                roots.push(dir);
+            }
+        }
+    }
+    roots
+}
+
+/// The `package` a Java source declares.
+fn declared_package(source: &str) -> Option<String> {
+    source.lines().map(str::trim).find_map(|l| l.strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_string())
+}
+
 /// The file of the @Event record or sealed interface named `event`, and its source.
 fn find_event(project: &Project, event: &str) -> Result<(PathBuf, String)> {
     let mut found = Vec::new();
-    let mut stack = vec![project.java_main()];
+    let roots = event_source_roots(project);
+    let mut stack = roots.clone();
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
@@ -1007,6 +1031,16 @@ fn find_event(project: &Project, event: &str) -> Result<(PathBuf, String)> {
         }
     }
     match found.len() {
+        0 if roots.len() > 1 => bail!(
+            "no @Event record named {event} in src/main/java or the libraries this app uses ({}). Write one with `marlin g event {}` in a library the apps share, or pass the name of an existing one.",
+            roots[1..].iter().map(|r| {
+                // <library>/src/main/java
+                let library = r.ancestors().nth(3).unwrap_or(r);
+                let workspace = project.workspace.as_deref().unwrap_or(&project.root);
+                library.strip_prefix(workspace).unwrap_or(library).display().to_string()
+            }).collect::<Vec<_>>().join(", "),
+            names::kebab(event)
+        ),
         0 => bail!(
             "no @Event record named {event} in src/main/java. Write one with `marlin g event {}`, or pass the name of an existing one.",
             names::kebab(event)
@@ -2417,6 +2451,41 @@ mod tests {
 
         let hex = project_in("hexagonal", "-events");
         file(&super::plan(&hex, Kind::Event, &args("order-placed", Some("orders"))).unwrap(), &hex, "orders/domain/OrderPlaced.java");
+    }
+
+    #[test]
+    fn a_consumer_finds_an_event_in_a_library_the_app_uses() {
+        let root = std::env::temp_dir().join(format!("marlin-gen-test-lib-consumer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("libs/events/src/main/java/com/acme/events/event")).unwrap();
+        std::fs::create_dir_all(root.join("apps/billing/src/main/java/com/acme/billing")).unwrap();
+        std::fs::write(root.join("marlin.yml"), "workspace: shop\nbase-package: com.acme\n").unwrap();
+        std::fs::write(root.join("libs/events/src/main/java/com/acme/events/event/OrderPlaced.java"),
+            "package com.acme.events.event;\n\n@Event(\"orders.placed\")\npublic record OrderPlaced(@Key UUID orderId, String sku) {}\n").unwrap();
+        let app = root.join("apps/billing");
+        std::fs::write(app.join("marlin.yml"), "name: billing\nbase-package: com.acme.billing\n").unwrap();
+        std::fs::write(app.join("src/main/java/com/acme/billing/AppModule.java"), "package com.acme.billing;\n\n@Module\npublic final class AppModule {}\n").unwrap();
+        let mut consumer = args("invoicing", None);
+        consumer.event = Some("OrderPlaced".into());
+
+        std::fs::write(app.join("build.gradle.kts"), "dependencies {\n    // marlin:dependencies-end\n}\n").unwrap();
+        let alone = Project::load(&app).unwrap();
+        let missing = super::plan(&alone, Kind::Consumer, &consumer).err().unwrap().to_string();
+        assert!(missing.contains("no @Event record named OrderPlaced in src/main/java."), "{missing}");
+
+        std::fs::write(app.join("build.gradle.kts"),
+            "dependencies {\n    implementation(project(\":libs:events\")) // marlin:lib-events\n    // marlin:dependencies-end\n}\n").unwrap();
+        let p = Project::load(&app).unwrap();
+        let planned = super::plan(&p, Kind::Consumer, &consumer).unwrap();
+        let source = planned.files.iter().find(|(f, _)| f.ends_with("InvoicingConsumer.java")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(source.contains("import com.acme.events.event.OrderPlaced;"), "{source}");
+        let test = planned.files.iter().find(|(f, _)| f.ends_with("InvoicingConsumerTest.java")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(test.contains("import com.acme.events.event.OrderPlaced;"), "{test}");
+
+        let mut other = args("invoicing", None);
+        other.event = Some("OrderShipped".into());
+        let missing = super::plan(&p, Kind::Consumer, &other).err().unwrap().to_string();
+        assert!(missing.contains("or the libraries this app uses (libs/events)."), "{missing}");
     }
 
     #[test]

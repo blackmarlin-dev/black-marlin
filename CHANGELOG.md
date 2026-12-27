@@ -5,6 +5,8 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin g consumer --event OrderPlaced` finds an event in a workspace library** the app
+  uses, such as `libs/events`, and imports it from there. Before, it only looked in the app.
 - **`marlin g event` in a library compiles:** it adds `compileOnly("dev.blackmarlin:marlin-kafka")`
   for `@Event` and `@Key`, and says the apps that publish or consume the event need
   `marlin add kafka`. Before, it pointed to `marlin add kafka`, which a library refuses.
