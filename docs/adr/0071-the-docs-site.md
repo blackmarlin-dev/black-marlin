@@ -286,7 +286,24 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     above), and the Templates page didn't say `View` is in `dev.blackmarlin.core.http`. The
     Templates page also said a jte compile error names the template; it names the Java file jte
     generated from it, and now says so.
-- **Next in this phase:** recipes and the FAQ.
+- **The FAQ and the first five recipes (2026-12-27).** The FAQ answers what readers ask before
+  choosing Marlin. Each recipe is a real app built with the CLI, with tests passing against
+  Postgres, Kafka or RustFS in Docker, and its output is what the app printed: a multi-tenant
+  SaaS API, sign-in with Auth0, uploads to S3, the outbox with Kafka, and a workspace of three
+  services run with `marlin dev`. Recipes has its own sidebar section and navbar item. Building
+  them found eight gaps, each fixed with a test:
+  - testing: no way to sign an access token for an app whose issuer is `StubOidcProvider`;
+  - security: the 503 for unreachable discovery named the address with two slashes when the
+    issuer ends in one, as Auth0's does;
+  - logging: the Kafka client's start-up lines filled the console and test reports;
+  - CLI: `marlin g event` in a library pointed to `marlin add kafka`, which a library refuses;
+    `marlin g consumer` didn't look in the app's workspace libraries; `marlin g client` for a
+    sibling app wrote a URL that could be the app's own port; `marlin services` and
+    `marlin topics` in a workspace listed the folders beside it; and SIGTERM to `marlin dev`
+    left its apps running.
+- **Left in phase 3:** the Dev UI screenshots for First steps, and the pages not yet brought to
+  the outline in section 3 (Fundamentals, Microservices, APIs and clients, CLI, Deployment, and
+  AI and agents). After launch, more recipes.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.
