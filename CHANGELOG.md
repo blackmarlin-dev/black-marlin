@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Generated tests of a route that needs an existing row pass when its create is
+  idempotent:** `marlin g test` made the row with a POST that left out the `Idempotency-Key`
+  header the create route requires, so the setup got 400 and the test failed. The setup call now
+  sends the header too.
 - **`marlin add` suggests the capability you meant:** `marlin add mongodb` now says "Did you
   mean mongo?" before the list of capabilities, as do near misses such as `redsi` and
   `postgresql`.
