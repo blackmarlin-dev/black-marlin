@@ -57,8 +57,9 @@ public final class MarlinLoggerFinder extends System.LoggerFinder {
             switch (obj) {
                 case RequestLog request -> Logging.request(dev.blackmarlin.logging.Level.of(level), request);
                 case StartupBanner banner -> Logging.banner(banner);
+                // The summary is the action and outcome, so the console doesn't repeat them as fields.
                 case dev.blackmarlin.core.audit.AuditEvent audit ->
-                    Logging.log(dev.blackmarlin.logging.Level.of(level), name, audit.summary(), null, audit.fields());
+                    Logging.log(dev.blackmarlin.logging.Level.of(level), name, audit.summary(), null, audit.fields(), 2);
                 case null, default ->
                     Logging.log(dev.blackmarlin.logging.Level.of(level), name, String.valueOf(obj), null, List.of());
             }
