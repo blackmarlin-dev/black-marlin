@@ -839,7 +839,13 @@ public final class MarlinApp {
      * classpath, so an app with both engines gets Helidon unless it asks for the JDK server.
      */
     private static Engine engine(String wanted) {
-        List<Engine> engines = ServiceLoader.load(Engine.class).stream().map(ServiceLoader.Provider::get).toList();
+        return engine(wanted, ServiceLoader.load(Engine.class).stream().map(ServiceLoader.Provider::get).toList());
+    }
+
+    /** Black Marlin's own engines, so a name outside them isn't told to add a module that doesn't exist. */
+    private static final List<String> MARLIN_ENGINES = List.of("helidon", "jdk");
+
+    static Engine engine(String wanted, List<Engine> engines) {
         if (engines.isEmpty()) {
             throw new IllegalStateException("No HTTP engine found. Add dev.blackmarlin:marlin-server-helidon"
                 + " (production) or dev.blackmarlin:marlin-server-jdk (no dependencies) to your dependencies.");
@@ -847,10 +853,15 @@ public final class MarlinApp {
         if (wanted.isBlank()) {
             return engines.stream().max(java.util.Comparator.comparingInt(Engine::priority)).orElseThrow();
         }
-        return engines.stream().filter(e -> e.name().equals(wanted.strip())).findFirst().orElseThrow(() -> new IllegalStateException(
-            "marlin.server.engine is '" + wanted.strip() + "', but that engine isn't on the classpath. Available: "
-                + engines.stream().map(Engine::name).sorted().collect(java.util.stream.Collectors.joining(", "))
-                + ". Add dev.blackmarlin:marlin-server-" + wanted.strip() + " or change the setting."));
+        String name = wanted.strip();
+        String available = engines.stream().map(Engine::name).sorted().collect(java.util.stream.Collectors.joining(", "));
+        return engines.stream().filter(e -> e.name().equals(name)).findFirst().orElseThrow(() -> new IllegalStateException(
+            MARLIN_ENGINES.contains(name)
+                ? "marlin.server.engine is '" + name + "', but that engine isn't on the classpath. Available: " + available
+                    + ". Add dev.blackmarlin:marlin-server-" + name + " or change the setting."
+                : "marlin.server.engine is '" + name + "', which isn't an HTTP engine. Black Marlin's engines are helidon"
+                    + " and jdk; on the classpath: " + available + ". Set it to one of those, or remove it to use "
+                    + engines.stream().max(java.util.Comparator.comparingInt(Engine::priority)).orElseThrow().name() + "."));
     }
 
     /**

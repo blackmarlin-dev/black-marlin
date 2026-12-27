@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **An engine name that isn't one says so:** `marlin.server.engine: netty` was told to add
+  `dev.blackmarlin:marlin-server-netty`, which doesn't exist. Now the error names Black Marlin's
+  engines (helidon and jdk) and the one the app would use without the setting.
 - **`@Default` on a primitive in a `@Builder` record names a fix that compiles:** the error said
   to write `if (quantity == null)` for an `int`. It now says to make it `Integer` first, since an
   unset `int` is 0 and can't be told from one set to 0.
