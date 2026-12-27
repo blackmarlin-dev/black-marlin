@@ -4,16 +4,24 @@ title: Distributed locks
 
 # Distributed locks
 
-marlin-locks makes sure only one instance of the app does something at a time. Examples are
-rebuilding a search index, charging an order, or reading an external feed. The locks are kept in
-the database the app already runs.
+marlin-locks makes sure only one instance of the app does something at a time: writing a
+report, importing a file for an account, or reading an external feed. The locks are kept in the
+database the app already runs, so there's nothing new to operate.
+
+## Quick start
 
 ```bash
 marlin add locks
 ```
 
-`marlin add locks` adds the dependency and writes `locks/LocksModule`. It provides `Locks` with a
-store, chosen in this order:
+```text
+Updated build.gradle.kts
+Created src/main/resources/db/migration/V8__marlin_locks.sql
+Created src/main/java/com/example/shelf/locks/LocksModule.java
+Updated src/main/java/com/example/shelf/AppModule.java
+```
+
+`locks/LocksModule` provides `Locks` with a store, chosen in this order:
 
 - **Postgres**, if the app has it, along with the `marlin_locks` migration;
 - **MongoDB**, if it has that, in the `marlin_locks` collection;
@@ -21,36 +29,97 @@ store, chosen in this order:
 - **memory**, otherwise. Memory locks only stop work on the same instance, so they suit tests
   and apps that run as one instance.
 
-Import `LocksModule` in the modules whose services use locks.
+
+Run `marlin db sync` for the new table, and import `LocksModule` in the modules whose services
+use locks.
 
 ## Running work on one instance
 
 `tryRun` runs the work here if no other instance holds the lock, and skips it otherwise:
 
 ```java
-public class SearchIndex {
-    private final Locks locks;
+package com.example.shelf.bookmarks.service;
 
-    public SearchIndex(Locks locks) {
+import com.example.shelf.bookmarks.entity.Bookmark;
+import com.example.shelf.bookmarks.repository.BookmarksRepository;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.locks.Locks;
+import dev.blackmarlin.storage.Storage;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+
+@Injectable
+public class BookmarksReport {
+
+    private final Locks locks;
+    private final BookmarksRepository bookmarks;
+    private final Storage storage;
+
+    public BookmarksReport(Locks locks, BookmarksRepository bookmarks, Storage storage) {
         this.locks = locks;
+        this.bookmarks = bookmarks;
+        this.storage = storage;
     }
 
-    /** False when another instance is already rebuilding it. */
+    /** False when another instance is already writing it. */
     public boolean rebuildIfFree() {
-        return locks.tryRun("rebuild-search-index", Duration.ofMinutes(5), this::rebuild);
+        return locks.tryRun("bookmarks:report", Duration.ofMinutes(5), this::rebuild);
+    }
+
+    private void rebuild() {
+        StringBuilder csv = new StringBuilder("owner,url\n");
+        for (Bookmark row : bookmarks.findAll()) {
+            csv.append(row.ownerId()).append(',').append(row.url()).append('\n');
+        }
+        byte[] body = csv.toString().getBytes(StandardCharsets.UTF_8);
+        storage.put("reports/bookmarks.csv", body, "text/csv");
     }
 }
 ```
 
-The lock is released when the work returns or throws.
+The lock is released when the work returns or throws. `BookmarksModule` imports `LocksModule`
+(and `StorageModule`, for `Storage`).
 
 ## Holding a lock
 
-`acquire` waits for the lock, up to the wait you give, then holds it until you close it:
+`acquire` waits for the lock, up to the wait you give, then holds it until you close it. This
+import lets one import run per account at a time:
 
 ```java
-try (Lock lock = locks.acquire("order:" + id, Duration.ofSeconds(30), Duration.ofSeconds(10))) {
-    payments.charge(order, lock.token());
+package com.example.shelf.bookmarks.service;
+
+import com.example.shelf.bookmarks.dto.CreateBookmarkRequest;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.locks.Lock;
+import dev.blackmarlin.locks.Locks;
+import java.time.Duration;
+import java.util.List;
+
+@Injectable
+public class BookmarkImports {
+
+    private final Locks locks;
+    private final BookmarksService bookmarks;
+
+    public BookmarkImports(Locks locks, BookmarksService bookmarks) {
+        this.locks = locks;
+        this.bookmarks = bookmarks;
+    }
+
+    /** One import per account at a time; a second waits up to 10s, then gets a 409. */
+    public int importAll(String ownerId, List<CreateBookmarkRequest> rows) {
+        String name = "bookmarks:import:" + ownerId;
+        var lease = Duration.ofSeconds(30);
+        try (Lock lock = locks.acquire(name, lease, Duration.ofSeconds(10))) {
+            for (CreateBookmarkRequest row : rows) {
+                if (!lock.isHeld()) {
+                    throw new IllegalStateException("Lost " + name + "; stopping");
+                }
+                bookmarks.create(ownerId, row);
+            }
+            return rows.size();
+        }
+    }
 }
 ```
 
@@ -71,26 +140,24 @@ Renewal can fail. The database may be unreachable, or the instance may pause pas
 long garbage collection, for example) while another instance takes the lock over. After that,
 `lock.isHeld()` returns false. Long work should check it between steps:
 
-```java
-try (Lock lock = locks.acquire("import:" + feed, Duration.ofMinutes(1), Duration.ZERO)) {
-    for (Batch batch : feed.batches()) {
-        if (!lock.isHeld()) {
-            throw new IllegalStateException("Lost the import lock; another instance carries on");
-        }
-        importer.save(batch);
-    }
-}
-```
-
-When the app stops, it releases the locks it holds.
+`BookmarkImports` above checks it before each row. When the app stops, it releases the locks it
+holds.
 
 ## A leader on one instance
 
 Some work runs all the time but must run on one instance only, such as reading an external feed.
-Put `@Leader` on a public provider method that takes nothing:
+Put `@Leader` on a public provider method that takes nothing. Here `FeedClient` and `Stock` stand
+for your own classes:
 
 ```java
+package com.example.shelf.feeds;
+
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.locks.Leader;
+
+@Injectable
 public class WarehouseFeed {
+
     private final FeedClient feed;
     private final Stock stock;
 
@@ -123,10 +190,6 @@ Names like `inventory:warehouse-feed`, with the feature first, keep leaders easy
 `@Leader` methods can't share a name, and the build says so. It also checks that the method is
 public, takes nothing and returns `void`.
 
-Leaders don't run in the `test` profile, so they don't start in the middle of other tests. Call
-the method in a test, or turn leaders on for one test class:
-`@MarlinTest(value = AppModule.class, properties = "marlin.leaders.enabled=true")`.
-
 For work that runs on a schedule rather than all the time, use a
 [scheduled job](scheduler.md). With locks in the app, a job's runs never overlap across instances.
 
@@ -138,13 +201,14 @@ any instance takes that lock. Pass the token along with the write, and have the 
 tokens older than the last one it saw:
 
 ```java
-try (Lock lock = locks.acquire("order:" + id, Duration.ofSeconds(30), Duration.ofSeconds(10))) {
+try (Lock lock = locks.acquire("order:" + id, Duration.ofSeconds(30),
+        Duration.ofSeconds(10))) {
     int updated = db.update("""
         update orders set status = 'charged', lock_token = ?
         where id = ? and (lock_token is null or lock_token < ?)""",
         lock.token(), id, lock.token());
     if (updated == 0) {
-        throw new IllegalStateException("A newer holder of order:" + id + " already wrote it");
+        throw new IllegalStateException("A newer holder of order:" + id + " wrote it");
     }
 }
 ```
@@ -160,14 +224,64 @@ A late write from an old holder carries a smaller token, matches no row, and cha
 - Postgres and MongoDB time leases with the database's clock, so instances don't need their
   clocks in sync. Redis times them in Redis.
 
-## In tests
+## Testing
 
-With Postgres, MongoDB or Redis, tests use the same store in Docker as the rest of the app. To
-use memory locks instead, override `Locks`:
+With Postgres, MongoDB or Redis, tests use the same store in Docker as the rest of the app. A test
+can hold a lock itself, through `Locks` as a test parameter, to act as another instance:
 
 ```java
-TestApp.builder(AppModule.class).override(Locks.class, Locks.of(new MemoryLocks())).start();
+package com.example.shelf.bookmarks.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.service.BookmarksReport;
+import dev.blackmarlin.locks.Lock;
+import dev.blackmarlin.locks.LockUnavailable;
+import dev.blackmarlin.locks.Locks;
+import dev.blackmarlin.testing.MarlinTest;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class BookmarkLocksTest {
+
+    @Test
+    void skipsTheReportWhileAnotherHolderHasIt(Locks locks, BookmarksReport report) {
+        var lease = Duration.ofSeconds(30);
+        try (Lock held = locks.acquire("bookmarks:report", lease, Duration.ZERO)) {
+            assertFalse(report.rebuildIfFree());
+        }
+        assertTrue(report.rebuildIfFree());
+    }
+
+    @Test
+    void aSecondHolderWaitsThenGivesUp(Locks locks) {
+        var lease = Duration.ofSeconds(30);
+        String name = "bookmarks:import:ada";
+        try (Lock first = locks.acquire(name, lease, Duration.ZERO)) {
+            var e = assertThrows(LockUnavailable.class,
+                () -> locks.acquire(name, lease, Duration.ofMillis(200)));
+            assertEquals(409, e.status());
+        }
+    }
+}
 ```
+
+To use memory locks instead of the database, override `Locks`:
+
+```java
+TestApp.builder(AppModule.class)
+    .override(Locks.class, Locks.of(new MemoryLocks()))
+    .start();
+```
+
+Leaders don't run in the `test` profile, so they don't start in the middle of other tests. Call
+the method in a test, or turn leaders on for one test class:
+`@MarlinTest(value = AppModule.class, properties = "marlin.leaders.enabled=true")`.
 
 ## In the Dev UI
 
@@ -187,3 +301,63 @@ instance holds. `GET /_marlin/api/locks` returns the same data as JSON.
 `LockStore` has three methods to implement: `tryAcquire`, `renew` and `release`. A fourth,
 `holder`, tells the Dev UI who holds a lock; it's optional. Pass your store to `Locks.of(store)` in
 `LocksModule`.
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| ShedLock's `@SchedulerLock`, or Spring Integration's `LockRegistry` | Redlock, or a Redis `SET NX` by hand | `marlin add locks`, in the app's own database |
+| `lockRegistry.obtain(key).tryLock(...)` | `redlock.acquire([key], ttl)` | `locks.acquire(name, lease, wait)` or `tryRun` |
+| Spring Cloud's leader election, or Spring Integration's `LeaderInitiator` | A library such as `@nestjs-cloud/leader` | `@Leader("feature:name")` |
+| A version column, by hand | A version column, by hand | `lock.token()`, a fencing token |
+
+## When it fails
+
+**A leader that takes a parameter**:
+
+```text
+WarehouseFeed.java:18: error: WarehouseFeed.read is a @Leader, so it takes nothing:
+  read(). Inject what it needs into WarehouseFeed's constructor.
+```
+
+**Two leaders with one lock name**:
+
+```text
+WarehouseFeed.java:22: error: Two @Leader methods use lock inventory:warehouse-feed:
+  WarehouseFeed.prices and WarehouseFeed.read. Give one another name, so each has its
+  own lock.
+```
+
+**A lease the build can't read**:
+
+```text
+WarehouseFeed.java:18: error: @Leader on WarehouseFeed.read: lease "30 seconds" isn't a
+  duration of at least 100ms. Use a number and ms, s, m or h, such as lease = "30s".
+```
+
+**A provider with a leader that no module lists**:
+
+```text
+warning: WarehouseFeed has @Leader methods but no @Module lists it in providers, so they
+  never run. Add it to a module's providers.
+```
+
+**A lock that stays busy** past the wait answers 409:
+
+```text
+Lock bookmarks:import:ada is held elsewhere, and it wasn't free after 200 ms. Try again,
+  or wait longer with locks.acquire(name, lease, wait).
+```
+
+**A lease that's too short**:
+
+```text
+IllegalArgumentException: Lock bookmarks:report needs a lease of at least 100 ms, longer
+  than a pause the work might take, such as Duration.ofSeconds(30).
+```
+
+## Related pages
+
+- [Scheduler](scheduler.md): jobs that run on a schedule, once across instances
+- [Queues](queues.md): work that several instances share
+- [SQL](../data/sql.md): `db.update`, for writes that check a fencing token

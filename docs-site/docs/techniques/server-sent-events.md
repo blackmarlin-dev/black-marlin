@@ -1,32 +1,68 @@
 ---
-title: Server-sent events
+title: Server-sent events (SSE)
 ---
 
 # Server-sent events
 
-A route can keep its response open and send events as they happen: an order's status, a job's
-progress, a new message. This uses server-sent events (SSE), which is plain HTTP. It passes
-through proxies and load balancers, and browsers reconnect on their own. It's built into core and
-works on both engines, so there's nothing to install.
+A route can keep its response open and send events as they happen: a new bookmark, an order's
+status, a job's progress. This uses server-sent events (SSE), which is plain HTTP. It passes
+through proxies and load balancers, and browsers reconnect on their own. Events go one way,
+from the server to the client, which is what most screens that update live need.
 
-## A stream route
+## Quick start
 
-Give a `@Get` route method an `EventStream` parameter and return `void`:
+Nothing to install: SSE is built into core and works on both engines. Give a `@Get` route
+method an `EventStream` parameter and return `void`. In the shelf app from
+[First steps](../introduction/first-steps/index.md), each signed-in account gets a stream of its
+own bookmark events, so a second tab shows a bookmark saved in the first:
 
 ```java
-@Controller("/orders")
-public class OrderEvents {
+package com.example.shelf.bookmarks.controller;
 
-    @Get("/{id}/progress")
-    public void progress(@Param UUID id, EventStream stream) {
-        stream.send("status", Map.of("id", id, "status", "packing"));
-        stream.subscribe("order:" + id);
+import com.example.shelf.bookmarks.service.BookmarkEvents;
+import dev.blackmarlin.annotations.Authenticated;
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.core.access.CurrentUser;
+import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.http.EventStream;
+
+/** A stream of the caller's own bookmark events, open until they leave. */
+@Authenticated
+@Controller("/bookmarks/events")
+public class BookmarkEventsController {
+
+    @Get
+    public void watch(@CurrentUser Principal caller, EventStream stream) {
+        stream.subscribe(BookmarkEvents.channel(caller.subject()));
     }
 }
 ```
 
+```bash
+curl -N http://localhost:6275/bookmarks/events -H "Authorization: Bearer $TOKEN"
+```
+
+```text
+: open
+
+event: bookmark.saved
+data: {"id":"01a2b57c-...","ownerId":"23f94a5d-...","url":"https://openjdk.org/...",...}
+
+```
+
+The response is `text/event-stream`, with `Cache-Control: no-cache` and
+`X-Accel-Buffering: no`. The request log shows the stream when it opens:
+
+```text
+GET  /bookmarks/events  200  3.3 ms
+```
+
+## A stream route
+
 - The other arguments are bound and checked before the stream opens. A bad `@Param` or `@Query`
-  is still a 400, and access rules still apply.
+  is still a 400, and access rules still apply: without a sign-in, `/bookmarks/events` answers
+  401 like any other route.
 - `send(data)` sends a String as text and anything else as JSON. `send(name, data)` names the
   event, and `send(ServerEvent)` sets everything:
 
@@ -34,11 +70,8 @@ public class OrderEvents {
   stream.send(ServerEvent.of(order).name("order.paid").id(order.version().toString()));
   ```
 
-- The method can return straight away. The stream stays open until the client leaves, you call
-  `stream.close()`, or the app stops. `stream.onClose(task)` runs when it ends.
-
-The build refuses a stream route that isn't GET (browsers' `EventSource` only sends GET), returns
-a value, has `@Status`, reads a body, or takes two streams. Each error names the fix.
+- The method can return straight away, as `watch` does. The stream stays open until the client
+  leaves, you call `stream.close()`, or the app stops. `stream.onClose(task)` runs when it ends.
 
 ## Publishing from anywhere
 
@@ -46,23 +79,48 @@ Streams join channels with `subscribe`. Anything can publish to a channel throug
 `EventChannels`, which every provider can inject:
 
 ```java
+package com.example.shelf.bookmarks.service;
+
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.core.http.EventChannels;
+
+/** Tells an account's open tabs what changed, through GET /bookmarks/events. */
 @Injectable
-public class Orders {
+public class BookmarkEvents {
+
     private final EventChannels channels;
 
-    public Orders(EventChannels channels) {
+    public BookmarkEvents(EventChannels channels) {
         this.channels = channels;
     }
 
-    public void markPaid(Order order) {
-        // ... save it, then tell whoever is watching
-        channels.publish("order:" + order.id(), "order.paid", order);
+    /** One channel per account, so a stream only sees its owner's bookmarks. */
+    public static String channel(String ownerId) {
+        return "bookmarks:" + ownerId;
+    }
+
+    public void saved(Bookmark bookmark) {
+        channels.publish(channel(bookmark.ownerId()), "bookmark.saved", bookmark);
     }
 }
 ```
 
-Channel names are yours. Put a tenant or user in the name, such as `orders:acme`, to keep each
-audience's events apart. Who may open a stream is checked like any other route.
+The controller that saves a bookmark publishes it:
+
+```java
+    @Post
+    @Status(201)
+    public Bookmark create(@CurrentUser Principal caller,
+                           @Body CreateBookmarkRequest request) {
+        Bookmark saved = service.create(caller.subject(), request);
+        events.saved(saved);
+        return saved;
+    }
+```
+
+Channel names are yours. Put a tenant or user in the name, as `bookmarks:<owner>` does, to keep
+each audience's events apart. Who may open a stream is checked like any other route.
 
 When the app runs several instances with Redis (`marlin add redis`), events published on one
 instance reach streams on all of them. Without Redis they reach streams on the same instance.
@@ -133,15 +191,46 @@ live.close();
 The client's query cache uses a stream of its own to refresh screens when anyone changes their
 data: see [Changes made elsewhere](../apis/typescript-client.md#changes-made-elsewhere).
 
-## In tests
+## Testing
 
 `TestClient.events(path)` opens a stream, and `next()` waits up to 5 seconds for each event:
 
 ```java
-try (TestEvents events = client.events("/orders/" + id + "/progress")) {
-    assertEquals("packing", events.next("status").data(Status.class).status());
-    client.post("/orders/" + id + "/pay", null);
-    assertEquals("order.paid", events.next().name());
+package com.example.shelf.bookmarks.controller;
+
+import static com.example.shelf.bookmarks.controller.BookmarksControllerTest.signedIn;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestEvents;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class BookmarkEventsTest {
+
+    @Test
+    void anotherTabSeesTheNewBookmark(TestClient client) {
+        var lea = signedIn(client, "lea@mail.test");
+
+        try (TestEvents tab = lea.events("/bookmarks/events")) {
+            var loom = Map.of("url", "https://openjdk.org/loom", "title", "Loom");
+            lea.post("/bookmarks", loom);
+
+            Bookmark seen = tab.next("bookmark.saved").data(Bookmark.class);
+            assertEquals("Loom", seen.title());
+        }
+    }
+
+    @Test
+    void aStreamNeedsASignIn(TestClient client) {
+        try (TestEvents anonymous = client.events("/bookmarks/events")) {
+            assertEquals(401, anonymous.status());
+        }
+    }
 }
 ```
 
@@ -156,5 +245,68 @@ A route that refuses (a 400 or 401) gives `status()` and `body()` instead of eve
 calls:
 
 ```java
-app.route(HttpMethod.GET, "/ticks", List.of(), ctx -> ctx.events(stream -> stream.send("tick", 1)), "ticks");
+app.route(HttpMethod.GET, "/ticks", List.of(),
+    ctx -> ctx.events(stream -> stream.send("tick", 1)), "ticks");
 ```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `SseEmitter`, or `Flux<ServerSentEvent>` in WebFlux | `@Sse()` returning an `Observable` | An `EventStream` parameter on a `@Get` route |
+| `emitter.send(event().name("x").data(d))` | `subject.next({ type: "x", data: d })` | `stream.send("x", d)` |
+| Your own registry of emitters | A `Subject` per audience | `stream.subscribe(channel)` and `EventChannels.publish(...)` |
+| Redis pub/sub, wired by hand | Redis pub/sub, wired by hand | Built in when the app has Redis |
+| `emitter.onCompletion(...)` | `finalize()` on the Observable | `stream.onClose(...)` |
+| `WebTestClient` and `StepVerifier` | `supertest` with a stream parser | `client.events(path)` and `next(name)` |
+
+## When it fails
+
+The build checks stream routes and names the fix.
+
+**A route that isn't GET**:
+
+```text
+error: POST /bookmarks/events opens an event stream, but browsers' EventSource only sends
+  GET. Make it a @Get route; send what the stream needs as @Param or @Query.
+```
+
+**A return value**:
+
+```text
+error: BookmarkEventsController.watch opens an event stream, so its answer is the events
+  it sends. Make it return void and send values with stream.send(...).
+```
+
+**`@Status`**:
+
+```text
+error: @Status on BookmarkEventsController.watch has no effect: an event stream always
+  answers 200. Remove @Status.
+```
+
+**A `@Body`**:
+
+```text
+error: BookmarkEventsController.watch opens an event stream, so it can't read a request
+  body. Send what the stream needs as @Param or @Query.
+```
+
+**Two `EventStream` parameters**:
+
+```text
+error: BookmarkEventsController.watch takes two EventStream parameters. A route opens one
+  stream; remove the second.
+```
+
+**A stream that stops arriving** in a browser, while curl works, is usually a proxy buffering
+the response. Marlin sends `X-Accel-Buffering: no` for nginx; other proxies need response
+buffering turned off for `text/event-stream`.
+
+## Related pages
+
+- [Queues](queues.md): publish an event when a background job finishes
+- [TypeScript client](../apis/typescript-client.md): stream calls, and the query cache's live
+  refresh
+- [Metrics and operations](ops.md): `http.server.event_streams`
+- [Access rules](../security/access-rules.md): who may open a stream

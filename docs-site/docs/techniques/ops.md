@@ -1,17 +1,66 @@
 ---
-title: Metrics and operations
+title: Metrics and operations (Prometheus, OpenTelemetry)
 ---
 
 # Metrics and operations
 
-Every app records metrics about its requests, the JVM and what it waits on, such as the database
-pool, queues, caches and other services. marlin-ops shows them on a page for one running
-instance, serves them in Prometheus format behind a token or a permission, and can push them
-to OpenTelemetry.
+Every app records metrics about its requests, the JVM and what it waits on: the database pool,
+queues, caches and other services. marlin-ops is the Black Marlin counterpart of Spring Boot
+Actuator's metrics endpoints. It shows the metrics on a page for one running instance, serves
+them in Prometheus format behind a token or a permission, pushes them to OpenTelemetry, and
+records profiles and thread dumps.
+
+## Quick start
 
 ```bash
 marlin add ops
 ```
+
+```text
+Updated build.gradle.kts
+Updated src/main/resources/application.yml
+Updated src/main/resources/application-test.yml
+Updated .env.example
+```
+
+It adds marlin-ops and turns it on:
+
+```kotlin
+implementation("dev.blackmarlin:marlin-ops")
+```
+
+```yaml
+marlin:
+  ops:
+    enabled: true
+    token: ${MARLIN_OPS_TOKEN:}
+```
+
+It also puts `MARLIN_OPS_TOKEN` in `.env.example` and a test token in `application-test.yml`.
+When the dev profile has [encrypted secrets](../overview/configuration.md#secrets), it generates
+a dev token into `secrets-dev.yml`; otherwise it says how to add one.
+
+Start the app with a token of at least 24 characters, and read the metrics:
+
+```bash
+curl -H "Authorization: Bearer $MARLIN_OPS_TOKEN" \
+  http://localhost:6275/_marlin/ops/metrics
+```
+
+```text
+# HELP http_server_requests_seconds Requests handled, by route and status class
+# TYPE http_server_requests_seconds histogram
+...
+http_server_requests_seconds_count{method="GET",route="/hello/{name}",status="2xx"} 1
+...
+# HELP mail_sends_total Emails handed to the mail server, by result
+# TYPE mail_sends_total counter
+mail_sends_total{result="failed"} 0
+mail_sends_total{result="sent"} 1
+```
+
+Without the token the route answers 401. The page for people is `/_marlin/ops`; see
+[the ops view](#the-ops-view).
 
 ## What's recorded
 
@@ -45,26 +94,65 @@ Timers count events into fixed buckets from 1 ms to 60 s; percentiles are estima
 
 ## Your own metrics
 
-Inject `Metrics`:
+Inject `Metrics` and create a counter, a timer or a gauge. In the shelf app from
+[First steps](../introduction/first-steps/index.md), `BookmarkSharing` counts the bookmarks
+people share by email:
 
 ```java
-public class Checkout {
+package com.example.shelf.bookmarks.service;
 
-    private final Metrics metrics;
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.core.metrics.Counter;
+import dev.blackmarlin.core.metrics.Metrics;
+import dev.blackmarlin.mail.Email;
+import dev.blackmarlin.mail.Mailer;
+import java.util.Map;
+import java.util.UUID;
 
-    public Checkout(Metrics metrics) {
-        this.metrics = metrics;
+@Injectable
+public class BookmarkSharing {
+
+    private final Mailer mailer;
+    private final BookmarksService bookmarks;
+    private final Counter shared;
+
+    public BookmarkSharing(Mailer mailer, BookmarksService bookmarks, Metrics metrics) {
+        this.mailer = mailer;
+        this.bookmarks = bookmarks;
+        this.shared =
+            metrics.counter("shelf.bookmarks.shared", "Bookmarks shared by email");
     }
 
-    public Receipt pay(Cart cart) {
-        long started = System.nanoTime();
-        Receipt receipt = charge(cart);
-        metrics.timer("shop.checkout", "Checkouts, by payment method", "method", cart.paymentMethod().name())
-            .recordNanos(System.nanoTime() - started);
-        metrics.counter("shop.revenue_cents", "Revenue taken").add(receipt.totalCents());
-        return receipt;
+    /** Queues the email: it's sent after the transaction commits, with retries. */
+    public void share(String ownerId, UUID id, String to) {
+        Bookmark bookmark = bookmarks.findById(ownerId, id);   // 404 when it isn't theirs
+        mailer.queue(Email.to(to)
+            .subject("A bookmark for you: " + bookmark.title())
+            .template("emails/shared",
+                Map.of("title", bookmark.title(), "url", bookmark.url())));
+        shared.increment();
     }
 }
+```
+
+The counter is created once, in the constructor, and the same object is returned for the same
+name and tags. Prometheus sees it as `shelf_bookmarks_shared_total`:
+
+```text
+# HELP shelf_bookmarks_shared_total Bookmarks shared by email
+# TYPE shelf_bookmarks_shared_total counter
+shelf_bookmarks_shared_total 1
+```
+
+A timer records how long something took:
+
+```java
+long started = System.nanoTime();
+int saved = imports.importAll(ownerId, rows);
+String size = saved > 100 ? "large" : "small";
+metrics.timer("shelf.imports", "Bookmark imports, by size", "size", size)
+    .recordNanos(System.nanoTime() - started);
 ```
 
 - Names are dotted lower-case words. Tags come in name and value pairs, with the same names each
@@ -73,8 +161,9 @@ public class Checkout {
   email or a raw path. Past `marlin.metrics.max-series` (1,000) series per metric, new values are
   counted under `other`, and a warning names the metric.
 - For a value something else already keeps, register a gauge once:
-  `metrics.gauge("shop.carts.open", "Carts not checked out", "", carts::openCount)`.
-- A provider that implements `MetricsSource` registers its metrics when the app starts.
+  `metrics.gauge("shelf.imports.running", "Imports in progress", "", running::get)`.
+- A provider that implements `MetricsSource` registers its metrics when the app starts. The
+  database pool and the HTTP clients use it.
 
 ## The ops view
 
@@ -121,13 +210,15 @@ common first, with **Download JSON** for the JDK's full dump.
 Scripts can call the same routes with the token:
 
 ```bash
-curl -X POST -H "Authorization: Bearer $MARLIN_OPS_TOKEN" "https://shop.example.com/_marlin/ops/api/profile?seconds=30"
-curl -H "Authorization: Bearer $MARLIN_OPS_TOKEN" https://shop.example.com/_marlin/ops/api/profiles
-curl -H "Authorization: Bearer $MARLIN_OPS_TOKEN" -o profile.jfr "https://shop.example.com/_marlin/ops/api/profile/file?id=1"
-curl -X POST -H "Authorization: Bearer $MARLIN_OPS_TOKEN" https://shop.example.com/_marlin/ops/api/thread-dump
+OPS=https://shelf.example.com/_marlin/ops/api
+AUTH="Authorization: Bearer $MARLIN_OPS_TOKEN"
+curl -X POST -H "$AUTH" "$OPS/profile?seconds=30"
+curl -H "$AUTH" "$OPS/profiles"
+curl -H "$AUTH" -o profile.jfr "$OPS/profile/file?id=1"
+curl -X POST -H "$AUTH" "$OPS/thread-dump"
 ```
 
-Each profile and thread dump is an [audit event](../security/overview.md), `ops.profile` or
+Each profile and thread dump is an [audit event](../security/audit-events.md), `ops.profile` or
 `ops.thread-dump`. In the browser, the view's buttons send the token you pasted, or your sign-in.
 If you signed in with a session cookie, the app's CSRF check applies to these actions. The page
 doesn't hold the CSRF token, so use the ops token or a bearer sign-in there.
@@ -135,7 +226,7 @@ doesn't hold the CSRF token, so use the ops token or a bearer sign-in there.
 ### From the terminal
 
 ```bash
-marlin ops profile --url https://shop.example.com --seconds 30
+marlin ops profile --url https://shelf.example.com --seconds 30
 ```
 
 It starts a profile, waits for it, saves the `.jfr` file (`--out` to choose where) and prints the
@@ -158,23 +249,6 @@ works.
 
 ## Prometheus
 
-`marlin add ops` adds marlin-ops and turns it on:
-
-```kotlin
-implementation("dev.blackmarlin:marlin-ops")
-```
-
-```yaml
-marlin:
-  ops:
-    enabled: true
-    token: ${MARLIN_OPS_TOKEN:}
-```
-
-It also puts `MARLIN_OPS_TOKEN` in `.env.example` and a test token in `application-test.yml`.
-When the dev profile has [encrypted secrets](../overview/configuration.md#secrets), it generates a dev token
-into `secrets-dev.yml`; otherwise it says how to add one.
-
 The metrics are at `/_marlin/ops/metrics`, in Prometheus text format. Names follow Prometheus
 conventions: `http.server.requests` becomes the histogram `http_server_requests_seconds`, and
 counters end in `_total`.
@@ -182,12 +256,12 @@ counters end in `_total`.
 ```yaml
 # prometheus.yml
 scrape_configs:
-  - job_name: shop
+  - job_name: shelf
     metrics_path: /_marlin/ops/metrics
     authorization:
-      credentials_file: /etc/prometheus/shop-ops-token
+      credentials_file: /etc/prometheus/shelf-ops-token
     static_configs:
-      - targets: ["shop:6275"]
+      - targets: ["shelf:6275"]
 ```
 
 On Kubernetes, `marlin add kubernetes` gives the pods of an app with marlin-ops the usual scrape
@@ -204,9 +278,10 @@ it stops:
 marlin:
   ops:
     otlp:
-      endpoint: ${OTLP_ENDPOINT:}        # such as http://otel-collector:4318
+      endpoint: ${OTLP_ENDPOINT:}   # such as http://otel-collector:4318
       headers:
-        x-api-key: ${OTLP_API_KEY:}      # for a hosted backend; never logged, masked in config output
+        # For a hosted backend; never logged, masked in config output.
+        x-api-key: ${OTLP_API_KEY:}
 ```
 
 That works with the OpenTelemetry Collector and with hosted backends that accept OTLP over HTTP
@@ -229,7 +304,7 @@ one of these (the page itself holds no data):
   be at least 24 characters. Keep it in a [secret store](../overview/configuration.md#secrets), for example
   with `marlin secrets set marlin.ops.token --generate`. A config reload rotates it.
 - **A signed-in user with the `ops:view` permission**, through the app's own sign-in and
-  [access rules](../security/overview.md). Profiles and thread dumps need `ops:act`.
+  [access rules](../security/access-rules.md). Profiles and thread dumps need `ops:act`.
 
 If ops is on and the app has neither a token nor an authenticator, it doesn't start, and says
 which to add. Responses are sent with `Cache-Control: no-store`. They contain route templates,
@@ -246,3 +321,120 @@ counts and timings only: no request bodies, parameters, SQL values or user ids.
 | `marlin.ops.otlp.endpoint` | | An OTLP/HTTP endpoint to push metrics to; empty pushes nothing |
 | `marlin.ops.otlp.interval` | `PT60S` | How often metrics are pushed |
 | `marlin.ops.otlp.headers.<name>` | | Headers sent with each push, such as a backend's API key; masked |
+
+## Testing
+
+Tests take `Metrics` as a parameter and read a counter back. The test token that
+`marlin add ops` put in `application-test.yml` lets a test read the Prometheus text too:
+
+```java
+package com.example.shelf.bookmarks.controller;
+
+import static com.example.shelf.bookmarks.controller.BookmarksControllerTest.signedIn;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.core.metrics.Metrics;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class BookmarkMetricsTest {
+
+    @Test
+    void aShareIsCounted(TestClient client, Metrics metrics) {
+        var hal = signedIn(client, "hal@mail.test");
+        var jdk = Map.of("url", "https://openjdk.org", "title", "OpenJDK");
+        Bookmark saved = hal.post("/bookmarks", jdk).json(Bookmark.class);
+        long before = metrics.counter("shelf.bookmarks.shared", "").count();
+
+        hal.post("/bookmarks/" + saved.id() + "/share", Map.of("to", "ida@example.com"));
+
+        assertEquals(before + 1, metrics.counter("shelf.bookmarks.shared", "").count());
+    }
+
+    @Test
+    void prometheusReadsTheMetricsWithTheToken(TestClient client) {
+        var prometheus = client.withHeader("Authorization",
+            "Bearer test-only-ops-token-0123456789abcdef");
+
+        String text = prometheus.get("/_marlin/ops/metrics").body();
+
+        assertTrue(text.contains("# TYPE shelf_bookmarks_shared_total counter"), text);
+        assertTrue(text.contains("http_server_requests_seconds_bucket{"), text);
+        assertEquals(401, client.get("/_marlin/ops/metrics").status());
+    }
+}
+```
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| Actuator and Micrometer | `@willsoto/nestjs-prometheus` or `prom-client` | marlin-ops, `marlin add ops` |
+| `MeterRegistry` | `@InjectMetric()` | `Metrics` |
+| `/actuator/prometheus` | `/metrics` | `/_marlin/ops/metrics`, behind a token or `ops:view` |
+| `management.endpoints.web.exposure` | Your own guard | `marlin.ops.enabled`, the token and permissions |
+| Spring Boot Admin, or Grafana | Grafana | `/_marlin/ops` for one instance, Grafana for many |
+| `micrometer-registry-otlp` | The OpenTelemetry SDK | `marlin.ops.otlp.endpoint` |
+| `/actuator/threaddump`, JFR by hand | `--cpu-prof` | Profiles and thread dumps in the view, `marlin ops profile` |
+
+`/health` is part of core, not marlin-ops; see [Health checks](../fundamentals/health-and-shutdown.md).
+
+## When it fails
+
+**A metric name that isn't dotted lower-case words** fails where the metric is created. In the
+constructor above, that stops the app as it starts:
+
+```text
+IllegalArgumentException: The metric name 'shelf.bookmarksShared' isn't allowed. Use
+  dotted lower-case words, such as shop.orders.placed.
+```
+
+**A tag without a value**, such as `metrics.counter("shelf.bookmarks.shared", "...", "via")`:
+
+```text
+IllegalArgumentException: Tags for metric shelf.bookmarks.shared come in name and value
+  pairs, but 1 string was given: [via]. Give each tag name a value, such as "plan", "pro".
+```
+
+**One name used for two kinds of metric**, such as a timer named like the counter:
+
+```text
+IllegalArgumentException: Metric shelf.bookmarks.shared is already a counter. Give the
+  timer another name.
+```
+
+**Too many tag values.** Tagging shares by the recipient's domain grows a series for every
+domain. Past `marlin.metrics.max-series`, the log warns once and the rest count under `other`:
+
+```text
+WARN  marlin.metrics  Metric shelf.bookmarks.shared_to reached 1000 series, so new tag
+  values are counted under 'other'. Tag it with a small set of values (a route template,
+  not a path), or raise marlin.metrics.max-series.
+```
+
+**A short token** stops the app as it starts:
+
+```text
+IllegalStateException: marlin.ops.token is 9 characters; use at least 24, such as one
+  from `marlin secrets set marlin.ops.token --generate`.
+```
+
+**A scrape without the token** answers 401, and the request log says what to send:
+
+```text
+GET  /_marlin/ops/metrics  401  2.4 ms  Sign in first: send an Authorization: Bearer
+  <token> header, sign in for a session cookie or send an X-Api-Key header.
+```
+
+## Related pages
+
+- [Health checks](../fundamentals/health-and-shutdown.md): `/health/live` and `/health/ready`
+- [Logging](logging.md): the request log, and JSON lines for a log collector
+- [Kubernetes](../deployment/kubernetes.md): the Prometheus scrape annotations on the pods
+- [Access rules](../security/access-rules.md): the `ops:view` and `ops:act` permissions

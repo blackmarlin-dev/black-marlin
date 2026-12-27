@@ -5,24 +5,95 @@ title: Mail
 # Mail
 
 marlin-mail sends emails: welcome messages, receipts, password resets, sign-in codes. You write an
-`Email`, and `Mailer` renders it and sends it, now or through the queue.
+`Email`, and `Mailer` renders it and sends it, now or through the queue after the transaction
+commits.
+
+## Quick start
+
+```bash
+marlin add mail
+```
+
+```text
+Updated build.gradle.kts
+Updated src/main/resources/application.yml
+Updated src/main/resources/application-test.yml
+Updated .env.example
+Created src/main/jte/emails/welcome.jte
+Created src/main/java/com/example/shelf/mail/MailModule.java
+Updated src/main/java/com/example/shelf/AppModule.java
+```
+
+`mail/MailModule` provides `Mailer`, and adds the SMTP settings to `application.yml` and
+`.env.example`. When the app already has templates and a queue (`marlin add template`,
+`marlin add queue`), the module uses them and writes a welcome email to
+`src/main/jte/emails/welcome.jte` (or `templates/emails/welcome.hbs`):
 
 ```java
-@Injectable
-public class WelcomeEmails {
+@Module(imports = {TemplateModule.class, QueueModule.class}, exports = Mailer.class)
+public final class MailModule {
 
-    private final Mailer mailer;
-
-    public WelcomeEmails(Mailer mailer) {
-        this.mailer = mailer;
-    }
-
-    public void send(User user, String link) {
-        mailer.queue(Email.to(user.email())
-            .subject("Welcome to Acme")
-            .template("emails/welcome", Map.of("name", user.name(), "verifyUrl", link)));
+    @Provides
+    static Mailer mailer(Config config, Templates templates, Queues queues) {
+        return Mailer.builder().fromConfig(config).templates(templates).queues(queues)
+            .build();
     }
 }
+```
+
+Without them, the module builds the `Mailer` from config alone. To add them later, run
+`marlin add template` or `marlin add queue`, delete `MailModule.java`, and run `marlin add mail`
+again.
+
+Import `MailModule` in the modules that send email, and inject `Mailer`. This service emails a
+bookmark to a friend:
+
+```java
+package com.example.shelf.bookmarks.service;
+
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.mail.Email;
+import dev.blackmarlin.mail.Mailer;
+import java.util.Map;
+import java.util.UUID;
+
+@Injectable
+public class BookmarkSharing {
+
+    private final Mailer mailer;
+    private final BookmarksService bookmarks;
+
+    public BookmarkSharing(Mailer mailer, BookmarksService bookmarks) {
+        this.mailer = mailer;
+        this.bookmarks = bookmarks;
+    }
+
+    /** Queues the email: it's sent after the transaction commits, with retries. */
+    public void share(String ownerId, UUID id, String to) {
+        Bookmark bookmark = bookmarks.findById(ownerId, id);   // 404 when it isn't theirs
+        mailer.queue(Email.to(to)
+            .subject("A bookmark for you: " + bookmark.title())
+            .template("emails/shared",
+                Map.of("title", bookmark.title(), "url", bookmark.url())));
+    }
+}
+```
+
+Its template, `src/main/jte/emails/shared.jte`, declares what it takes:
+
+```html
+@param String title
+@param String url
+<!doctype html>
+<html lang="en">
+<body style="margin:0;padding:24px;font-family:Helvetica,Arial,sans-serif;color:#1f2937">
+  <p style="margin:0 0 16px">Someone on Shelf thought you'd like this:</p>
+  <p style="margin:0 0 24px">
+    <a href="${url}" style="color:#1d4ed8;font-weight:600">${title}</a>
+  </p>
+</body>
+</html>
 ```
 
 - **Templates.** HTML bodies come from the app's [templates](templates.md), jte or Handlebars.
@@ -33,32 +104,6 @@ public class WelcomeEmails {
   Mailgun and Google Workspace all accept SMTP.
 - **Development and tests.** Without an SMTP server, emails are kept in memory. The
   [Dev UI](../fundamentals/dev-mode.md) shows them with a preview, and tests read them back.
-
-## Adding mail
-
-```bash
-marlin add mail
-```
-
-This writes `mail/MailModule`, adds the SMTP settings to `application.yml` and `.env.example`,
-and keeps emails in memory in tests. When the app already has templates and a queue
-(`marlin add template`, `marlin add queue`), the module uses them and a welcome email is written
-to `src/main/jte/emails/welcome.jte` (or `templates/emails/welcome.hbs`):
-
-```java
-@Module(imports = {TemplateModule.class, QueueModule.class}, exports = Mailer.class)
-public final class MailModule {
-
-    @Provides
-    static Mailer mailer(Config config, Templates templates, Queues queues) {
-        return Mailer.builder().fromConfig(config).templates(templates).queues(queues).build();
-    }
-}
-```
-
-Without them, the module builds the `Mailer` from config alone. To add them later, run
-`marlin add template` or `marlin add queue`, delete `MailModule.java`, and run `marlin add mail`
-again. Import `MailModule` in the modules that send email.
 
 ## Writing an email
 
@@ -119,16 +164,6 @@ like any other: `@template.emails.layout(...)` in jte, or a partial in Handlebar
 Queue emails that follow a change in the database, such as a signup or an order. Send now when
 the caller needs to know at once, such as a "send me a test email" button.
 
-```java
-@Transactional
-public Account signUp(Signup signup) {
-    Account account = accounts.insert(...);
-    mailer.queue(Email.to(account.email()).subject("Welcome to Acme")
-        .template("emails/welcome", Map.of("name", account.name(), "verifyUrl", verifyLink(account))));
-    return account;
-}
-```
-
 The queued job holds the finished email, so a template edited later doesn't change emails
 already queued. Attachments are stored in the job too: queued emails over
 `marlin.mail.max-queued-size` (10MB) are refused, so link to large files with
@@ -137,7 +172,8 @@ already queued. Attachments are stored in the job too: queued emails over
 Job options go in the second argument:
 
 ```java
-mailer.queue(email, job -> job.id("welcome:" + account.id()).delay(Duration.ofMinutes(10)));
+mailer.queue(email, job -> job.id("share:" + id + ":" + to)
+    .delay(Duration.ofMinutes(10)));
 ```
 
 An `id` keeps the same email from being queued twice while its job exists.
@@ -228,23 +264,44 @@ SMTP_PORT=1025
 SMTP_SECURITY=none
 ```
 
-## Tests
+## Testing
 
-`marlin add mail` sets `marlin.mail.transport: memory` in `application-test.yml`. Tests read the
-emails with `mailer.memory()`:
+`marlin add mail` sets `marlin.mail.transport: memory` in `application-test.yml`. Tests take
+`Mailer` as a parameter and read the emails with `mailer.memory()`:
 
 ```java
+package com.example.shelf.bookmarks.controller;
+
+import static com.example.shelf.bookmarks.controller.BookmarksControllerTest.signedIn;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.mail.MailMessage;
+import dev.blackmarlin.mail.Mailer;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
 @MarlinTest(AppModule.class)
-class SignupsControllerTest {
+class BookmarkSharingTest {
 
     @Test
-    void aSignupQueuesAWelcomeEmail(TestClient client, Mailer mailer) {
-        client.post("/signups", new Signup("Ada", "ada@example.com"));
+    void sharingABookmarkEmailsItsLink(TestClient client, Mailer mailer) {
+        var fay = signedIn(client, "fay@mail.test");
+        var jdk = Map.of("url", "https://openjdk.org", "title", "OpenJDK");
+        Bookmark saved = fay.post("/bookmarks", jdk).json(Bookmark.class);
 
-        MailMessage mail = mailer.memory().await("ada@example.com", Duration.ofSeconds(10));
-        assertEquals("Welcome to Acme", mail.subject());
-        assertTrue(mail.text().contains("Verify your email"));
-        client.get(URI.create(mail.links().getFirst()).getPath());
+        var to = Map.of("to", "gus@example.com");
+        assertEquals(202, fay.post("/bookmarks/" + saved.id() + "/share", to).status());
+
+        MailMessage mail =
+            mailer.memory().await("gus@example.com", Duration.ofSeconds(10));
+        assertEquals("A bookmark for you: OpenJDK", mail.subject());
+        assertEquals(List.of("https://openjdk.org"), mail.links());
     }
 }
 ```
@@ -268,3 +325,50 @@ class SignupsControllerTest {
 | `marlin.mail.max-queued-size` | `10MB` | The largest queued email, attachments included |
 | `marlin.mail.redirect-to` | | Sends every email to these addresses instead |
 | `marlin.mail.memory.keep` | `100` | How many emails the memory transport keeps |
+
+## Coming from Spring Boot or NestJS
+
+| Spring Boot | NestJS | Black Marlin |
+| --- | --- | --- |
+| `spring-boot-starter-mail` and `JavaMailSender` | `@nestjs-modules/mailer` (Nodemailer) | `marlin add mail` and `Mailer` |
+| `MimeMessageHelper` | `sendMail({ to, subject, template, context })` | `Email.to(...).subject(...).template(...)` |
+| Thymeleaf or FreeMarker for the body | Handlebars, Pug or EJS | jte or Handlebars, the app's own templates |
+| `@Async`, or a message broker, to send later | A Bull queue | `mailer.queue(...)`, after the commit, with retries |
+| GreenMail in tests | A mocked transport | `mailer.memory()` |
+
+## When it fails
+
+**No mail server outside dev and test** stops the app as it starts:
+
+```text
+ConfigException: Emails have nowhere to go: set marlin.mail.smtp.host (SMTP_HOST) to
+  your mail server, or marlin.mail.transport: memory to keep them in memory.
+```
+
+**A template name that doesn't exist** fails when the email is queued, so the request answers
+500 and the log says:
+
+```text
+TemplateException: No template 'emails/share': create src/main/jte/emails/share.jte, or
+  fix the name. Built apps use the templates the jte Gradle plugin compiled; rebuild
+  after adding one.
+```
+
+**A subject with a line break**, such as one built from a form field:
+
+```text
+IllegalArgumentException: A subject is one line; remove the line break from "A bookmark
+  for you:
+  JDK 25".
+```
+
+**A key missing from the model** isn't an error. jte gives the missing `@param` the value
+`null`, so the email goes out with an empty link. Pass every `@param` the template declares;
+the test above catches a missing one, because it checks the link.
+
+## Related pages
+
+- [Templates](templates.md): jte and Handlebars, which render the HTML
+- [Queues](queues.md): the `mail` queue, its retries and failed jobs
+- [One-time codes](../security/one-time-codes.md): sign-in codes sent by email
+- [Files](files.md): links to large files instead of attachments

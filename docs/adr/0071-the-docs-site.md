@@ -261,7 +261,32 @@ These already run in CI's docs job and stay: the build, broken links and broken 
     message ended "..".
   - The Caching page's test failed as written: it read a product that didn't exist, and empty
     results aren't cached. It now stores one first.
-- **Next in this phase:** the Techniques pages, then recipes and the FAQ.
+- **The twelve Techniques pages follow the outline.** Their examples ran in the First steps app
+  with each capability added (flags, files, the HTTP client, locks, logging, mail, ops, queues,
+  the scheduler, server-sent events, templates and webhooks), one example and test per page; the
+  build errors, startup failures and logs were captured by running the app with the mistake in
+  it.
+  - Breaking them found seventeen faults, each fixed in its own commit:
+    - processor: a missing provider in an incremental build had no file or line; a nested form
+      field, a generic `@Body` and a `@Worker` payload were named with their packages; a list of
+      validated records as a `@Body` gave two errors; an `@HttpClient` built in a `@Provides`
+      method was warned as unlisted; a client parameter without an annotation didn't suggest
+      `@Query`; duplicate job, worker, leader and listener names read `com.x.Feed#read`, and a
+      failed check was also reported as "unlisted"; `Metrics` couldn't be injected, though the
+      Ops page said to; a `@Worker` with the wrong parameters was told to take an `Email`; event
+      stream errors named the method without its controller; a webhook route without access
+      rules got the general access error instead of "add `@Public`";
+    - runtime: `Check.contentType` listed accepted types as a Java list; a failing service didn't
+      name the client's retries setting; a metric tag without a value read "1 strings were
+      given"; a schedule read from configuration didn't name its setting, and a zone given as a
+      city wasn't matched to its region; a failed jte render didn't say which model value was
+      wrong; a refused webhook signature didn't name the secret setting in the log;
+    - CLI: modules `marlin add` writes had their imports out of order.
+  - Two examples were wrong: the Ops page's `Checkout` couldn't compile (the `Metrics` fault
+    above), and the Templates page didn't say `View` is in `dev.blackmarlin.core.http`. The
+    Templates page also said a jte compile error names the template; it names the Java file jte
+    generated from it, and now says so.
+- **Next in this phase:** recipes and the FAQ.
 
 ## Not doing
 - Moving off Docusaurus, or a custom site like NestJS's.

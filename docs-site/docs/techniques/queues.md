@@ -4,55 +4,149 @@ title: Background jobs and queues
 
 # Background jobs and queues
 
-marlin-queue runs work outside the request: sending email, rendering invoices, calling slow
-services. A service adds a job to a named queue, and a `@Worker` method runs it, on this instance
-or another.
+marlin-queue runs work outside the request: imports, emails, invoices, calls to slow services. A
+service adds a job to a named queue, and a `@Worker` method runs it, on this instance or another.
+It does what BullMQ does for NestJS, or Sidekiq for Rails.
 
 Jobs that fail are retried with a growing wait between attempts. Jobs can be delayed,
 prioritised and deduplicated. They're kept in Postgres, in Redis, or in memory.
+
+## Quick start
 
 ```bash
 marlin add queue
 ```
 
-`marlin add queue` adds the dependency and writes `queue/QueueModule`. It provides `Queues` with a
-store, chosen in this order:
+```text
+Updated build.gradle.kts
+Created src/main/resources/db/migration/V6__marlin_queue.sql
+Created src/main/java/com/example/shelf/queue/QueueModule.java
+Updated src/main/java/com/example/shelf/AppModule.java
+```
+
+Then run `marlin db sync`, as it asks, to add the new table to `db/schema.json`.
+
+`queue/QueueModule` provides `Queues` with a store, chosen in this order:
 
 - **Redis**, if the app has it;
 - **Postgres**, if it has that, along with the `marlin_queue_jobs` migration;
 - **memory**, otherwise.
 
-## Adding jobs
-
-Get a typed `Queue` from `Queues`, usually in a constructor, and add jobs to it:
+In the module, trimmed of its comment:
 
 ```java
-public class Signups {
+@Module(imports = DatabaseModule.class, exports = Queues.class)
+public final class QueueModule {
 
-    public record WelcomeEmail(String to, String name) {
-    }
-
-    private final Queue<WelcomeEmail> emails;
-
-    public Signups(Queues queues) {
-        this.emails = queues.of("emails", WelcomeEmail.class);
-    }
-
-    public void signUp(User user) {
-        emails.add(new WelcomeEmail(user.email(), user.name()));
+    @Provides
+    static Queues queues(Config config, Db db) {
+        return Queues.builder().fromConfig(config)
+            .store(new DatabaseQueueStore(db)).build();
     }
 }
 ```
 
-Import `QueueModule` in the module of a service that adds jobs. A payload is stored as JSON, so
-use a record or another type JSON reads back. A queue carries one payload type, and asking for it
-with another type fails at startup.
+## Adding jobs and running them
+
+The shelf app from [First steps](../introduction/first-steps/index.md) imports up to 500
+bookmarks at a time. In the background, the request doesn't wait for the rows:
+
+```java
+package com.example.shelf.bookmarks.service;
+
+import com.example.shelf.bookmarks.dto.CreateBookmarkRequest;
+import dev.blackmarlin.annotations.Injectable;
+import dev.blackmarlin.queue.Queue;
+import dev.blackmarlin.queue.QueueJob;
+import dev.blackmarlin.queue.Queues;
+import dev.blackmarlin.queue.Worker;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Imports run in the background, so a list of 500 bookmarks doesn't hold the request. */
+@Injectable
+public class BookmarkImportJobs {
+
+    public record ImportJob(String ownerId, List<CreateBookmarkRequest> rows) {
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(BookmarkImportJobs.class);
+
+    private final Queue<ImportJob> jobs;
+    private final BookmarkImports imports;
+
+    public BookmarkImportJobs(Queues queues, BookmarkImports imports) {
+        this.jobs = queues.of("imports", ImportJob.class);
+        this.imports = imports;
+    }
+
+    /** Returns the job's id. */
+    public String queue(String ownerId, List<CreateBookmarkRequest> rows) {
+        return jobs.add(new ImportJob(ownerId, rows));
+    }
+
+    @Worker(value = "imports", concurrency = 2)
+    public void run(ImportJob job, QueueJob info) {
+        log.info("Importing {} bookmarks (attempt {} of {})",
+            job.rows().size(), info.attempt(), info.maxAttempts());
+        imports.importAll(job.ownerId(), job.rows());
+    }
+}
+```
+
+Get a typed `Queue` from `Queues` in the constructor, and add jobs to it. The route answers 202
+with the job's id:
+
+```java
+    @Post("/imports")
+    @Status(202)
+    public Map<String, String> queueImport(@CurrentUser Principal caller,
+                                           @Body ImportRequest request) {
+        return Map.of("job", importJobs.queue(caller.subject(), request.bookmarks()));
+    }
+```
+
+```bash
+curl -X POST http://localhost:6275/bookmarks/imports -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"bookmarks":[{"url":"https://openjdk.org","title":"OpenJDK"}]}'
+```
+
+```text
+{"job":"7568b8d2-dbd1-47a3-98c0-940ab0bae558"}
+```
+
+```text
+POST  /bookmarks/imports  202  12 ms
+INFO  bookmarks.service.BookmarkImportJobs  Importing 2 bookmarks (attempt 1 of 3)
+INFO  bookmarks.service.BookmarksService    Saved bookmark 01a2b566-...  host=openjdk.org
+```
+
+- **The module.** Import `QueueModule` in the module of a service that adds jobs, and list the
+  class with the `@Worker` in its `providers`.
+- **The payload** is stored as JSON, so use a record or another type JSON reads back. A queue
+  carries one payload type.
+- **The worker** is a public method of a provider. It takes the payload, and optionally the
+  `QueueJob`: the job's id, its attempt number and when it was added.
+- **Concurrency.** `concurrency` sets how many jobs of the queue one instance runs at once, each
+  on its own virtual thread. `marlin.queues.<name>.concurrency` overrides it. 0 runs none on that
+  instance, for an instance that only adds jobs.
+
+The worker calls `BookmarkImports`, which holds a [lock](locks.md) for the account, so two
+imports for one account don't run at once, even on two instances.
+
+A library can also bring its own worker in code, with
+`queues.worker(name, Type.class, (payload, job) -> ..., source, concurrency)`.
+[marlin-mail](mail.md) works on the `mail` queue this way.
+
+### Job options
 
 Options go between `job(...)` and `add()`:
 
 ```java
-emails.job(new WelcomeEmail(user.email(), user.name()))
-    .id("welcome:" + user.id())          // added once while a job with this id exists
+jobs.job(new ImportJob(ownerId, rows))
+    .id("import:" + uploadId)            // added once while a job with this id exists
     .delay(Duration.ofMinutes(10))       // or .at(instant)
     .priority(10)                        // -100 to 100, higher runs first
     .attempts(5)                         // default 3
@@ -62,56 +156,23 @@ emails.job(new WelcomeEmail(user.email(), user.name()))
 
 `add()` returns the job's id. With `id(...)`, adding the same id again does nothing while that
 job is still in the queue: waiting, running, completed or failed. Use it to queue a piece of work
-once, such as one welcome email per user.
-
-## Workers
-
-```java
-public class Mailer {
-
-    private static final Logger log = LoggerFactory.getLogger(Mailer.class);
-
-    private final SmtpClient smtp;   // your own mail client
-
-    public Mailer(SmtpClient smtp) {
-        this.smtp = smtp;
-    }
-
-    @Worker("emails")
-    public void send(WelcomeEmail email) {
-        smtp.send(email.to(), "Welcome, " + email.name());
-    }
-
-    @Worker(value = "invoices", concurrency = 4)
-    public void render(InvoiceRequest request, QueueJob job) {
-        log.info("Rendering {} (attempt {} of {})", request.number(), job.attempt(), job.maxAttempts());
-        ...
-    }
-}
-```
-
-A worker is a public method of a provider. It takes the payload, and optionally the `QueueJob`,
-which holds the job's id, its attempt number and when it was added. List the class in a module's
-`providers`.
-
-- **Concurrency.** `concurrency` sets how many jobs of the queue one instance runs at once, each
-  on its own virtual thread. `marlin.queues.<name>.concurrency` overrides it. 0 runs none on that
-  instance, for an instance that only adds jobs.
-- **Build checks.** The build fails, naming the fix, when:
-  - the method is private or static;
-  - it takes something other than a payload and a `QueueJob`;
-  - the payload has type arguments (`List<Email>`), so wrap it in a record;
-  - the queue name isn't valid;
-  - a queue has two workers;
-  - the worker is on a controller.
-
-A library can also bring its own worker in code, with
-`queues.worker(name, Type.class, (payload, job) -> ..., source, concurrency)`.
-[marlin-mail](mail.md) works on the `mail` queue this way.
+once, such as one import per uploaded file.
 
 ## Retries and failures
 
 A worker that throws fails that attempt. The job waits for its backoff, then runs again:
+
+```text
+WARN   marlin.queue  Job 9ecbfbfc-... of queue imports failed (attempt 1 of 3); it runs
+       again in 1094 ms: java.lang.IllegalStateException: The import service is down
+WARN   marlin.queue  Job 9ecbfbfc-... of queue imports failed (attempt 2 of 3); it runs
+       again in 2147 ms: java.lang.IllegalStateException: The import service is down
+ERROR  marlin.queue  Job 9ecbfbfc-... of queue imports failed on its last attempt (3 of
+       3). It stays in the failed list until it's retried or removed.
+       IllegalStateException: The import service is down
+         at com.example.shelf.bookmarks.service.BookmarkImportJobs.run(...java:39)
+         … 5 more frames (MARLIN_LOG_FRAMES=all shows them)
+```
 
 | Backoff | Waits |
 | --- | --- |
@@ -125,12 +186,17 @@ first lines of its stack, until it's retried or removed:
 - **In code**, with `queues.retry(name, id)` and `queues.remove(name, id)`. A retried job starts
   its attempts again.
 
-When running the job again can't succeed, such as an email to a mailbox that doesn't exist, throw
-`PermanentFailure`. The job fails at once, without its remaining attempts:
+When running the job again can't succeed, such as an import for an account that was deleted,
+throw `PermanentFailure`. The job fails at once, without its remaining attempts:
 
 ```java
-Customer customer = customers.find(invoice.customerId())
-    .orElseThrow(() -> new PermanentFailure("Customer " + invoice.customerId() + " was deleted."));
+throw new PermanentFailure("Account " + job.ownerId() + " was deleted.");
+```
+
+```text
+ERROR  marlin.queue  Job 7bc4feef-... of queue imports failed for good on attempt 1,
+       without retries: Account 5eb4ef51-... was deleted. It stays in the failed list
+       until it's retried or removed.
 ```
 
 Your own exceptions can say the same once, for every job and Kafka consumer. Put
@@ -138,7 +204,7 @@ Your own exceptions can say the same once, for every job and Kafka consumer. Put
 
 ```java
 @NotRetryable
-public class MailboxGone extends RuntimeException { ... }
+public class AccountGone extends RuntimeException { ... }
 ```
 
 `@ErrorStatus(value = 404, retry = false)` says it too, for an exception that also answers over
@@ -226,27 +292,50 @@ Per queue, under `marlin.queues.<name>`:
 A job added on the same instance as its worker starts at once. Jobs added on another instance,
 or whose delay just ended, start within `poll-interval`.
 
-## Tests
+## Testing
 
-Workers run in tests. With the in-memory store, a test adds a job and waits for the queues to
-empty:
+Workers run in tests, against the store the app uses. A test adds a job and waits for the queues
+to empty:
 
 ```java
+package com.example.shelf.bookmarks.controller;
+
+import static com.example.shelf.bookmarks.controller.BookmarksControllerTest.signedIn;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.example.shelf.AppModule;
+import com.example.shelf.bookmarks.entity.Bookmark;
+import dev.blackmarlin.queue.Queues;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
 @MarlinTest(AppModule.class)
-class SignupsTest {
+class BookmarkImportJobsTest {
 
     @Test
-    void sendsTheWelcomeEmail(Signups signups, Queues queues, FakeSmtp smtp) throws Exception {
-        signups.signUp(new User("ada@example.com", "Ada"));
-        assertTrue(queues.awaitIdle(Duration.ofSeconds(5)));
-        assertEquals(1, smtp.sent().size());
+    void anImportRunsInTheBackground(TestClient client, Queues queues) throws Exception {
+        var joy = signedIn(client, "joy@mail.test");
+        var rows = List.of(
+            Map.of("url", "https://openjdk.org", "title", "OpenJDK"),
+            Map.of("url", "https://jte.gg", "title", "jte"));
+
+        var queued = joy.post("/bookmarks/imports", Map.of("bookmarks", rows));
+        assertEquals(202, queued.status());
+
+        assertTrue(queues.awaitIdle(Duration.ofSeconds(10)));
+        assertEquals(2, joy.get("/bookmarks").json(Bookmark[].class).length);
     }
 }
 ```
 
 `awaitIdle` waits until no job is waiting or running. Jobs delayed to later, retries waiting for
 their backoff included, don't count. To test the add without running the job, set
-`marlin.queues.<name>.concurrency: 0` and read `queues.counts(name)`.
+`marlin.queues.<name>.concurrency: 0` in `application-test.yml` and read `queues.counts(name)`.
 
 ## In the Dev UI
 
@@ -255,19 +344,76 @@ delayed, running, completed and failed. Pick a count to see those jobs, with the
 attempts and error. Failed jobs have **Retry** and **Remove**. The list refreshes while jobs are
 waiting or running.
 
-## Coming from BullMQ
+## Coming from Spring Boot or NestJS
 
-| BullMQ | Black Marlin |
-| --- | --- |
-| `queue.add(name, data, opts)` | `queue.job(payload)....add()` |
-| `jobId` | `.id(...)` |
-| `delay` | `.delay(...)` or `.at(...)` |
-| `priority` (1 runs first) | `.priority(...)`, from -100 to 100, higher runs first |
-| `attempts`, `backoff` | `.attempts(...)`, `.backoff(...)`, or per queue in config |
-| `removeOnComplete` / `removeOnFail` | `keep-completed` / `keep-failed` |
-| `new Worker(name, fn, { concurrency })` | `@Worker(value = name, concurrency = n)` |
-| repeatable jobs | `@Cron` adding a job (see above) |
-| Redis only | Redis, Postgres or memory |
+| Spring Boot | NestJS (BullMQ) | Black Marlin |
+| --- | --- | --- |
+| JobRunr, or `@Async` with no retries | `@nestjs/bullmq` | `marlin add queue` and `Queues` |
+| `BackgroundJob.enqueue(...)` | `queue.add(name, data, opts)` | `queue.job(payload)....add()` |
+| | `jobId` | `.id(...)` |
+| `BackgroundJob.schedule(...)` | `delay` | `.delay(...)` or `.at(...)` |
+| | `priority` (1 runs first) | `.priority(...)`, from -100 to 100, higher runs first |
+| `@Job(retries = 5)` | `attempts`, `backoff` | `.attempts(...)`, `.backoff(...)`, or per queue in config |
+| | `removeOnComplete` / `removeOnFail` | `keep-completed` / `keep-failed` |
+| A job's method | `@Processor(name)` with `process()` | `@Worker(value = name, concurrency = n)` |
+| Recurring jobs | Repeatable jobs | `@Cron` adding a job (see above) |
+| A database or Redis | Redis only | Postgres, Redis or memory |
 
 Not yet: flows (parent and child jobs), rate limits per queue, job progress events, and pausing
 a queue.
+
+## When it fails
+
+The build checks each `@Worker`, and fails naming the fix.
+
+**A private or static method:**
+
+```text
+error: @Worker method BookmarkImportJobs.run must be public and not static: workers call
+  it on the provider Black Marlin creates.
+```
+
+**Something other than the payload and a `QueueJob`**, such as `run(ImportJob job, String
+ownerId)`:
+
+```text
+error: BookmarkImportJobs.run is a @Worker, so it takes the job's payload, and
+  optionally a QueueJob: run(ImportJob job) or run(ImportJob job, QueueJob queued).
+```
+
+**A payload with type arguments**, such as `rows(List<CreateBookmarkRequest> rows)`:
+
+```text
+error: BookmarkImportJobs.rows takes a List<CreateBookmarkRequest> payload. Payloads are
+  read back from JSON by their class, so use a class without type arguments, such as a
+  record: record RowsJob(...) wrapping it.
+```
+
+**Two workers for one queue:**
+
+```text
+error: Queue imports has two workers: BookmarkImportJobs.again and BookmarkImportJobs.run.
+  A queue has one worker method; give the other its own queue.
+```
+
+**A queue name with spaces**, such as `@Worker("Bookmark imports")`:
+
+```text
+error: @Worker on BookmarkImportJobs.run: "Bookmark imports" isn't a queue name. Use
+  letters, digits, '.', '_' and '-', such as emails or billing.invoices.
+```
+
+**One queue asked for with two payload types** stops the app as it starts:
+
+```text
+IllegalArgumentException: Queue imports carries ImportJob (Queues.of("imports",
+  ImportJob.class)), not String (Queues.of("imports", String.class)). A queue has one
+  payload type; use another queue.
+```
+
+## Related pages
+
+- [Scheduled jobs](scheduler.md): `@Cron` and `@Every`, and a queue for the heavy part
+- [Locks](locks.md): one import per account, across instances
+- [Mail](mail.md): `mailer.queue(...)` sends through the `mail` queue
+- [Metrics and operations](ops.md): `queue.jobs` and `queue.job.runs`
