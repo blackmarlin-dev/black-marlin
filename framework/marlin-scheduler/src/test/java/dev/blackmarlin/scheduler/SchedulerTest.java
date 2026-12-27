@@ -200,6 +200,9 @@ class SchedulerTest {
         var zone = assertThrows(IllegalStateException.class, () -> new Scheduler(config("--marlin.scheduler.zone=Mars/Olympus"),
             List.of(), null, Clock.systemUTC()));
         assertTrue(zone.getMessage().contains("marlin.scheduler.zone is \"Mars/Olympus\", which isn't a time zone"), zone.getMessage());
+        var city = assertThrows(IllegalStateException.class, () -> new Scheduler(config("--marlin.scheduler.zone=Lagos"),
+            List.of(), null, Clock.systemUTC()));
+        assertEquals("marlin.scheduler.zone is \"Lagos\", which isn't a time zone. Write Africa/Lagos.", city.getMessage());
     }
 
     @Test
@@ -279,6 +282,15 @@ class SchedulerTest {
         var time = assertThrows(IllegalStateException.class, () -> new Scheduler(config(),
             List.of(new Job("sync", List.of(Job.Schedule.every("1d", "noon", "")), j -> { }, "Sync#run")), null, Clock.systemUTC()));
         assertTrue(time.getMessage().contains("runs at \"noon\", which isn't a time of day"), time.getMessage());
+    }
+
+    @Test
+    void aWrongScheduleFromConfigurationNamesItsSetting() {
+        var e = assertThrows(IllegalStateException.class, () -> new Scheduler(config("--reports.at=3 in the morning"),
+            List.of(new Job("Reports.nightly", List.of(Job.Schedule.every("1d", "${reports.at:03:00}", "")), j -> { },
+                "Reports#nightly")), null, Clock.systemUTC()));
+        assertEquals("Job Reports.nightly runs at \"3 in the morning\", which isn't a time of day. Use 10:00, 22:30, 10am or"
+            + " 6:30pm. Its schedule reads reports.at.", e.getMessage());
     }
 
     @Test

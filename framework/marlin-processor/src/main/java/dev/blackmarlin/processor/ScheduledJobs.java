@@ -94,7 +94,7 @@ final class ScheduledJobs {
                 try {
                     java.time.ZoneId.of(zone);
                 } catch (java.time.DateTimeException e) {
-                    fail.accept(m, label + "zone \"" + zone + "\" isn't a time zone. Use a region such as Europe/Paris, or UTC.");
+                    fail.accept(m, label + "zone \"" + zone + "\" isn't a time zone" + zoneFix(zone));
                     return null;
                 }
             }
@@ -468,5 +468,16 @@ final class ScheduledJobs {
             }
         }
         return "";
+    }
+
+    /** ": write Africa/Lagos." for a city alone, else where to look. */
+    static String zoneFix(String zone) {
+        String city = "/" + zone.strip().replace(' ', '_').toLowerCase(java.util.Locale.ROOT);
+        return java.time.ZoneId.getAvailableZoneIds().stream()
+            .filter(id -> id.toLowerCase(java.util.Locale.ROOT).endsWith(city))
+            .sorted()
+            .findFirst()
+            .map(id -> ": write " + id + ".")
+            .orElse(". Use a region such as Europe/Paris, or UTC.");
     }
 }
