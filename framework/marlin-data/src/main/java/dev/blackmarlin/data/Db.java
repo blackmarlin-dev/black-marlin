@@ -243,7 +243,7 @@ public final class Db implements Lifecycle, AutoCloseable, Transactions, HealthC
             }
             if (!got) {
                 throw new DataException("No database connection free after " + acquireTimeoutMs
-                    + " ms. Raise db.pool-size or shorten transactions.", null);
+                    + " ms. Raise db.pool-size or shorten transactions.", null, true);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
