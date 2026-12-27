@@ -67,6 +67,13 @@ class VerifyWebhookTest {
     }
 
     @Test
+    void aWebhookRouteWithoutAccessIsToldToBePublic() {
+        hooks("", "@Post(\"/github\") @VerifyWebhook(\"github\") public void github() {}")
+            .assertError("POST /hooks/github (Hooks.github) receives webhooks, and their senders don't sign in. Add @Public to the"
+                + " route or to Hooks; @VerifyWebhook checks the signature, which proves the sender.");
+    }
+
+    @Test
     void theNameIsASettingsKey() {
         hooks("@Public", "@Post(\"/x\") @VerifyWebhook(\"Stripe Live\") public void x() {}")
             .assertError("@VerifyWebhook(\"Stripe Live\") names its settings under marlin.webhooks.incoming: use lower-case letters,"
