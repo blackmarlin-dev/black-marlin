@@ -203,7 +203,7 @@ class FormsTest {
         void nestedObjectsInAFormNeedJson() {
             route("@Form Order order", "Order", "public record Order(String customer, Address address) {}",
                 "Address", "public record Address(String city) {}")
-                .assertError("Form field 'address' of Order can't be shop.Address.", "Nested objects need a JSON @Body instead.");
+                .assertError("Form field 'address' of Order can't be Address.", "Nested objects need a JSON @Body instead.");
         }
 
         @Test
