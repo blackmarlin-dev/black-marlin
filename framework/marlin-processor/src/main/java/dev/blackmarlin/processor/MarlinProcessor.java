@@ -49,6 +49,7 @@ import javax.tools.StandardLocation;
 @SupportedAnnotationTypes({"dev.blackmarlin.annotations.Module", "dev.blackmarlin.annotations.Controller",
     "dev.blackmarlin.annotations.ContractStub",
     "dev.blackmarlin.annotations.Config", "dev.blackmarlin.annotations.Builder", "dev.blackmarlin.annotations.With",
+    "dev.blackmarlin.annotations.Mapper",
     "dev.blackmarlin.annotations.Idempotent", "dev.blackmarlin.annotations.RateLimit", "dev.blackmarlin.annotations.NoCompression", "dev.blackmarlin.annotations.Transactional",
     "dev.blackmarlin.annotations.Reads", "dev.blackmarlin.annotations.Changes",
     "dev.blackmarlin.annotations.QueryBudget",
@@ -363,6 +364,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
     private final Set<String> wiredWorkerOwners = new HashSet<>();
     private AppEventListeners appEventListeners;
+    private MapperGenerator mappers;
     private final Map<Element, AppEventListeners.Method> listenerMethods = new HashMap<>();
     private final Map<String, Element> seenListenerOwners = new LinkedHashMap<>();
     private final Set<String> wiredListenerOwners = new HashSet<>();
@@ -697,6 +699,13 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> listedClients = new HashSet<>();
     private final Map<String, Element> seenClients = new LinkedHashMap<>();
 
+    private MapperGenerator mappers() {
+        if (mappers == null) {
+            mappers = new MapperGenerator(processingEnv);
+        }
+        return mappers;
+    }
+
     private HttpClientGenerator clients() {
         if (clients == null) {
             clients = new HttpClientGenerator(processingEnv);
@@ -810,6 +819,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                 seenMongoRepositories.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {
                     mongoRepositories().ensureRepository(type, this::error);
+                }
+            }
+        }
+        // Mappers too: new OrderMapper_Impl() works without a module (ADR 0091).
+        TypeElement mapperAnnotation = processingEnv.getElementUtils().getTypeElement(MapperGenerator.MAPPER);
+        if (mapperAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(mapperAnnotation)) {
+                if (element instanceof TypeElement type) {
+                    mappers().ensure(type, this::error);
                 }
             }
         }
@@ -1969,6 +1987,20 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
                 return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type,
                     List.of(HttpClientGenerator.CONFIG), "new " + client.get().implName() + "(%" + HttpClientGenerator.CONFIG + "%)");
+            }
+            if (MapperGenerator.applies(type)) {
+                if (!list.equals("providers")) {
+                    fail(module, type.getSimpleName() + " is a @Mapper, so it goes in providers, not " + list + ".");
+                    return null;
+                }
+                var mapper = mappers().ensure(type, this::fail);
+                if (mapper.isEmpty()) {
+                    ok = false;   // the mapper's own errors are already reported
+                    broken.add(name);
+                    return null;
+                }
+                return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, List.of(),
+                    "new " + mapper.get().implName() + "()");
             }
             if (type.getKind() != ElementKind.CLASS || type.getModifiers().contains(Modifier.ABSTRACT)) {
                 fail(module, type.getSimpleName() + " in " + list + " is an interface or abstract class. Provide it"

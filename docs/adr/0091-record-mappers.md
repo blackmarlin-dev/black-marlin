@@ -1,6 +1,6 @@
 # 0091. Record mappers generated at build time
 
-**Status:** Proposed, before launch · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0067](0067-builders-and-withers-for-records.md), [0070](0070-records-from-a-field-list.md), [0083](0083-money-and-currency.md)
+**Status:** In progress: phase 1 of 2 built · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0067](0067-builders-and-withers-for-records.md), [0070](0070-records-from-a-field-list.md), [0083](0083-money-and-currency.md)
 
 ## Context
 Apps copy between records all day: an entity to the DTO a route returns, a request to an
@@ -71,9 +71,43 @@ a test. `marlin g dto --from Order` (ADR 0070) can add the mapper too.
 - Mutable classes with setters. Targets are records; for a class, write the code.
 - Deep cloning of object graphs, and cycles between records.
 
+## Phases
+1. MP1 to MP4: `@Mapper` interfaces, `@Mapping` paths, constants, methods and `ignore`, the
+   strict checks, the conversions without `uses` and maps, and updates.
+2. `@Mapper(uses = ...)`, maps, `@Default` on a target component, and `marlin g mapper` (MP5).
+
 ## Consequences
 - Mapping code is generated and checked, so a new field on a target record fails the build until
   it's mapped. That's the bug the hand-written version hides.
 - The processor gains a feature of the size of the builders (ADR 0067), with a failing-build
   test for each check.
 - Mappers don't touch `marlin-metadata.json`, since they aren't part of an app's API.
+
+## Phase 1 as built (2026-12-29)
+
+- The annotation is `@Mapping`, not `@Map`, so it doesn't clash with `java.util.Map` in the files
+  that use both. It's repeatable. `@Mapper` and `@Mapping` are in marlin-annotations, so there's
+  nothing to add.
+- `@Mapping` fills a component in one way: `from` (a component, a parameter or a path), `constant`,
+  or `ignore = true`. `using` names a `default` or `static` method of the mapper, and goes with
+  `from` or alone, for the component of the same name.
+- A path is a private static method per path in the generated class (`fromCustomerAddressCity`),
+  with a null check per step. A null that reaches a primitive target component throws
+  `NullPointerException`; a boxed target keeps the null.
+- `ignore = true` gives null, zero or false, and in an update keeps the existing value.
+- An update is a method whose first parameter's type is its return type and whose second is a
+  record. It calls the target's constructor, not its withers, so it works for records without
+  `@With`. A primitive patch component, or one that matches nothing, fails the build.
+- Conversions built: assignable types (with boxing and widening), enum to enum through a
+  `switch` helper, enum to and from `String`, `Optional<T>` to and from `T`, a record through
+  another method of the mapper, and `List` or `Set` elements. `Money` needs nothing of its own,
+  since it only assigns to `Money`.
+- A null first parameter gives null; an update gives null for a null `existing` and `existing`
+  for a null patch.
+- A mapper goes in `providers` and is wired as `new OrderMapper_Impl()`; elsewhere the build
+  fails.
+- Processor checks, each with a failing-build test in `MappersTest`: an interface, no type
+  parameters, methods take something and return a record or a `List` or `Set` of them, no generic
+  methods; every component filled; an ambiguous component; `@Mapping` targets, duplicates and
+  ways; paths; conversions, enum constants and nested methods; constants; `using` methods; patch
+  components; `unread = ERROR`; `controllers`.

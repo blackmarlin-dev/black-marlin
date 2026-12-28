@@ -123,6 +123,7 @@ moved one at a time. See [Modules](../overview/modules.md).
 | `@KafkaListener` | `@Consumer` | |
 | `RestClient`, `@FeignClient` | `@HttpClient` interfaces | Implemented at build time |
 | Lombok `@Builder`, `@With` | Records, with Marlin's `@Builder` and `@With` | Written as source, no agent |
+| MapStruct or ModelMapper | A `@Mapper` interface | [Mappers](../techniques/mappers.md): an unfilled field fails the build |
 | `@SpringBootTest(webEnvironment = RANDOM_PORT)` | `@MarlinTest(AppModule.class)` | |
 | `MockMvc`, `TestRestTemplate` | `TestClient` | Real HTTP |
 | `@MockBean` | `TestApp.builder(...).override(Type.class, fake)` | No mocking framework needed |
