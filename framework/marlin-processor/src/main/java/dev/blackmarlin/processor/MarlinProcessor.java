@@ -58,6 +58,7 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.data.Repository", "dev.blackmarlin.data.Stored", "dev.blackmarlin.client.HttpClient",
     "dev.blackmarlin.scheduler.Cron", "dev.blackmarlin.scheduler.Every",
     "dev.blackmarlin.scheduler.Cron.List", "dev.blackmarlin.scheduler.Every.List", "dev.blackmarlin.queue.Worker", "dev.blackmarlin.locks.Leader",
+    "dev.blackmarlin.events.OnEvent",
     "dev.blackmarlin.webhooks.VerifyWebhook", "dev.blackmarlin.flags.Flag",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
@@ -266,7 +267,9 @@ public final class MarlinProcessor extends AbstractProcessor {
         "dev.blackmarlin.core.client.NetworkContext",
         "dev.blackmarlin.core.client.ClientContext",
         // Created on first use from the container, like the app's jobs; generated subclasses of @Cached classes take it.
-        TransactionalSubclass.CACHES);
+        TransactionalSubclass.CACHES,
+        // Created on first use from the container too; providers inject it to emit events (ADR 0089).
+        AppEventListeners.APP_EVENTS);
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();
 
     static {
@@ -359,6 +362,10 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<Element, QueueWorkers.Method> workerMethods = new HashMap<>();
     private final Map<String, Element> seenWorkerOwners = new LinkedHashMap<>();
     private final Set<String> wiredWorkerOwners = new HashSet<>();
+    private AppEventListeners appEventListeners;
+    private final Map<Element, AppEventListeners.Method> listenerMethods = new HashMap<>();
+    private final Map<String, Element> seenListenerOwners = new LinkedHashMap<>();
+    private final Set<String> wiredListenerOwners = new HashSet<>();
     private final Map<String, String> workerQueues = new HashMap<>();
     /** Modules whose routes fall back to their root module's @Authenticated (ADR 0034): the root and what it imports. */
     private final Set<String> defaultModules = new HashSet<>();
@@ -622,6 +629,26 @@ public final class MarlinProcessor extends AbstractProcessor {
         return out;
     }
 
+    /** The checked @OnEvent methods of {@code type}, reporting each method's errors once. */
+    private List<AppEventListeners.Method> listenersOf(TypeElement type) {
+        if (appEventListeners == null) {
+            appEventListeners = new AppEventListeners(processingEnv);
+        }
+        List<AppEventListeners.Method> out = new ArrayList<>();
+        for (Element member : processingEnv.getElementUtils().getAllMembers(type)) {
+            if (member.getKind() == ElementKind.METHOD && AppEventListeners.annotated(member)) {
+                if (!listenerMethods.containsKey(member)) {
+                    listenerMethods.put(member, appEventListeners.check((ExecutableElement) member, type, this::error));
+                }
+                AppEventListeners.Method m = listenerMethods.get(member);
+                if (m != null) {
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
+
     /** The checked @Worker methods of {@code type}, reporting each method's errors once. */
     private List<QueueWorkers.Method> workersOf(TypeElement type) {
         if (queueWorkers == null) {
@@ -847,6 +874,16 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (element.getEnclosingElement() instanceof TypeElement owner) {
                     seenWorkerOwners.putIfAbsent(qualified(owner), element);
                     workersOf(owner);
+                }
+            }
+        }
+        // @OnEvent listeners.
+        TypeElement onEventAnnotation = processingEnv.getElementUtils().getTypeElement(AppEventListeners.ON_EVENT);
+        if (onEventAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(onEventAnnotation)) {
+                if (element.getEnclosingElement() instanceof TypeElement owner) {
+                    seenListenerOwners.putIfAbsent(qualified(owner), element);
+                    listenersOf(owner);
                 }
             }
         }
@@ -1094,6 +1131,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getEnclosingElement().getSimpleName() + " has @Worker methods but no @Module lists it in providers,"
                             + " so their jobs never run. Add it to a module's providers.",
+                        RoundElements.current(processingEnv, element));
+                }
+            });
+            seenListenerOwners.forEach((name, element) -> {
+                if (sawModule && reported.isEmpty() && !wiredListenerOwners.contains(name)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
+                        element.getEnclosingElement().getSimpleName() + " has @OnEvent methods but no @Module lists it in providers,"
+                            + " so they never run. Add it to a module's providers.",
                         RoundElements.current(processingEnv, element));
                 }
             });
@@ -1650,6 +1695,15 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     wiredWorkerOwners.add(qualified(worker.method().getEnclosingElement()));
                     jobCode.add(QueueWorkers.line(containerVar, node.var(), type, worker));
+                }
+                for (AppEventListeners.Method listener : listenersOf(type)) {
+                    if (controller) {
+                        fail(listener.method(), "@OnEvent goes on a provider, not a controller. Move "
+                            + listener.method().getSimpleName() + " from " + type.getSimpleName() + " to a service in providers.");
+                        continue;
+                    }
+                    wiredListenerOwners.add(qualified(listener.method().getEnclosingElement()));
+                    jobCode.add(AppEventListeners.line(containerVar, node.var(), type, listener));
                 }
                 for (LeaderMethods.Method leader : leadersOf(type)) {
                     if (controller) {
@@ -3129,8 +3183,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                 String[] parts = m.group(1).split("@");
                 String dep = parts[0];
                 Node local = provided.get(dep);
-                String value = local != null ? local.var() : dep.equals(TransactionalSubclass.CACHES)
-                    ? TransactionalSubclass.CACHES + ".of(" + containerVar + ")" : containerVar + ".get(" + dep + ".class)";
+                String value = local != null ? local.var()
+                    : dep.equals(TransactionalSubclass.CACHES) || dep.equals(AppEventListeners.APP_EVENTS)
+                    ? dep + ".of(" + containerVar + ")" : containerVar + ".get(" + dep + ".class)";
                 TypeElement depType = local == null ? processingEnv.getElementUtils().getTypeElement(dep) : null;
                 if (depType != null && ConfigRecordGenerator.applies(depType)) {
                     value = "dev.blackmarlin.core.config.ConfigRecords.bind(" + containerVar + ", " + dep + ".class, "

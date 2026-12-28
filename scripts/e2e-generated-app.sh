@@ -1195,6 +1195,114 @@ JAVA
     || { echo "error: the worker isn't in the generated wiring" >&2; exit 1; }
 )
 
+step "marlin add events (ADR 0089): a listener in another module runs now, and a mail listener only after the commit"
+(
+  cd agent-api
+  "$marlin" add events >/dev/null
+  grep -q 'implementation("dev.blackmarlin:marlin-events") // marlin:events' build.gradle.kts \
+    || { echo "error: marlin add events didn't add marlin-events" >&2; exit 1; }
+  "$marlin" g module shipping --force >/dev/null
+  module=$(find src/main/java -name ShippingModule.java)
+  [ -n "$module" ] || { echo "error: marlin g module shipping wrote no ShippingModule" >&2; exit 1; }
+  dir=$(dirname "$module")
+  package=$(echo "${dir#src/main/java/}" | tr / .)
+  test_dir="src/test/java/${dir#src/main/java/}"
+  mkdir -p "$test_dir"
+  cat > "$module" <<JAVA
+package $package;
+
+import dev.blackmarlin.annotations.Module;
+
+@Module(providers = {Shipments.class, Notices.class})
+public final class ShippingModule {
+}
+JAVA
+  cat > "$dir/Shipped.java" <<JAVA
+package $package;
+
+public record Shipped(String order) {
+}
+JAVA
+  cat > "$dir/Shipments.java" <<JAVA
+package $package;
+
+import dev.blackmarlin.events.AppEvents;
+
+public class Shipments {
+
+    private final AppEvents appEvents;
+
+    public Shipments(AppEvents appEvents) {
+        this.appEvents = appEvents;
+    }
+
+    public void ship(String order) {
+        appEvents.emit(new Shipped(order));
+    }
+}
+JAVA
+  cat > "$dir/Notices.java" <<JAVA
+package $package;
+
+import dev.blackmarlin.events.OnEvent;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class Notices {
+
+    public final List<String> seen = new CopyOnWriteArrayList<>();
+
+    @OnEvent
+    public void count(Shipped event) {
+        seen.add("counted " + event.order());
+    }
+
+    @OnEvent(when = OnEvent.When.AFTER_COMMIT)
+    public void mail(Shipped event) {
+        seen.add("mailed " + event.order());
+    }
+}
+JAVA
+  cat > "$test_dir/ShipmentsTest.java" <<JAVA
+package $package;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.data.Db;
+import dev.blackmarlin.events.AppEvents;
+import dev.blackmarlin.testing.MarlinTest;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class ShipmentsTest {
+
+    @Test
+    void theMailWaitsForTheCommit(Shipments shipments, Notices notices, AppEvents appEvents, Db db) {
+        try (AppEvents.Recording recorded = appEvents.record()) {
+            assertThrows(IllegalStateException.class, () -> db.inTransaction(() -> {
+                shipments.ship("rolled-back");
+                throw new IllegalStateException("the carrier refused it");
+            }));
+            db.inTransaction(() -> {
+                shipments.ship("A-1");
+                return null;
+            });
+            assertEquals(List.of("counted rolled-back", "counted A-1", "mailed A-1"), notices.seen);
+            assertEquals(2, recorded.of(Shipped.class).size());
+        }
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="theMailWaitsForTheCommit' build/test-results/test/*ShipmentsTest*.xml \
+    || { echo "error: ShipmentsTest didn't run" >&2; exit 1; }
+  grep -rq "AppEvents.of(c).on(${package}.Shipped.class" build/generated \
+    || { echo "error: the @OnEvent listeners aren't in the generated wiring" >&2; exit 1; }
+)
+
 step "marlin add webhooks: endpoints with encrypted secrets on Postgres, and a @VerifyWebhook route that refuses a bad signature"
 (
   cd agent-api

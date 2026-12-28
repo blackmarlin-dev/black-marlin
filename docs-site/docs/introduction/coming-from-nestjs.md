@@ -118,6 +118,7 @@ answers 400. The `DatabaseModule` here is what `marlin add postgres` writes.
 | `OnModuleInit`, `OnApplicationShutdown` | `Lifecycle`: `onStart()`, `onStop()` | |
 | `@nestjs/schedule`: `@Cron`, `@Interval` | `@Cron`, `@Every("5m")` | |
 | BullMQ `@Processor` | `@Worker("queue")` | `marlin add queue` |
+| `@nestjs/event-emitter`: `@OnEvent` | `AppEvents.emit`, `@OnEvent` on records | `marlin add events`; [in-process events](../techniques/events.md) |
 | `@nestjs/cache-manager` | `@Cached`, `@CacheEvict` | |
 | `@nestjs/throttler` | `@RateLimit` | |
 | `@nestjs/swagger` | OpenAPI from the routes, Swagger UI at `/docs` | No decorators to add |

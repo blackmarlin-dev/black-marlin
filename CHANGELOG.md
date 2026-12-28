@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **In-process events (ADR 0089):** `marlin add events` adds marlin-events. Modules emit records
+  with `AppEvents.emit`, and `@OnEvent` methods in other modules run during the emit, after the
+  transaction commits (`when = AFTER_COMMIT`), or on a virtual thread (`async = true`). The
+  processor checks and wires the listeners; `appEvents.record()` keeps what was emitted in tests.
 - **Gateway tries another instance (ADR 0066):** when an instance refuses the connection, the
   request goes to the next one, up to three, before the gateway answers 502. Nothing was sent,
   so this holds for a POST too.
