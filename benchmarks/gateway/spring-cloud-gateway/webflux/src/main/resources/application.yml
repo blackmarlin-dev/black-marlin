@@ -1,0 +1,19 @@
+# Spring Cloud Gateway on WebFlux (Netty): one route sending every path to the upstream.
+server:
+  port: ${PORT:18483}
+  address: 127.0.0.1
+spring:
+  main:
+    banner-mode: off
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: all
+              uri: ${UPSTREAM:http://127.0.0.1:18481}
+              predicates:
+                - Path=/**
+logging:
+  level:
+    root: warn
