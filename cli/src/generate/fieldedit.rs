@@ -129,6 +129,7 @@ pub(super) fn add(project: &Project, args: &GenerateArgs) -> Result<Output> {
     let specs = args.fields.iter().map(|f| fields::parse_pair(f)).collect::<Result<Vec<_>>>()?;
     let resolver = fields::Resolve { owner: &owner, target, app: &app, allow_missing: args.allow_missing, nested: false, enum_package: &enum_pkg };
     let list = fields::resolve(&specs, &resolver)?;
+    fields::require_money(&list, &std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default())?;
     let existing = components(&source, at)?;
     for f in &list {
         if existing.names.contains(&f.name) {

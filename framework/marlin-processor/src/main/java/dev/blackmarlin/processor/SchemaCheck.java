@@ -529,6 +529,7 @@ final class SchemaCheck {
                 ok = false;
             }
             ok &= checkRules(table, column, place, where, m, rules, fail);
+            ok &= checkMoneyScale(table, column, place, where, m, fail);
             if (has(m.element(), "DeletedAt") && !column.nullable() && draft != null) {
                 draft(table.qualified(), "-- " + where + " is @DeletedAt: live rows hold null.\nalter table " + table.qualified()
                     + " alter column " + column.name() + " drop not null;");
@@ -1006,7 +1007,41 @@ final class SchemaCheck {
         if (rules.precision() > 0 && natural.equals("numeric")) {
             return "numeric(" + rules.precision() + "," + rules.scale() + ")";
         }
+        int money = moneyScale(m);
+        if (money >= 0) {
+            return "numeric(19," + money + ")";
+        }
         return natural;
+    }
+
+    /** The decimals of an {@code @InCurrency} Money component's ISO currency, or -1. */
+    private static int moneyScale(Mapped m) {
+        if (m.json() || !MoneyTypes.isMoney(m.type())) {
+            return -1;
+        }
+        String code = MoneyTypes.inCurrency(m.element());
+        return code == null ? -1 : MoneyTypes.isoScale(code);
+    }
+
+    /** A numeric column must keep an {@code @InCurrency} amount's decimals: NGN has 2, so numeric(12,0) can't hold kobo. */
+    private boolean checkMoneyScale(Table table, Column column, String place, String where, Mapped m,
+                                    BiConsumer<Element, String> fail) {
+        int scale = moneyScale(m);
+        java.util.regex.Matcher modifier = java.util.regex.Pattern.compile("numeric\\((\\d+),(\\d+)\\)").matcher(column.type());
+        if (scale < 0 || !modifier.matches() || Integer.parseInt(modifier.group(2)) >= scale) {
+            return true;
+        }
+        String code = MoneyTypes.inCurrency(m.element());
+        int digits = Math.max(19, Integer.parseInt(modifier.group(1)) - Integer.parseInt(modifier.group(2)) + scale);
+        if (draft != null) {
+            draft(table.qualified(), "-- " + where + " is in " + code + ", which has " + scale + " decimals.\nalter table "
+                + table.qualified() + " alter column " + column.name() + " type numeric(" + digits + "," + scale + ");");
+            return true;
+        }
+        fail.accept(m.element(), place + " is " + column.type() + ", but " + where + " is in " + code + ", which has " + scale
+            + " decimals. Change the column to numeric(" + digits + "," + scale + ") in a new migration (`marlin g"
+            + " migration` drafts it).");
+        return false;
     }
 
     /** The component's @Column rules; none for an encrypted value's blind index. */
@@ -1176,7 +1211,8 @@ final class SchemaCheck {
             case "java.lang.Short" -> List.of("smallint");
             case "java.lang.Double" -> List.of("double precision", "real");
             case "java.lang.Boolean" -> List.of("boolean");
-            case "java.math.BigDecimal" -> List.of("numeric");
+            case "java.math.BigDecimal", MoneyTypes.MONEY -> List.of("numeric");
+            case MoneyTypes.CURRENCY -> TEXT;
             case "java.time.Instant", "java.time.OffsetDateTime" -> List.of("timestamp with time zone");
             case "java.time.LocalDateTime" -> List.of("timestamp without time zone");
             case "java.time.LocalDate" -> List.of("date");

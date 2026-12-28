@@ -147,6 +147,7 @@ pub fn run(project: Option<&Project>, o: Options) -> Result<Output> {
     // marlin-money's amounts (ADR 0083): strings, or whole minor units when the app says so.
     if let (Some(p), None, Some(map)) = (project, o.from, meta.as_object_mut()) {
         map.insert("moneyJson".into(), Value::String(money_json(p)));
+        map.insert("bigDecimalAsString".into(), Value::Bool(big_decimal_as_string(p)));
     }
     let base = match project {
         Some(p) if o.from.is_none() => p.root.clone(),
@@ -552,6 +553,12 @@ fn package_version(given: Option<&str>, meta: &Value, project: Option<&Project>)
 }
 
 /// `marlin.money.json` in application.yml: `decimal-string` (the default) or `minor-units`.
+/// `marlin.json.big-decimal-as-string: true` in application.yml: the app writes BigDecimal as a string.
+fn big_decimal_as_string(project: &Project) -> bool {
+    let config = std::fs::read_to_string(project.resources().join("application.yml")).unwrap_or_default();
+    crate::yaml::flatten(&config).get("marlin.json.big-decimal-as-string").is_some_and(|v| v == "true")
+}
+
 fn money_json(project: &Project) -> String {
     let config = std::fs::read_to_string(project.resources().join("application.yml")).unwrap_or_default();
     crate::yaml::flatten(&config).get("marlin.money.json").cloned().unwrap_or_else(|| "decimal-string".into())
@@ -715,6 +722,7 @@ impl<'a> Gen<'a> {
             "java.lang.String" | "char" | "java.lang.Character" | "java.util.UUID" | "java.net.URI" | "java.net.URL"
             | "java.util.Locale" | "java.time.ZoneId" => "string".into(),
             t if t.starts_with("java.time.") => "string".into(),
+            "java.math.BigDecimal" if self.meta["bigDecimalAsString"] == true => "string".into(),
             "int" | "long" | "short" | "byte" | "double" | "float" | "java.lang.Integer" | "java.lang.Long"
             | "java.lang.Short" | "java.lang.Byte" | "java.lang.Double" | "java.lang.Float" | "java.math.BigDecimal"
             | "java.math.BigInteger" | "java.lang.Number" => "number".into(),
@@ -1782,6 +1790,12 @@ mod tests {
         m["moneyJson"] = json!("minor-units");
         let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
         assert!(schemas.contains("  amount: number;\n"), "{schemas}");
+        m["schemas"]["shop.Fee"] = json!([{ "name": "rate", "type": "java.math.BigDecimal", "required": true }]);
+        let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(schemas.contains("export interface Fee {\n  rate: number;\n}"), "{schemas}");
+        m["bigDecimalAsString"] = json!(true);
+        let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(schemas.contains("export interface Fee {\n  rate: string;\n}"), "big-decimal-as-string: {schemas}");
         let plain = file(&generate(&meta(), "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
         assert!(!plain.contains("interface Money"), "only when the API has Money: {plain}");
     }

@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Money in tables and documents (ADR 0083, phase 3):** an `@InCurrency("NGN") Money`
+  component is a `numeric` column (a `Decimal128` in MongoDB), checked against the currency's
+  decimals, and a `Currency` component is its code. Finders take Money and refuse another
+  currency. A `double` named like money (`price`, `amount`, `total`...) in an entity or request
+  body gets a warning. `marlin.json.big-decimal-as-string: true` writes plain `BigDecimal` as
+  strings, with OpenAPI and the TypeScript client following. Field lists gain `money(NGN)` and
+  `currency`.
 - **`@Column` rules (ADR 0083, phase 2):** `@Column` takes JPA's attributes: `name`,
   `nullable`, `unique`, `length`, `precision`, `scale`, `columnDefinition`, `insertable`,
   `updatable` and `comment`. They create nothing: the build checks each against

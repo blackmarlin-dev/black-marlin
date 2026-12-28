@@ -20,8 +20,16 @@ final class SpecBuilder {
     private SpecBuilder() {
     }
 
-    @SuppressWarnings("unchecked")
+    /** {@code marlin.json.big-decimal-as-string} while a document is built: BigDecimal is then a string. */
+    static final ScopedValue<Boolean> DECIMAL_STRINGS = ScopedValue.newInstance();
+
     static String build(MarlinApp app) {
+        return ScopedValue.where(DECIMAL_STRINGS, app.config().getBoolean("marlin.json.big-decimal-as-string", false))
+            .call(() -> document(app));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String document(MarlinApp app) {
         List<Map<String, Object>> routes = new ArrayList<>();
         Map<String, Object> schemas = new LinkedHashMap<>();
         try {
@@ -335,7 +343,9 @@ final class SpecBuilder {
                 "examples", List.of("NGN"));
             case "int", "java.lang.Integer", "short", "java.lang.Short" -> Map.of("type", "integer", "format", "int32");
             case "long", "java.lang.Long", "java.math.BigInteger" -> Map.of("type", "integer", "format", "int64");
-            case "double", "java.lang.Double", "float", "java.lang.Float", "java.math.BigDecimal" -> Map.of("type", "number");
+            case "java.math.BigDecimal" -> DECIMAL_STRINGS.orElse(false)
+                ? Map.of("type", "string", "format", "decimal", "examples", List.of("1250.50")) : Map.of("type", "number");
+            case "double", "java.lang.Double", "float", "java.lang.Float" -> Map.of("type", "number");
             case "boolean", "java.lang.Boolean" -> Map.of("type", "boolean");
             case "java.time.Instant", "java.time.OffsetDateTime", "java.time.ZonedDateTime", "java.time.LocalDateTime" ->
                 Map.of("type", "string", "format", "date-time");

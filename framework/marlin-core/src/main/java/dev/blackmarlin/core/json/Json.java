@@ -50,7 +50,35 @@ public final class Json {
         .disable(DateTimeFeature.WRITE_DURATIONS_AS_TIMESTAMPS)
         .disable(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
         .enable(DateTimeFeature.WRITE_DATES_WITH_ZONE_ID)
+        .addModule(new tools.jackson.databind.module.SimpleModule("marlin-decimals")
+            .addSerializer(BigDecimal.class, new DecimalSerializer()))
         .build();
+
+    /** {@code marlin.json.big-decimal-as-string}; read once as an app starts. */
+    private static volatile boolean decimalStrings;
+
+    /**
+     * Writes every {@code BigDecimal} as a string ({@code "1250.50"}) rather than a number, for
+     * clients whose JSON numbers are doubles. Set from {@code marlin.json.big-decimal-as-string}
+     * as the app starts; in one JVM, the app started last decides. Reading accepts both.
+     *
+     * @param strings true for strings, false (the default) for numbers
+     */
+    public static void bigDecimalsAsStrings(boolean strings) {
+        decimalStrings = strings;
+    }
+
+    /** A BigDecimal as Jackson writes a number, or as a plain string with {@link #bigDecimalsAsStrings}. */
+    private static final class DecimalSerializer extends tools.jackson.databind.ValueSerializer<BigDecimal> {
+        @Override
+        public void serialize(BigDecimal value, tools.jackson.core.JsonGenerator out, SerializationContext context) {
+            if (decimalStrings) {
+                out.writeString(value.toPlainString());
+            } else {
+                out.writeNumber(value);
+            }
+        }
+    }
 
     private Json() {
     }

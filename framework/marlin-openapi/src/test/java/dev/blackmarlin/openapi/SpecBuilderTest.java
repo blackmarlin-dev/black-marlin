@@ -140,4 +140,13 @@ class SpecBuilderTest {
         assertEquals(true, payouts.containsKey("403"), "beside the access answers");
         assertFalse(responses(spec, "/reports/dashboard").containsKey("404"));
     }
+
+    @Test
+    void aBigDecimalIsANumberOrAStringAsTheAppWritesIt() {
+        assertEquals(Map.of("type", "number"), SpecBuilder.schema("java.math.BigDecimal"));
+        assertEquals(Map.of("type", "string", "format", "decimal", "examples", List.of("1250.50")),
+            ScopedValue.where(SpecBuilder.DECIMAL_STRINGS, true).call(() -> SpecBuilder.schema("java.math.BigDecimal")));
+        assertEquals(Map.of("type", "number"),
+            ScopedValue.where(SpecBuilder.DECIMAL_STRINGS, true).call(() -> SpecBuilder.schema("double")));
+    }
 }

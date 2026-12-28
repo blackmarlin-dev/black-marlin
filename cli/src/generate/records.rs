@@ -213,6 +213,7 @@ pub(super) fn plan_record(
     }
     let resolver = fields::Resolve { owner: &owner, target, app: &app, allow_missing: args.allow_missing, nested: args.nested, enum_package: &enum_pkg };
     let mut list = fields::resolve(&specs, &resolver)?;
+    fields::require_money(&list, &std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default())?;
     for (f, (column, id)) in list.iter_mut().zip(columns) {
         f.column = column;
         f.id |= id;
@@ -500,6 +501,7 @@ pub(super) fn resource(
         bail!("a resource's id is a UUID the database sets: leave id out of the fields");
     }
     let mut list = fields::resolve(&specs, &resolver)?;
+    fields::require_money(&list, &std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default())?;
     let tenants = data && uses_tenants(project);
     // The components the templates always have: the id first, and the version and timestamps
     // (only createdAt in memory, which sorts by it) unless the fields name them.

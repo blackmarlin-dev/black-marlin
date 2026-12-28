@@ -159,6 +159,7 @@ final class MongoRepositoryGenerator {
             entities.put(qualified, null);
             return null;
         }
+        MoneyTypes.warnFloats(env, type);
         String collection = string(document, "value");
         if (collection.isBlank() || collection.contains("\u0000") || collection.contains("/")
                 || collection.contains("\\") || collection.contains("$") || collection.startsWith("system.")) {
@@ -473,6 +474,14 @@ final class MongoRepositoryGenerator {
             }
             for (int i = 0; i < parts.size(); i++) {
                 Field field = entity.field(fieldPart(parts.get(i))).orElseThrow();
+                if (MoneyTypes.isMoney(field.type()) && MoneyTypes.inCurrency(field.component()) == null
+                    && !List.of("", "In").contains(operator(parts.get(i)))) {
+                    fail.accept(method, name + " compares " + entity.simple() + "." + field.javaName() + ", which holds amounts"
+                        + " in several currencies, so greater and less than would mix them. Add @InCurrency(\"NGN\") (with"
+                        + " your currency) to the component, or compare a BigDecimal amount component.");
+                    ok = false;
+                    continue;
+                }
                 if (encrypted(field) && (!searchable(field) || !List.of("", "In").contains(operator(parts.get(i))))) {
                     fail.accept(method, name + " compares " + entity.simple() + "." + field.javaName() + ", which is encrypted."
                         + (searchable(field) ? " Only exact matches work on it: use findBy" + cap(field.javaName()) + " or findBy"
@@ -923,7 +932,7 @@ final class MongoRepositoryGenerator {
                 continue;
             }
             s.append("        document.put(").append(MarlinProcessor.q(field.name())).append(", ")
-                .append(encode(field.type(), "value." + field.javaName() + "()"))
+                .append(encode(field, "value." + field.javaName() + "()"))
                 .append(");\n");
         }
         s.append("        return document;\n    }\n    @Override public ").append(entity.qualified())
@@ -1006,7 +1015,24 @@ final class MongoRepositoryGenerator {
             markers, ref);
     }
 
+    /** A component's value as stored; an {@code @InCurrency} Money component is a bare Decimal128. */
+    private String encode(Field field, String value) {
+        String code = field.component() == null ? null : MoneyTypes.inCurrency(field.component());
+        if (code != null && MoneyTypes.isMoney(field.type())) {
+            return "dev.blackmarlin.mongo.Values.write(dev.blackmarlin.money.MoneyColumns.amount(" + value + ", " + MarlinProcessor.q(code) + "))";
+        }
+        return encode(field.type(), value);
+    }
+
     private String encode(TypeMirror type, String value) {
+        if (MoneyTypes.isMoney(type)) {
+            // {amount: Decimal128, currency: "NGN"}
+            return "(" + value + " == null ? null : new org.bson.Document(\"amount\", dev.blackmarlin.mongo.Values.write(" + value
+                + ".amount())).append(\"currency\", " + value + ".currency().code()))";
+        }
+        if (MoneyTypes.isCurrency(type)) {
+            return "dev.blackmarlin.money.MoneyColumns.code(" + value + ")";
+        }
         if (type instanceof DeclaredType list && raw(type).equals("java.util.List")) {
             return "dev.blackmarlin.mongo.Values.mapValue(" + value + ", item -> " + encode(list.getTypeArguments().getFirst(), "item") + ")";
         }
@@ -1035,7 +1061,8 @@ final class MongoRepositoryGenerator {
                         + " = new dev.blackmarlin.mongo.EncryptedProperty<>(" + MarlinProcessor.q(field.name()) + ");\n");
                 continue;
             }
-            String writer = "dev.blackmarlin.mongo.Values::write";
+            String writer = MoneyTypes.isMoney(field.type()) || MoneyTypes.isCurrency(field.type())
+                ? "value -> " + encode(field, "value") : "dev.blackmarlin.mongo.Values::write";
             AnnotationMirror ref = annotation(field.component(), REF);
             if (ref != null) {
                 TypeElement target = referencedType(ref);
@@ -1050,6 +1077,16 @@ final class MongoRepositoryGenerator {
     }
 
     private String decode(TypeMirror type, Field field, String value) {
+        if (MoneyTypes.isMoney(type)) {
+            String code = field == null || field.component() == null ? null : MoneyTypes.inCurrency(field.component());
+            return code != null
+                ? "dev.blackmarlin.money.MoneyColumns.money(dev.blackmarlin.mongo.Values.decimal(" + value + "), " + MarlinProcessor.q(code) + ")"
+                : "(" + value + " == null ? null : dev.blackmarlin.money.MoneyColumns.money(dev.blackmarlin.mongo.Values.decimal(((org.bson.Document) "
+                    + value + ").get(\"amount\")), ((org.bson.Document) " + value + ").getString(\"currency\")))";
+        }
+        if (MoneyTypes.isCurrency(type)) {
+            return "dev.blackmarlin.money.MoneyColumns.currency((String) " + value + ")";
+        }
         if (type instanceof DeclaredType list && raw(type).equals("java.util.List")) {
             return "dev.blackmarlin.mongo.Values.mapValue(" + value + ", item -> " + decode(list.getTypeArguments().getFirst(), null, "item") + ")";
         }
@@ -1139,7 +1176,15 @@ final class MongoRepositoryGenerator {
             String array = "{\"bsonType\":" + arrayType + ",\"items\":" + schemaType(nested.type(), nested, path, fail) + "}";
             return withConstraints(array, type, field);
         }
+        if (MoneyTypes.isMoney(type)) {
+            String code = field == null || field.component() == null ? null : MoneyTypes.inCurrency(field.component());
+            String money = code != null ? "{\"bsonType\":\"decimal\"}" : "{\"bsonType\":\"object\",\"properties\":{"
+                + "\"amount\":{\"bsonType\":\"decimal\"},\"currency\":{\"bsonType\":\"string\"}},"
+                + "\"required\":[\"amount\",\"currency\"],\"additionalProperties\":false}";
+            return required(field) ? money : money.replaceFirst("\"bsonType\":\"(decimal|object)\"", "\"bsonType\":[\"$1\",\"null\"]");
+        }
         String name = switch (raw(type)) {
+            case MoneyTypes.CURRENCY -> "string";
             case "java.lang.String", "java.util.UUID", "java.time.LocalDate" -> "string";
             case "java.time.Instant", "java.util.Date" -> "date";
             case "boolean", "java.lang.Boolean" -> "bool";
@@ -1380,6 +1425,9 @@ final class MongoRepositoryGenerator {
     }
 
     private String mongoWrite(Field field, String value) {
+        if (MoneyTypes.isMoney(field.type()) || MoneyTypes.isCurrency(field.type())) {
+            return encode(field, value);
+        }
         AnnotationMirror reference = annotation(field.component(), REF);
         if (reference == null) return "Values.write(" + value + ")";
         TypeElement target = referencedType(reference);
@@ -1403,7 +1451,8 @@ final class MongoRepositoryGenerator {
         String raw = raw(type);
         if (List.of("java.lang.String", "java.lang.Boolean", "java.lang.Byte", "java.lang.Short", "java.lang.Integer",
                 "java.lang.Long", "java.lang.Float", "java.lang.Double", "java.util.UUID", "java.time.Instant",
-                "java.time.LocalDate", "java.util.Date", "java.math.BigDecimal", "org.bson.types.ObjectId").contains(raw)) return true;
+                "java.time.LocalDate", "java.util.Date", "java.math.BigDecimal", "org.bson.types.ObjectId", MoneyTypes.MONEY,
+                MoneyTypes.CURRENCY).contains(raw)) return true;
         if (!(type instanceof DeclaredType declared) || !(declared.asElement() instanceof TypeElement element)) return false;
         if (element.getKind() == ElementKind.ENUM) return true;
         if (raw.equals("java.util.List") && declared.getTypeArguments().size() == 1) {
@@ -1427,8 +1476,9 @@ final class MongoRepositoryGenerator {
 
     /** A direct record, including nested records. Lists are handled by the caller. */
     private TypeElement directRecord(TypeMirror type) {
+        // Money is marlin-money's record, stored by moneyEncode and moneyDecode, not by a generated codec.
         return type instanceof DeclaredType declared && declared.asElement().getKind() == ElementKind.RECORD
-            ? (TypeElement) declared.asElement() : null;
+            && !MoneyTypes.isMoney(type) ? (TypeElement) declared.asElement() : null;
     }
 
     private TypeElement recordType(TypeMirror type) {

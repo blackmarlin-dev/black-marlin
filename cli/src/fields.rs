@@ -54,6 +54,10 @@ pub enum Base {
     Float,
     Double,
     Decimal,
+    /// marlin-money's `Money`: `money(NGN)` is in one currency (`@InCurrency`), `money` in any.
+    Money(Option<String>),
+    /// marlin-money's `Currency`, stored as its code.
+    Currency,
     BigInteger,
     Bool,
     Instant,
@@ -479,12 +483,14 @@ fn boxed(java: &str) -> String {
 }
 
 /// The short names, for `--types` and error messages.
-pub const SHORT_TYPES: [(&str, &str, &str); 18] = [
+pub const SHORT_TYPES: [(&str, &str, &str); 20] = [
     ("uuid", "UUID", "uuid"),
     ("string, string(80)", "String (string(80) adds @Size(max = 80) to requests)", "varchar(255), varchar(80)"),
     ("text", "String", "text"),
     ("int, long, double", "int, long, double (Integer, Long, Double with ?)", "integer, bigint, double precision"),
-    ("decimal, money", "BigDecimal", "numeric(19, 4)"),
+    ("decimal", "BigDecimal", "numeric(19, 4)"),
+    ("money(NGN), money", "Money: @InCurrency(\"NGN\") Money in one currency; money (any currency) in requests and documents", "numeric(19, 2), the currency's decimals"),
+    ("currency", "Currency (marlin-money)", "varchar(12)"),
     ("bool", "boolean (Boolean with ?)", "boolean"),
     ("instant", "Instant", "timestamp with time zone"),
     ("date, time", "LocalDate, LocalTime", "date, time"),
@@ -508,8 +514,8 @@ pub const MODIFIERS: [(&str, &str); 5] = [
     ("=value", "a default: @Default in @Config records, a column default in migrations"),
 ];
 
-const SHORT_NAMES: [&str; 23] = [
-    "uuid", "string", "text", "int", "long", "double", "decimal", "money", "bool", "instant", "date", "time",
+const SHORT_NAMES: [&str; 24] = [
+    "uuid", "string", "text", "int", "long", "double", "decimal", "money", "currency", "bool", "instant", "date", "time",
     "duration", "email", "url", "json", "bytes", "list", "set", "map", "enum", "ref", "boolean",
 ];
 
@@ -583,7 +589,22 @@ fn resolve_named(expr: &TypeExpr, top: bool, field: &str, r: &Resolve) -> Result
         "int" => Some(primitive("int", Base::Int)),
         "long" => Some(primitive("long", Base::Long)),
         "double" => Some(primitive("double", Base::Double)),
-        "decimal" | "money" => Some(imported("BigDecimal", "java.math.BigDecimal", Base::Decimal)),
+        "decimal" => Some(imported("BigDecimal", "java.math.BigDecimal", Base::Decimal)),
+        "money" => {
+            let code = match &expr.paren {
+                Some(p) => {
+                    let code = p.trim().to_uppercase();
+                    if !code.chars().next().is_some_and(|c| c.is_ascii_uppercase()) || code.len() < 2 || code.len() > 12
+                        || !code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+                        bail!("{field}: money({p}) needs a currency code, such as money(NGN)");
+                    }
+                    Some(code)
+                }
+                None => None,
+            };
+            Some(imported("Money", "dev.blackmarlin.money.Money", Base::Money(code)))
+        }
+        "currency" => Some(imported("Currency", "dev.blackmarlin.money.Currency", Base::Currency)),
         "bool" | "boolean" => Some(primitive("boolean", Base::Bool)),
         "instant" => Some(imported("Instant", "java.time.Instant", Base::Instant)),
         "date" => Some(imported("LocalDate", "java.time.LocalDate", Base::Date)),
@@ -650,8 +671,8 @@ fn resolve_named(expr: &TypeExpr, top: bool, field: &str, r: &Resolve) -> Result
         _ => None,
     };
     if let Some(t) = short {
-        if expr.paren.is_some() && !matches!(lower.as_str(), "string" | "enum" | "ref") {
-            bail!("{field}: only string(n), enum(A,B) and ref(Entity) take values in (), not {name}");
+        if expr.paren.is_some() && !matches!(lower.as_str(), "string" | "enum" | "ref" | "money") {
+            bail!("{field}: only string(n), money(NGN), enum(A,B) and ref(Entity) take values in (), not {name}");
         }
         if !expr.args.is_empty() && !matches!(lower.as_str(), "list" | "set" | "map") {
             bail!("{field}: {name} takes no <>");
@@ -672,7 +693,7 @@ fn resolve_named(expr: &TypeExpr, top: bool, field: &str, r: &Resolve) -> Result
     bail!(
         "{field}: `{name}` isn't a short type, a Java type or a class in this app. {hint}Short types: {}. \
          `marlin g entity --types` lists them; --allow-missing writes a class the app doesn't have yet.",
-        SHORT_NAMES[..22].join(", ")
+        SHORT_NAMES[..SHORT_NAMES.len() - 1].join(", ")
     )
 }
 
@@ -888,6 +909,10 @@ fn check_store(f: &Field, target: Target, owner: &str) -> Result<()> {
             let fix = match &f.base {
                 Base::Duration => Some(format!("store a number, such as {name}Seconds:long, or text it parses")),
                 Base::BigInteger => Some(format!("use {name}:decimal (numeric) or {name}:long")),
+                Base::Money(None) => Some(format!(
+                    "give it a currency, {name}:money(NGN), for one numeric column; for several currencies use {name}Amount:decimal \
+                     {name}Currency:currency"
+                )),
                 Base::Optional => Some(format!("mark the field optional instead: {name}:string?")),
                 Base::Other if f.java.ends_with("[]") => Some(format!("use {name}:list<string> or {name}:json")),
                 Base::Other if f.imports.iter().any(|i| i.starts_with("java.")) => {
@@ -1040,6 +1065,9 @@ pub fn component(f: &Field, role: Role) -> Component {
         }
         Role::Plain | Role::Event => {}
     }
+    if let Base::Money(Some(code)) = &f.base {
+        add(&mut imports, &format!("InCurrency(\"{code}\")"), "dev.blackmarlin.money");
+    }
     let mut text = annotations.join(" ");
     if !text.is_empty() {
         text.push(' ');
@@ -1066,6 +1094,32 @@ fn json_column(f: &Field) -> bool {
     }
 }
 
+/// The decimals of an ISO 4217 currency: 2 for most, 0 or 3 for these. None for a code that isn't
+/// ISO's, such as a declared points currency, whose column is a plain numeric.
+fn iso_scale(code: &str) -> Option<u32> {
+    const NONE: [&str; 16] = ["BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"];
+    const THREE: [&str; 7] = ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"];
+    if NONE.contains(&code) {
+        Some(0)
+    } else if THREE.contains(&code) {
+        Some(3)
+    } else if code.len() == 3 && code.chars().all(|c| c.is_ascii_uppercase()) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// Money and Currency fields need marlin-money in the build (`build` is build.gradle.kts).
+pub fn require_money(list: &[Field], build: &str) -> Result<()> {
+    if let Some(f) = list.iter().find(|f| matches!(f.base, Base::Money(_) | Base::Currency)) {
+        if !build.contains("marlin-money") {
+            bail!("{} is {}, from marlin-money, which this app doesn't have yet. Run `marlin add money` first", f.name, f.java);
+        }
+    }
+    Ok(())
+}
+
 /// The Postgres column type.
 pub fn column_type(f: &Field) -> String {
     if json_column(f) {
@@ -1088,6 +1142,12 @@ pub fn column_type(f: &Field) -> String {
         Base::Float => "real".into(),
         Base::Double => "double precision".into(),
         Base::Decimal => "numeric(19, 4)".into(),
+        Base::Money(Some(code)) => match iso_scale(code) {
+            Some(scale) => format!("numeric(19, {scale})"),
+            None => "numeric".into(),
+        },
+        Base::Money(None) => "jsonb".into(),
+        Base::Currency => "varchar(12)".into(),
         Base::Bool => "boolean".into(),
         Base::Instant | Base::OffsetDateTime => "timestamp with time zone".into(),
         Base::Date => "date".into(),
@@ -1288,6 +1348,19 @@ pub fn sample(f: &Field, second: bool) -> Option<String> {
         Base::Int | Base::Long | Base::Short => s("3", "4"),
         Base::Double | Base::Float => s("2.5", "3.5"),
         Base::Decimal => s("19.99", "24.5"),
+        Base::Money(code) => {
+            let (code, scale) = match code {
+                Some(c) => (c.as_str(), iso_scale(c).unwrap_or(2)),
+                None => ("USD", 2),
+            };
+            let amount = |whole: &str| match scale {
+                0 => whole.to_string(),
+                n => format!("{whole}.5{}", "0".repeat(n as usize - 1)),
+            };
+            s(&format!("Map.of(\"amount\", \"{}\", \"currency\", \"{code}\")", amount("19")),
+              &format!("Map.of(\"amount\", \"{}\", \"currency\", \"{code}\")", amount("24")))
+        }
+        Base::Currency => s("\"NGN\"", "\"USD\""),
         Base::Bool => s("true", "false"),
         Base::Instant | Base::OffsetDateTime => s("\"2027-01-01T09:00:00Z\"", "\"2027-01-02T09:00:00Z\""),
         Base::DateTime => s("\"2027-01-01T09:00:00\"", "\"2027-01-02T09:00:00\""),
@@ -1318,6 +1391,33 @@ mod tests {
         let app = AppTypes::default();
         let r = Resolve { owner: "Transaction", target, app: &app, allow_missing: false, nested: false, enum_package: "com.acme" };
         Ok(resolve(&[parse_pair(pair)?], &r)?.remove(0))
+    }
+
+    #[test]
+    fn money_has_a_currency_in_tables_and_any_in_requests() {
+        let stored = Role::Stored { sql: true, plain: false, tenants: false };
+        let price = resolve_one("price:money(ngn)", Target::Sql).unwrap();
+        assert_eq!(component(&price, stored).text, "@InCurrency(\"NGN\") Money price");
+        assert!(component(&price, stored).imports.contains("dev.blackmarlin.money.InCurrency"));
+        assert_eq!(column_type(&price), "numeric(19, 2)");
+        assert_eq!(column_type(&resolve_one("fare:money(JPY)", Target::Sql).unwrap()), "numeric(19, 0)");
+        assert_eq!(column_type(&resolve_one("fee:money(KWD)", Target::Sql).unwrap()), "numeric(19, 3)");
+        assert_eq!(column_type(&resolve_one("points:money(POINTS)", Target::Sql).unwrap()), "numeric");
+        assert_eq!(sample(&resolve_one("fee:money(KWD)", Target::Sql).unwrap(), false).unwrap(),
+            "Map.of(\"amount\", \"19.500\", \"currency\", \"KWD\")");
+        let err = resolve_one("price:money", Target::Sql).unwrap_err().to_string();
+        assert!(err.contains("Give it a currency, price:money(NGN), for one numeric column; for several currencies use \
+                              priceAmount:decimal priceCurrency:currency"), "{err}");
+        assert_eq!(component(&resolve_one("price:money", Target::Request).unwrap(), Role::Create).text, "Money price");
+        assert!(resolve_one("price:money", Target::Mongo).is_ok(), "a document holds {{amount, currency}}");
+        assert!(resolve_one("price:money(naira!)", Target::Sql).unwrap_err().to_string().contains("needs a currency code"));
+        let currency = resolve_one("currency:currency", Target::Sql).unwrap();
+        assert_eq!(column_type(&currency), "varchar(12)");
+        assert_eq!(currency.java, "Currency");
+        let err = require_money(&[currency], "dependencies {}").unwrap_err().to_string();
+        assert!(err.contains("currency is Currency, from marlin-money, which this app doesn't have yet. Run `marlin add money` first"),
+            "{err}");
+        assert!(require_money(&[price], "implementation(\"dev.blackmarlin:marlin-money\")").is_ok());
     }
 
     #[test]

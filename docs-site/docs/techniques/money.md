@@ -209,6 +209,10 @@ marlin:
 
 It's one setting for the app, so a client never sees both shapes.
 
+Plain `BigDecimal` fields stay JSON numbers. To write them as strings too, everywhere in the
+app, set `marlin.json.big-decimal-as-string: true`; OpenAPI and the TypeScript client then
+say `string`, and reading accepts both.
+
 ## Validation
 
 | Annotation | Checks |
@@ -250,19 +254,43 @@ dinero.js on the string.
 
 ## Storing money
 
-Storing a `Money` component in a `@Table` or `@Document` record comes in the next phase of
-[ADR 0083](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0083-money-and-currency.md).
-Until then, store the amount and the currency in two components, and build the Money when you
-read them:
+A Money component in a `@Table` record names its currency with `@InCurrency`, and is one
+`numeric` column holding the amount. A `Currency` component is a text column holding the code:
 
 ```java
-@Table("wallets")
-public record Wallet(@Id UUID id, BigDecimal balance, String currency) {
-
-    public Money money() {
-        return Money.of(balance, Currency.of(currency));
-    }
+@Table("invoices")
+public record Invoice(
+    @Id UUID id,
+    @InCurrency("NGN") Money total,      // total numeric(19, 2)
+    BigDecimal feeAmount,                // fee_amount numeric(19, 4)
+    Currency feeCurrency) {              // fee_currency varchar(12)
 }
+```
+
+- **Amounts in several currencies** go in two components, an amount and its `Currency`, named
+  `feeAmount` and `feeCurrency` as above. Build the Money where you need it:
+  `Money.of(invoice.feeAmount(), invoice.feeCurrency())`.
+- **Finders and queries** take Money: `findByTotalGreaterThan(Money min)` compares amounts, and
+  throws `CurrencyMismatch` for an amount in another currency. A `@Query` parameter needs
+  `@InCurrency("NGN")` too, or pass `min.amount()`.
+- **The column must keep the currency's decimals.** With
+  [`db/schema.json`](../data/schema-checks.md), `numeric(12,0)` for NGN fails the build, and
+  `marlin g migration` writes `numeric(19, 2)`, or the type `@Column(precision = ..., scale =
+  ...)` gives.
+- **MongoDB** stores an `@InCurrency` amount as a `Decimal128`, and any other Money as
+  `{amount: Decimal128, currency: "NGN"}`, which the collection's validator requires. Greater
+  and less than work on amounts in one currency only.
+- **Field lists**: `marlin g res invoices total:money\(NGN\) feeAmount:decimal
+  feeCurrency:currency` writes the record above, its migration and a test. A bare `money` works
+  in requests and documents.
+
+A `double` or `float` component named like money (`amount`, `price`, `balance`, `fee`, `total`,
+`cost`, `salary`, or ending in one of them) in an entity or a request body gets a warning:
+
+```text
+Invoice.java:23: warning: Invoice.shippingFee is a double, which can't hold
+  amounts such as 0.10 exactly, so sums drift. Use Money (marlin add money) or
+  BigDecimal. If it isn't money, @SuppressWarnings("marlin:money") hides this.
 ```
 
 ## Configuration
@@ -272,6 +300,7 @@ public record Wallet(@Id UUID id, BigDecimal balance, String currency) {
 | `marlin.money.json` | `decimal-string` | `decimal-string` or `minor-units`, for every Money in JSON |
 | `marlin.money.currencies.<CODE>.scale` | — | Declares a currency with that many decimals |
 | `marlin.money.currencies.<CODE>.name` | the code | Its name for people |
+| `marlin.json.big-decimal-as-string` | `false` | `true` writes every plain `BigDecimal` as a string |
 
 ## Testing
 
@@ -349,6 +378,24 @@ Can't add USD 5.00 to NGN 1250.00: they're different currencies. Convert one
 ```text
 PaymentsController.java:22: error: @Min goes on a number, but Charge.amount is
   dev.blackmarlin.money.Money. For an amount use @MinMoney("0.01").
+```
+
+**Money in a table without a currency** fails the build:
+
+```text
+Invoice.java:22: error: Invoice.total is Money, which needs a currency to be
+  stored in one column. Add @InCurrency("NGN") (with your currency) for a
+  numeric column of total. For amounts in several currencies, use two
+  components, BigDecimal totalAmount and Currency totalCurrency, in columns
+  total_amount and total_currency.
+```
+
+**A column with fewer decimals than the currency**:
+
+```text
+Invoice.java:22: error: invoices.total is numeric(12,0), but Invoice.total is
+  in NGN, which has 2 decimals. Change the column to numeric(19,2) in a new
+  migration (`marlin g migration` drafts it).
 ```
 
 **A JSON mode that doesn't exist**. The app doesn't start:

@@ -52,10 +52,12 @@ public final class OpenApiFeature implements Feature {
         if (enabled && AsyncApiBuilder.hasEvents(metadata)) {
             String asyncPath = config.getString("marlin.asyncapi.path", "/asyncapi.json");
             String name = config.getString("app.name", "Black Marlin app");
-            byte[] doc = AsyncApiBuilder.build(metadata, new AsyncApiBuilder.App(name, config.getString("app.version", "0.1.0"),
+            AsyncApiBuilder.App about = new AsyncApiBuilder.App(name, config.getString("app.version", "0.1.0"),
                 config.get("marlin.kafka.bootstrap-servers").orElse(null),
                 config.get("marlin.kafka.group-id").orElse(name),
-                "minor-units".equals(config.getString("marlin.money.json", "decimal-string")))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                "minor-units".equals(config.getString("marlin.money.json", "decimal-string")));
+            byte[] doc = ScopedValue.where(SpecBuilder.DECIMAL_STRINGS, config.getBoolean("marlin.json.big-decimal-as-string", false))
+                .call(() -> AsyncApiBuilder.build(metadata, about)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             app.internalRoute(HttpMethod.GET, asyncPath, ctx -> ctx.bytes(doc, "application/json"), "marlin-openapi#asyncapi");
         }
 

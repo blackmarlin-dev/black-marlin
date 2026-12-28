@@ -514,4 +514,66 @@ class MongoRepositoriesTest {
         Compilation.compile(source).assertError("@Column on Bad.name is for table columns, and MongoDB documents have fields.",
             "@Field(\"...\") from dev.blackmarlin.mongo");
     }
+
+    // ------------------------------------------------------------------ Money and Currency (ADR 0083, phase 3)
+
+    private static Map<String, String> wallets(String finders) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.Wallet", """
+            package shop;
+            import dev.blackmarlin.money.Currency;
+            import dev.blackmarlin.money.InCurrency;
+            import dev.blackmarlin.money.Money;
+            import dev.blackmarlin.mongo.Document;
+            import dev.blackmarlin.mongo.Id;
+            import org.bson.types.ObjectId;
+            @Document("wallets")
+            public record Wallet(@Id ObjectId id, @InCurrency("NGN") Money limit, Money balance, Currency home) {}
+            """);
+        sources.put("shop.Wallets", IMPORTS + """
+            import dev.blackmarlin.money.Currency;
+            import dev.blackmarlin.money.Money;
+            @Repository
+            public interface Wallets extends CrudRepository<Wallet, ObjectId> {
+            """ + finders + "\n}");
+        sources.put("shop.WalletsModule", IMPORTS + """
+            @Module(providers = Wallets.class)
+            public final class WalletsModule {
+                @Provides static Mongo mongo(Config config) {
+                    return Mongo.builder().fromConfig(config).build();
+                }
+            }
+            """);
+        return sources;
+    }
+
+    @Test
+    void moneyIsADecimalInItsCurrencyOrAnAmountAndACurrency() {
+        var compilation = Compilation.compile(wallets("""
+                List<Wallet> findByLimitGreaterThan(Money limit);
+                List<Wallet> findByBalance(Money balance);
+                List<Wallet> findByHomeIn(List<Currency> homes);
+            """));
+        compilation.assertSucceeded();
+        String codec = compilation.generatedSource("shop.Wallet_Codec");
+        assertTrue(codec.contains("dev.blackmarlin.mongo.Values.write(dev.blackmarlin.money.MoneyColumns.amount(value.limit(),"
+            + " \"NGN\"))"), codec);
+        assertTrue(codec.contains("new org.bson.Document(\"amount\", dev.blackmarlin.mongo.Values.write(value.balance().amount()))"
+            + ".append(\"currency\", value.balance().currency().code())"), codec);
+        assertTrue(codec.contains("dev.blackmarlin.money.MoneyColumns.code(value.home())"), codec);
+        assertTrue(codec.contains("dev.blackmarlin.money.MoneyColumns.money(dev.blackmarlin.mongo.Values.decimal("
+            + "document.get(\"limit\")), \"NGN\")"), codec);
+        assertTrue(codec.contains("dev.blackmarlin.money.MoneyColumns.currency((String) document.get(\"home\"))"), codec);
+        assertTrue(codec.contains("\\\"required\\\":[\\\"amount\\\",\\\"currency\\\"]"), codec);
+        assertTrue(codec.contains("\\\"limit\\\":{\\\"bsonType\\\":[\\\"decimal\\\",\\\"null\\\"]}"), codec);
+        String repository = compilation.generatedSource("shop.Wallets_Impl");
+        assertTrue(repository.contains("dev.blackmarlin.money.MoneyColumns.amount(limit, \"NGN\")"), repository);
+    }
+
+    @Test
+    void comparingAmountsInSeveralCurrenciesFails() {
+        Compilation.compile(wallets("    List<Wallet> findByBalanceGreaterThan(Money balance);"))
+            .assertError("findByBalanceGreaterThan compares Wallet.balance, which holds amounts in several currencies",
+                "Add @InCurrency(\"NGN\") (with your currency) to the component");
+    }
 }
