@@ -79,6 +79,11 @@ public final class TestApp implements AutoCloseable {
         return new Builder(rootModule);
     }
 
+    /** The app's base URL, such as {@code http://127.0.0.1:52114}, for a client of your own. */
+    public String url() {
+        return running.url();
+    }
+
     public TestClient client() {
         return client;
     }

@@ -219,6 +219,19 @@ const CAPABILITIES: &[Capability] = &[
                auditLog.ofRow(\"payments\", id, PageRequest.of(0, 20)) reads a row's history.",
     },
     Capability {
+        name: "gateway",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-gateway\")"],
+        build_block: "",
+        config: "marlin:\n  gateway:\n    # Each route: which requests it takes, who may send them, and where they go. A route without\n    # access stops the app at startup.\n    # routes:\n    #   orders:\n    #     path: /api/orders/**        # ** takes the rest of the path\n    #     to: orders                  # a service name (marlin.discovery.services) or a URL\n    #     strip-prefix: 1             # /api/orders/7 goes to the service as /orders/7\n    #     access: authenticated       # public | authenticated | { roles: [...] } | { permissions: [...] }\n    #     timeout: 30s\n    # Largest request body a route passes on, separate from the app's own routes' limit.\n    max-body-size: 100MB\n",
+        test_config: "",
+        env: "",
+        note: "This app is now a gateway: list routes under marlin.gateway.routes in application.yml, each with a path, a `to` \
+               (a service name or a URL) and an access rule, and requests to them go to that service with bodies streamed both \
+               ways. Callers are checked with the app's authenticators: for routes that aren't public, run `marlin add security`. \
+               For logic of your own, a provider that implements GatewayFilter runs before the request goes on.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -566,7 +579,7 @@ fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
 }
 
 /// Capabilities that connect an app to a service, which `marlin add` refuses in a library.
-const LIBRARY_REFUSES: [&str; 5] = ["postgres", "mongo", "redis", "kafka", "consul"];
+const LIBRARY_REFUSES: [&str; 6] = ["postgres", "mongo", "redis", "kafka", "consul", "gateway"];
 
 /// Adds a capability. Safe to run again: lines and blocks already present (tagged or added by hand)
 /// are left alone, and anything a newer CLI adds to the capability is filled in.
@@ -2472,6 +2485,17 @@ mod tests {
         super::remove(&project, "audit", false).unwrap();
         assert!(!project.root.join(format!("{main}/audit/AuditModule.java")).exists());
         assert!(project.resources().join("db/migration/V1__marlin_audit_log.sql").exists(), "a table that may hold data stays");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn gateway_adds_the_module_and_a_commented_route() {
+        let project = app_in("gateway", Some("layer"), "");
+        super::add(&project, "gateway", false).unwrap();
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-gateway\") // marlin:gateway"));
+        let config = read(&project, "src/main/resources/application.yml");
+        assert!(config.contains("  gateway:\n") && config.contains("    #     access: authenticated"), "{config}");
+        assert!(config.contains("    max-body-size: 100MB\n"), "{config}");
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 

@@ -37,6 +37,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       # One short iteration of each: catches benchmarks that break. CI machines aren't quiet, so no numbers are kept.
       - run: benchmarks/jmh/run.sh --smoke
+      # The gateway in front of the engines app, each scenario once: catches a proxy that breaks.
+      - run: benchmarks/gateway/run.sh --smoke
 
   fuzz:
     name: Fuzz the request parsers (30 s each)

@@ -58,6 +58,11 @@ final class FakeExchange implements Exchange {
     }
 
     @Override
+    public List<String> headerNames() {
+        return List.copyOf(requestHeaders.keySet());
+    }
+
+    @Override
     public byte[] body() {
         return body;
     }

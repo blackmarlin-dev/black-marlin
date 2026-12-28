@@ -36,6 +36,7 @@ include(
     "framework:marlin-webhooks",
     "framework:marlin-flags",
     "framework:marlin-audit",
+    "framework:marlin-gateway",
     "framework:marlin-money",
     "framework:marlin-oauth2",
     "framework:marlin-redis",
@@ -74,6 +75,7 @@ include(
     "benchmarks:engines",
     "benchmarks:data",
     "benchmarks:jmh",
+    "benchmarks:gateway",
     "benchmarks:frameworks-marlin",
 )
 

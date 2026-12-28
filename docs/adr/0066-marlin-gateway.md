@@ -1,6 +1,6 @@
 # 0066. marlin-gateway: the workspace's front door, configured like the apps behind it
 
-**Status:** Proposed, after launch · **Date:** 2026-12-25 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0024](0024-typed-config-live-values-and-secrets.md), [0044](0044-hardening-the-request-path.md), [0046](0046-performance-programme.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0065](0065-oauth-roles-working-together.md)
+**Status:** In progress: phase 1 of 4 built · **Date:** 2026-12-25 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0024](0024-typed-config-live-values-and-secrets.md), [0044](0044-hardening-the-request-path.md), [0046](0046-performance-programme.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0065](0065-oauth-roles-working-together.md)
 
 ## Context
 Teams with several services put one gateway in front of them for routing, authentication,
@@ -126,7 +126,7 @@ marlin:
 3. The backend-for-frontend and token exchange, together with ADR 0065.
 4. GW6 (SSE, then gRPC, then WebSockets), GW5 (canary, flags, mirroring) and the Dev UI section.
 
-All after launch.
+Phase 1 was built before launch (2026-12-28); the rest follow it.
 
 ## Not doing
 - **A scripting language or plugin runtime** (Lua, WASM). Filters are Java, built and tested like
@@ -144,3 +144,48 @@ All after launch.
   tests and Dev UI.
 - It is one more production component to harden. It joins the hostile-input suite, the fuzz
   targets and the benchmarks before its first release.
+
+## Phase 1 as built (2026-12-28)
+- **Module:** `framework/marlin-gateway`. `GatewayFeature` installs through the Feature SPI and
+  adds one global middleware. Routes come from `marlin.gateway.routes.<name>` with `path`
+  (`/x/**` or exact), `methods`, `to` (a URL, or a service name through marlin-client's
+  `Instances`), `strip-prefix`, `access`, `timeout` (30s) and `forward-authorization` (true).
+  They are sorted most specific first. Two routes with the same path and methods stop the app.
+- **Deny by default:** a route without `access` stops the app, and the error names the setting.
+  `access` is `public`, `authenticated`, `{ roles: [...] }` or `{ permissions: [...] }`. It is
+  checked with `app.access(rule)`, so JWT and API keys work as they do for routes, through
+  marlin-security's authenticators (GW4's JWT and API keys).
+- **Proxying:** the JDK `HttpClient` over HTTP/1.1, pooled by the client, with redirects not
+  followed and `marlin.gateway.connect-timeout` (5s).
+  - Both bodies stream: the request body is read through `ctx.bodyStream` up to
+    `marlin.gateway.max-body-size` (100MB), and the response goes back through
+    `Download.stream`.
+  - Hop-by-hop headers, and the headers `Connection` names, are dropped both ways.
+  - `X-Forwarded-For`, `-Proto` and `-Host` and `X-Request-Id` are set. A client's own
+    forwarding headers are kept only from a trusted proxy.
+  - Every upstream `Set-Cookie` line is passed on unchanged. Other repeated headers are folded
+    into one.
+  - The path goes upstream still percent-encoded, after `strip-prefix`.
+- **Errors:** an unreachable upstream is a 502, and the instance is ejected for
+  `marlin.discovery.eject-for`. A timeout is a 504. Callers aren't told upstream addresses: the
+  log has the address and the fix. A body over the limit is a 413.
+- **Core additions:** `Exchange.headerNames()` (in both engines) and, on `Context`,
+  `headers(name)`, `headerNames()`, `rawPath()`, `rawQuery()` and `setCookieHeader(line)`.
+  `rawPath()` throws the same 400 routing would for a refused path (`..`, an encoded slash).
+  Global middleware runs before routing, so without that check a gateway could pass such a path
+  to a service that reads it another way. The engine contract tests cover the additions on
+  Helidon and JDK.
+- **Filters (GW7, early):** `GatewayFilter` with `handle(exchange, next)`, `routes()` and
+  `order()`. Filters are found among the app's providers on a route's first request, with no
+  scanning. `GatewayExchange` changes the headers and path sent upstream, or answers itself.
+- **CLI:** `marlin add gateway`, or `marlin new edge --features gateway`, rather than a
+  `--gateway` flag. Libraries refuse it. `/health` and `/_marlin` always stay with the app.
+- **Benchmark (GW9, start):** `benchmarks/gateway/run.sh` calls the engines app directly, then
+  through a gateway on the same machine: plain text, JSON, a POST and a 10 ms wait, with the
+  guard. `--smoke` checks that every answer is the same both ways, and CI runs it. Spring Cloud
+  Gateway, Envoy, JWT and rate-limit runs come later. No performance statement until results
+  are committed.
+- **Left for later phases:** HTTP/2 upstreams, `Forwarded` and `traceparent`, load balancing by
+  least in flight, health-based rotation, retries, the circuit breaker, routes from the
+  workspace, live route reload, metrics per route, and joining the hostile-input suite in
+  `tests/engines`.

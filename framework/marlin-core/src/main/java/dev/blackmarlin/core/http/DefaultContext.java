@@ -63,6 +63,8 @@ final class DefaultContext implements Context {
     private int status = 200;
     private final Map<String, String> responseHeaders = new LinkedHashMap<>();
     private final Map<String, Cookie> cookies = new LinkedHashMap<>();
+    /** Set-Cookie lines passed on as they are, by a gateway. */
+    private List<String> cookieLines = List.of();
     private byte[] responseBody = new byte[0];
     private boolean responded;
     private final Map<String, Object> attributes = new HashMap<>();
@@ -147,12 +149,13 @@ final class DefaultContext implements Context {
         boolean noBody = method == HttpMethod.HEAD || status == 204 || status == 304;
         byte[] body = noBody ? new byte[0] : responseBody;
         // The engine reads Marlin's own headers: nothing reads or changes them after this.
-        List<String> setCookies = cookies.isEmpty() ? List.of() : cookies.values().stream().map(Cookie::toHeader).toList();
+        List<String> setCookies = cookies.isEmpty() ? cookieLines : java.util.stream.Stream.concat(cookieLines.stream(),
+            cookies.values().stream().map(Cookie::toHeader)).toList();
         if (streamWriter != null && !noBody) {
             exchange.respond(status, new ResponseHeaders(responseHeaders, setCookies), streamLength, streamWriter);
         } else {
             if (!noBody) {
-                body = compression.apply(status, responseHeaders, body, exchange.header("Accept-Encoding"), !cookies.isEmpty(), noCompression);
+                body = compression.apply(status, responseHeaders, body, exchange.header("Accept-Encoding"), !setCookies.isEmpty(), noCompression);
             }
             exchange.respond(status, new ResponseHeaders(responseHeaders, setCookies), body);
         }
@@ -163,8 +166,17 @@ final class DefaultContext implements Context {
         return exchange.method();
     }
 
-    String rawQuery() {
+    @Override
+    public String rawQuery() {
         return exchange.rawQuery();
+    }
+
+    @Override
+    public String rawPath() {
+        if (badPath != null) {
+            throw HttpStatusException.badRequest(badPath);
+        }
+        return exchange.rawPath();
     }
 
     Object jsonValue() {
@@ -340,6 +352,16 @@ final class DefaultContext implements Context {
     public Optional<String> header(String name) {
         List<String> values = exchange.header(name);
         return values.isEmpty() ? Optional.empty() : Optional.of(values.getFirst());
+    }
+
+    @Override
+    public List<String> headers(String name) {
+        return List.copyOf(exchange.header(name));
+    }
+
+    @Override
+    public List<String> headerNames() {
+        return exchange.headerNames();
     }
 
     @Override
@@ -585,6 +607,18 @@ final class DefaultContext implements Context {
     public Context cookie(Cookie cookie) {
         cookies.remove(cookie.name());
         cookies.put(cookie.name(), cookie);
+        return this;
+    }
+
+    @Override
+    public Context setCookieHeader(String setCookie) {
+        if (setCookie.indexOf('\r') >= 0 || setCookie.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("A Set-Cookie header can't hold a line break; pass one cookie's line at a time.");
+        }
+        if (cookieLines.isEmpty()) {
+            cookieLines = new ArrayList<>(2);
+        }
+        cookieLines.add(setCookie);
         return this;
     }
 
