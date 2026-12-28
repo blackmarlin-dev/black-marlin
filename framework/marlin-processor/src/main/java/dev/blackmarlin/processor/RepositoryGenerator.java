@@ -2840,7 +2840,7 @@ final class RepositoryGenerator {
                 .append(", ").append(q(e.columns())).append(",\n            ").append(implSimple).append("::map, ")
                 .append(meta).append('.').append(e.id().name()).append(", ").append(tenant() ? q(tenantColumn()) : "null")
                 .append(", ").append(soft() ? q(e.deletedAt().column()) : "null")
-                .append(", ").append(meta).append(".PROPERTIES);\n\n");
+                .append(", ").append(meta).append(".PROPERTIES, ").append(meta).append(".RELATIONS);\n\n");
             s.append("    private final ").append(DB).append(" db;\n");
             if (usesTenants()) {
                 s.append("    private final ").append(TENANTS).append(" tenants;\n");
@@ -2968,7 +2968,11 @@ final class RepositoryGenerator {
         }
         s.append("\n    /** Every property above, for sorting by name. */\n");
         s.append("    public static final java.util.List<dev.blackmarlin.data.Property<").append(e.qualified())
-            .append(", ?>> PROPERTIES = java.util.List.of(").append(String.join(", ", names)).append(");\n\n");
+            .append(", ?>> PROPERTIES = java.util.List.of(").append(String.join(", ", names)).append(");\n");
+        s.append("\n    /** Every relation path above, for createQueryBuilder's joins. */\n");
+        s.append("    public static final java.util.List<dev.blackmarlin.data.Relation<").append(e.qualified())
+            .append(", ?>> RELATIONS = java.util.List.of(").append(String.join(", ", paths.stream().map(Writer.Path::name).toList()))
+            .append(");\n\n");
         s.append("    private ").append(simple).append("() {\n    }\n}\n");
         return s.toString();
     }

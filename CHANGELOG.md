@@ -5,6 +5,18 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **A query builder with TypeORM's syntax (ADR 0086, phase 2):** every repository has
+  `createQueryBuilder("order")`, with TypeORM's `where`, `andWhere`, `orWhere` and `Brackets`,
+  `:name` and `:...names` parameters, `innerJoin`, `leftJoin` and their `...AndSelect` forms,
+  `select`, `addSelect`, `groupBy`, `having`, `orderBy`, `skip`, `take`, `setLock`,
+  `withDeleted`, `getMany`, `getOne`, `getOneOrFail`, `getManyAndCount`, `getCount`,
+  `getExists`, `getRawMany`, `getRawOne`, `getSql`, and `update()`, `delete()`, `softDelete()`
+  and `restore()`. The strings become the typed `select()`'s query, filters included, and a
+  string can't carry SQL of its own; mistakes fail with the fix when the query runs. Joined rows
+  load into a result shape: `getMany(BookWithChapters.class)`. Generated metamodels gain
+  `RELATIONS`, and `TableModel` a `relations` component. New page:
+  [Query builder (TypeORM syntax)](docs-site/docs/data/query-builder.md).
+
 - **Row locks, bulk updates and subqueries in `select` (ADR 0085, phase 3):** `forUpdate()`,
   `forNoKeyUpdate()` and `forShare()`, with `skipLocked()` or `noWait()`, lock the rows a select
   returns, and refuse to run outside a transaction. A repository's `update().set(...).where(...)`

@@ -376,7 +376,7 @@ class OrdersQueriesTest {
 | --- | --- | --- |
 | Derived queries, such as `findByStatus` | `find({ where: { status } })` | The same names, checked when you build |
 | `@Query` with JPQL, or `nativeQuery = true` | `query(sql)`, or `$queryRaw` | `@Query` with SQL, checked against Postgres by `marlin db sync` |
-| Specifications, the Criteria API or Querydsl | `QueryBuilder`, or Prisma's `where` objects | `select()` with the generated `Order_` properties |
+| Specifications, the Criteria API or Querydsl | `QueryBuilder`, or Prisma's `where` objects | `select()` with the generated `Order_` properties; or TypeORM's syntax with [`createQueryBuilder`](query-builder.md) |
 | `Join` in the Criteria API, or `join` in Querydsl | `leftJoin("order.customer", "customer")`, or Prisma's `include` | `join(Order_.customer)`, then `Order_.customer.name` |
 | `in` with a subquery, or `exists`, in the Criteria API or Querydsl | `where(qb => ...)` with a subquery, or Prisma's `some` | `Book_.id.in(chapters.select(Chapter_.bookId))`, `Book_.chapters.exists(...)` |
 | Projections, `groupBy` and `having` in the Criteria API or Querydsl | `select`, `addSelect`, `groupBy` and `getRawMany()`, or Prisma's `groupBy` | `select(Record.class)` with `columns(...)`, `groupBy` and `having` |
@@ -482,6 +482,7 @@ takes conditions on the root: `orders.select().where(Customer_.country.eq("NG"))
 
 - [Repositories](repositories.md): the methods every repository has
 - [Row locks and bulk updates](locks-and-updates.md): `forUpdate()`, `update().set(...)`
+- [Query builder (TypeORM syntax)](query-builder.md): `createQueryBuilder("order")`
 - [Relations](relations.md): a query that also loads related rows
 - [Schema checks](schema-checks.md#query-sql): `@Query` SQL checked against Postgres
 - [Raw SQL with Db](sql.md): queries a repository can't express

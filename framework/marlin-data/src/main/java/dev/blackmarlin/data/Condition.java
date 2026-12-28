@@ -114,6 +114,16 @@ public final class Condition<E> {
         return new Condition<>(out, false, aggregate);
     }
 
+    /** A value, as a part of {@link #ofParts}. */
+    static Object param(Object value) {
+        return new Param(value);
+    }
+
+    /** A condition from parts that already hold their values, as {@link QueryBuilder} reads them from its strings. */
+    static <E> Condition<E> ofParts(List<Object> parts) {
+        return new Condition<>(parts, false, null);
+    }
+
     /** {@code exists} or {@code not exists} through {@code relation}, from {@link Relation#exists}. */
     static <E> Condition<E> exists(Relation<E, ?> relation, Condition<?> inner, boolean negated) {
         return new Condition<>(List.of(new Exists(relation, inner, negated)), false, null);

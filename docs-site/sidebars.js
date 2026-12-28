@@ -55,6 +55,7 @@ module.exports = {
       'data/repositories',
       'data/queries',
       'data/locks-and-updates',
+      'data/query-builder',
       'data/relations',
       'data/sql',
       'data/migrations',

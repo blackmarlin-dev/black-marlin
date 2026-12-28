@@ -80,6 +80,11 @@ public final class Projection<E, P> {
         this.shape = shape;
     }
 
+    /** The record it reads into, for {@link QueryBuilder#getMany(Class)}. */
+    Shape<P> shape() {
+        return shape;
+    }
+
     /** Joins the related table, as {@link Select#join} does. */
     public Projection<E, P> join(Relation<E, ?> relation) {
         select.join(relation);

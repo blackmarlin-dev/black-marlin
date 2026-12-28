@@ -43,6 +43,10 @@ class TenancyTest {
         assertEquals(List.of("budget", "plan"), tenants.runAs("globex", notes::mine).stream().map(Note::title).toList());
         assertEquals(List.of("plan"), tenants.runAs("acme", () -> notes.either("plan", "budget")).stream()
             .map(Note::title).toList(), "an OR in the condition can't escape the tenant filter");
+        assertEquals(List.of("plan"), tenants.runAs("acme", () -> notes.createQueryBuilder("note")
+            .where("note.title = :plan", Map.of("plan", "plan"))
+            .orWhere("note.title = :budget", Map.of("budget", "budget"))
+            .getMany()).stream().map(Note::title).toList(), "nor can createQueryBuilder's orWhere");
 
         assertEquals(java.util.Optional.empty(), tenants.runAs("globex", () -> notes.findById(a.id())));
         assertEquals(false, tenants.runAs("globex", () -> notes.deleteById(a.id())));

@@ -1,6 +1,6 @@
 # 0086. A query builder with TypeORM's syntax, checked at build time
 
-**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0085](0085-typed-query-builder.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0085](0085-typed-query-builder.md)
 
 ## Context
 NestJS developers moving to Java (one of the vision's three audiences) know TypeORM's
@@ -174,3 +174,39 @@ it.
 - `-Xplugin:Marlin` in the `marlin new` and workspace templates (on `compileJava`; tests compile
   without the processor) and in this repository's build; the processor tests compile with it.
 
+## Phase 2 as built (2026-12-28)
+- `createQueryBuilder(alias)` is a default method of `CrudRepository`, returning a
+  `QueryBuilder<T>`. Each terminal builds a new `select()` from the repository, so the SQL,
+  tenant and soft-delete filters, locks and query log are the typed builder's, and one builder
+  can run `getMany()` then `getCount()`. Rows with `getMany()`, `getOne()`, `getManyAndCount()`,
+  `getCount()` and `getExists()` run through `Select` itself; `getRawMany()`, `getRawOne()` and
+  `getMany(Record.class)` with a `select(...)` or `groupBy(...)` write `select <values>` over
+  `Select`'s joins and filters.
+- Strings are tokenized when the query runs (`QueryText`): each `alias.property` becomes the
+  column reference conditions already hold, each `:name` or `:...names` a bound value, sent as the
+  compared property sends it (a stored enum's code); `;`, comments, `?`, `$`, quoted names and
+  unknown characters are refused. Several conditions are bracketed and joined in order, as
+  TypeORM joins them; a single one isn't.
+- Relation paths are looked up by name: `TableModel` gains `relations` (the metamodel's new
+  `RELATIONS` list), and each `Relation` keeps the properties its fields create. Joins start from
+  the root alias; a path from a joined alias is refused, naming `@Query`.
+- Section 2 as built: `...AndSelect` then `getMany(Shape.class)` runs `select().into(shape)`. The
+  conditions pick the root rows; the shape then loads all of each row's related rows, as
+  `details(rows)` does, not only those that matched, which TypeORM's join would. The docs say
+  so. Matching each `...AndSelect` to a shape component is left to phase 3's build check, since
+  the runtime has no list of a shape's components without reflection.
+- `getManyAndCount()` returns `ManyAndCount<T>(items, count)`; `getQueryAndParameters()` a
+  `Query(sql, parameters)`; `execute()` returns the count (TypeORM's `affected`).
+- `update()`, `delete()`, `softDelete()` and `restore()` return a `WriteQueryBuilder` that starts
+  from the builder's conditions; names in its strings may go without the alias (`"id = :id"`), as
+  TypeORM's updates write them. Each needs a `where`; `delete()` on a `@DeletedAt` entity removes
+  rows already marked too.
+- `setLock` maps `pessimistic_read`, `pessimistic_write`, `pessimistic_partial_write`,
+  `pessimistic_write_or_fail`, `for_no_key_update` and `for_key_share`; `optimistic` and
+  `dirty_read` fail, naming what to use.
+- Not built: `db.createQueryBuilder().select("user").from(User.class, "user")`. `Db` has no
+  table models, so it couldn't add the tenant and soft-delete filters; every repository has
+  `createQueryBuilder` instead. Join conditions (`leftJoin(path, alias, condition)`) aren't built
+  either: the condition goes in `where` for an inner join.
+- Tests on Postgres in `tests/data` (`QueryBuilderTest`, and the tenant filter in `TenancyTest`);
+  page "Query builder (TypeORM syntax)".
