@@ -291,6 +291,8 @@ class Http1Test {
         cases.add(new String[] {"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
             "both Content-Length and Transfer-Encoding"});
         cases.add(new String[] {"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok", "two different Content-Length"});
+        cases.add(new String[] {"HTTP/1.1 200 OK\r\nTransfer-Encoding: ,\r\n\r\nok", "names no coding"});
+        cases.add(new String[] {"HTTP/1.1 200 OK\r\nTransfer-Encoding:\r\n\r\nok", "names no coding"});
         cases.add(new String[] {"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok", "isn't a number"});
         cases.add(new String[] {"HTTP/1.1 200 OK\nContent-Length: 2\n\nok", "bare line feed"});
         cases.add(new String[] {"HTTP/1.1 200 OK\r\nX-A: 1\r\n folded\r\nContent-Length: 0\r\n\r\n", "folds a header"});
