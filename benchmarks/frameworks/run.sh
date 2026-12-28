@@ -82,6 +82,13 @@ need node "Install Node 20 or later (nvm install --lts)."
 need python3 "Install Python 3.10 or later."
 need docker "Install Docker; the benchmark runs its own Postgres container."
 $smoke || need oha "Install it with 'brew install oha' or 'cargo install oha', or run '$0 --smoke'."
+# Checked before anything builds, so a missing GraalVM doesn't stop the run halfway.
+if $build && [[ " $apps " == *" marlin-native "* ]] && [ -z "${GRAALVM_HOME:-}" ]; then
+  echo "error: marlin-native needs GRAALVM_HOME set to a GraalVM for JDK 25, such as" \
+    "GRAALVM_HOME=~/.sdkman/candidates/java/25.0.1-graalce (sdk install java 25.0.1-graalce)." \
+    "Or leave it out: --frameworks \"${apps/marlin-native/}\"." | tr -s ' ' >&2
+  exit 1
+fi
 docker info >/dev/null 2>&1 || { echo "error: Docker isn't running. Start it and run $0 again." >&2; exit 1; }
 if curl -s -o /dev/null "http://127.0.0.1:$port/"; then
   echo "error: something already answers on port $port. Stop it, or pick another with --port." >&2
@@ -107,7 +114,6 @@ build_app() {
       [ -f "$here/build/marlin.aot" ] || { echo "error: training wrote no AOT cache; see $here/build/marlin-aot-train.log." >&2; exit 1; } ;;
     marlin-native)
       # The same app as a native image (ADR 0046, phase 3), built with GraalVM's native-image.
-      [ -n "${GRAALVM_HOME:-}" ] || { echo "error: marlin-native needs GRAALVM_HOME set to a GraalVM for JDK 25." >&2; exit 1; }
       (cd "$root" && ./gradlew --quiet :benchmarks:frameworks-marlin:nativeCompile) ;;
     spring-boot) (cd "$root" && ./gradlew --quiet -p benchmarks/frameworks/spring-boot bootJar) ;;
     quarkus) (cd "$here/quarkus" && ./mvnw -q -B package -DskipTests) ;;
