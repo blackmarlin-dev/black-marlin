@@ -1969,9 +1969,22 @@ public final class MarlinProcessor extends AbstractProcessor {
                 if (repository.get().tenants()) {
                     deps.add(RepositoryGenerator.TENANTS);
                 }
-                return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps,
-                    "new " + repository.get().implName() + "(" + String.join(", ", deps.stream().map(d -> "%" + d + "%").toList())
-                        + ")");
+                String args = "(" + String.join(", ", deps.stream().map(d -> "%" + d + "%").toList()) + ")";
+                RepositoryGenerator.Audit audit = repository.get().audit();
+                String factory = "new " + repository.get().implName() + args;
+                if (audit != null && audit.plain() == null) {
+                    factory = "%" + RepositoryGenerator.AUDITS + "%.notAudited(\"" + audit.table() + "\", \"" + audit.record()
+                        + "\", " + factory + ")";
+                } else if (audit != null) {
+                    // Built at the level @Audited and marlin.audit choose together at startup (ADR 0090).
+                    String indent = "\n                ";
+                    factory = "%" + RepositoryGenerator.AUDITS + "%.<" + name + ">repository(\"" + audit.table() + "\", "
+                        + (audit.coded() == null ? "null" : "dev.blackmarlin.data.Audited.Level." + audit.coded()) + ","
+                        + indent + "() -> new " + audit.plain() + args + ","
+                        + indent + "() -> new " + audit.basic() + args + ","
+                        + indent + "() -> new " + audit.advanced() + args + ")";
+                }
+                return new Node(name, uniqueVar(type.getSimpleName().toString(), usedVars, packageRoots), type, deps, factory);
             }
             if (HttpClientGenerator.applies(type)) {
                 listedClients.add(name);
@@ -3217,6 +3230,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 Node local = provided.get(dep);
                 String value = local != null ? local.var()
                     : dep.equals(TransactionalSubclass.CACHES) || dep.equals(AppEventListeners.APP_EVENTS)
+                        || dep.equals(RepositoryGenerator.AUDITS)
                     ? dep + ".of(" + containerVar + ")" : containerVar + ".get(" + dep + ".class)";
                 TypeElement depType = local == null ? processingEnv.getElementUtils().getTypeElement(dep) : null;
                 if (depType != null && ConfigRecordGenerator.applies(depType)) {

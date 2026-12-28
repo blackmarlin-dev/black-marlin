@@ -215,7 +215,8 @@ const CAPABILITIES: &[Capability] = &[
         note: "Put @Audited on a @Table record, or on a package-info.java for every table under it, and each insert, update \
                and delete writes an entry to marlin_audit_log in the same statement: who, when, the tenant, the request id, \
                the row and the action. @Audited(level = Audited.Level.ADVANCED) adds each column's value before and after; \
-               @Encrypt and @NotAudited columns are recorded as \"changed\". audit/AuditModule provides AuditLog: \
+               @Encrypt and @NotAudited columns are recorded as \"changed\". Or audit tables per environment in config: \
+               marlin.audit.tables: [orders] (or all), with marlin.audit.level. audit/AuditModule provides AuditLog: \
                auditLog.ofRow(\"payments\", id, PageRequest.of(0, 20)) reads a row's history.",
     },
     Capability {

@@ -25,7 +25,9 @@ public record Payment(@Id UUID id, String status, BigDecimal amount,
 }
 ```
 
-Auditing is off until a table has `@Audited`. Tables without it run the same SQL as before.
+Auditing is off until a table has `@Audited`, or until config names it (see
+[choosing tables in config](#choosing-tables-in-config)). Tables that neither audits run the
+same SQL as before.
 
 ## What an entry holds
 
@@ -84,6 +86,39 @@ import dev.blackmarlin.data.Audited;
 
 A record's own `@Audited` wins over the package's, and `@NotAudited` on a record leaves it out.
 
+## Choosing tables in config
+
+`@Audited` is for the tables the code must always audit, such as payments. Config can audit
+more, per environment, without a release:
+
+```yaml
+marlin:
+  audit:
+    tables: [orders, refunds]   # or all
+    level: basic                # basic or advanced, for the tables listed
+    levels:
+      refunds: advanced         # a level for one table, which also audits it
+```
+
+- Config adds tables and raises levels. It never audits less than the code says: an `@Audited`
+  table stays audited, at least at its level, and `all` leaves out `@NotAudited` records.
+- The choice is made at startup. A reload that changes `marlin.audit` waits for a restart, so
+  whether a write was audited never depends on when it ran.
+- Every startup logs what's audited and why:
+
+```text
+Audited tables: payments (advanced, @Audited), orders (basic,
+  marlin.audit.tables), refunds (advanced, marlin.audit.levels).
+```
+
+`marlin.audit.enabled: false` turns everything off, `@Audited` tables too, for a test or dev run
+that wants speed. The prod profile refuses to start with it, since evidence would stop being
+recorded without anything failing.
+
+In an app with `marlin add audit`, the build writes each repository at every level: without
+entries, with basic entries and with advanced ones. At startup `Audits` builds the one the
+settings choose, so a write runs the same SQL it would with `@Audited` at that level.
+
 ## Secrets stay secret
 
 `@Encrypt` and `@NotAudited` columns are recorded as `"changed"`, never with their values:
@@ -141,6 +176,9 @@ A write to an audited table inserts one more row, in the same statement. An adva
 reads the row it changes, in that statement. The entry's table has indexes on the row, the
 caller and the time, for the reads above.
 
+Choosing tables in config costs nothing per write, since the choice is made once at startup. It
+makes the app larger: three generated classes per repository instead of one.
+
 ## Testing
 
 Entries are written in tests as they are in production, so a test can check them:
@@ -181,7 +219,8 @@ Payment is @Audited, but db/schema.json has no table marlin_audit_log. Run
   `marlin add audit`, which writes its migration, then `marlin db sync`.
 ```
 
-**`@NotAudited` on a table that isn't audited** does nothing, so the build fails:
+**`@NotAudited` on a column of a record that is never audited**, because the record is
+`@NotAudited` or the app has no `marlin add audit`, does nothing, so the build fails:
 
 ```text
 Payment.note is @NotAudited, but Payment isn't audited, so it does nothing.
@@ -192,6 +231,31 @@ Payment.note is @NotAudited, but Payment isn't audited, so it does nothing.
 
 ```text
 Payment is both @Audited and @NotAudited. Keep one.
+```
+
+`marlin config check` reports these too, without starting the app.
+
+**Config that names a table no record maps** stops the app at startup:
+
+```text
+marlin.audit names order, but no @Table record in this app maps a table of
+  that name. The tables are orders.
+```
+
+**Auditing turned off in prod**:
+
+```text
+marlin.audit.enabled is false in the prod profile, which would stop recording
+  audit entries without anything failing. Remove it from the prod config; turn
+  auditing off only for test or dev runs.
+```
+
+**Config that names tables in an app without `marlin add audit`**:
+
+```text
+marlin.audit names orders, but no repository in this app can write audit
+  entries. Run `marlin add audit`, which adds marlin-audit and the
+  marlin_audit_log table, then `marlin db sync`, and build again.
 ```
 
 ## Related pages

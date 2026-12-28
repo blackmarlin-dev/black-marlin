@@ -38,6 +38,8 @@ public final class DataFeature implements Feature {
         Config config = app.config();
         ClassLoader loader = Thread.currentThread().getContextClassLoader() != null
             ? Thread.currentThread().getContextClassLoader() : DataFeature.class.getClassLoader();
+        // marlin.audit (ADR 0090): the modules are wired, so every repository has its level.
+        Audits.startup(app.container(), config, () -> tables(catalog(loader)));
         // `marlin seed` (ADR 0060): registered whatever the Dev UI switches say; it runs only when asked.
         app.command("seed", "fills the database with made-up rows", () -> Seed.run(app, loader));
         boolean devUi = config.getBoolean("marlin.dev.enabled", config.hasProfile("dev"));
@@ -56,6 +58,19 @@ public final class DataFeature implements Feature {
             out.put("console", settings != null && DataConsole.local(ctx) ? settings.describe() : null);
             ctx.json(out);
         }, "marlin-data#catalog");
+    }
+
+    /** The tables of the catalog's entities. */
+    static java.util.Set<String> tables(Map<String, Object> catalog) {
+        java.util.Set<String> tables = new java.util.TreeSet<>();
+        if (catalog.get("entities") instanceof List<?> entities) {
+            for (Object entity : entities) {
+                if (entity instanceof Map<?, ?> fields && fields.get("table") instanceof String table) {
+                    tables.add(table);
+                }
+            }
+        }
+        return tables;
     }
 
     /**
