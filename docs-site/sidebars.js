@@ -63,6 +63,7 @@ module.exports = {
       'data/seeding',
       'data/encrypted-columns',
       'data/audit-logs',
+      'data/tenants-from-subdomains',
       'data/mongodb',
       'data/redis',
       'data/caching',

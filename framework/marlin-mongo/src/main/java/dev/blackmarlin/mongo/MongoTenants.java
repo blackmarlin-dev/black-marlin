@@ -1,6 +1,7 @@
 package dev.blackmarlin.mongo;
 
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.access.TenantHosts;
 import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
@@ -22,9 +23,21 @@ public final class MongoTenants implements DataScope {
     private final Function<Context, Optional<String>> resolver;
     private final String description;
 
+    /** Set for tenants from the host, which the fluent methods below refine. */
+    private final TenantHosts hosts;
+
     private MongoTenants(Function<Context, Optional<String>> resolver, String description) {
+        this(resolver, description, null);
+    }
+
+    private MongoTenants(Function<Context, Optional<String>> resolver, String description, TenantHosts hosts) {
         this.resolver = resolver;
         this.description = description;
+        this.hosts = hosts;
+    }
+
+    private static MongoTenants of(TenantHosts hosts) {
+        return new MongoTenants(hosts::resolve, hosts.description(), hosts);
     }
 
     /** Resolve the tenant from a verified principal claim. */
@@ -37,6 +50,47 @@ public final class MongoTenants implements DataScope {
     /** Resolve a tenant from the current request, for example from a verified subdomain mapping. */
     public static MongoTenants from(Function<Context, Optional<String>> resolver) {
         return new MongoTenants(java.util.Objects.requireNonNull(resolver), "the app's tenant resolver");
+    }
+
+    /**
+     * The tenant from the request's host, as marlin-data's {@code Tenants.fromSubdomain} (ADR 0077):
+     * {@code acme} for {@code acme.shelf.app}.
+     */
+    public static MongoTenants fromSubdomain(String... bases) {
+        return of(TenantHosts.fromSubdomain(bases));
+    }
+
+    /** The caller's claim when the host has none; a claim naming another tenant than the host is refused with 403. */
+    public MongoTenants orClaim(String claim) {
+        return of(hosts("orClaim").orClaim(claim));
+    }
+
+    /** Names under the base domain that are never tenants, in place of the defaults. */
+    public MongoTenants reserved(String... names) {
+        return of(hosts("reserved").reserved(names));
+    }
+
+    /** Whole hosts of tenants, such as {@code books.acme.com}, looked up and kept briefly. */
+    public MongoTenants customDomains(Function<String, Optional<String>> lookup) {
+        return of(hosts("customDomains").customDomains(lookup));
+    }
+
+    /** Which subdomains are tenants; others answer 404 without saying whether the tenant exists. */
+    public MongoTenants knownBy(java.util.function.Predicate<String> exists) {
+        return of(hosts("knownBy").knownBy(exists));
+    }
+
+    /** Lets callers with this role use any tenant's host, each request audited. */
+    public MongoTenants allowCrossTenant(String role) {
+        return of(hosts("allowCrossTenant").allowCrossTenant(role));
+    }
+
+    private TenantHosts hosts(String method) {
+        if (hosts == null) {
+            throw new IllegalStateException(method + "(...) refines tenants from the host, so it goes after"
+                + " MongoTenants.fromSubdomain(...), as in MongoTenants.fromSubdomain(\"shelf.app\")." + method + "(...).");
+        }
+        return hosts;
     }
 
     /** The current tenant, or null only inside {@link #acrossTenants}. */
@@ -55,7 +109,7 @@ public final class MongoTenants implements DataScope {
         if (context.isEmpty()) {
             throw new IllegalStateException("No MongoDB tenant is set outside a request. Use mongoTenants.runAs(tenantId, () -> ...).");
         }
-        return resolver.apply(context.get()).filter(value -> !value.isBlank()).orElseThrow(() -> new HttpStatusException(403,
+        return resolver.apply(context.get()).filter(value -> !value.isBlank()).orElseThrow(() -> hosts != null ? hosts.noTenant() : new HttpStatusException(403,
             "This request has no tenant, so tenant-scoped MongoDB data can't be used. The tenant comes from " + description + "."));
     }
 

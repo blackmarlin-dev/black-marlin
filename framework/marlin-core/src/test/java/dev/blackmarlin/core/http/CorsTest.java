@@ -77,7 +77,7 @@ class CorsTest {
     void wildcardsMatchSubdomainsOnly() {
         Cors cors = Cors.builder().allowOrigins("https://*.preview.example.com", "http://localhost:5173").build();
         assertTrue(cors.allows("https://pr-12.preview.example.com"));
-        assertTrue(cors.allows("https://a.b.preview.example.com"));
+        assertTrue(!cors.allows("https://a.b.preview.example.com"), "one label only, as tenants' hosts have (ADR 0077)");
         assertTrue(cors.allows("HTTP://LOCALHOST:5173"));
         assertTrue(!cors.allows("https://preview.example.com"));
         assertTrue(!cors.allows("http://pr-12.preview.example.com"));

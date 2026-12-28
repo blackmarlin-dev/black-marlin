@@ -125,7 +125,8 @@ behaves as if it didn't exist, so another organisation gets a 404, not a 403 tha
 the ID is real.
 
 To take the tenant from somewhere else, such as a header your gateway sets after checking it,
-use `Tenants.from(ctx -> ...)`, which returns an `Optional<String>`.
+use `Tenants.from(ctx -> ...)`, which returns an `Optional<String>`. For an address per organisation, such as
+`acme.shelf.app`, see [Tenants from subdomains](../data/tenants-from-subdomains.md).
 
 ## The repository
 
