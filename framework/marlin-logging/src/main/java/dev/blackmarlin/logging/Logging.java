@@ -60,8 +60,9 @@ final class Logging {
     /** As above, where the message already shows the first {@code inMessage} key-values. */
     static void log(Level level, String logger, String message, Throwable error,
                     List<Map.Entry<String, Object>> keyValues, int inMessage) {
+        var trace = dev.blackmarlin.core.tracing.TraceContext.current().orElse(null);
         LogEvent event = new LogEvent(Instant.now(), level, logger, message, error, keyValues, currentRequestId(),
-            threadName(), inMessage);
+            threadName(), inMessage, trace == null ? null : trace.traceId(), trace == null ? null : trace.spanId());
         RecentLogs.add(event);
         write(() -> renderer.event(event), message);
     }

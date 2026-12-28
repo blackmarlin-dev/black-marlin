@@ -106,6 +106,21 @@ class WebhooksTest {
     }
 
     @Test
+    void aDeliveryCarriesTheTraceTheEventWasSentIn() throws Exception {
+        Receiver r = receiver();
+        Webhooks webhooks = webhooks();
+        webhooks.create(new WebhookEndpoint.New(r.url("/orders"), List.of("order.*"), null));
+        dev.blackmarlin.core.tracing.TraceContext trace = dev.blackmarlin.core.tracing.TraceContext.continued(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", null).orElseThrow();
+        dev.blackmarlin.core.tracing.TraceContext.runIn(trace, () -> webhooks.send("order.paid", Map.of("order", "o-1")));
+        idle();
+
+        String traceparent = r.at("/orders").getFirst().header("traceparent");
+        assertTrue(traceparent.startsWith("00-" + trace.traceId() + "-"), traceparent);
+        assertFalse(traceparent.contains(trace.spanId()), "the delivery is its own span: " + traceparent);
+    }
+
+    @Test
     void aFailingDeliveryIsRetriedAndAnEndpointThatKeepsFailingIsTurnedOff() throws Exception {
         Receiver r = receiver().answer(500);
         Webhooks webhooks = webhooks("--marlin.webhooks.attempts=3", "--marlin.webhooks.disable-after=2");

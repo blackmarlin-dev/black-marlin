@@ -237,6 +237,10 @@ at once without retries. It stays in the failed list until you fix the type and 
 - Jobs are gone when the app stops, and each instance has its own.
 - With jobs in memory under the `prod` profile, a warning is logged at startup.
 
+**Traces.** A job keeps the [trace](tracing.md) it was added in, in every store, so its worker
+continues it, even hours later. A job added outside a request or another job starts a trace of
+its own when it runs.
+
 ## Several instances
 
 Any number of instances can work on a queue. An instance that claims a job holds a lease on it,
@@ -402,6 +406,19 @@ error: Queue imports has two workers: BookmarkImportJobs.again and BookmarkImpor
 error: @Worker on BookmarkImportJobs.run: "Bookmark imports" isn't a queue name. Use
   letters, digits, '.', '_' and '-', such as emails or billing.invoices.
 ```
+
+**A `marlin_queue_jobs` table made before jobs kept their trace** still runs jobs, each in a
+new trace, and logs once:
+
+```text
+marlin_queue_jobs has no trace column, so each job's worker starts a new trace
+  instead of continuing the one that added the job. Run `marlin add queue` to
+  write the migration that adds it, or add one with: alter table
+  marlin_queue_jobs add column trace text;
+```
+
+Run `marlin add queue` again. It keeps `queue/QueueModule.java` and writes
+`V<n>__marlin_queue_trace.sql`, which adds the column.
 
 **One queue asked for with two payload types** stops the app as it starts:
 

@@ -114,4 +114,17 @@ class GrpcChannelTest {
         StatusRuntimeException e = assertThrows(StatusRuntimeException.class, () -> GreeterGrpc.newBlockingStub(channel).sayHello(ADA));
         assertEquals(Status.Code.UNAVAILABLE, e.getStatus().getCode());
     }
+
+    @Test
+    void callsCarryTheTraceTheyRunIn() throws Exception {
+        dev.blackmarlin.core.tracing.TraceContext trace = dev.blackmarlin.core.tracing.TraceContext.continued(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "vendor=x").orElseThrow();
+        try (StubGrpc stub = StubGrpc.start(new FakeGreeter("stub"));
+             GrpcChannel channel = GrpcChannel.builder().url(stub.url()).build()) {
+            dev.blackmarlin.core.tracing.TraceContext.runIn(trace,
+                () -> GreeterGrpc.newBlockingStub(channel).sayHello(ADA));
+            assertEquals(trace.traceparent(), stub.lastCall().header("traceparent").orElseThrow());
+            assertEquals("vendor=x", stub.lastCall().header("tracestate").orElseThrow());
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # 0076. Trace context across every hop
 
-**Status:** Proposed, after launch · **Date:** 2026-12-27 · **Builds on:** [0011](0011-operations-basics.md), [0029](0029-metrics-ops-view-and-profiling.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
+**Status:** In progress: phase 1 of 2 built · **Date:** 2026-12-27 · **Builds on:** [0011](0011-operations-basics.md), [0029](0029-metrics-ops-view-and-profiling.md), [0036](0036-kafka-events-and-outbox.md), [0037](0037-grpc-services-from-proto-files.md)
 
 ## Context
 Every request has an id today:
@@ -72,3 +72,33 @@ the context itself.
 - The outbox and queue tables gain a headers or trace column, with migrations written by
   `marlin add` and an upgrade note.
 - Phase 2 makes Marlin apps show up in any OTLP backend without the OpenTelemetry agent.
+
+## As built
+
+Phase 1, on 2026-12-29:
+- `dev.blackmarlin.core.tracing.TraceContext` is the context: `continued(traceparent,
+  tracestate)` validates strictly (version `ff` refused, exactly 55 characters for version 00,
+  lowercase hex, no all-zero ids, `tracestate` over 512 characters dropped) and returns empty
+  rather than failing. `current()` reads a `ScopedValue`, then the request scope, and `runIn`
+  binds one for consumers, workers and tests.
+- A request builds its context lazily, the first time a log line, an error, an audit event or an
+  outgoing call reads it, so a route that reads none of them parses nothing.
+- Out: marlin-client and the gateway set the headers (the gateway as its own span), Kafka adds
+  them to the record headers, which the outbox already stored, gRPC adds them to the call
+  metadata, and marlin-webhooks to each delivery. gRPC services continue it through the same
+  request path as HTTP.
+- Queue jobs keep it in a new `trace` column, one text value (`traceparent`, then a space and
+  the `tracestate`). The table's first migration is unchanged: `marlin_queue_trace.sql` adds the
+  column, and `marlin add queue` writes it for new apps and, on a rerun, for apps whose table
+  predates it. `DatabaseQueueStore` checks for the column once with `to_regclass`, so a table
+  without it keeps working, with a warning naming the migration. Redis and memory keep it too.
+- `TestEvents` records the trace an event was published in and delivers it in that trace.
+- `traceId` joins problem+json bodies, so a test comparing a whole body must allow for it.
+- WebSockets wait for ADR 0069.
+- Measured with `benchmarks/jmh/run.sh --only RequestBenchmark` before (304ec22) and after, on
+  one laptop. Bytes allocated per request didn't change on the paths that succeed (plaintext,
+  JSON, path and query parameters, a posted body: within 80 B either way, the run-to-run
+  spread). An error response allocates about 340 B more, for the trace id in its body; trace and
+  span ids are written into one byte array each to keep that small. Both runs ended with the CPU
+  held below full speed, so their times are not compared here; they agreed within their error
+  bars.

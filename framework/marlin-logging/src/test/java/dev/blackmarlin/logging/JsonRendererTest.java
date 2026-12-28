@@ -46,6 +46,18 @@ class JsonRendererTest {
     }
 
     @Test
+    void linesCarryTheTraceAsOpenTelemetryNamesIt() {
+        JsonNode e = parse(renderer.event(new LogEvent(T, Level.INFO, "x", "Paid", null,
+            List.of(Map.entry("trace_id", "mine")), "3f9a1c2b", null, 0, "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7")));
+        assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", e.get("trace_id").asString());
+        assertEquals("00f067aa0ba902b7", e.get("span_id").asString());
+        assertEquals("mine", e.get("kv.trace_id").asString(), "a key-value can't overwrite it");
+        JsonNode r = parse(renderer.request(Level.INFO, new dev.blackmarlin.core.log.RequestLog("GET", "/x", 200, 1, null,
+            "a", "4bf92f3577b34da6a3ce929d0e0e4736"), T));
+        assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", r.get("trace_id").asString());
+    }
+
+    @Test
     void controlCharactersAndNewlinesStayOnOneLine() {
         String message = "line one\nline \"two\"\t\\ end\u0001 ";
         JsonNode e = parse(renderer.event(new LogEvent(T, Level.WARN, "x", message, null, List.of(), null)));

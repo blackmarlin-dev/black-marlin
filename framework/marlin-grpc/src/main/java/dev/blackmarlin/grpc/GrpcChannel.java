@@ -61,6 +61,8 @@ public final class GrpcChannel extends Channel implements AutoCloseable {
     /** How long a call may take when neither the stub nor {@code deadline} says. */
     public static final Duration DEFAULT_DEADLINE = Duration.ofSeconds(10);
     private static final Metadata.Key<String> AUTHORIZATION = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
+    private static final Metadata.Key<String> TRACEPARENT = Metadata.Key.of("traceparent", Metadata.ASCII_STRING_MARSHALLER);
+    private static final Metadata.Key<String> TRACESTATE = Metadata.Key.of("tracestate", Metadata.ASCII_STRING_MARSHALLER);
 
     private final String name;
     private final Instances instances;
@@ -175,6 +177,13 @@ public final class GrpcChannel extends Channel implements AutoCloseable {
             if (bearer != null) {
                 metadata.put(AUTHORIZATION, "Bearer " + bearer);
             }
+            // The trace goes on in metadata; the service continues it as a route does (ADR 0076).
+            dev.blackmarlin.core.tracing.TraceContext.current().ifPresent(trace -> {
+                metadata.put(TRACEPARENT, trace.traceparent());
+                if (trace.traceState() != null) {
+                    metadata.put(TRACESTATE, trace.traceState());
+                }
+            });
             String sent = bearer;
             long started = System.nanoTime();
             super.start(new ForwardingClientCallListener.SimpleForwardingClientCallListener<>(listener) {

@@ -95,6 +95,7 @@ module.exports = {
       'techniques/server-sent-events',
       'techniques/http-client',
       'techniques/logging',
+      'techniques/tracing',
       'techniques/ops',
     ]),
     section('Microservices', [

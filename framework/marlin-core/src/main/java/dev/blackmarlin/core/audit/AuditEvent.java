@@ -19,9 +19,17 @@ import java.util.Map;
  * @param requestId the request's id, or {@code null} outside a request
  * @param ip        the client address, or {@code null} outside a request
  * @param details   more about it, such as {@code reason=wrong-password}
+ * @param traceId   the W3C trace id of the work it happened in (ADR 0076), or {@code null}; log
+ *                  lines carry it already, so {@link #fields()} leaves it out
  */
 public record AuditEvent(Instant at, String action, Outcome outcome, String actor, String target, String request,
-                         String requestId, String ip, Map<String, String> details) {
+                         String requestId, String ip, Map<String, String> details, String traceId) {
+
+    /** An event without a trace id. */
+    public AuditEvent(Instant at, String action, Outcome outcome, String actor, String target, String request,
+                      String requestId, String ip, Map<String, String> details) {
+        this(at, action, outcome, actor, target, request, requestId, ip, details, null);
+    }
 
     /** Whether the action worked. */
     public enum Outcome {

@@ -1,5 +1,6 @@
 package dev.blackmarlin.kafka;
 
+import dev.blackmarlin.core.tracing.TraceContext;
 import dev.blackmarlin.core.spi.DataScope;
 import dev.blackmarlin.core.tx.Transactions;
 import java.time.Instant;
@@ -29,8 +30,16 @@ import java.util.function.Predicate;
  */
 public final class TestEvents implements Events {
 
-    /** A published event, with its topic and key. */
-    public record Published(String topic, String key, Object event, String tenant) {
+    /**
+     * A published event, with its topic and key.
+     *
+     * @param trace the trace it was published in, which consumers continue; {@code null} outside one
+     */
+    public record Published(String topic, String key, Object event, String tenant, TraceContext trace) {
+
+        public Published(String topic, String key, Object event, String tenant) {
+            this(topic, key, event, tenant, null);
+        }
     }
 
     private final Kafka.EventTypes types = Kafka.EventTypes.load(TestEvents.class.getClassLoader());
@@ -50,7 +59,7 @@ public final class TestEvents implements Events {
         Object copy = type.read(dev.blackmarlin.core.json.Json.writeBytes(event), type.name(event));
         String s = scope == null ? null : scope.dataScope();
         String tenant = s != null && s.startsWith("tenant:") ? s.substring("tenant:".length()) : null;
-        Published p = new Published(type.topic(), type.key(event), copy, tenant);
+        Published p = new Published(type.topic(), type.key(event), copy, tenant, TraceContext.current().orElse(null));
         for (Transactions tx : transactions) {
             if (tx.active()) {
                 tx.afterCommit(() -> add(p));
@@ -130,16 +139,27 @@ public final class TestEvents implements Events {
         if (p.tenant() != null) {
             headers.put(Kafka.TENANT_HEADER, p.tenant());
         }
+        if (p.trace() != null) {
+            headers.put(TraceContext.TRACEPARENT, p.trace().traceparent());
+            if (p.trace().traceState() != null) {
+                headers.put(TraceContext.TRACESTATE, p.trace().traceState());
+            }
+        }
         EventContext context = new EventContext(p.topic(), 0, offset, p.key(), headers, Instant.now(), 1);
         T event = (T) p.event();
-        if (scope != null && p.tenant() != null) {
-            scope.runIn("tenant:" + p.tenant(), () -> {
+        TraceContext trace = TraceContext.continuedOrStarted(headers.get(TraceContext.TRACEPARENT),
+            headers.get(TraceContext.TRACESTATE));
+        TraceContext.runIn(trace, () -> {
+            if (scope != null && p.tenant() != null) {
+                scope.runIn("tenant:" + p.tenant(), () -> {
+                    d.handle(event, context);
+                    return null;
+                });
+            } else {
                 d.handle(event, context);
-                return null;
-            });
-        } else {
-            d.handle(event, context);
-        }
+            }
+            return null;
+        });
     }
 
     Kafka.EventTypes types() {

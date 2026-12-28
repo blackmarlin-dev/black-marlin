@@ -46,6 +46,7 @@ public final class RedisQueueStore implements QueueStore {
         if redis.call('EXISTS', key) == 1 then return 0 end
         redis.call('HSET', key, 'payload', ARGV[2], 'priority', ARGV[3], 'attempts', 0, 'max', ARGV[4], 'backoff', ARGV[5],
           'added', ARGV[6], 'run', ARGV[7])
+        if ARGV[9] ~= '' then redis.call('HSET', key, 'trace', ARGV[9]) end
         if tonumber(ARGV[7]) > tonumber(ARGV[8]) then
           redis.call('HSET', key, 'state', 'delayed')
           redis.call('ZADD', base .. 'delayed', ARGV[7], id)
@@ -66,8 +67,8 @@ public final class RedisQueueStore implements QueueStore {
         local attempts = redis.call('HINCRBY', key, 'attempts', 1)
         redis.call('HSET', key, 'state', 'active', 'owner', ARGV[3])
         redis.call('ZADD', base .. 'active', ARGV[2], id)
-        local job = redis.call('HMGET', key, 'payload', 'max', 'backoff', 'added')
-        return {id, job[1], attempts, job[2], job[3], job[4]}
+        local job = redis.call('HMGET', key, 'payload', 'max', 'backoff', 'added', 'trace')
+        return {id, job[1], attempts, job[2], job[3], job[4], job[5] or ''}
         """;
 
     private static final String EXTEND = HELPERS + """
@@ -197,7 +198,7 @@ public final class RedisQueueStore implements QueueStore {
     @Override
     public boolean add(NewJob j) {
         return (Long) run(ADD, j.queue(), j.id(), j.payload(), Integer.toString(j.priority()), Integer.toString(j.maxAttempts()),
-            j.backoff(), ms(j.addedAt()), ms(j.runAt()), ms(j.addedAt())) == 1;
+            j.backoff(), ms(j.addedAt()), ms(j.runAt()), ms(j.addedAt()), j.trace() == null ? "" : j.trace()) == 1;
     }
 
     @Override
@@ -206,7 +207,7 @@ public final class RedisQueueStore implements QueueStore {
             return Optional.empty();
         }
         return Optional.of(new Claimed(queue, (String) job.get(0), (String) job.get(1), number(job.get(2)), number(job.get(3)),
-            (String) job.get(4), instant(job.get(5))));
+            (String) job.get(4), instant(job.get(5)), job.size() > 6 && !"".equals(job.get(6)) ? (String) job.get(6) : null));
     }
 
     @Override

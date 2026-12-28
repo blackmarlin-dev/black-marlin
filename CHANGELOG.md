@@ -5,6 +5,16 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Trace context on every hop (ADR 0076, phase 1):** each request continues a valid W3C
+  `traceparent` or starts a trace, and every hop the app makes carries it on: marlin-client
+  calls, the gateway, Kafka events (through the outbox too), gRPC calls, queue jobs and
+  webhooks. Consumers, workers and gRPC services continue it. `ctx.traceId()`, `ctx.spanId()`
+  and `TraceContext.current()` read it; JSON logs carry `trace_id` and `span_id`, text logs
+  `trace=` on warnings and 5xx lines, and audit events `traceId`. `marlin.tracing.enabled:
+  false` turns it off, and `marlin.tracing.response-header: true` adds `traceresponse`.
+  `X-Request-Id` is unchanged. **Changed:** problem+json bodies gain `traceId`. **Upgrade:** an
+  app with a queue on Postgres runs `marlin add queue` again to get the
+  `marlin_queue_trace` migration; until then jobs run, each in a new trace.
 - **Tenants from subdomains (ADR 0077, phase 1):** `Tenants.fromSubdomain("shelf.app")` (and
   `MongoTenants.fromSubdomain`) makes `acme.shelf.app` tenant `acme`. Reserved names and the base
   domain have none, `acme.localhost` works in dev, and `X-Forwarded-Host` counts only from

@@ -118,6 +118,10 @@ idempotence, so a retry inside the client doesn't write the event twice.
 When the request has a tenant, it's sent in a `marlin-tenant` header. The consumer then runs for
 that tenant, so tenant-scoped repositories see the right rows.
 
+The event also carries the request's [trace](../techniques/tracing.md) in `traceparent` and
+`tracestate` headers, through the outbox too. The consumer continues it, so its log lines share
+the publisher's `trace_id`.
+
 ### Inside a transaction: the outbox
 
 An event published inside a transaction should go out only if the transaction commits. Otherwise

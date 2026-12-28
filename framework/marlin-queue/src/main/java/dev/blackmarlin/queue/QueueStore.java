@@ -26,13 +26,33 @@ public interface QueueStore {
         }
     }
 
-    /** A job to add. */
+    /**
+     * A job to add.
+     *
+     * @param trace the trace it was added in, as {@code traceparent}, then a space and the
+     *              {@code tracestate} when there is one (ADR 0076); {@code null} outside a trace
+     */
     record NewJob(String queue, String id, String payload, int priority, int maxAttempts, String backoff,
-                  Instant runAt, Instant addedAt) {
+                  Instant runAt, Instant addedAt, String trace) {
+
+        public NewJob(String queue, String id, String payload, int priority, int maxAttempts, String backoff,
+                      Instant runAt, Instant addedAt) {
+            this(queue, id, payload, priority, maxAttempts, backoff, runAt, addedAt, null);
+        }
     }
 
-    /** A job a worker has claimed; {@code attempt} counts this one. */
-    record Claimed(String queue, String id, String payload, int attempt, int maxAttempts, String backoff, Instant addedAt) {
+    /**
+     * A job a worker has claimed; {@code attempt} counts this one.
+     *
+     * @param trace the trace it was added in, as {@link NewJob#trace()} stores it; {@code null} when
+     *              it was added outside one or the store doesn't keep it
+     */
+    record Claimed(String queue, String id, String payload, int attempt, int maxAttempts, String backoff, Instant addedAt,
+                   String trace) {
+
+        public Claimed(String queue, String id, String payload, int attempt, int maxAttempts, String backoff, Instant addedAt) {
+            this(queue, id, payload, attempt, maxAttempts, backoff, addedAt, null);
+        }
     }
 
     /** A job as the Dev UI shows it. */

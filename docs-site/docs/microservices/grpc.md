@@ -167,6 +167,8 @@ public class Orders {
 
 - Callers sign in as they do over HTTP: the `authorization` metadata carries the bearer token,
   and the app's authenticator reads it.
+- Calls carry the caller's [trace](../techniques/tracing.md) in `traceparent` metadata, and the
+  service continues it, as a route does.
 - A `@Permission` rule reads the request message, so a rule implements `Rule<UpdateOrder>`. An rpc
   that streams its requests has no single message to read, so a rule on one fails the build.
   Check the caller inside the method instead, through `GrpcContext.caller()`.

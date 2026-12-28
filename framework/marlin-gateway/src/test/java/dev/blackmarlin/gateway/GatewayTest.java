@@ -153,6 +153,18 @@ class GatewayTest {
     }
 
     @Test
+    void theGatewayIsAHopOfTheCallersTrace() {
+        try (TestApp app = gateway()) {
+            TestResponse response = app.client().withHeader("traceparent",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01").get("/api/orders/1");
+            assertEquals(201, response.status());
+            String sent = headers.get("traceparent").getFirst();
+            assertTrue(sent.startsWith("00-4bf92f3577b34da6a3ce929d0e0e4736-") && sent.endsWith("-01"), sent);
+            assertFalse(sent.contains("00f067aa0ba902b7"), "the service's parent is the gateway's span, not the caller's");
+        }
+    }
+
+    @Test
     void theAppsOwnRoutesAndFrameworkPathsStayLocal() {
         try (TestApp app = gateway("marlin.gateway.routes.everything.path", "/**",
             "marlin.gateway.routes.everything.to", upstreamUrl, "marlin.gateway.routes.everything.access", "public",

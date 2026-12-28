@@ -69,6 +69,21 @@ class KafkaAppTest {
     }
 
     @Test
+    void aConsumerContinuesTheTraceTheEventWasPublishedIn() throws Exception {
+        dev.blackmarlin.core.tracing.TraceContext trace = dev.blackmarlin.core.tracing.TraceContext.continued(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", null).orElseThrow();
+        UUID id = UUID.randomUUID();
+        dev.blackmarlin.core.tracing.TraceContext.runIn(trace, () -> {
+            events.publish(new OrderPlaced(id, "ada", 1250));
+            return null;
+        });
+        Billing.Seen seen = next(s -> s.event() instanceof OrderPlaced o && o.orderId().equals(id));
+        assertEquals(trace.traceparent(), seen.context().headers().get("traceparent"));
+        assertEquals(trace.traceId(), seen.trace().traceId(), "the consumer runs in the publisher's trace");
+        assertEquals(trace.spanId(), seen.trace().parentId(), "as a new span under the publisher's");
+    }
+
+    @Test
     void aPublishedEventReachesItsConsumer() throws Exception {
         UUID id = UUID.randomUUID();
         events.publish(new OrderPlaced(id, "ada", 1250));

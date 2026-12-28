@@ -120,6 +120,27 @@ public interface Context {
     String requestId();
 
     /**
+     * This request's place in a W3C trace (ADR 0076): a valid incoming {@code traceparent}
+     * continued, with a new span for this hop, or a trace this request started. marlin-client,
+     * Kafka, gRPC and the queue send it on.
+     *
+     * @return the context, or {@code null} with {@code marlin.tracing.enabled: false}
+     */
+    dev.blackmarlin.core.tracing.TraceContext trace();
+
+    /** The trace id: 32 hex characters shared by every hop of one action, or {@code null} with tracing off. */
+    default String traceId() {
+        var trace = trace();
+        return trace == null ? null : trace.traceId();
+    }
+
+    /** This hop's span id: 16 hex characters, or {@code null} with tracing off. */
+    default String spanId() {
+        var trace = trace();
+        return trace == null ? null : trace.spanId();
+    }
+
+    /**
      * The whole request body. A body over {@code marlin.server.max-body-size} (10MB by default)
      * fails with 413.
      */

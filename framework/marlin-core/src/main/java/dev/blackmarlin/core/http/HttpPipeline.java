@@ -52,6 +52,9 @@ public final class HttpPipeline implements RequestDispatcher {
         this.readWatch = config == null ? ReadWatch.NONE : ReadWatch.from(config);
         this.compression = Compression.from(config);
         this.etags = config == null || config.getBoolean(ETags.ENABLED, true);
+        this.tracing = config == null || config.getBoolean(dev.blackmarlin.core.tracing.TraceContext.ENABLED, true);
+        this.traceResponse = config != null && config.getBoolean(dev.blackmarlin.core.tracing.TraceContext.RESPONSE_HEADER,
+            false);
         this.databaseRetryAfter = String.valueOf(Math.max(1, (config == null ? java.time.Duration.ofSeconds(5)
             : config.getDuration(DATABASE_RETRY_AFTER, java.time.Duration.ofSeconds(5))).toSeconds()));
     }
@@ -66,6 +69,8 @@ public final class HttpPipeline implements RequestDispatcher {
 
     private final ReadWatch readWatch;
     private final Compression compression;
+    private final boolean tracing;
+    private final boolean traceResponse;
     private final boolean etags;
 
     /**
@@ -171,6 +176,8 @@ public final class HttpPipeline implements RequestDispatcher {
         try {
             long started = System.nanoTime();
             DefaultContext ctx = new DefaultContext(exchange, config, proxies);
+            ctx.tracing = tracing;
+            ctx.traceResponse = traceResponse;
             ctx.views = views;
             ctx.readWatch = readWatch;
             ctx.compression = compression;
@@ -221,6 +228,7 @@ public final class HttpPipeline implements RequestDispatcher {
     public <T> T call(Exchange exchange, java.util.concurrent.Callable<T> work) throws Exception {
         inFlight.incrementAndGet();
         DefaultContext ctx = new DefaultContext(exchange, config, proxies);
+        ctx.tracing = tracing;
         try {
             ctx.views = views;
             ctx.readWatch = readWatch;
@@ -286,7 +294,7 @@ public final class HttpPipeline implements RequestDispatcher {
         }
         int status = ctx.finalStatus();
         REQUESTS.log(level, (Object) new RequestLog(ctx.rawMethod(), ctx.path(), status,
-            System.nanoTime() - since, status < 500 ? ctx.problemDetail : null, ctx.requestId()));
+            System.nanoTime() - since, status < 500 ? ctx.problemDetail : null, ctx.requestId(), ctx.traceId()));
     }
 
     private void route(Context context) throws Exception {
@@ -427,6 +435,10 @@ public final class HttpPipeline implements RequestDispatcher {
 
     private static void send(DefaultContext ctx, int status, Map<String, Object> problem) {
         ctx.problemDetail = (String) problem.get("detail");
+        String traceId = ctx.traceId();
+        if (traceId != null) {
+            problem.put("traceId", traceId);   // a user's error report leads straight to the logs
+        }
         ctx.status(status);
         ctx.header("Content-Type", Problem.CONTENT_TYPE);
         ctx.json(problem);

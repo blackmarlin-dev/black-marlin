@@ -207,6 +207,13 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
                 ctx.header("Authorization").ifPresent(value -> sent.putIfAbsent("Authorization", List.of(value)));
             }
         });
+        // The trace goes on to the service called, from a request or a consumer or job that continued one (ADR 0076).
+        dev.blackmarlin.core.tracing.TraceContext.current().ifPresent(trace -> {
+            sent.putIfAbsent(dev.blackmarlin.core.tracing.TraceContext.TRACEPARENT, List.of(trace.traceparent()));
+            if (trace.traceState() != null) {
+                sent.putIfAbsent(dev.blackmarlin.core.tracing.TraceContext.TRACESTATE, List.of(trace.traceState()));
+            }
+        });
         sent.putAll(call.headers());
         Retry retries = call.retry() != null ? call.retry() : retry;
         Duration wait = call.timeout() != null ? call.timeout() : timeout;

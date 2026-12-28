@@ -31,21 +31,27 @@ class OwnErrorsTest {
         app.close();
     }
 
+    private static dev.blackmarlin.testing.TestClient traced() {
+        return app.client().withHeader("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+    }
+
     @Test
     void anErrorStatusAnswersAProblemOnARoute() {
-        TestResponse response = app.client().get("/orders/42");
+        TestResponse response = traced().get("/orders/42");
         assertEquals(404, response.status(), response.body());
         assertEquals("application/problem+json", response.header("Content-Type").orElse(""));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"Order not found\",\"status\":404,\"detail\":\"No order 42.\"}",
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"Order not found\",\"status\":404,\"detail\":\"No order 42.\","
+            + "\"traceId\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}",
             response.body());
     }
 
     @Test
     void aMapperShapesTheProblem() {
-        TestResponse response = app.client().post("/orders/pay", "");
+        TestResponse response = traced().post("/orders/pay", "");
         assertEquals(402, response.status(), response.body());
         assertEquals("{\"type\":\"https://acme.dev/errors/declined\",\"title\":\"Payment declined\",\"status\":402,"
-            + "\"detail\":\"The card was declined.\",\"retryAfter\":30}", response.body());
+            + "\"detail\":\"The card was declined.\",\"retryAfter\":30,"
+            + "\"traceId\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}", response.body());
     }
 
     @Test
