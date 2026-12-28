@@ -191,7 +191,8 @@ Phase 1 was built before launch (2026-12-28); the rest follow it.
   thread and back, not to proxying. Helidon's WebClient blocks on the caller's thread, but it
   keeps the query in a map, so parameters change order, and with `skipUriEncoding` it writes the
   decoded query, so `%20` ends the request line. A gateway has to pass the request target on as
-  sent, so `UpstreamClient` was written instead:
+  sent, so Marlin's own client was written instead. It is `dev.blackmarlin.client.Http1` in
+  marlin-client, which also sends `Http`'s `http://` calls (ADR 0018):
   - It blocks on the caller's virtual thread and writes the request target and headers as given.
     A path or header a filter set that could split the request (a space, CR or LF) is refused.
   - Connections are pooled per instance, newest first: `marlin.gateway.max-idle-connections`
@@ -206,8 +207,8 @@ Phase 1 was built before launch (2026-12-28); the rest follow it.
     502, logged with the rule.
   - The route's `timeout` now also bounds each pause while the answer streams, as NGINX's
     `proxy_read_timeout` does. Before, it covered only the wait for the headers.
-  - `UpstreamClientTest` covers it against an upstream that answers with exact bytes, and
-    `tests/fuzz` gains `UpstreamResponsesFuzzTest.responses`, in CI and the nightly run.
+  - `Http1Test` covers it against an upstream that answers with exact bytes, and `tests/fuzz`
+    gains `Http1ResponsesFuzzTest.responses`, in CI and the nightly run.
 - **Left for later phases:** HTTP/2 upstreams, `Forwarded` and `traceparent`, load balancing by
   least in flight, health-based rotation, retries, the circuit breaker, routes from the
   workspace, live route reload, metrics per route, and joining the hostile-input suite in

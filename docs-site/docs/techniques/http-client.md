@@ -5,8 +5,10 @@ title: HTTP client
 # HTTP client
 
 marlin-client calls other HTTP services. Declare an interface and Black Marlin writes the
-implementation at compile time, or build calls by hand with the fluent `Http` client. Both sit
-on `java.net.http`, so there's no extra HTTP library.
+implementation at compile time, or build calls by hand with the fluent `Http` client. Neither
+needs an extra HTTP library. Calls to `http://` addresses, such as your own services, go over
+HTTP/1.1 on the calling virtual thread. `https://` calls, and calls through a proxy, go through
+the JDK's `java.net.http`, with HTTP/2.
 
 ## Quick start
 

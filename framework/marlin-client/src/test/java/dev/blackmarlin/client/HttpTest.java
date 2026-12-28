@@ -395,4 +395,100 @@ class HttpTest {
         var e = assertThrows(HttpCallException.BadBody.class, () -> http.get("/broken").text());
         assertTrue(e.getMessage().contains("isn't valid gzip"), e.getMessage());
     }
+
+    // ---- http:// calls go over Http1, which behaves as java.net.http did
+
+    @Test
+    void redirectsAreFollowedAsJavaNetHttpDoes() throws Exception {
+        try (Http1Test.Upstream upstream = new Http1Test.Upstream((c, head) -> {
+            if (head.startsWith("POST /old ")) {
+                return "HTTP/1.1 302 Found\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n";
+            }
+            if (head.startsWith("POST /keep ")) {
+                return "HTTP/1.1 307 Temporary Redirect\r\nLocation: /kept\r\nContent-Length: 0\r\n\r\n";
+            }
+            if (head.startsWith("GET /loop")) {
+                return "HTTP/1.1 301 Moved\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n";
+            }
+            String line = head.substring(0, head.indexOf("\r\n"));
+            return "HTTP/1.1 200 OK\r\nContent-Length: " + line.length() + "\r\n\r\n" + line;
+        }); Http plain = Http.builder().baseUrl(upstream.uri().toString()).build()) {
+            assertEquals("GET /new HTTP/1.1", plain.post("/old").body(Map.of("a", 1)).send().text(),
+                "a 302 turns a POST into a GET");
+            assertEquals("POST /kept HTTP/1.1", plain.post("/keep").body(Map.of("a", 1)).send().text(), "a 307 keeps it");
+            assertEquals("{\"a\":1}", upstream.bodies.get(upstream.bodies.size() - 1), "with its body");
+            HttpCallException.Status looped = assertThrows(HttpCallException.Status.class,
+                () -> plain.get("/loop").retry(Retry.none()).send());
+            assertEquals(301, looped.status(), "after five hops, the redirect itself is the answer");
+        }
+    }
+
+    @Test
+    void headersTheClientWritesItselfAreRefusedWithTheFix() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> http.get("/repo").header("Host", "elsewhere").send());
+        assertTrue(e.getMessage().contains("the HTTP client sets it itself. Remove it."), e.getMessage());
+    }
+
+    @Test
+    void aPostAfterTheServiceClosedItsIdleConnectionGoesOnANewOne() throws Exception {
+        // Each connection answers once and then closes without saying so, as a service's idle timeout does.
+        try (Http1Test.Upstream upstream = new Http1Test.Upstream((c, head) ->
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" + Http1Test.Upstream.CLOSE_AFTER); Http plain = Http.builder().baseUrl(upstream.uri().toString()).build()) {
+            assertEquals("ok", plain.get("/first").send().text());
+            Thread.sleep(200);   // the service has closed the connection by now
+            assertEquals("ok", plain.post("/orders").body(Map.of("sku", "A-1")).send().text());
+            assertEquals(2, upstream.heads.size(), "the POST was sent once, on a second connection");
+        }
+    }
+
+    @Test
+    void theTimeoutBoundsTheWholeAnswerNotEachRead() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())) {
+            Thread.ofVirtual().start(() -> {
+                try (java.net.Socket socket = server.accept()) {
+                    socket.getInputStream().read(new byte[4096]);
+                    var out = socket.getOutputStream();
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    for (int i = 0; i < 20; i++) {
+                        out.write('x');
+                        out.flush();
+                        Thread.sleep(100);   // each byte well inside the timeout, the whole answer not
+                    }
+                } catch (Exception ignored) {
+                    // the client gave up
+                }
+            });
+            try (Http plain = Http.builder().baseUrl("http://127.0.0.1:" + server.getLocalPort()).build()) {
+                long began = System.nanoTime();
+                assertThrows(HttpCallException.Timeout.class,
+                    () -> plain.get("/drip").timeout(Duration.ofMillis(500)).retry(Retry.none()).send());
+                assertTrue(Duration.ofNanos(System.nanoTime() - began).toMillis() < 1500, "ended at the timeout");
+            }
+        }
+    }
+
+    @Test
+    void aStreamsTimeoutCoversOnlyTheWaitForItToBegin() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())) {
+            Thread.ofVirtual().start(() -> {
+                try (java.net.Socket socket = server.accept()) {
+                    socket.getInputStream().read(new byte[4096]);
+                    var out = socket.getOutputStream();
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na".getBytes(StandardCharsets.ISO_8859_1));
+                    out.flush();
+                    Thread.sleep(800);   // longer than the timeout, after the answer began
+                    out.write('b');
+                    out.flush();
+                    Thread.sleep(200);
+                } catch (Exception ignored) {
+                    // the client went away
+                }
+            });
+            try (Http plain = Http.builder().baseUrl("http://127.0.0.1:" + server.getLocalPort()).build();
+                 InputStream in = plain.get("/download").timeout(Duration.ofMillis(300)).retry(Retry.none()).stream()) {
+                assertEquals("ab", new String(in.readAllBytes(), StandardCharsets.ISO_8859_1));
+            }
+        }
+    }
 }

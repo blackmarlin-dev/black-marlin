@@ -34,8 +34,10 @@ import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 
 /**
- * An HTTP client for calling other services, on {@code java.net.http}. Build one per service and
- * share it: it keeps its connections open between calls.
+ * An HTTP client for calling other services. Build one per service and share it: it keeps its
+ * connections open between calls. Calls to {@code http://} go over HTTP/1.1 on the calling
+ * thread ({@link Http1}); {@code https://} and calls through a proxy go through
+ * {@code java.net.http}, with HTTP/2.
  *
  * <pre>{@code
  * Http github = Http.builder()
@@ -81,6 +83,12 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     private final List<Interceptor> interceptors;
     private final java.net.http.HttpClient.Version version;
     private final java.net.http.HttpClient client;
+    private final Http1 http1;
+    /** Whether the default proxy selector sends a host's calls direct, by host and port. */
+    private final Map<String, Boolean> direct = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Headers the client writes itself, as java.net.http does; the message for both paths names the fix. */
+    private static final Set<String> RESTRICTED = Set.of("connection", "content-length", "expect", "host", "upgrade");
+    private static final int MAX_REDIRECTS = 5;
 
     private Http(Builder b) {
         this.name = b.name;
@@ -107,6 +115,7 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
             builder.sslContext(b.sslContext);
         }
         this.client = builder.build();
+        this.http1 = new Http1(connectTimeout, Duration.ofSeconds(4), 256);
     }
 
     /** A client with the defaults and no base URL: calls pass full URLs. */
@@ -170,6 +179,7 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
 
     @Override
     public void close() {
+        http1.close();
         client.close();
     }
 
@@ -246,7 +256,8 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
                 if (instance != null) {
                     instances.eject(instance);
                 }
-                boolean neverSent = e.getCause() instanceof ConnectException || e.getCause() instanceof HttpConnectTimeoutException;
+                boolean neverSent = e.getCause() instanceof ConnectException || e.getCause() instanceof HttpConnectTimeoutException
+                    || e.getCause() instanceof Http1.ConnectFailed;
                 if (attempt < retries.retries() && (safe || neverSent)) {
                     pause(retries.backoff(attempt + 1), method, target, e.getMessage(), attempt + 1, retries);
                     continue;
@@ -298,6 +309,169 @@ public final class Http implements AutoCloseable, dev.blackmarlin.core.metrics.M
     }
 
     private Response transport(OutgoingRequest out, Duration wait, boolean streaming) {
+        if (plain(out.uri())) {
+            return plainTransport(out, wait, streaming);
+        }
+        return jdkTransport(out, wait, streaming);
+    }
+
+    /** An http:// call that goes direct, on HTTP/1.1: it goes on the calling thread. */
+    private boolean plain(URI uri) {
+        if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+            || (version != null && version != java.net.http.HttpClient.Version.HTTP_1_1)) {
+            return false;
+        }
+        ProxySelector selector = ProxySelector.getDefault();
+        if (selector == null) {
+            return true;
+        }
+        return direct.computeIfAbsent(uri.getHost() + ":" + uri.getPort(), k -> {
+            List<java.net.Proxy> proxies = selector.select(uri);
+            return proxies.isEmpty() || proxies.getFirst().type() == java.net.Proxy.Type.DIRECT;
+        });
+    }
+
+    /**
+     * Sends over {@link Http1}: blocking on this thread, following redirects as java.net.http's
+     * {@code Redirect.NORMAL} does, and unpacking gzip.
+     */
+    private Response plainTransport(OutgoingRequest out, Duration wait, boolean streaming) {
+        String method = out.method();
+        URI uri = out.uri();
+        byte[] body = out.body();
+        Map<String, List<String>> headers = new java.util.LinkedHashMap<>();
+        boolean gzip = true;
+        for (Map.Entry<String, List<String>> header : out.headers().entrySet()) {
+            String key = header.getKey().toLowerCase(java.util.Locale.ROOT);
+            if (RESTRICTED.contains(key)) {
+                throw new IllegalArgumentException("The header " + header.getKey() + " can't be set on " + method + " "
+                    + target(uri) + ": the HTTP client sets it itself. Remove it.");
+            }
+            gzip &= !key.equals("accept-encoding");
+            headers.put(header.getKey(), header.getValue());
+        }
+        // Asks for gzip and unpacks it, unless the caller chose an Accept-Encoding of their own (ADR 0052).
+        if (gzip) {
+            headers.put("Accept-Encoding", List.of("gzip"));
+        }
+        long deadline = System.nanoTime() + wait.toNanos();
+        for (int hops = 0; ; hops++) {
+            String target = target(uri);
+            String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+            String requestTarget = uri.getRawQuery() == null ? path : path + "?" + uri.getRawQuery();
+            Http1.Response response;
+            try {
+                response = http1.send(new Http1.Request(method, uri, requestTarget, headers,
+                    body == null ? null : new java.io.ByteArrayInputStream(body), body == null ? -1 : body.length, wait,
+                    deadline));
+            } catch (Http1.ConnectFailed e) {
+                if (e.getCause() instanceof java.net.SocketTimeoutException) {
+                    throw new HttpCallException.Timeout(method, target, name, connectTimeout, true, e);
+                }
+                throw new HttpCallException.Unreachable(method, target, name, e);
+            } catch (java.net.SocketTimeoutException e) {
+                throw new HttpCallException.Timeout(method, target, name, wait, false, e);
+            } catch (IOException e) {
+                throw failure(method, target, e, wait);
+            }
+            int status = response.status();
+            Optional<String> location = redirect(status, response.headers());
+            if (location.isPresent() && hops + 1 < MAX_REDIRECTS) {
+                URI next;
+                try {
+                    next = uri.resolve(URI.create(location.get()));
+                } catch (IllegalArgumentException e) {
+                    close(response);
+                    throw new HttpCallException.Unreachable(method, target, name,
+                        new IOException("it redirected to " + location.get() + ", which isn't a URL", e));
+                }
+                String scheme = next.getScheme() == null ? "" : next.getScheme();
+                if (scheme.equalsIgnoreCase(uri.getScheme()) || scheme.equalsIgnoreCase("https")) {
+                    close(response);
+                    String redirected = status == 303 || ((status == 301 || status == 302) && method.equals("POST"))
+                        ? "GET" : method;
+                    if (!redirected.equals(method)) {
+                        body = null;
+                    }
+                    method = redirected;
+                    uri = next;
+                    if (!plain(uri)) {
+                        Duration left = Duration.ofNanos(Math.max(1, deadline - System.nanoTime()));
+                        return jdkTransport(new OutgoingRequest(method, uri, out.headers(), body, out.attempt()), left, streaming);
+                    }
+                    continue;
+                }
+            }
+            Map<String, List<String>> received = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (Http1.Header header : response.headers()) {
+                received.computeIfAbsent(header.name(), k -> new ArrayList<>(1)).add(header.value());
+            }
+            boolean packed = gzip && gzipped(received);
+            try {
+                if (streaming) {
+                    response.withoutTimeout();   // the timeout covered the wait for the answer to begin, as stream() says
+                    return packed && response.length() != 0
+                        ? Response.streamed(status, unpacked(received), new java.util.zip.GZIPInputStream(response.body(), 8192))
+                        : Response.streamed(status, received, response.body());
+                }
+                byte[] bytes = readLimited(response, maxBody);
+                if (packed && bytes.length > 0) {
+                    return Response.of(status, unpacked(received), gunzip(bytes, maxBody));
+                }
+                return Response.of(status, received, bytes);
+            } catch (java.net.SocketTimeoutException e) {
+                close(response);
+                throw new HttpCallException.Timeout(method, target, name, wait, false, e);
+            } catch (IOException e) {
+                close(response);
+                throw failure(method, target, e, wait);
+            }
+        }
+    }
+
+    /** The Location of an answer java.net.http's {@code Redirect.NORMAL} follows. */
+    private static Optional<String> redirect(int status, List<Http1.Header> headers) {
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+            return Optional.empty();
+        }
+        for (Http1.Header header : headers) {
+            if (header.name().equalsIgnoreCase("Location")) {
+                return Optional.of(header.value());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static byte[] readLimited(Http1.Response response, long max) throws IOException {
+        if (response.length() > max) {
+            close(response);
+            throw new TooLarge(max);
+        }
+        try (InputStream in = response.body()) {
+            int expected = response.length() >= 0 ? (int) response.length() : 256;
+            ByteArrayOutputStream out = new ByteArrayOutputStream(expected);
+            byte[] chunk = new byte[8192];
+            long seen = 0;
+            for (int n; (n = in.read(chunk)) > 0; ) {
+                seen += n;
+                if (seen > max) {
+                    throw new TooLarge(max);
+                }
+                out.write(chunk, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static void close(Http1.Response response) {
+        try {
+            response.close();
+        } catch (IOException ignored) {
+            // the connection is being dropped anyway
+        }
+    }
+
+    private Response jdkTransport(OutgoingRequest out, Duration wait, boolean streaming) {
         String method = out.method();
         String target = target(out.uri());
         HttpRequest.Builder builder = HttpRequest.newBuilder(out.uri()).timeout(wait)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fuzzes the parsers Marlin runs on request input (ADR 0044), and the gateway's reader of upstream
-# answers (ADR 0066), with Jazzer, one target at a time.
+# Fuzzes the parsers Marlin runs on request input (ADR 0044), and the HTTP/1.1 reader of answers
+# under marlin-client and marlin-gateway (ADR 0066), with Jazzer, one target at a time.
 #
 #   scripts/fuzz.sh            # 30 seconds per target, as CI does on every build
 #   scripts/fuzz.sh 10m        # longer, as the nightly run does
@@ -22,7 +22,7 @@ targets=(
   core.http.HttpParsersFuzzTest.mediaTypes
   core.http.HttpParsersFuzzTest.forwardedFor
   core.json.JsonFuzzTest.requestBodies
-  gateway.UpstreamResponsesFuzzTest.responses
+  client.Http1ResponsesFuzzTest.responses
 )
 
 failed=()

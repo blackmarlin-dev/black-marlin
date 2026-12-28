@@ -50,3 +50,21 @@ client since Java 11.
 - Fixing the router while testing this: a literal segment now beats a parameter at the first
   position where two matching routes differ. Before, the first declared route won whenever both
   had parameters.
+
+## As built: http:// calls on Marlin's own HTTP/1.1 client (2026-12-29)
+- A profile under ADR 0088's suites showed `java.net.http` handing each call to its selector
+  thread and back, which cost more CPU than the call itself. `Http` now sends `http://` calls
+  that go direct (no proxy, no HTTP/2 asked for) through `dev.blackmarlin.client.Http1`, the
+  client written for marlin-gateway (ADR 0066), on the calling virtual thread.
+- `https://` calls, calls through a proxy and `version(HTTP_2)` stay on `java.net.http`, for TLS
+  and HTTP/2.
+- Behaviour is kept from `java.net.http`:
+  - redirects as `Redirect.NORMAL` (301/302 turn a POST into a GET, 303 is a GET, at most five
+    hops, never from https to http); a redirect to `https://` carries on through java.net.http;
+  - the same refusal, with the same message, for headers the client writes itself (`Host`,
+    `Connection`, `Content-Length`, `Expect`, `Upgrade`);
+  - the timeout bounds the whole call, or for `stream()`, the wait for the answer to begin;
+  - gzip asked for and unpacked, and the size limit, as before.
+- Pooled connections are dropped after 4 seconds idle. A call that isn't safe to repeat goes
+  only on a connection checked, without blocking, to be still open, since java.net.http's
+  selector used to notice a closed one.

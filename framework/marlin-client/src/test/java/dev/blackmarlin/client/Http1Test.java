@@ -1,4 +1,4 @@
-package dev.blackmarlin.gateway;
+package dev.blackmarlin.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -26,8 +26,8 @@ import java.util.function.BiFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** The gateway's HTTP/1.1 client against an upstream that answers with exact bytes. */
-class UpstreamClientTest {
+/** The HTTP/1.1 client under Http and marlin-gateway, against an upstream that answers with exact bytes. */
+class Http1Test {
 
     /**
      * An upstream on a raw socket: for each request on each connection, the script gets the
@@ -35,6 +35,9 @@ class UpstreamClientTest {
      * close the connection without answering.
      */
     static final class Upstream implements AutoCloseable {
+        /** Ends an answer after which the connection closes without saying so, as an idle timeout does. */
+        static final String CLOSE_AFTER = "\u0000close-after";
+
         final ServerSocket server;
         final List<String> heads = new CopyOnWriteArrayList<>();
         final List<String> bodies = new CopyOnWriteArrayList<>();
@@ -70,9 +73,13 @@ class UpstreamClientTest {
                     if (answer == null) {
                         return;
                     }
+                    boolean closeAfter = answer.endsWith(CLOSE_AFTER);
+                    if (closeAfter) {
+                        answer = answer.substring(0, answer.length() - CLOSE_AFTER.length());
+                    }
                     out.write(answer.getBytes(StandardCharsets.ISO_8859_1));
                     out.flush();
-                    if (answer.contains("Connection: close") || answer.startsWith("HTTP/1.0")) {
+                    if (closeAfter || answer.contains("Connection: close") || answer.startsWith("HTTP/1.0")) {
                         return;
                     }
                 }
@@ -140,7 +147,7 @@ class UpstreamClientTest {
     }
 
     private Upstream upstream;
-    private final UpstreamClient client = new UpstreamClient(Duration.ofSeconds(2), Duration.ofSeconds(30), 8);
+    private final Http1 client = new Http1(Duration.ofSeconds(2), Duration.ofSeconds(30), 8);
 
     @AfterEach
     void stop() throws IOException {
@@ -149,18 +156,18 @@ class UpstreamClientTest {
         }
     }
 
-    private UpstreamClient.Response get(String target) throws IOException {
+    private Http1.Response get(String target) throws IOException {
         return send("GET", target, Map.of(), null, -1);
     }
 
-    private UpstreamClient.Response send(String method, String target, Map<String, List<String>> headers, String body,
+    private Http1.Response send(String method, String target, Map<String, List<String>> headers, String body,
                                          long length) throws IOException {
         InputStream in = body == null ? null : new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
-        return client.send(new UpstreamClient.Request(method, upstream.uri(), target, headers, in, length,
+        return client.send(new Http1.Request(method, upstream.uri(), target, headers, in, length,
             Duration.ofSeconds(2)));
     }
 
-    private static String text(UpstreamClient.Response response) throws IOException {
+    private static String text(Http1.Response response) throws IOException {
         try (response) {
             return new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
         }
@@ -208,7 +215,7 @@ class UpstreamClientTest {
     @Test
     void aBodyClosedBeforeItsEndClosesTheConnection() throws Exception {
         upstream = new Upstream((c, head) -> ok("a longer body than is read"));
-        UpstreamClient.Response response = get("/");
+        Http1.Response response = get("/");
         assertEquals('a', response.body().read());
         response.close();
         assertEquals("a longer body than is read", text(get("/")));
@@ -260,7 +267,7 @@ class UpstreamClientTest {
     @Test
     void interimAnswersAreSkipped() throws Exception {
         upstream = new Upstream((c, head) -> "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n" + ok("final"));
-        UpstreamClient.Response response = get("/");
+        Http1.Response response = get("/");
         assertEquals(200, response.status());
         assertEquals("final", text(response));
     }
@@ -269,11 +276,11 @@ class UpstreamClientTest {
     void headersComeBackInOrderWithTheirNamesAsSent() throws Exception {
         upstream = new Upstream((c, head) -> "HTTP/1.1 201 Created\r\nSet-Cookie: a=1\r\nX-Thing:  spaced  \r\n"
             + "set-cookie: b=2\r\nContent-Length: 0\r\n\r\n");
-        UpstreamClient.Response response = get("/");
+        Http1.Response response = get("/");
         assertEquals(201, response.status());
         assertEquals(0, response.length());
-        assertEquals(List.of(new UpstreamClient.Header("Set-Cookie", "a=1"), new UpstreamClient.Header("X-Thing", "spaced"),
-            new UpstreamClient.Header("set-cookie", "b=2"), new UpstreamClient.Header("Content-Length", "0")),
+        assertEquals(List.of(new Http1.Header("Set-Cookie", "a=1"), new Http1.Header("X-Thing", "spaced"),
+            new Http1.Header("set-cookie", "b=2"), new Http1.Header("Content-Length", "0")),
             response.headers());
         assertEquals("", text(response));
     }
@@ -292,13 +299,13 @@ class UpstreamClientTest {
         cases.add(new String[] {"HTTP/1.1 2x0 OK\r\n\r\n", "isn't three digits"});
         cases.add(new String[] {"HTTP/1.1 101 Switching Protocols\r\n\r\n", "switched protocols"});
         cases.add(new String[] {"HTTP/1.1 200 OK\r\nX-A: a\u0001b\r\n\r\n", "control character"});
-        cases.add(new String[] {"HTTP/1.1 200 OK\r\nX-Big: " + "x".repeat(UpstreamClient.MAX_LINE) + "\r\n\r\n", "longer than"});
+        cases.add(new String[] {"HTTP/1.1 200 OK\r\nX-Big: " + "x".repeat(Http1.MAX_LINE) + "\r\n\r\n", "longer than"});
         for (String[] c : cases) {
             if (upstream != null) {
                 upstream.close();
             }
             upstream = new Upstream((n, head) -> c[0]);
-            UpstreamClient.InvalidResponse e = assertThrows(UpstreamClient.InvalidResponse.class, () -> text(get("/")), c[1]);
+            Http1.InvalidResponse e = assertThrows(Http1.InvalidResponse.class, () -> text(get("/")), c[1]);
             assertTrue(e.getMessage().contains(c[1]), e.getMessage());
         }
     }
@@ -306,7 +313,7 @@ class UpstreamClientTest {
     @Test
     void aBodyCutShortIsAnErrorNotATruncatedAnswer() throws Exception {
         upstream = new Upstream((c, head) -> "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nshort");
-        UpstreamClient.Response response = get("/");
+        Http1.Response response = get("/");
         assertThrows(java.io.EOFException.class, () -> response.body().readAllBytes());
     }
 
@@ -314,11 +321,11 @@ class UpstreamClientTest {
     void nothingAFilterSetsCanSplitTheRequest() {
         upstream = null;
         URI uri = URI.create("http://127.0.0.1:1");
-        assertThrows(IllegalArgumentException.class, () -> UpstreamClient.head(new UpstreamClient.Request("GET", uri,
+        assertThrows(IllegalArgumentException.class, () -> Http1.head(new Http1.Request("GET", uri,
             "/a b", Map.of(), null, -1, Duration.ofSeconds(1))));
-        assertThrows(IllegalArgumentException.class, () -> UpstreamClient.head(new UpstreamClient.Request("GET", uri,
+        assertThrows(IllegalArgumentException.class, () -> Http1.head(new Http1.Request("GET", uri,
             "/", Map.of("x-a", List.of("1\r\nX-Injected: 2")), null, -1, Duration.ofSeconds(1))));
-        assertThrows(IllegalArgumentException.class, () -> UpstreamClient.head(new UpstreamClient.Request("GET", uri,
+        assertThrows(IllegalArgumentException.class, () -> Http1.head(new Http1.Request("GET", uri,
             "/", Map.of("x a", List.of("1")), null, -1, Duration.ofSeconds(1))));
     }
 
@@ -332,15 +339,15 @@ class UpstreamClientTest {
             }
             return ok("late");
         });
-        assertThrows(SocketTimeoutException.class, () -> client.send(new UpstreamClient.Request("GET", upstream.uri(), "/",
+        assertThrows(SocketTimeoutException.class, () -> client.send(new Http1.Request("GET", upstream.uri(), "/",
             Map.of(), null, -1, Duration.ofMillis(300))));
 
         int port;
         try (ServerSocket free = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             port = free.getLocalPort();
         }
-        UpstreamClient.ConnectFailed e = assertThrows(UpstreamClient.ConnectFailed.class, () -> client.send(
-            new UpstreamClient.Request("GET", URI.create("http://127.0.0.1:" + port), "/", Map.of(), null, -1,
+        Http1.ConnectFailed e = assertThrows(Http1.ConnectFailed.class, () -> client.send(
+            new Http1.Request("GET", URI.create("http://127.0.0.1:" + port), "/", Map.of(), null, -1,
                 Duration.ofSeconds(1))));
         assertTrue(e.getMessage().contains("nothing accepted the connection"), e.getMessage());
     }

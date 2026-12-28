@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **marlin-client on the same HTTP/1.1 client (ADR 0018):** `Http` and `@HttpClient` calls to
+  `http://` addresses that go direct now run on the calling virtual thread, through the client
+  marlin-gateway uses, instead of `java.net.http`'s hand-offs. Redirects, refused headers,
+  timeouts, gzip and size limits behave as before. A call that can't be repeated, such as a
+  POST, goes only on a connection the service hasn't closed. `https://`, proxies and HTTP/2
+  stay on `java.net.http`.
 - **The gateway's own HTTP/1.1 client (ADR 0066):** marlin-gateway no longer proxies through the
   JDK `HttpClient`, which handed every request to another thread and back. Its client blocks on
   the caller's virtual thread, sends the path and query exactly as the caller did, pools

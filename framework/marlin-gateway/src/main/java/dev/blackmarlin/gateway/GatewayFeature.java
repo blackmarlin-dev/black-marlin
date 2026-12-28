@@ -7,6 +7,7 @@ import dev.blackmarlin.core.http.HttpMethod;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.http.Middleware;
 import dev.blackmarlin.core.http.TrustedProxies;
+import dev.blackmarlin.client.Http1;
 import dev.blackmarlin.core.spi.Feature;
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,7 +60,7 @@ public final class GatewayFeature implements Feature {
         }
         // Blocking on the caller's virtual thread: the JDK's HttpClient handed each request to its selector thread
         // and back, and most of a proxied request's CPU went on those hand-offs.
-        UpstreamClient http = new UpstreamClient(
+        Http1 http = new Http1(
             app.config().getDuration("marlin.gateway.connect-timeout", Duration.ofSeconds(5)),
             app.config().getDuration("marlin.gateway.idle-timeout", Duration.ofSeconds(4)),
             app.config().getInt("marlin.gateway.max-idle-connections", 256));
@@ -101,7 +102,7 @@ public final class GatewayFeature implements Feature {
         return null;
     }
 
-    private void proxy(MarlinApp app, UpstreamClient http, GatewayRoute route, Context ctx, long maxBody) throws Exception {
+    private void proxy(MarlinApp app, Http1 http, GatewayRoute route, Context ctx, long maxBody) throws Exception {
         GatewayExchange exchange = new GatewayExchange(route.name(), ctx, GatewayRoute.strip(ctx.rawPath(), route.stripPrefix()));
         Set<String> listed = connectionTokens(ctx);
         for (String name : ctx.headerNames()) {
@@ -186,7 +187,7 @@ public final class GatewayFeature implements Feature {
         return names;
     }
 
-    private static void send(UpstreamClient http, GatewayRoute route, GatewayExchange exchange, long maxBody) throws Exception {
+    private static void send(Http1 http, GatewayRoute route, GatewayExchange exchange, long maxBody) throws Exception {
         Context ctx = exchange.context();
         URI instance = route.upstream().pick(List.of());
         // The path and query go as the caller encoded them: re-encoding could change what the service reads.
@@ -195,12 +196,12 @@ public final class GatewayFeature implements Feature {
         long length = ctx.header("Content-Length").map(GatewayFeature::number).orElse(-1L);
         boolean decoded = encoded(ctx);
         InputStream body = body(ctx, exchange, maxBody, length, decoded);
-        UpstreamClient.Response response;
+        Http1.Response response;
         try {
             // A body the app decompressed goes chunked, since its length isn't known.
-            response = http.send(new UpstreamClient.Request(ctx.method().name(), instance, target, exchange.headers(), body,
+            response = http.send(new Http1.Request(ctx.method().name(), instance, target, exchange.headers(), body,
                 decoded ? -1 : length, route.timeout()));
-        } catch (UpstreamClient.ConnectFailed e) {
+        } catch (Http1.ConnectFailed e) {
             route.upstream().eject(instance);
             throw unreachable(route, instance, e.getMessage());
         } catch (SocketTimeoutException e) {
@@ -208,7 +209,7 @@ public final class GatewayFeature implements Feature {
                 + words(route.timeout()) + ". Raise " + GatewayRoute.PREFIX + route.name() + ".timeout, or find out why it's"
                 + " slow.");
             throw new HttpStatusException(504, route.upstream().service() + " didn't answer in time.");
-        } catch (UpstreamClient.InvalidResponse e) {
+        } catch (Http1.InvalidResponse e) {
             throw unreachable(route, instance, "its answer isn't valid HTTP/1.1: " + e.getMessage());
         } catch (IOException e) {
             for (Throwable cause = e; cause != null; cause = cause.getCause()) {
@@ -244,11 +245,11 @@ public final class GatewayFeature implements Feature {
         return ctx.header("Content-Encoding").filter(e -> !e.isBlank() && !e.equalsIgnoreCase("identity")).isPresent();
     }
 
-    private static void respond(Context ctx, UpstreamClient.Response response) throws Exception {
+    private static void respond(Context ctx, Http1.Response response) throws Exception {
         int status = response.status();
         ctx.status(status);
         Set<String> listed = new java.util.HashSet<>();
-        for (UpstreamClient.Header header : response.headers()) {
+        for (Http1.Header header : response.headers()) {
             if (header.name().equalsIgnoreCase("connection")) {
                 listed.addAll(tokens(List.of(header.value())));
             }
@@ -257,7 +258,7 @@ public final class GatewayFeature implements Feature {
         Map<String, String> folded = new java.util.LinkedHashMap<>();
         Map<String, String> names = new java.util.HashMap<>();
         String contentType = null;
-        for (UpstreamClient.Header header : response.headers()) {
+        for (Http1.Header header : response.headers()) {
             String key = header.name().toLowerCase(Locale.ROOT);
             if (NOT_FORWARDED.contains(key) || listed.contains(key)) {
                 continue;
