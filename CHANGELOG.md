@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Gateway tries another instance (ADR 0066):** when an instance refuses the connection, the
+  request goes to the next one, up to three, before the gateway answers 502. Nothing was sent,
+  so this holds for a POST too.
 - **Gateway routes from your apps (ADR 0066):** `marlin g app edge --features gateway
   --routes-to all` (or `marlin add gateway --routes-to orders,catalog`) writes the gateway's
   routes from the other apps' paths, methods and access, as config you can edit. Running it

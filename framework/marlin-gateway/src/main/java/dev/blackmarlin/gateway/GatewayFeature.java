@@ -32,6 +32,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class GatewayFeature implements Feature {
 
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.gateway");
+    /** Instances a request tries when connections are refused; each costs up to the connect timeout. */
+    static final int CONNECT_TRIES = 3;
     /** Hop-by-hop headers (RFC 9110, section 7.6.1), and those the HTTP client sets itself. */
     private static final Set<String> NOT_FORWARDED = Set.of("connection", "keep-alive", "proxy-authenticate",
         "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length",
@@ -189,21 +191,35 @@ public final class GatewayFeature implements Feature {
 
     private static void send(Http1 http, GatewayRoute route, GatewayExchange exchange, long maxBody) throws Exception {
         Context ctx = exchange.context();
-        URI instance = route.upstream().pick(List.of());
-        // The path and query go as the caller encoded them: re-encoding could change what the service reads.
-        URI uri = GatewayRoute.target(instance, exchange.path(), ctx.rawQuery());
-        String target = uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
         long length = ctx.header("Content-Length").map(GatewayFeature::number).orElse(-1L);
         boolean decoded = encoded(ctx);
         InputStream body = body(ctx, exchange, maxBody, length, decoded);
+        List<URI> tried = new ArrayList<>();
+        URI instance = route.upstream().pick(tried);
         Http1.Response response;
         try {
-            // A body the app decompressed goes chunked, since its length isn't known.
-            response = http.send(new Http1.Request(ctx.method().name(), instance, target, exchange.headers(), body,
-                decoded ? -1 : length, route.timeout()));
-        } catch (Http1.ConnectFailed e) {
-            route.upstream().eject(instance);
-            throw unreachable(route, instance, e.getMessage());
+            while (true) {
+                // The path and query go as the caller encoded them: re-encoding could change what the service reads.
+                URI uri = GatewayRoute.target(instance, exchange.path(), ctx.rawQuery());
+                String target = uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+                try {
+                    // A body the app decompressed goes chunked, since its length isn't known.
+                    response = http.send(new Http1.Request(ctx.method().name(), instance, target, exchange.headers(),
+                        body, decoded ? -1 : length, route.timeout()));
+                    break;
+                } catch (Http1.ConnectFailed e) {
+                    // Nothing was sent, so any request, a POST too, can go to another instance.
+                    route.upstream().eject(instance);
+                    tried.add(instance);
+                    URI next = tried.size() < CONNECT_TRIES ? route.upstream().pick(tried) : null;
+                    if (next == null || tried.contains(next)) {
+                        throw unreachable(route, tried, e.getMessage());
+                    }
+                    LOG.log(System.Logger.Level.INFO, route.upstream().service() + " at " + instance + ": "
+                        + e.getMessage() + "; trying " + next + ".");
+                    instance = next;
+                }
+            }
         } catch (SocketTimeoutException e) {
             LOG.log(System.Logger.Level.WARNING, route.upstream().service() + " at " + instance + " didn't answer within "
                 + words(route.timeout()) + ". Raise " + GatewayRoute.PREFIX + route.name() + ".timeout, or find out why it's"
@@ -303,7 +319,12 @@ public final class GatewayFeature implements Feature {
      * A 502 for the caller, who isn't told the upstream's address; the log has it, with the fix.
      */
     private static HttpStatusException unreachable(GatewayRoute route, URI instance, String why) {
-        LOG.log(System.Logger.Level.WARNING, "The gateway couldn't reach " + route.upstream().service() + " at " + instance
+        return unreachable(route, List.of(instance), why);
+    }
+
+    private static HttpStatusException unreachable(GatewayRoute route, List<URI> tried, String why) {
+        String at = tried.stream().map(URI::toString).collect(java.util.stream.Collectors.joining(", "));
+        LOG.log(System.Logger.Level.WARNING, "The gateway couldn't reach " + route.upstream().service() + " at " + at
             + ": " + why + ". Check that it's running and that " + GatewayRoute.PREFIX + route.name() + ".to points at it.");
         return new HttpStatusException(502, "The gateway couldn't reach " + route.upstream().service() + ".");
     }
