@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Tenants from subdomains (ADR 0077, phase 1):** `Tenants.fromSubdomain("shelf.app")` (and
+  `MongoTenants.fromSubdomain`) makes `acme.shelf.app` tenant `acme`. Reserved names and the base
+  domain have none, `acme.localhost` works in dev, and `X-Forwarded-Host` counts only from
+  trusted proxies. `.orClaim("tenant")` falls back to the token and refuses with 403 a caller
+  whose token names another tenant than the host. `.customDomains(lookup)` and `.knownBy(...)`
+  are cached, misses included, and unknown tenants answer 404 without saying whether they
+  exist. `.allowCrossTenant(role)` is audited. **Changed:** a CORS wildcard such as
+  `https://*.example.com` now matches one label only, not `a.b.example.com`.
 - **API gateway (ADR 0066, phase 1):** `marlin add gateway` (or `marlin new edge --features
   gateway`) makes an app a gateway. Routes under `marlin.gateway.routes` match a path and
   methods and go to a URL or a service name, with `strip-prefix`, a timeout, and an access rule

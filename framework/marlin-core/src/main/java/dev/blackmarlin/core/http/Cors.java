@@ -36,12 +36,19 @@ public final class Cors implements Middleware {
     private static final List<String> DEFAULT_EXPOSED = List.of("X-Request-Id", "Location", "Retry-After",
         "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Idempotent-Replayed", "WWW-Authenticate");
 
-    /** {@code https://*.example.com}: any subdomain of example.com over that scheme and port. */
+    /**
+     * {@code https://*.example.com}: one label under example.com, such as {@code acme.example.com},
+     * over that scheme and port. Not {@code a.b.example.com}, and never {@code evilexample.com}.
+     */
     private record Wildcard(String scheme, String suffix, String port) {
         boolean matches(String origin) {
             var m = ORIGIN.matcher(origin);
-            return m.matches() && m.group(2) == null && m.group(1).equals(scheme)
-                && m.group(3).endsWith("." + suffix) && java.util.Objects.equals(m.group(5), port);
+            if (!m.matches() || m.group(2) != null || !m.group(1).equals(scheme) || !java.util.Objects.equals(m.group(5), port)) {
+                return false;
+            }
+            String host = m.group(3);
+            int label = host.length() - suffix.length() - 1;
+            return label > 0 && host.endsWith("." + suffix) && host.lastIndexOf('.', label - 1) < 0;
         }
     }
 

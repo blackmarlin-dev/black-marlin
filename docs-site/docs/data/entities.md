@@ -370,6 +370,8 @@ without the claim gets a 403 too.
 - Full-SQL `@Query` methods must filter themselves with `tenant_id = :tenant`, or say
   `@Query(value = "...", acrossTenants = true)`, which then only runs inside `acrossTenants`. The
   build fails otherwise. Condition-only `@Query` methods get the filter added.
+- For a tenant per host, such as `acme.shelf.app`, use `Tenants.fromSubdomain("shelf.app")`:
+  see [Tenants from subdomains](tenants-from-subdomains.md).
 
 ## Testing
 

@@ -26,7 +26,7 @@ which setting to change.
 
 | Key | Default |
 | --- | --- |
-| `origins` | None: CORS is off. Exact origins, `https://*.example.com` for subdomains, or `*` for any |
+| `origins` | None: CORS is off. Exact origins, `https://*.example.com` for one label under example.com (`acme.example.com`, not `a.b.example.com`), or `*` for any |
 | `credentials` | `false`. `true` lets pages send cookies; needs listed origins, not `*` |
 | `methods` | GET, HEAD, POST, PUT, PATCH, DELETE |
 | `headers` | Content-Type, Authorization, Idempotency-Key, X-CSRF-Token, X-Request-Id |

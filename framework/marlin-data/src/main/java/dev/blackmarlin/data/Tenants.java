@@ -1,6 +1,7 @@
 package dev.blackmarlin.data;
 
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.access.TenantHosts;
 import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
@@ -33,10 +34,21 @@ public final class Tenants implements dev.blackmarlin.core.spi.DataScope {
 
     private final Function<Context, Optional<String>> resolver;
     private final String description;
+    /** Set for tenants from the host, which the fluent methods below refine. */
+    private final TenantHosts hosts;
 
     private Tenants(Function<Context, Optional<String>> resolver, String description) {
+        this(resolver, description, null);
+    }
+
+    private Tenants(Function<Context, Optional<String>> resolver, String description, TenantHosts hosts) {
         this.resolver = resolver;
         this.description = description;
+        this.hosts = hosts;
+    }
+
+    private static Tenants of(TenantHosts hosts) {
+        return new Tenants(hosts::resolve, hosts.description(), hosts);
     }
 
     /**
@@ -63,6 +75,85 @@ public final class Tenants implements dev.blackmarlin.core.spi.DataScope {
     }
 
     /**
+     * The tenant from the request's host: {@code acme} for {@code acme.shelf.app} (ADR 0077). The
+     * base domain itself and reserved names ({@code www}, {@code api}, {@code app}, {@code admin},
+     * {@code static}, {@code mail}) have no tenant. In the {@code dev} profile
+     * {@code acme.localhost} works too. Add {@link #orClaim} so a signed-in caller's tenant must
+     * match the host's.
+     *
+     * <pre>{@code
+     * return Tenants.fromSubdomain("shelf.app").orClaim("tenant");
+     * }</pre>
+     *
+     * @param bases base domains, beside any in {@code marlin.tenants.subdomain.base}
+     * @return the tenants
+     */
+    public static Tenants fromSubdomain(String... bases) {
+        return of(TenantHosts.fromSubdomain(bases));
+    }
+
+    /**
+     * Uses the caller's claim when the host has no tenant (such as {@code api.shelf.app}), and
+     * refuses with 403 a caller whose claim names another tenant than the host.
+     *
+     * @param claim the claim, such as {@code tenant}
+     * @return the tenants
+     */
+    public Tenants orClaim(String claim) {
+        return of(hosts("orClaim").orClaim(claim));
+    }
+
+    /**
+     * Names under the base domain that are never tenants, in place of the defaults.
+     *
+     * @param names the reserved names
+     * @return the tenants
+     */
+    public Tenants reserved(String... names) {
+        return of(hosts("reserved").reserved(names));
+    }
+
+    /**
+     * Whole hosts of tenants, such as {@code books.acme.com}, looked up by the function and kept
+     * for {@code marlin.tenants.subdomain.cache} (60 seconds), misses included.
+     *
+     * @param lookup the tenant of a host, or empty
+     * @return the tenants
+     */
+    public Tenants customDomains(Function<String, Optional<String>> lookup) {
+        return of(hosts("customDomains").customDomains(lookup));
+    }
+
+    /**
+     * Which subdomains are tenants; others answer 404 without saying whether the tenant exists.
+     *
+     * @param exists whether a tenant id exists
+     * @return the tenants
+     */
+    public Tenants knownBy(java.util.function.Predicate<String> exists) {
+        return of(hosts("knownBy").knownBy(exists));
+    }
+
+    /**
+     * Lets callers with this role use any tenant's host, each request recorded as a
+     * {@code tenancy.cross-tenant} audit event.
+     *
+     * @param role the role, such as {@code operator}
+     * @return the tenants
+     */
+    public Tenants allowCrossTenant(String role) {
+        return of(hosts("allowCrossTenant").allowCrossTenant(role));
+    }
+
+    private TenantHosts hosts(String method) {
+        if (hosts == null) {
+            throw new IllegalStateException(method + "(...) refines tenants from the host, so it goes after"
+                + " Tenants.fromSubdomain(...), as in Tenants.fromSubdomain(\"shelf.app\")." + method + "(...).");
+        }
+        return hosts;
+    }
+
+    /**
      * The tenant generated queries filter by, or {@code null} inside {@link #acrossTenants}.
      *
      * @return the tenant id as text
@@ -85,7 +176,7 @@ public final class Tenants implements dev.blackmarlin.core.spi.DataScope {
                 + " tenants.runAs(tenantId, () -> ...), or use tenants.acrossTenants(reason, () -> ...) to work on every tenant.",
                 null);
         }
-        return resolver.apply(ctx.get()).orElseThrow(() -> new HttpStatusException(403,
+        return resolver.apply(ctx.get()).orElseThrow(() -> hosts != null ? hosts.noTenant() : new HttpStatusException(403,
             "This request has no tenant, so tenant-scoped data can't be used. The tenant comes from " + description + "."));
     }
 

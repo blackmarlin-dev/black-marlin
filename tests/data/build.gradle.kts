@@ -13,3 +13,8 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testRuntimeOnly(libs.postgresql)
 }
+
+tasks.named<Test>("test") {
+    // SubdomainTenancyTest sends Host headers, which the JDK's HttpClient sets itself unless allowed.
+    systemProperty("jdk.httpclient.allowRestrictedHeaders", "host")
+}
