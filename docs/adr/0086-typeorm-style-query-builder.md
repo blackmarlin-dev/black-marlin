@@ -1,6 +1,6 @@
 # 0086. A query builder with TypeORM's syntax, checked at build time
 
-**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0085](0085-typed-query-builder.md)
+**Status:** Built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0085](0085-typed-query-builder.md)
 
 ## Context
 NestJS developers moving to Java (one of the vision's three audiences) know TypeORM's
@@ -211,7 +211,7 @@ it.
 - Tests on Postgres in `tests/data` (`QueryBuilderTest`, and the tenant filter in `TenancyTest`);
   page "Query builder (TypeORM syntax)".
 
-## Phase 3 as built, so far (2026-12-28)
+## Phase 3 as built (2026-12-28)
 - The build checks of section 3, in `BuilderChecks`, which `QueryChecks` runs: every string a
   builder method takes is a constant (a literal, a `static final` string, or a sum of them), and
   reads as the runtime reads it. A chain written in one expression from `createQueryBuilder` is
@@ -227,7 +227,9 @@ it.
   `QueryTokensCopyTest` fails when the copies differ in more than the package line.
 - A column inside an aggregate, as in `count(user.id) > :n`, isn't what a value is compared with,
   so `:n` is bound as given and isn't type-checked against `user.id`.
-- Not built yet: `marlin db sync` checking each chain against Postgres. It needs the plugin to
-  write a chain's SQL at build time, which means the table and column names and most of
-  `Select`'s rendering, then a pass through the CLI and `db/schema.json` as `@Query` has.
+- Moved to after launch (the user's decision, 2026-12-28): `marlin db sync` checking each chain
+  against Postgres. It needs the plugin to write a chain's SQL at build time, which means the
+  table and column names and most of `Select`'s rendering, then a pass through the CLI and
+  `db/schema.json` as `@Query` has. Until then, a SQL function or operator a string misspells
+  fails when the query runs.
 
