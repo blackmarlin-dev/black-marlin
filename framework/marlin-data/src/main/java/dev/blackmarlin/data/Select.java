@@ -19,7 +19,15 @@ import java.util.function.Supplier;
  *     .list();
  *
  * Slice<Order> slice = orders.select().orderBy(Order_.createdAt.desc()).slice(20, cursor);
+ *
+ * List<Order> nigerian = orders.select()
+ *     .join(Order_.customer)
+ *     .where(Order_.customer.country.eq("NG"))
+ *     .list();
  * }</pre>
+ *
+ * <p>{@link #join} and {@link #leftJoin} follow a generated {@link Relation}; its properties then
+ * work in {@code where} and {@code orderBy}. Each root row comes back once, whatever the joins.
  *
  * <p>Results are always ordered, with the id last, so pages never overlap. A tenant-scoped entity
  * is filtered by the current tenant, and one with {@link DeletedAt} skips deleted rows unless
@@ -28,9 +36,25 @@ import java.util.function.Supplier;
  */
 public final class Select<E> {
 
+    /**
+     * Loads result shapes for rows, as the repository's {@code details(rows)} methods do. Generated
+     * repositories pass one.
+     */
+    @FunctionalInterface
+    public interface Shapes<E> {
+        /** The rows as {@code shape}s, in their order; fails when the repository has no such shape. */
+        List<?> load(Class<?> shape, List<E> rows);
+    }
+
+    private record Join<E>(Relation<E, ?> relation, boolean left) {
+    }
+
     private final Db db;
     private final TableModel<E> model;
     private final Supplier<Object> tenant;
+    private final Supplier<String> scope;
+    private final Shapes<E> shapes;
+    private final List<Join<E>> joins = new ArrayList<>();
     private Condition<E> where = Condition.always();
     private final List<Ordering<E>> orders = new ArrayList<>();
     private Integer limit;
@@ -44,11 +68,95 @@ public final class Select<E> {
      *               supplier itself is {@code null} when the entity has no {@code @TenantId}
      */
     public Select(Db db, TableModel<E> model, Supplier<Object> tenant) {
+        this(db, model, tenant, null, null);
+    }
+
+    /**
+     * Called by generated repositories.
+     *
+     * @param tenant the current tenant's id as the column holds it, as above
+     * @param scope  the current tenant as {@code Tenants.scope()} gives it, for joined tables that
+     *               are tenant-scoped; {@code null} when the repository has no {@code Tenants}
+     * @param shapes the repository's result shapes, for {@link #into}, or {@code null}
+     */
+    public Select(Db db, TableModel<E> model, Supplier<Object> tenant, Supplier<String> scope, Shapes<E> shapes) {
         this.db = db;
         this.model = model;
         this.tenant = tenant;
+        this.scope = scope;
+        this.shapes = shapes;
     }
 
+    /**
+     * Joins the related table, so the relation's properties can be used in {@link #where} and
+     * {@link #orderBy}. Rows without a related row are left out; {@link #leftJoin} keeps them.
+     */
+    public Select<E> join(Relation<E, ?> relation) {
+        return addJoin(relation, false);
+    }
+
+    /** Joins the related table, keeping rows that have no related row: its properties read as null. */
+    public Select<E> leftJoin(Relation<E, ?> relation) {
+        return addJoin(relation, true);
+    }
+
+    private Select<E> addJoin(Relation<E, ?> relation, boolean left) {
+        for (Join<E> j : joins) {
+            if (j.relation() == relation) {
+                throw new IllegalStateException(relation + " is joined twice on this select. Join it once.");
+            }
+        }
+        if (relation.tenantColumn() != null && scope == null) {
+            throw new IllegalStateException(relation + " is tenant-scoped, but this select has no current tenant to filter it"
+                + " by. Use the repository's select(), which has one.");
+        }
+        joins.add(new Join<>(relation, left));
+        return this;
+    }
+
+    /**
+     * Loads each row as a result shape of the repository, such as {@code OrderDetails}: the same
+     * queries as {@code orders.details(rows)}, one per relation, never one per row.
+     */
+    public <S> Into<S> into(Class<S> shape) {
+        if (shapes == null) {
+            throw new IllegalStateException(model.entity() + "'s repository has no result shapes. Declare a record in it whose"
+                + " first component is the " + model.entity() + ", such as record " + model.entity() + "Details("
+                + model.entity() + " " + Character.toLowerCase(model.entity().charAt(0)) + model.entity().substring(1)
+                + ", ...).");
+        }
+        return new Into<>(shape);
+    }
+
+    /** This select's rows as result shapes, from {@link #into}. */
+    public final class Into<S> {
+
+        private final Class<S> shape;
+
+        private Into(Class<S> shape) {
+            this.shape = shape;
+        }
+
+        public List<S> list() {
+            return load(Select.this.list());
+        }
+
+        /** The first row in order. */
+        public Optional<S> first() {
+            return load(Select.this.first().stream().toList()).stream().findFirst();
+        }
+
+        /** One page by number, with the total. */
+        public Page<S> page(PageRequest request) {
+            Page<E> rows = Select.this.page(request);
+            return new Page<>(load(rows.items()), rows.page(), rows.size(), rows.total());
+        }
+
+        @SuppressWarnings("unchecked")
+        private List<S> load(List<E> rows) {
+            return (List<S>) shapes.load(shape, rows);
+        }
+    }
     /** Adds a condition; several calls must all hold. */
     public Select<E> where(Condition<E> condition) {
         where = where.and(condition);
@@ -105,9 +213,8 @@ public final class Select<E> {
     }
 
     public List<E> list() {
-        Object t = currentTenant();
         List<Object> params = new ArrayList<>();
-        String sql = "select " + model.columns() + " from " + model.table() + whereSql(where, t, params) + orderSql(keys());
+        String sql = "select " + columns() + " from " + model.table() + filtered(where, params) + orderSql(keys());
         if (limit != null) {
             sql += " limit ?";
             params.add(limit);
@@ -127,13 +234,16 @@ public final class Select<E> {
 
     public long count() {
         List<Object> params = new ArrayList<>();
-        String sql = "select count(*) from " + model.table() + whereSql(where, currentTenant(), params);
+        String sql = joins.isEmpty()
+            ? "select count(*) from " + model.table() + whereSql(where, params)
+            : "select count(*) from " + model.table() + " where " + root(model.id().column()) + " in (" + matching(where, params)
+                + ")";
         return db.queryOne(sql, row -> row.getLong(1), params.toArray()).orElseThrow();
     }
 
     public boolean exists() {
         List<Object> params = new ArrayList<>();
-        String sql = "select exists(select 1 from " + model.table() + whereSql(where, currentTenant(), params) + ")";
+        String sql = "select exists(select 1 from " + model.table() + joinSql(joins, params) + whereSql(where, params) + ")";
         return db.queryOne(sql, row -> row.getBoolean(1), params.toArray()).orElseThrow();
     }
 
@@ -163,10 +273,15 @@ public final class Select<E> {
             throw new IllegalStateException("slice() pages by cursor, so remove limit() and offset().");
         }
         List<Ordering<E>> keys = keys();
+        for (Ordering<E> key : keys) {
+            if (key.property().via() != null) {
+                throw new IllegalStateException("slice() pages by " + model.entity() + "'s own columns, but this select orders"
+                    + " by " + key.property() + ". Order by " + model.entity() + "'s columns, or use page().");
+            }
+        }
         Condition<E> condition = cursor == null ? where : where.and(after(keys, decode(keys, cursor)));
-        Object t = currentTenant();
         List<Object> params = new ArrayList<>();
-        String sql = "select " + model.columns() + " from " + model.table() + whereSql(condition, t, params) + orderSql(keys)
+        String sql = "select " + columns() + " from " + model.table() + filtered(condition, params) + orderSql(keys)
             + " limit ?";
         params.add(size + 1);
         List<E> rows = db.query(sql, model.mapper(), params.toArray());
@@ -188,10 +303,13 @@ public final class Select<E> {
         List<Object> params = new ArrayList<>();
         if (model.deletedColumn() != null) {
             withDeleted = false;
-            return db.update("update " + model.table() + " set " + model.deletedColumn() + " = now()"
-                + whereSql(where, currentTenant(), params), params.toArray());
         }
-        return db.update("delete from " + model.table() + whereSql(where, currentTenant(), params), params.toArray());
+        String rows = joins.isEmpty() ? whereSql(where, params)
+            : " where " + root(model.id().column()) + " in (" + matching(where, params) + ")";
+        if (model.deletedColumn() != null) {
+            return db.update("update " + model.table() + " set " + model.deletedColumn() + " = now()" + rows, params.toArray());
+        }
+        return db.update("delete from " + model.table() + rows, params.toArray());
     }
 
     // ------------------------------------------------------------------ SQL
@@ -200,24 +318,101 @@ public final class Select<E> {
         return tenant == null ? null : tenant.get();
     }
 
-    private String whereSql(Condition<E> condition, Object tenantValue, List<Object> params) {
+    /** The selected columns: as the model lists them, qualified by the table once there are joins. */
+    private String columns() {
+        if (joins.isEmpty()) {
+            return model.columns();
+        }
+        StringBuilder out = new StringBuilder();
+        for (String column : model.columns().split(", ")) {
+            out.append(out.isEmpty() ? "" : ", ").append(root(column));
+        }
+        return out.toString();
+    }
+
+    /** A column of the root table: qualified by the table once there are joins. */
+    private String root(String column) {
+        return joins.isEmpty() ? column : model.table() + "." + column;
+    }
+
+    /** A column a condition or ordering names; a relation's needs its join. */
+    private String column(Condition.Col c) {
+        if (c.via() == null) {
+            return root(c.column());
+        }
+        joined(c.via(), c);
+        return c.via().alias() + "." + c.column();
+    }
+
+    private Join<E> joined(Relation<?, ?> relation, Condition.Col c) {
+        for (Join<E> j : joins) {
+            if (j.relation() == relation) {
+                return j;
+            }
+        }
+        throw new IllegalStateException(c.describe() + " needs .join(" + relation + ") or .leftJoin(" + relation
+            + ") on this select.");
+    }
+
+    /**
+     * The joins and the where clause for a list: straight through when no join can repeat a
+     * root row; otherwise the to-one joins (for ordering) and {@code id in (...)} through every join.
+     */
+    private String filtered(Condition<E> condition, List<Object> params) {
+        if (joins.stream().allMatch(j -> j.relation().single())) {
+            return joinSql(joins, params) + whereSql(condition, params);
+        }
+        List<Join<E>> single = joins.stream().filter(j -> j.relation().single()).toList();
+        String outer = joinSql(single, params);
+        return outer + " where " + root(model.id().column()) + " in (" + matching(condition, params) + ")";
+    }
+
+    /** {@code select <id> from <table> <joins> where ...}: the ids of the rows that match. */
+    private String matching(Condition<E> condition, List<Object> params) {
+        String joined = joinSql(joins, params);
+        return "select " + root(model.id().column()) + " from " + model.table() + joined + whereSql(condition, params);
+    }
+
+    private String joinSql(List<Join<E>> list, List<Object> params) {
+        StringBuilder out = new StringBuilder();
+        for (Join<E> j : list) {
+            Relation<E, ?> r = j.relation();
+            out.append(j.left() ? " left join " : " join ").append(r.table()).append(' ').append(r.alias())
+                .append(" on ").append(r.alias()).append('.').append(r.targetColumn()).append(" = ").append(root(r.rootColumn()));
+            if (r.tenantColumn() != null) {
+                String current = scope.get();
+                if (current != null) {
+                    out.append(" and ").append(r.alias()).append('.').append(r.tenantColumn()).append(" = ?");
+                    params.add(r.tenant(current));
+                }
+            }
+            if (r.deletedColumn() != null) {
+                out.append(" and ").append(r.alias()).append('.').append(r.deletedColumn()).append(" is null");
+            }
+        }
+        return out.toString();
+    }
+
+    private String whereSql(Condition<E> condition, List<Object> params) {
+        Object tenantValue = currentTenant();
         boolean live = model.deletedColumn() != null && !withDeleted;
+        String sql = condition.isAlways() ? null : condition.render(this::column);
         if (!condition.isAlways()) {
             params.addAll(condition.params());
         }
         if (tenantValue == null && !live) {
-            return condition.isAlways() ? "" : " where " + condition.sql();
+            return sql == null ? "" : " where " + sql;
         }
         StringBuilder out = new StringBuilder(" where ");
-        if (!condition.isAlways()) {
-            out.append('(').append(condition.sql()).append(") and ");
+        if (sql != null) {
+            out.append('(').append(sql).append(") and ");
         }
         if (tenantValue != null) {
-            out.append(model.tenantColumn()).append(" = ? and ");
+            out.append(root(model.tenantColumn())).append(" = ? and ");
             params.add(tenantValue);
         }
         if (live) {
-            out.append(model.deletedColumn()).append(" is null and ");
+            out.append(root(model.deletedColumn())).append(" is null and ");
         }
         out.setLength(out.length() - " and ".length());
         return out.toString();
@@ -227,7 +422,14 @@ public final class Select<E> {
     private List<Ordering<E>> keys() {
         String id = model.id().column();
         for (Ordering<E> o : orders) {
-            if (o.property().column().equals(id)) {
+            Relation<?, ?> via = o.property().via();
+            if (via != null && !via.single()) {
+                throw new IllegalStateException("Can't order " + model.entity() + " by " + o.property() + ": one "
+                    + model.entity() + " has many. Order by " + model.entity() + "'s columns, or by a to-one relation's.");
+            }
+        }
+        for (Ordering<E> o : orders) {
+            if (o.property().via() == null && o.property().column().equals(id)) {
                 return orders;
             }
         }
@@ -237,11 +439,11 @@ public final class Select<E> {
         return keys;
     }
 
-    private static <E> String orderSql(List<Ordering<E>> keys) {
+    private String orderSql(List<Ordering<E>> keys) {
         StringBuilder out = new StringBuilder(" order by ");
         for (int i = 0; i < keys.size(); i++) {
             Ordering<E> k = keys.get(i);
-            out.append(i == 0 ? "" : ", ").append(k.property().column()).append(k.descending() ? " desc" : "");
+            out.append(i == 0 ? "" : ", ").append(column(k.property().col())).append(k.descending() ? " desc" : "");
         }
         return out.toString();
     }
@@ -257,29 +459,37 @@ public final class Select<E> {
             sameWay &= k.descending() == descending;
         }
         if (sameWay) {
-            StringBuilder sql = new StringBuilder("(");
+            List<Object> parts = new ArrayList<>();
+            parts.add("(");
             for (int i = 0; i < keys.size(); i++) {
-                sql.append(i == 0 ? "" : ", ").append(keys.get(i).property().column());
+                if (i > 0) {
+                    parts.add(", ");
+                }
+                parts.add(keys.get(i).property().col());
             }
-            sql.append(descending ? ") < (" : ") > (");
+            StringBuilder marks = new StringBuilder(descending ? ") < (" : ") > (");
             for (int i = 0; i < keys.size(); i++) {
-                sql.append(i == 0 ? "?" : ", ?");
+                marks.append(i == 0 ? "?" : ", ?");
             }
-            return new Condition<>(sql.append(')').toString(), values);
+            parts.add(marks.append(')').toString());
+            return Condition.of(parts, values);
         }
-        List<String> alternatives = new ArrayList<>();
+        List<Object> parts = new ArrayList<>();
         List<Object> params = new ArrayList<>();
+        parts.add("(");
         for (int i = 0; i < keys.size(); i++) {
-            List<String> parts = new ArrayList<>();
+            parts.add(i == 0 ? "(" : " or (");
             for (int j = 0; j < i; j++) {
-                parts.add(keys.get(j).property().column() + " = ?");
+                parts.add(keys.get(j).property().col());
+                parts.add(" = ? and ");
                 params.add(values.get(j));
             }
-            parts.add(keys.get(i).property().column() + (keys.get(i).descending() ? " < ?" : " > ?"));
+            parts.add(keys.get(i).property().col());
+            parts.add(keys.get(i).descending() ? " < ?)" : " > ?)");
             params.add(values.get(i));
-            alternatives.add("(" + String.join(" and ", parts) + ")");
         }
-        return new Condition<>("(" + String.join(" or ", alternatives) + ")", params);
+        parts.add(")");
+        return Condition.of(parts, params);
     }
 
     // ------------------------------------------------------------------ cursors

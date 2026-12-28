@@ -1,0 +1,123 @@
+package dev.blackmarlin.data;
+
+import java.util.function.Function;
+
+/**
+ * A relation of entity {@code E} to the rows of another table, generated into the metamodel as a
+ * path: {@code Order_.customer}, {@code Customer_.orders}. Join it on a {@link Select}, then filter
+ * or order by its properties, which are properties of {@code E}:
+ *
+ * <pre>{@code
+ * orders.select()
+ *     .join(Order_.customer)
+ *     .where(Order_.customer.country.eq("NG"))
+ *     .orderBy(Order_.customer.name.asc())
+ *     .list();
+ * }</pre>
+ *
+ * <p>A to-one relation ({@link #single()}) follows a foreign key to the related row's id, so a join
+ * never repeats a root row. Any other can, so {@code Select} filters through it and returns each
+ * root row once. The related table's tenant and soft-delete filters are part of the join.
+ *
+ * @param <E> the entity the query starts from
+ * @param <T> the related entity
+ */
+public class Relation<E, T> {
+
+    private final String owner;
+    private final String name;
+    private final String table;
+    private final String rootColumn;
+    private final String targetColumn;
+    private final boolean single;
+    private final String tenantColumn;
+    private final Function<String, Object> tenant;
+    private final String deletedColumn;
+
+    /**
+     * Called by the generated metamodel.
+     *
+     * @param owner         the metamodel, such as {@code Order_}, for messages
+     * @param name          the path, such as {@code customer}; also the join's alias
+     * @param table         the related table, such as {@code customers}
+     * @param rootColumn    the column on the root's table, such as {@code customer_id}, or its id
+     * @param targetColumn  the column on the related table, such as {@code id}, or {@code order_id}
+     * @param single        whether it follows a foreign key to the related row's id
+     * @param tenantColumn  the related table's {@code @TenantId} column, or {@code null}
+     * @param tenant        reads the current tenant into that column's type, or {@code null}
+     * @param deletedColumn the related table's {@code @DeletedAt} column, or {@code null}
+     */
+    protected Relation(String owner, String name, String table, String rootColumn, String targetColumn, boolean single,
+                       String tenantColumn, Function<String, Object> tenant, String deletedColumn) {
+        this.owner = owner;
+        this.name = name;
+        this.table = table;
+        this.rootColumn = rootColumn;
+        this.targetColumn = targetColumn;
+        this.single = single;
+        this.tenantColumn = tenantColumn;
+        this.tenant = tenant;
+        this.deletedColumn = deletedColumn;
+    }
+
+    /** A property of the related table, as a property of {@code E}. */
+    protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser) {
+        return new Property<>(this, propertyName, column, sqlType, parser, Function.identity());
+    }
+
+    /** A property of the related table whose values are sent through {@code binder}, such as a stored enum. */
+    protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser,
+                                                Function<? super V, ?> binder) {
+        return new Property<>(this, propertyName, column, sqlType, parser, binder);
+    }
+
+    /** A text column of the related table. */
+    protected final TextProperty<E> text(String propertyName, String column, String sqlType) {
+        return new TextProperty<>(this, propertyName, column, sqlType);
+    }
+
+    /** The path, such as {@code customer}. */
+    public String name() {
+        return name;
+    }
+
+    /** Whether a join never repeats a root row: a foreign key to the related row's id. */
+    public boolean single() {
+        return single;
+    }
+
+    String table() {
+        return table;
+    }
+
+    /** The join's alias, quoted, since a path may be a reserved word such as {@code user}. */
+    String alias() {
+        return '"' + name + '"';
+    }
+
+    String rootColumn() {
+        return rootColumn;
+    }
+
+    String targetColumn() {
+        return targetColumn;
+    }
+
+    String tenantColumn() {
+        return tenantColumn;
+    }
+
+    Object tenant(String scope) {
+        return tenant.apply(scope);
+    }
+
+    String deletedColumn() {
+        return deletedColumn;
+    }
+
+    /** {@code Order_.customer}. */
+    @Override
+    public String toString() {
+        return owner + "." + name;
+    }
+}

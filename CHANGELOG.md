@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`select()` joins through relation paths (ADR 0085, phase 1):** each relation of an entity is
+  a path in its metamodel, such as `Book_.author` and `Book_.chapters`, found from the
+  repository's result shapes, the foreign keys in `db/schema.json`, or (without that file) a
+  component such as `customerId`. `join` and `leftJoin` follow a path, and its properties (`Book_.author.name`)
+  filter and order like the entity's own. Each root row comes back once, even through a to-many
+  join; the joined table's tenant and soft-delete filters are part of the join; `count`,
+  `exists`, `page` and `delete` filter through the joins. `into(BookDetails.class)` loads a
+  result shape for the rows. A select without joins writes the same SQL as before.
+
 - **MCP servers deny by default, like routes (ADR 0006, amended):** `McpServer.mount(app, path)`
   registered its route without the app's access check, so a server mounted without a guard let
   anyone call every tool. `mount(app, path)` now needs a signed-in caller, `mount(app, path,

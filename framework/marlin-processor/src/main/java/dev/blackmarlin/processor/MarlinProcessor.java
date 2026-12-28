@@ -759,6 +759,7 @@ public final class MarlinProcessor extends AbstractProcessor {
         // without modules can create one with new Orders_Impl(db).
         TypeElement repositoryAnnotation = processingEnv.getElementUtils().getTypeElement(RepositoryGenerator.REPOSITORY);
         if (repositoryAnnotation != null) {
+            repositories().round(round.getElementsAnnotatedWith(repositoryAnnotation));
             for (Element element : round.getElementsAnnotatedWith(repositoryAnnotation)) {
                 seenRepositories.putIfAbsent(qualified(element), element);
                 if (element instanceof TypeElement type) {

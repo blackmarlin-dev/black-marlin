@@ -49,14 +49,15 @@ public final class EncryptedProperty<E, T> {
         if (value == null) {
             throw new IllegalArgumentException(name + ".eq(null) matches no rows; use isNull().");
         }
-        return new Condition<>(index + " = ?", java.util.List.of(Sql.index(json ? Sql.json(value) : value, where)));
+        return Condition.of(java.util.List.of(new Condition.Col(null, index, name), " = ?"),
+            java.util.List.of(Sql.index(json ? Sql.json(value) : value, where)));
     }
 
     public Condition<E> isNull() {
-        return new Condition<>(column + " is null", java.util.List.of());
+        return Condition.of(java.util.List.of(new Condition.Col(null, column, name), " is null"), java.util.List.of());
     }
 
     public Condition<E> isNotNull() {
-        return new Condition<>(column + " is not null", java.util.List.of());
+        return Condition.of(java.util.List.of(new Condition.Col(null, column, name), " is not null"), java.util.List.of());
     }
 }

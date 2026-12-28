@@ -120,6 +120,49 @@ A `Select` ends with `list()`, `first()`, `count()`, `exists()`, `page(PageReque
 `orderBy(Sort)` takes property names from a request, such as `?sort=total`, and answers 400 for an
 unknown one. Results are always ordered, with the id last, so pages never overlap.
 
+### Joins
+
+Each relation of an entity gets a path in its metamodel: `Book_.author` for the book's author,
+`Book_.chapters` for its chapters. Join the path, then use its properties like the entity's
+own:
+
+```java
+List<Book> adas = books.select()
+    .join(Book_.author)
+    .where(Book_.author.name.eq("Ada").and(Book_.title.startsWith("E")))
+    .orderBy(Book_.author.name.asc(), Book_.title.asc())
+    .list();
+```
+
+A path's properties belong to the entity the query starts from, so `where` can't be given a
+condition on a table the query doesn't reach, and two relations to one table stay apart:
+`Book_.author.name` and `Book_.editor.name`.
+
+- `join` leaves out rows without a related row; `leftJoin` keeps them, and the path's
+  properties read as null there.
+- A to-one path follows a foreign key to the related row's id. Any other path, such as
+  `Book_.chapters`, can match many rows for one book, and the query still returns each book
+  once. You can't order by such a path.
+- The joined table's tenant and soft-delete filters are part of the join, so a join never
+  reaches another tenant's rows or deleted ones.
+- `count()`, `exists()`, `page()` and `delete()` filter through the joins too.
+
+Paths come from what the build already knows: the relations in the repository's
+[result shapes](relations.md), named after their components; the foreign keys in
+`db/schema.json`; and, in an app without that file, a component such as `customerId` when the
+app has a `Customer` entity.
+
+To load the related rows as well, end with `into` and a result shape of the repository. It runs
+the shape's queries, one per relation, as `books.details(rows)` does:
+
+```java
+List<BookDetails> details = books.select()
+    .join(Book_.author)
+    .where(Book_.author.name.eq("Ada"))
+    .into(BookDetails.class)
+    .list();
+```
+
 ## Keyset pagination
 
 `page()` uses `OFFSET`, so Postgres reads and throws away every earlier row: page 1000 is slow,
@@ -243,6 +286,7 @@ class OrdersQueriesTest {
 | Derived queries, such as `findByStatus` | `find({ where: { status } })` | The same names, checked when you build |
 | `@Query` with JPQL, or `nativeQuery = true` | `query(sql)`, or `$queryRaw` | `@Query` with SQL, checked against Postgres by `marlin db sync` |
 | Specifications, the Criteria API or Querydsl | `QueryBuilder`, or Prisma's `where` objects | `select()` with the generated `Order_` properties |
+| `Join` in the Criteria API, or `join` in Querydsl | `leftJoin("order.customer", "customer")`, or Prisma's `include` | `join(Order_.customer)`, then `Order_.customer.name` |
 | `Pageable` and `Page` | `skip` and `take` | `PageRequest` and `Page`; `slice()` for keyset pages |
 | Hibernate statistics, or a library that counts queries | Logging every query | `@QueryBudget` and `QueryLog` |
 
@@ -285,6 +329,17 @@ BookmarksRepository.java:23: error: The @Query on BookmarksRepository.search isn
   db/schema.json yet, so its SQL hasn't been checked. Run `marlin db sync`, then commit
   db/schema.json.
 ```
+
+**A path without its join** fails when the query runs:
+
+```text
+java.lang.IllegalStateException: Book_.author.name needs .join(Book_.author) or
+.leftJoin(Book_.author) on this select.
+```
+
+**A condition on an entity the query doesn't start from** doesn't compile, since `where`
+takes conditions on the root: `orders.select().where(Customer_.country.eq("NG"))` is an
+`incompatible types` error. Join the relation and write `Order_.customer.country`.
 
 ## Related pages
 

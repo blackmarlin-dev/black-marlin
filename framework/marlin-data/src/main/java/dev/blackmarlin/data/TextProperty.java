@@ -10,6 +10,11 @@ public class TextProperty<E> extends Property<E, String> {
         super(name, column, sqlType, getter, Function.identity());
     }
 
+    /** A joined table's text column. */
+    TextProperty(Relation<E, ?> via, String name, String column, String sqlType) {
+        super(via, name, column, sqlType, Function.identity(), Function.identity());
+    }
+
     /** A LIKE pattern as written: {@code %} and {@code _} are wildcards. */
     public Condition<E> like(String pattern) {
         return compare("like", pattern);
@@ -35,6 +40,6 @@ public class TextProperty<E> extends Property<E, String> {
         if (value == null) {
             throw new NullPointerException("Can't compare " + name() + " with null: use " + name() + ".isNull().");
         }
-        return new Condition<>("lower(" + column() + ") = lower(?)", List.of(value));
+        return Condition.of(List.of("lower(", col(), ") = lower(?)"), List.of(value));
     }
 }
