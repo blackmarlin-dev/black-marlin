@@ -15,6 +15,7 @@ mod defaults;
 mod deploy;
 mod deployment;
 mod doctor;
+mod fields;
 mod generate;
 mod java;
 mod keys;
@@ -646,6 +647,16 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 return each_capability(&names, "remove", "removed", |name| deploy::remove_from_workspace(&root, name, dry_run)).map(Some);
             }
             let project = project::Project::find(dir.as_deref())?;
+            // `marlin remove field Transaction reference` takes components off a record (ADR 0070).
+            if names.first().is_some_and(|k| k.eq_ignore_ascii_case("field") || k.eq_ignore_ascii_case("fields")) {
+                let [_, record, fields @ ..] = names.as_slice() else {
+                    anyhow::bail!("`marlin remove field` takes the record and the fields, such as `marlin remove field Transaction reference`.");
+                };
+                if path.is_some() || no_check || yes {
+                    anyhow::bail!("`marlin remove field {record}` takes --dry-run and --force only.");
+                }
+                return generate::remove_fields(&project, record, fields, dry_run, force, force).map(Some);
+            }
             if let Some(kind) = names.first().filter(|k| recordtools::is_kind(k)) {
                 let [_, record] = names.as_slice() else {
                     anyhow::bail!("`marlin remove {kind}` takes the record's name, such as `marlin remove {kind} Order`.");

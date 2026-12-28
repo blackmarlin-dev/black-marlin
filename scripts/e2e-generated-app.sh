@@ -509,6 +509,37 @@ for line in ("  dev:\n    # The Dev UI at /_marlin.", "    enabled: true\n    da
     assert line in text, line
 PY
 
+step "marlin g with fields (ADR 0070): a resource, an entity with its migration and repository, a dto, a config and an enum; db sync checks the tables"
+cd "$work"
+"$marlin" new fields-api --db postgres >/dev/null
+# Fields with ?, () or <> are quoted: zsh and bash read them as patterns or redirects.
+(cd fields-api \
+  && "$marlin" g res transaction amount:decimal 'type:enum(DEPOSIT,WITHDRAWAL)' 'note:text?' 'reference:string(40):unique' email:email >/dev/null \
+  && "$marlin" g entity wallet balance:decimal 'currency:enum(NGN,USD)' 'tags:list<string>?' createdAt:instant version:long \
+       --migration --repo --builder --with --force >/dev/null \
+  && "$marlin" g dto create-wallet balance:decimal:required note:text:optional --force >/dev/null \
+  && "$marlin" g config payments gatewayUrl:url=https://pay.example.com timeout:duration=10s retries:int=3 --force >/dev/null \
+  && "$marlin" g enum currency-code ngn usd --force >/dev/null \
+  && ./gradlew --quiet build)
+grep -q 'tests="2" skipped="0" failures="0" errors="0"' fields-api/build/test-results/test/*TransactionsControllerTest.xml \
+  || { echo "error: the tests marlin g res wrote from the fields didn't pass" >&2; exit 1; }
+grep -q '@NotBlank @Size(max = 40) String reference' "$(find fields-api/src/main/java -name CreateTransactionRequest.java)" \
+  && grep -q 'implements WalletWith' "$(find fields-api/src/main/java -name Wallet.java)" \
+  && grep -q '@Default("10s") Duration timeout' "$(find fields-api/src/main/java -name PaymentsConfig.java)" \
+  && grep -q 'NGN,' "$(find fields-api/src/main/java -name CurrencyCode.java)" \
+  || { echo "error: marlin g didn't write the records from their fields" >&2; exit 1; }
+# The build compares each @Table record with the tables the migrations make.
+(cd fields-api && "$marlin" db sync >/dev/null && ./gradlew --quiet compileJava) \
+  || { echo "error: the migrations marlin g wrote from the fields don't match the records" >&2; exit 1; }
+# g field and remove field change the record and draft ALTER TABLE migrations to match.
+(cd fields-api && "$marlin" g field Wallet 'nickname:string(40):unique' --force >/dev/null \
+  && "$marlin" remove field Wallet tags --force >/dev/null \
+  && "$marlin" db sync >/dev/null && ./gradlew --quiet compileJava) \
+  || { echo "error: marlin g field and remove field didn't leave the record matching its table" >&2; exit 1; }
+ls fields-api/src/main/resources/db/migration | has 'add_nickname_to_wallets' \
+  && ls fields-api/src/main/resources/db/migration | has 'drop_tags_from_wallets' \
+  || { echo "error: marlin g field and remove field didn't draft their migrations" >&2; exit 1; }
+
 step "marlin security lock, then diff fails when a route becomes more open"
 (
   cd agent-api

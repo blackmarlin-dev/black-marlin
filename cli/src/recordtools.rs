@@ -109,7 +109,7 @@ fn change(project: &Project, wanted: &[Annotation], record: &str, adding: bool, 
 }
 
 /// The one file under src/main/java that declares `record <name>`.
-fn find_record(project: &Project, record: &str) -> Result<PathBuf> {
+pub(crate) fn find_record(project: &Project, record: &str) -> Result<PathBuf> {
     let main = project.java_main();
     let mut found = Vec::new();
     for file in crate::capabilities::java_files(project).into_iter().filter(|f| f.starts_with(&main)) {
@@ -129,7 +129,7 @@ fn find_record(project: &Project, record: &str) -> Result<PathBuf> {
 }
 
 /// Where `record <name>` starts in the source, outside comments and strings.
-fn declaration(text: &str, record: &str) -> Option<usize> {
+pub(crate) fn declaration(text: &str, record: &str) -> Option<usize> {
     let code = blank_comments_and_strings(text);
     let needle = format!("record {record}");
     let mut from = 0;
@@ -147,7 +147,7 @@ fn declaration(text: &str, record: &str) -> Option<usize> {
 
 /// The source with comments, strings and char literals replaced by spaces, same length, so
 /// positions found in it are positions in the source.
-fn blank_comments_and_strings(text: &str) -> String {
+pub(crate) fn blank_comments_and_strings(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = bytes.to_vec();
     let mut i = 0;
@@ -221,7 +221,7 @@ fn line_start(text: &str, at: usize) -> (usize, String) {
 }
 
 /// The annotations written on the lines just above the declaration, and on its own line.
-fn annotations_before(text: &str, at: usize) -> String {
+pub(crate) fn annotations_before(text: &str, at: usize) -> String {
     let (start, _) = line_start(text, at);
     let mut block = text[start..at].to_string();
     let mut end = start;
@@ -344,7 +344,7 @@ fn header(text: &str, at: usize, record: &str) -> Result<(Vec<String>, usize)> {
     Ok((params, body))
 }
 
-fn matching(bytes: &[u8], open_at: usize, open: u8, close: u8) -> Option<usize> {
+pub(crate) fn matching(bytes: &[u8], open_at: usize, open: u8, close: u8) -> Option<usize> {
     let mut depth = 0;
     for (j, &b) in bytes.iter().enumerate().skip(open_at) {
         if b == open {
@@ -359,7 +359,7 @@ fn matching(bytes: &[u8], open_at: usize, open: u8, close: u8) -> Option<usize> 
     None
 }
 
-fn split_top_level(list: &str) -> Vec<String> {
+pub(crate) fn split_top_level(list: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0;
     let mut current = String::new();

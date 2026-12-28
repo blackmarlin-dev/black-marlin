@@ -1744,6 +1744,20 @@ pub(crate) fn database_module(project: &Project, writes: &mut Vec<(std::path::Pa
     ("DatabaseModule".to_string(), format!("import {}.database.DatabaseModule;\n", project.base_package))
 }
 
+/// The module that provides Mongo, and its import line: the app's own, or mongo/MongoModule,
+/// written into `writes` when the app has none.
+pub(crate) fn mongo_module(project: &Project, writes: &mut Vec<(std::path::PathBuf, String)>) -> (String, String) {
+    if let Some((pkg, class)) = module_providing(project, "Mongo.builder(") {
+        return (class.clone(), format!("import {pkg}.{class};\n"));
+    }
+    let file = project.java_main().join(project.base_package.replace('.', "/")).join("mongo/MongoModule.java");
+    if !writes.iter().any(|(p, _)| *p == file) {
+        let source = crate::templates::fill(crate::templates::MONGO_MODULE, &[("basePkg", project.base_package.as_str())]);
+        writes.push((file, source));
+    }
+    ("MongoModule".to_string(), format!("import {}.mongo.MongoModule;\n", project.base_package))
+}
+
 /// The package and class of a @Module that already provides a Db with `Db.builder()`, if any.
 fn db_module(project: &Project) -> Option<(String, String)> {
     module_providing(project, "Db.builder(")
