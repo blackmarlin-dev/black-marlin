@@ -1,6 +1,6 @@
 # 0065. OAuth roles working together: identity in the workspace, one scope vocabulary, calls on a user's behalf
 
-**Status:** Proposed, after launch · **Date:** 2026-12-25 · **Builds on:** [0015](0015-security-deny-by-default.md), [0027](0027-oauth2-sign-in-and-service-tokens.md), [0032](0032-service-names-and-contracts.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0066](0066-marlin-gateway.md)
+**Status:** In progress: phase 1 of 4 built · **Date:** 2026-12-25 · **Builds on:** [0015](0015-security-deny-by-default.md), [0027](0027-oauth2-sign-in-and-service-tokens.md), [0032](0032-service-names-and-contracts.md), [0056](0056-workspaces-and-libraries.md) · **With:** [0066](0066-marlin-gateway.md)
 
 ## Context
 OAuth 2.0 split one job into roles, so that an app never sees a user's password and a token can
@@ -131,3 +131,28 @@ All after launch. Phases 1 and 2 don't need the gateway; phase 4 is built with i
   from one command.
 - The identity provider's import file becomes generated code the team reviews, like the
   Dockerfile and compose file.
+
+## Phase 1 as built (2026-12-28)
+
+- **Claim paths.** `rolesClaim(...)` and `permissionsClaim(...)` take several claims, merged; a
+  dotted name is a path into nested claims (`realm_access.roles`,
+  `resource_access.orders.roles`), and a claim whose whole name has dots, such as Auth0's
+  `https://acme.dev/roles`, is found by its name first.
+- **Config.** The keys sit under the authenticator's own prefix rather than
+  `marlin.security.jwt.*`: `fromConfig(config, "auth")`, which generated apps use, reads
+  `auth.roles-claim` and `auth.permissions-claim` (names separated by commas) beside
+  `auth.issuer-uri` and `auth.audience`. `marlin add security` writes both keys with their
+  defaults and a Keycloak example.
+- **`marlin identity check`** runs in a workspace or a folder of services. For the base config
+  and each profile file except test, it reads each app's `auth.audience`, each caller's
+  `marlin.clients.<name>.oauth2.scope` and `.audience` for calls to the other apps, and each
+  app's compiled access map (route and rpc permissions, permission groups and the permission
+  catalog). It fails, with exit status 1, on a scope the target never checks (naming the closest
+  one when it looks like a typo), an audience the target doesn't accept, and an audience two
+  apps accept. Sign-in scopes (`openid`, `profile`, `email`, `address`, `phone`,
+  `offline_access`) are ignored.
+- **A route nobody can call** moves to phase 2. Which role grants which permission lives in the
+  identity provider, so it can be checked once `marlin add identity` writes that setup; the
+  access map alone can't say.
+- Tests: `TokensTest` (nested, namespaced and merged claims; scopes as permissions; the config
+  keys) and the CLI's `identity` tests.

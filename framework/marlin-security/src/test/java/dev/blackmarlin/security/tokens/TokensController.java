@@ -14,4 +14,10 @@ public class TokensController {
     public String me(@CurrentUser Principal caller) {
         return caller.subject() + " " + caller.roles().stream().sorted().toList();
     }
+
+    @Get("/me/permissions")
+    @Authenticated
+    public String permissions(@CurrentUser Principal caller) {
+        return caller.permissions().stream().sorted().toList().toString();
+    }
 }

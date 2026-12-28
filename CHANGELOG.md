@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **OAuth claims and `marlin identity check` (ADR 0065, phase 1):** `auth.roles-claim` and
+  `auth.permissions-claim` (and `rolesClaim(...)`, `permissionsClaim(...)`) take several claims
+  and dotted paths, so Keycloak's `realm_access.roles` and `resource_access.<client>.roles`
+  work without code, and `permissions-claim: scope` turns OAuth scopes into permissions.
+  `marlin identity check` reads a workspace's apps together and fails when a caller asks for a
+  scope its target never checks or an audience it doesn't accept, or when two apps accept one
+  audience.
 - **Audit logs on data (ADR 0061, phase 1):** `marlin add audit` adds marlin-audit and the
   `marlin_audit_log` table. `@Audited` on a `@Table` record, or on a `package-info.java` for
   every table under it, records each change in the same statement as the change: who, when, the

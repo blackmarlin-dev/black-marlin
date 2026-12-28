@@ -57,7 +57,7 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-security\")"],
         build_block: "",
-        config: "auth:\n  # HS256 tokens this app signs: at least 32 random characters.\n  jwt-secret: ${JWT_SECRET:}\n  # Or tokens from an OIDC identity provider: its issuer and this API's audience (leave jwt-secret empty).\n  issuer-uri: ${AUTH_ISSUER_URI:}\n  audience: ${AUTH_AUDIENCE:}\n",
+        config: "auth:\n  # HS256 tokens this app signs: at least 32 random characters.\n  jwt-secret: ${JWT_SECRET:}\n  # Or tokens from an OIDC identity provider: its issuer and this API's audience (leave jwt-secret empty).\n  issuer-uri: ${AUTH_ISSUER_URI:}\n  audience: ${AUTH_AUDIENCE:}\n  # The claims with roles and permissions; a dotted name reads a nested claim.\n  # Keycloak: realm_access.roles, resource_access.<client>.roles. Service tokens: scope.\n  roles-claim: roles\n  permissions-claim: permissions\n",
         test_config: "auth:\n  jwt-secret: test-only-secret-not-for-production-0123456789\n  issuer-uri: \"\"\n  audience: \"\"\n",
         env: "# HS256 tokens this app signs: at least 32 random characters.\nJWT_SECRET=\n# Or an OIDC identity provider (leave JWT_SECRET empty):\nAUTH_ISSUER_URI=\nAUTH_AUDIENCE=\n",
         note: "auth/AuthModule provides a JwtAuthenticator: set JWT_SECRET in .env, or AUTH_ISSUER_URI and AUTH_AUDIENCE for an identity provider. Mark routes @Authenticated, @Roles(...) or @Permission(...), and @Public for open ones.",
