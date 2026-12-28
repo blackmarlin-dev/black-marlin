@@ -572,8 +572,17 @@ public final class Http1 {
                 length = value;
             } else if (name.equalsIgnoreCase("transfer-encoding")) {
                 transferEncoding = true;
-                String[] codings = header.value().split(",");
-                chunked = codings[codings.length - 1].strip().equalsIgnoreCase("chunked");
+                // The last coding of the last header says whether it's chunked; empty list items don't count.
+                String last = null;
+                for (String coding : header.value().split(",")) {
+                    if (!coding.isBlank()) {
+                        last = coding.strip();
+                    }
+                }
+                if (last == null) {
+                    throw new InvalidResponse("its Transfer-Encoding header names no coding");
+                }
+                chunked = last.equalsIgnoreCase("chunked");
             } else if (name.equalsIgnoreCase("connection")) {
                 for (String token : header.value().split(",")) {
                     String t = token.strip();
