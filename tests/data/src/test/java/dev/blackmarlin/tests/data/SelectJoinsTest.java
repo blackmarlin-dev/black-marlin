@@ -184,8 +184,10 @@ class SelectJoinsTest {
 
     @Test
     void mistakesNameTheFix(Books books) {
+        // Written in one chain, this fails the build (QueryChecks); through a variable, the runtime says the same.
+        var select = books.select();
         IllegalStateException unjoined = assertThrows(IllegalStateException.class,
-            () -> books.select().where(Book_.author.name.eq("Ada")).list());
+            () -> select.where(Book_.author.name.eq("Ada")).list());
         assertEquals("Book_.author.name needs .join(Book_.author) or .leftJoin(Book_.author) on this select.",
             unjoined.getMessage());
         IllegalStateException many = assertThrows(IllegalStateException.class,

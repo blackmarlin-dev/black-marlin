@@ -5,6 +5,20 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Query mistakes fail the build (ADR 0086, phase 1):** marlin-processor now carries a javac
+  plugin that reads method bodies after javac has type-checked them. Its first check: a
+  relation path's column used without the path's join, such as
+  `books.select().where(Book_.author.name.eq("Ada")).list()`, is a build error naming the join to
+  add. `marlin new` and workspaces turn it on in `compileJava`; an app made earlier adds:
+
+  ```kotlin
+  tasks.named<JavaCompile>("compileJava") {
+      options.compilerArgs.add("-Xplugin:Marlin")
+  }
+  ```
+
+  Without the flag, the same check runs when the query does.
+
 - **`select()` joins through relation paths (ADR 0085, phase 1):** each relation of an entity is
   a path in its metamodel, such as `Book_.author` and `Book_.chapters`, found from the
   repository's result shapes, the foreign keys in `db/schema.json`, or (without that file) a

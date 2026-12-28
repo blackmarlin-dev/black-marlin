@@ -1,6 +1,6 @@
 # 0086. A query builder with TypeORM's syntax, checked at build time
 
-**Status:** Proposed, before launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0085](0085-typed-query-builder.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0085](0085-typed-query-builder.md)
 
 ## Context
 NestJS developers moving to Java (one of the vision's three audiences) know TypeORM's
@@ -89,7 +89,7 @@ List<UserWithPhotos> found = users.createQueryBuilder("user")
   `getMany(UserName.class)`, matched by name and type as in ADR 0085.
 
 ### 3. Checked at build time
-For each call on a query builder, the processor reads the arguments and checks them against the
+For each call on a query builder, the build reads the arguments and checks them against the
 generated metamodel:
 
 - **Strings are constants.** A path, condition, `select` or `orderBy` argument must be a literal or
@@ -114,7 +114,8 @@ generated metamodel:
 ### 4. And again when it runs
 The same checks run when a query is first built, with the same messages, for what the build
 couldn't see: parameters set by `setParameter` in another method, and code compiled by a compiler
-without the Tree API (Eclipse's, in some IDEs). The Gradle build, which uses javac, always checks.
+without the Tree API (Eclipse's, in some IDEs), or a build without `-Xplugin:Marlin` (section 6).
+The Gradle build of a generated app, which uses javac with the flag, always checks.
 The tenant and soft-delete filters are added to every table in the query, joined ones included.
 
 ### 5. Where it lives
@@ -122,13 +123,27 @@ In marlin-data, beside `select()`, rendering through ADR 0085's query model, so 
 produce the same SQL, the same query budgets and the same Dev UI timeline. It costs nothing until
 called: no metamodel is built for it at startup, since it reads the `TableModel`s that exist.
 
+### 6. How the build reads method bodies
+A javac plugin in the marlin-processor jar, `QueryChecks`, registered as
+`com.sun.source.util.Plugin` and turned on with `-Xplugin:Marlin`. It waits for javac's
+`ANALYZE` event, so every expression has its type, and reports through `Trees.printMessage`,
+which fails the build at the call.
+
+The annotation processor can't do it itself: Gradle wraps the `ProcessingEnvironment` of an
+incremental processor, which marlin-processor is, and `JavacTask.instance(...)` refuses the
+wrapper. Unwrapping it would take reflection; the plugin needs none, and gets a `JavacTask`
+directly. Generated apps pass the flag to `compileJava`; this repository's build passes it
+wherever marlin-processor is on the processor path. ADR 0085's checks run in it too.
+
 ## Plan
-Before launch, after ADR 0085 phase 1 (the query model):
-1. **The builder and runtime checks:** the API in section 1, shapes in section 2, rendering, and
+Before launch, after ADR 0085 phase 1 (the query model), with the code reading first (the user
+asked for it before ADR 0085's later phases, so their checks can fail the build too):
+1. **Reading method bodies:** the plugin in section 6, with its first check, a relation path used
+   without its join on a `select()` chain (ADR 0085), and a failing-build test.
+2. **The builder and runtime checks:** the API in section 1, shapes in section 2, rendering, and
    the runtime checks; its tests run on Postgres in `tests/data`.
-2. **Build-time checks:** the processor reads builder calls through the Tree API (its first use in
-   the processor), with a failing-build test for each check in section 3, and `marlin db sync`
-   checking whole chains.
+3. **Build-time checks of the builder:** each check in section 3 in the plugin, with a
+   failing-build test, and `marlin db sync` checking whole chains.
 
 The docs get a page, "Query builder (TypeORM syntax)", and the NestJS comparison pages point to
 it.
@@ -148,5 +163,14 @@ it.
   TypeORM gives at runtime, if at all, and no way to concatenate SQL into it.
 - Two builders for one job: the docs present the typed one first, and this one for teams that
   want TypeORM's syntax. Both render through one model, so there's one set of SQL bugs.
-- The processor gains a dependency on javac's Tree API. It's part of every JDK Marlin supports;
+- The processor jar gains a javac plugin, on javac's Tree API. It's part of every JDK Marlin supports;
   under another compiler the checks move to runtime instead of failing.
+
+## Phase 1 as built (2026-12-28)
+- `QueryChecks` (section 6), checking `select()` chains written in one expression: a path's
+  property used in `where` or `orderBy` without the path's `join` or `leftJoin` fails the build
+  with the runtime check's message. A chain that starts from a variable, or a condition held in
+  one, is left to the runtime check.
+- `-Xplugin:Marlin` in the `marlin new` and workspace templates (on `compileJava`; tests compile
+  without the processor) and in this repository's build; the processor tests compile with it.
+

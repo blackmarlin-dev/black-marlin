@@ -111,7 +111,9 @@ final class Compilation {
                 "-classpath", classpath.toString(),
                 "-d", classes.toString(),
                 "-s", generated.toString(),
-                "-Xlint:-options"));
+                "-Xlint:-options",
+                // The query checks (QueryChecks), as generated apps' compileJava runs them.
+                "-Xplugin:Marlin"));
             options.addAll(extraOptions);
             JavaCompiler.CompilationTask task = compiler.getTask(null, null, collector, options, null, units);
             // Setting the processor explicitly turns off service discovery, so it runs exactly once.

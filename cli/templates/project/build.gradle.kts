@@ -48,6 +48,12 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-parameters")
 }
 
+// Black Marlin's query checks (a javac plugin in marlin-processor): a mistake in a query, such as
+// a relation's column used without its join, fails the build instead of the request.
+tasks.named<JavaCompile>("compileJava") {
+    options.compilerArgs.add("-Xplugin:Marlin")
+}
+
 tasks.test {
     useJUnitPlatform()
 }
