@@ -86,6 +86,7 @@ module.exports = {
       'techniques/scheduler',
       'techniques/queues',
       'techniques/events',
+      'techniques/mappers',
       'techniques/webhooks',
       'techniques/feature-flags',
       'techniques/money',
