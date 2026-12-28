@@ -85,6 +85,7 @@ module.exports = {
     section('Techniques', [
       'techniques/scheduler',
       'techniques/queues',
+      'techniques/events',
       'techniques/webhooks',
       'techniques/feature-flags',
       'techniques/money',

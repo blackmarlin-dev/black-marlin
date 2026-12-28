@@ -1,6 +1,6 @@
 # 0089. In-process events between modules
 
-**Status:** Proposed, before launch · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0076](0076-trace-context.md)
+**Status:** In progress: phase 1 of 2 built · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0076](0076-trace-context.md)
 
 ## Context
 Inside one app, modules often have to react to each other. When an order is placed, the mail module
@@ -94,3 +94,24 @@ The docs put this first, so in-process events aren't mistaken for messaging.
   avoid.
 - One more processor feature: `marlin-metadata.json`, `cli/src/metadata.rs` and the OpenAPI builder
   change together, per AGENTS.md.
+
+## Phase 1 as built (2026-12-29)
+
+- The module is `marlin-events`, added with `marlin add events`, as core stays small. `AppEvents`
+  is created on first use from the container, as `Caches` is, so any provider injects it.
+- The settings are `@OnEvent(when = OnEvent.When.NOW | AFTER_COMMIT, async, order)`, not
+  `after = After.COMMIT`: the same three choices, under names that read as English.
+- The wiring registers each listener as one line, `AppEvents.of(c).on(OrderPlaced.class, event
+  -> receipts.send(event), ...)`, instead of generating a dispatcher class per event type. The
+  listeners for an event's class are found once (its own type, or an interface it implements)
+  and kept.
+- `AFTER_COMMIT` goes through core's `Transactions.afterCommit`, so it works with marlin-data's
+  `Db` without depending on it. A checked exception from a `NOW` listener comes out as
+  `ListenerException`; unchecked ones come out as thrown, so status mappings still apply.
+- Async listeners run on a virtual thread in the emitter's trace (ADR 0076).
+- Tests record with `appEvents.record()`, an `AutoCloseable` with `of(type)` and `all()`, instead
+  of a `TestApp` method, so marlin-testing doesn't depend on marlin-events.
+- The cycle limit (16) was built in phase 1. Phase 2 keeps metadata and the Dev UI section.
+- Processor checks, each with a failing-build test in `AppEventListenersTest`: public and not
+  static, returns void, one parameter, a class without type arguments, not `Object`, not on a
+  controller; an unlisted provider is a warning.

@@ -47,6 +47,7 @@ include(
     "framework:marlin-scheduler",
     "framework:marlin-locks",
     "framework:marlin-queue",
+    "framework:marlin-events",
     "framework:marlin-kafka",
     "framework:marlin-grpc",
     "framework:marlin-aws",

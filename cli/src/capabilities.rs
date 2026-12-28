@@ -296,6 +296,20 @@ const CAPABILITIES: &[Capability] = &[
                in the test profile, and the Dev UI lists them with their next runs and a Run now button.",
     },
     Capability {
+        name: "events",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-events\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Inject AppEvents and emit records, such as appEvents.emit(new OrderPlaced(order.id())); put @OnEvent on a public \
+               method of a provider that takes the event (or a sealed interface over several) to run it. Listeners run during \
+               emit, in its transaction; @OnEvent(when = OnEvent.When.AFTER_COMMIT) waits for the commit and skips rollbacks, and \
+               async = true runs on a virtual thread. Events stay in this app and aren't stored: work that must happen goes \
+               into a queue job or Kafka's outbox.",
+    },
+    Capability {
         name: "locks",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-locks\")"],
@@ -2577,6 +2591,15 @@ mod tests {
         assert!(error.contains("so accounts can't go with it") && error.contains("marlin g app identity --features"), "{error}");
         let error = asked(&["mongo", " gateway"]).err().expect("refused").to_string();
         assert!(error.contains("`marlin g app orders --features mongo`"), "{error}");
+    }
+
+    #[test]
+    fn events_add_the_module_and_say_how_to_emit_and_listen() {
+        let project = app_in("events", Some("layer"), "");
+        let output = super::add(&project, "events", false).unwrap();
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-events\") // marlin:events"));
+        assert!(output.text.contains("appEvents.emit(new OrderPlaced(order.id()))") && output.text.contains("AFTER_COMMIT"), "{}", output.text);
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
