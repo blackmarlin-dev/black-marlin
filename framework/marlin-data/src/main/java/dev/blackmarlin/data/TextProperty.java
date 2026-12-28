@@ -7,12 +7,12 @@ import java.util.function.Function;
 public class TextProperty<E> extends Property<E, String> {
 
     public TextProperty(String name, String column, String sqlType, Function<E, String> getter) {
-        super(name, column, sqlType, getter, Function.identity());
+        super(name, column, sqlType, getter, Function.identity(), Function.identity(), (row, c) -> row.getString(c));
     }
 
     /** A joined table's text column. */
     TextProperty(Relation<E, ?> via, String name, String column, String sqlType) {
-        super(via, name, column, sqlType, Function.identity(), Function.identity());
+        super(via, name, column, sqlType, Function.identity(), Function.identity(), (row, c) -> row.getString(c));
     }
 
     /** A LIKE pattern as written: {@code %} and {@code _} are wildcards. */

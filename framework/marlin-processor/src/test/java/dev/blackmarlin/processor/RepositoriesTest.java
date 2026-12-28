@@ -121,9 +121,11 @@ class RepositoriesTest {
             assertTrue(meta.contains("public final class Order_ {"), meta);
             assertTrue(meta.contains("public static final dev.blackmarlin.data.Property<shop.Order, shop.Order.Status> status =\n"
                 + "        new dev.blackmarlin.data.Property<>(\"status\", \"status\", \"text\", shop.Order::status,"
-                + " shop.Order.Status::valueOf);"), meta);
+                + " shop.Order.Status::valueOf,\n"
+                + "            (row, c) -> dev.blackmarlin.data.Columns.enumValue(row, c, shop.Order.Status::valueOf));"), meta);
             assertTrue(meta.contains("public static final dev.blackmarlin.data.TextProperty<shop.Order> customerEmail"), meta);
-            assertTrue(meta.contains("dev.blackmarlin.data.Property<shop.Order, java.lang.Long> version"), meta);
+            assertTrue(meta.contains("dev.blackmarlin.data.NumberProperty<shop.Order, java.lang.Long, java.math.BigDecimal,"
+                + " java.math.BigDecimal> version"), "numbers sum and average: " + meta);
             assertFalse(meta.contains(" tags ") || meta.contains(" shipTo "), "lists and JSON can't be compared: " + meta);
             String impl = compilation.generatedSource("shop.Orders_Impl");
             assertTrue(impl.contains("new dev.blackmarlin.data.TableModel<>(\"Order\", \"orders\""), impl);

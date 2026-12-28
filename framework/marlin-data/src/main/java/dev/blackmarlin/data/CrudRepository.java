@@ -61,4 +61,11 @@ public interface CrudRepository<T, ID> {
      * {@code select().where(Order_.status.eq(PAID)).orderBy(Order_.createdAt.desc()).slice(20, cursor)}.
      */
     Select<T> select();
+
+    /**
+     * Some columns, or totals, into a record declared in this repository:
+     * {@code select(OrderTotal.class).where(Order_.status.eq(PAID)).list()}. Its components read
+     * the entity's columns of the same names, or the values {@link Projection#columns} gives.
+     */
+    <P extends Record> Projection<T, P> select(Class<P> type);
 }

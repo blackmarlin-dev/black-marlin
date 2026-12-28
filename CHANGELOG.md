@@ -5,6 +5,17 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Projections and aggregates in `select` (ADR 0085, phase 2):** a record declared in a
+  repository is read by `select(Record.class)`, its components taking the entity's columns of
+  the same names, or the values `columns(...)` gives in order. Properties gain `count()`,
+  `countDistinct()`, `min()` and `max()`; number properties are now `NumberProperty`, with
+  `sum()` and `avg()` typed as Postgres returns them. `groupBy`, `having`, `distinct()` and
+  `page` work on projections, and `select().aggregate(Order_.total.sum())` reads one value. The
+  build checks the record, its components, the types in `columns(...)`, ungrouped columns and
+  aggregates in `where`; chains held in variables are checked when they run. Generated
+  metamodels change: number properties have the new type, and every property takes a reader.
+  `Ordering` holds an expression; `ordering.property()` still returns the property.
+
 - **Query mistakes fail the build (ADR 0086, phase 1):** marlin-processor now carries a javac
   plugin that reads method bodies after javac has type-checked them. Its first check: a
   relation path's column used without the path's join, such as

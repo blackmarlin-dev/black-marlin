@@ -890,6 +890,70 @@ final class RepositoryGenerator {
                 methods.add("    /** The rows as the result shape select().into(...) names. */\n"
                     + "    private java.util.List<?> shape(Class<?> shape, java.util.List<" + t + "> rows) {\n" + body + "    }\n");
             }
+            projections();
+        }
+
+        /**
+         * select(Class): a Projection into a record declared in the repository that isn't a result
+         * shape, read by a row mapper written here. Components named as the entity's read its
+         * columns; any other record needs columns(...).
+         */
+        private void projections() {
+            String t = entityType();
+            String repoSimple = MarlinProcessor.simple(repoName);
+            StringBuilder body = new StringBuilder();
+            for (Element member : repo.getEnclosedElements()) {
+                if (member.getKind() != ElementKind.RECORD || !(member instanceof TypeElement record) || has(record, D + "Table")
+                    || record.getRecordComponents().isEmpty()) {
+                    continue;
+                }
+                String type = record.getQualifiedName().toString();
+                String simple = record.getSimpleName().toString();
+                body.append("        if (type == ").append(type).append(".class) {\n");
+                if (shapeOf(record.asType()) != null) {
+                    body.append("            throw new IllegalArgumentException(").append(q(Projections.shape(simple, repoSimple)))
+                        .append(");\n        }\n");
+                    continue;
+                }
+                List<Column> columns = new ArrayList<>();
+                String[] why = new String[1];
+                for (RecordComponentElement c : record.getRecordComponents()) {
+                    AnnotationMirror column = annotation(c, D + "Column");
+                    String label = column == null ? snake(c.getSimpleName().toString()) : stringValue(column, "value");
+                    if (has(c, D + "Encrypt")) {
+                        why[0] = simple + "." + c.getSimpleName() + " is @Encrypt, but only entities decrypt their columns."
+                            + " Leave it out of " + simple + ".";
+                        break;
+                    }
+                    Codec codec = codec(c.asType(), has(c, D + "Json"), simple + "." + c.getSimpleName(), c,
+                        (element, message) -> why[0] = message);
+                    if (codec == null) {
+                        break;
+                    }
+                    columns.add(new Column(label, codec));
+                }
+                if (why[0] != null) {
+                    body.append("            throw new IllegalArgumentException(").append(q(why[0])).append(");\n        }\n");
+                    continue;
+                }
+                mappers.putIfAbsent(type, mapper("map" + simple, type, columns));
+                String unmatched = Projections.unmatched(record, e.type(), env.getTypeUtils());
+                List<String> names = record.getRecordComponents().stream().map(c -> c.getSimpleName().toString()).toList();
+                String own = unmatched != null ? "null" : "java.util.List.of(" + String.join(", ",
+                    names.stream().map(n -> q(e.prop(n).orElseThrow().column())).toList()) + ")";
+                body.append("            return new dev.blackmarlin.data.Projection.Shape<>(").append(q(simple))
+                    .append(", java.util.List.of(").append(String.join(", ", names.stream().map(RepositoryGenerator::q).toList()))
+                    .append("),\n                java.util.List.of(")
+                    .append(String.join(", ", columns.stream().map(c -> q(c.label())).toList())).append("), ").append(own)
+                    .append(",\n                ").append(unmatched == null ? "null" : q(unmatched))
+                    .append(", row -> type.cast(map").append(simple).append("(row)));\n        }\n");
+            }
+            body.append("        throw new IllegalArgumentException(type.getSimpleName() + ")
+                .append(q(Projections.undeclared("", repoSimple))).append(");\n");
+            methods.add(method("<P extends java.lang.Record> dev.blackmarlin.data.Projection<" + t + ", P> select(Class<P> type)",
+                "        return new dev.blackmarlin.data.Projection<>(select(), projection(type));\n"));
+            methods.add("    /** The record select(Class) reads into, as " + repoSimple + " declares it. */\n"
+                + "    private <P> dev.blackmarlin.data.Projection.Shape<P> projection(Class<P> type) {\n" + body + "    }\n");
         }
 
         /** The statements written from here on belong to {@code method}. */
@@ -2858,12 +2922,15 @@ final class RepositoryGenerator {
                     .append(", ").append(q(p.column())).append(", ").append(q(p.codec().sqlType())).append(", ")
                     .append(getter).append(");\n");
             } else {
-                s.append("    public static final dev.blackmarlin.data.Property<").append(e.qualified()).append(", ").append(type)
-                    .append("> ").append(p.name()).append(" =\n        new dev.blackmarlin.data.Property<>(").append(q(p.name()))
+                String[] sums = sums(type);
+                String kind = sums == null ? "Property" : "NumberProperty";
+                s.append("    public static final dev.blackmarlin.data.").append(kind).append('<').append(e.qualified()).append(", ")
+                    .append(type).append(sums == null ? "" : ", " + sums[0] + ", " + sums[1]).append("> ").append(p.name())
+                    .append(" =\n        new dev.blackmarlin.data.").append(kind).append("<>(").append(q(p.name()))
                     .append(", ").append(q(p.column())).append(", ").append(q(p.codec().sqlType())).append(", ")
                     .append(getter).append(", ").append(parser(p.type()));
                 StoredEnums.info(env, p.type()).ifPresent(info -> s.append(", ").append(info.mapping()).append("::code"));
-                s.append(");\n");
+                s.append(",\n            ").append(reader(p.type())).append(");\n");
             }
             names.add(p.name());
         }
@@ -2919,11 +2986,14 @@ final class RepositoryGenerator {
                     .append(p.name()).append(" =\n            text(").append(q(p.name())).append(", ").append(q(p.column()))
                     .append(", ").append(q(p.codec().sqlType())).append(");\n");
             } else {
-                s.append("        public final dev.blackmarlin.data.Property<").append(e.qualified()).append(", ").append(value)
-                    .append("> ").append(p.name()).append(" =\n            property(").append(q(p.name())).append(", ")
-                    .append(q(p.column())).append(", ").append(q(p.codec().sqlType())).append(", ").append(parser(p.type()));
+                String[] sums = sums(value);
+                s.append("        public final dev.blackmarlin.data.").append(sums == null ? "Property<" : "NumberProperty<")
+                    .append(e.qualified()).append(", ").append(value).append(sums == null ? "" : ", " + sums[0] + ", " + sums[1])
+                    .append("> ").append(p.name()).append(" =\n            ").append(sums == null ? "property(" : "number(")
+                    .append(q(p.name())).append(", ").append(q(p.column())).append(", ").append(q(p.codec().sqlType()))
+                    .append(", ").append(parser(p.type()));
                 StoredEnums.info(env, p.type()).ifPresent(info -> s.append(", ").append(info.mapping()).append("::code"));
-                s.append(");\n");
+                s.append(",\n                ").append(reader(p.type())).append(");\n");
             }
         }
         String tenant = t.tenant() == null ? "null" : "s -> " + switch (t.tenant().type().toString()) {
@@ -2937,6 +3007,25 @@ final class RepositoryGenerator {
             .append(t.tenant() == null ? "null" : q(t.tenant().column())).append(", ").append(tenant).append(", ")
             .append(t.deletedAt() == null ? "null" : q(t.deletedAt().column())).append(");\n        }\n    }\n");
         return s.toString();
+    }
+
+    /** The types of {@code sum()} and {@code avg()} for a number column, as Postgres returns them; null for others. */
+    private static String[] sums(String boxed) {
+        return switch (boxed) {
+            case "java.lang.Integer", "java.lang.Short" -> new String[] {"java.lang.Long", "java.math.BigDecimal"};
+            case "java.lang.Long", "java.math.BigDecimal" -> new String[] {"java.math.BigDecimal", "java.math.BigDecimal"};
+            case "java.lang.Double" -> new String[] {"java.lang.Double", "java.lang.Double"};
+            case "java.lang.Float" -> new String[] {"java.lang.Float", "java.lang.Double"};
+            default -> null;
+        };
+    }
+
+    /** A {@code Property.Reader} for a column, reading SQL null as null: {@code (row, c) -> ...}. */
+    private String reader(TypeMirror type) {
+        TypeMirror boxed = boxed(type);
+        Codec codec = boxed.toString().equals("java.lang.Float")
+            ? new Codec("row.getObject(%c, java.lang.Float.class)", "%v", "real") : plainCodec(boxed);
+        return "(row, c) -> " + codec.read("c");
     }
 
     /** {@code sales.order_items} as {@code order_items}. */

@@ -49,6 +49,13 @@ public interface Books extends CrudRepository<Book, UUID> {
     record TagUse(Tag tag, @Via(table = "book_tags", from = "tag_id", to = "book_id") List<Book> books) {
     }
 
+    /** Projections (ADR 0085): a column by name, and a title with a count of its chapters. */
+    record Title(String title) {
+    }
+
+    record TitleChapters(String title, long chapters) {
+    }
+
     Optional<Tagged> findTaggedById(UUID id);
 
     List<Tagged> tagged(List<Book> books);
