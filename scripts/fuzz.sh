@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fuzzes the parsers Marlin runs on request input (ADR 0044) with Jazzer, one target at a time.
+# Fuzzes the parsers Marlin runs on request input (ADR 0044), and the gateway's reader of upstream
+# answers (ADR 0066), with Jazzer, one target at a time.
 #
 #   scripts/fuzz.sh            # 30 seconds per target, as CI does on every build
 #   scripts/fuzz.sh 10m        # longer, as the nightly run does
@@ -13,14 +14,15 @@ cd "$(dirname "$0")/.."
 duration="${1:-30s}"
 only="${2:-}"
 targets=(
-  http.HttpParsersFuzzTest.paths
-  http.HttpParsersFuzzTest.ranges
-  http.HttpParsersFuzzTest.multipart
-  http.HttpParsersFuzzTest.queries
-  http.HttpParsersFuzzTest.cookies
-  http.HttpParsersFuzzTest.mediaTypes
-  http.HttpParsersFuzzTest.forwardedFor
-  json.JsonFuzzTest.requestBodies
+  core.http.HttpParsersFuzzTest.paths
+  core.http.HttpParsersFuzzTest.ranges
+  core.http.HttpParsersFuzzTest.multipart
+  core.http.HttpParsersFuzzTest.queries
+  core.http.HttpParsersFuzzTest.cookies
+  core.http.HttpParsersFuzzTest.mediaTypes
+  core.http.HttpParsersFuzzTest.forwardedFor
+  core.json.JsonFuzzTest.requestBodies
+  gateway.UpstreamResponsesFuzzTest.responses
 )
 
 failed=()
@@ -30,7 +32,7 @@ for target in "${targets[@]}"; do
   fi
   echo "==> Fuzzing $target for $duration"
   if ! JAZZER_FUZZ=1 JAZZER_MAX_DURATION="$duration" ./gradlew -q :tests:fuzz:test \
-      --tests "dev.blackmarlin.core.$target" --rerun; then
+      --tests "dev.blackmarlin.$target" --rerun; then
     failed+=("$target")
   fi
 done

@@ -57,7 +57,7 @@ Each route under `marlin.gateway.routes.<name>` has these settings:
 | `to` | A URL, or a service name looked up as [service discovery](service-discovery.md) does | required |
 | `strip-prefix` | How many leading path segments to drop before sending | `0` |
 | `access` | `public`, `authenticated`, `roles` or `permissions`; see below | required |
-| `timeout` | How long the service has to start answering | `30s` |
+| `timeout` | How long the service has to start answering, and the longest pause in a streamed answer | `30s` |
 | `forward-authorization` | Whether the caller's `Authorization` header goes to the service | `true` |
 
 The most specific route wins: a longer path before a shorter one, and an exact path before
@@ -146,6 +146,17 @@ marlin:
   gateway:
     max-body-size: 1GB
 ```
+
+### Connections
+
+The gateway talks HTTP/1.1 to services and keeps connections open between requests, up to
+`marlin.gateway.max-idle-connections` (256) idle ones per instance. A connection idle for longer
+than `marlin.gateway.idle-timeout` (4 seconds) is closed instead of reused, since services close
+idle connections too: Node.js does after 5 seconds.
+
+If a service closed a connection just as the gateway reused it, a GET, HEAD or OPTIONS request
+is sent again on a new connection, and so is one with an `Idempotency-Key` header. Other requests
+aren't, since the service may have acted on them; the caller gets a 502.
 
 ## Filters
 
@@ -251,6 +262,10 @@ The instance is then left out for `marlin.discovery.eject-for`, and requests go 
 
 A service that doesn't start answering within the route's `timeout` is answered 504, and the log
 names the timeout setting. A body over `marlin.gateway.max-body-size` is answered 413.
+
+An answer that isn't valid HTTP/1.1 is answered 502, and nothing of it reaches the caller. That
+includes an answer with both `Content-Length` and `Transfer-Encoding`, whose end a gateway and a
+service could read differently. The log says what was wrong with it.
 
 ## Related pages
 

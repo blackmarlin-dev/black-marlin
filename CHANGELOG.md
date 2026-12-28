@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **The gateway's own HTTP/1.1 client (ADR 0066):** marlin-gateway no longer proxies through the
+  JDK `HttpClient`, which handed every request to another thread and back. Its client blocks on
+  the caller's virtual thread, sends the path and query exactly as the caller did, pools
+  connections per instance (`marlin.gateway.idle-timeout`, 4s, and
+  `marlin.gateway.max-idle-connections`, 256), and refuses with a 502 any answer whose framing is
+  ambiguous, such as one with both `Content-Length` and `Transfer-Encoding`. A request is sent
+  again on a new connection only when it is safe: a GET, HEAD or OPTIONS, or one with an
+  `Idempotency-Key`. A route's `timeout` now also bounds each pause in a streamed answer. The
+  reader of answers is fuzzed in CI.
 - **Comparison suites (ADR 0088):** `benchmarks/gateway/run.sh` now runs Spring
   Cloud Gateway on WebFlux and on Web MVC beside marlin-gateway, one at a time in front of the
   same app, and checks that each answers what the app answers. `benchmarks/frameworks/run.sh

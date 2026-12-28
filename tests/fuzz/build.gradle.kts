@@ -1,8 +1,10 @@
-description = "Fuzz tests for the parsers Marlin has above the socket (ADR 0044). Not published." +
+description = "Fuzz tests for the parsers Marlin has above the socket (ADR 0044) and the gateway's reader of" +
+    " upstream answers (ADR 0066). Not published." +
     " `./gradlew build` replays the saved inputs; scripts/fuzz.sh fuzzes for real."
 
 dependencies {
     testImplementation(project(":framework:marlin-core"))
+    testImplementation(project(":framework:marlin-gateway"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.jazzer.junit)
