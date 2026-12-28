@@ -1,6 +1,7 @@
 -- The schema as JSON, for db/schema.json. Run by `marlin db sync` on a database that has every
--- migration applied. Types are format_type names ("integer", "text[]", "timestamp with time
--- zone"), with domains resolved to their base type; ordering is stable so the file diffs well.
+-- migration applied. Types are format_type names with their sizes ("integer", "text[]",
+-- "character varying(80)", "numeric(19,4)"), with domains resolved to their base type, and each
+-- column has its comment (null for none); ordering is stable so the file diffs well.
 -- "indexes" holds every index but the primary key: key columns (or expressions), their order,
 -- uniqueness, method and partial-index predicate, for @Index and @Unique.
 select json_build_object(
@@ -19,12 +20,14 @@ select json_build_object(
         'columns', (
           select json_agg(json_build_object(
               'name', a.attname,
-              'type', format_type(case when t.typtype = 'd' then t.typbasetype else a.atttypid end, null),
+              'type', format_type(case when t.typtype = 'd' then t.typbasetype else a.atttypid end,
+                                  case when t.typtype = 'd' then t.typtypmod else a.atttypmod end),
               'enum', t.typtype = 'e',
               'nullable', not a.attnotnull,
               'default', pg_get_expr(d.adbin, d.adrelid),
               'identity', a.attidentity <> '',
-              'generated', a.attgenerated <> '')
+              'generated', a.attgenerated <> '',
+              'comment', col_description(a.attrelid, a.attnum))
             order by a.attnum)
           from pg_attribute a
           join pg_type t on t.oid = a.atttypid

@@ -1,6 +1,6 @@
 # 0083. Money and Currency in `marlin-money`, and column rules on `@Column`
 
-**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
 
 ## Context
 Fintech apps are a large share of what Marlin will be used for: payments, wallets, lending,
@@ -185,13 +185,13 @@ In three phases, each with its own commits and tests:
 1. **The types and the wire:** `Currency` with the generated ISO table and declared currencies;
    `Money` with arithmetic, splits, rates and formatting; JSON in both modes; validation;
    OpenAPI and the TypeScript client; `marlin add money`; the Money page in the docs.
-2. **Storage:** marlin-data Money columns, the schema check and drafted migrations, MongoDB,
-   repository comparisons and sums; the floating-point warning, with a failing-build test for
-   each processor check.
-3. **`@Column` rules (section 10)** for every column, not only Money: the attributes, their
+2. **`@Column` rules (section 10)** for every column, not only Money: the attributes, their
    checks against `db/schema.json` (which `marlin db sync` extends with lengths, precision,
    scale, defaults and comments), drafted migrations, and insert and update lists in the
-   generated repositories. It doesn't need phases 1 and 2, so it can be built first.
+   generated repositories. It doesn't need phase 1 or storage, so it comes before storage.
+3. **Storage:** marlin-data Money columns, the schema check and drafted migrations, MongoDB,
+   repository comparisons and sums; the floating-point warning, with a failing-build test for
+   each processor check.
 
 `marlin-metadata.json` gains Money components and their currency rules; `cli/src/metadata.rs`
 and the OpenAPI builder change with it.
@@ -246,6 +246,36 @@ above:
 - **The TypeScript client** writes `export interface Money`, with `amount: number` when
   application.yml sets `minor-units`. A client generated from a running app's contract
   (`--from`) assumes strings. The client's own checks skip Money; the server checks it.
-- **Not yet built:** `marlin.json.big-decimal-as-string` for plain `BigDecimal` moves to phase 2,
+- **Not yet built:** `marlin.json.big-decimal-as-string` for plain `BigDecimal` moves to phase 3,
   with storage. `marlin g`'s `money` short type stays `BigDecimal` until Money can be stored.
 
+## Phase 2 as built (2026-12-28)
+The `@Column` rules of section 10, for every `@Table` record. The plan's phases 2 and 3 swapped
+places, since these rules don't need storage. Differences from the decision above:
+
+- **`marlin db sync` records sizes and comments**: a column's `type` is `format_type` with its
+  modifier (`character varying(80)`, `numeric(19,4)`), and each column has a `comment`. A
+  snapshot written before has no `comment` key; the build then skips `length`, `precision`,
+  `scale`, `columnDefinition` and `comment` with one warning to sync again. `nullable`,
+  `unique` and `insertable` are checked against any snapshot.
+- **`length` checks `character varying` and `character` only**; `text` passes, as do longer
+  columns. **`precision` and `scale`** pass a plain `numeric`, and a `numeric(p,s)` with the
+  same scale and at least as many integer digits.
+- **`columnDefinition`** is compared by the type it starts with, up to the first `default`,
+  `not`, `null`, `check`, `references`, `unique`, `primary`, `generated`, `collate` or
+  `constraint`, with Postgres's aliases spelled out (`varchar`, `int`, `timestamptz`,
+  `decimal` and so on). A draft writes the definition as given.
+- **`unique = true`** declares the same index `@Unique` would, named `{table}_{column}_key`,
+  so the build, the draft and the 409 for a duplicate are `@Unique`'s. With both on one
+  component, one index counts.
+- **`insertable = false`** on a `NOT NULL` column with no default, identity or generation fails
+  the build; a draft writes a commented `set default` for you to finish. With both `false`, a
+  component may map a generated column.
+- **Attributes that can't fit the component** fail the build, each with a test: `length` off a
+  `String`, `precision` or `scale` off a `BigDecimal` (Money joins in phase 3), `scale` without
+  `precision`, a precision outside 1 to 1000, `length` below 1, `nullable = true` on a
+  primitive, and `value` with `name`.
+- **MongoDB**: `@Column` on a document component fails the build, naming `@Field`.
+- **`marlin g entity --from-table`** reads `character varying(n)` as `string(n)`.
+- **Not built:** `updatable = false` has no schema check, as planned. A `columnDefinition`'s
+  default, constraints and collation aren't compared; only its type is.

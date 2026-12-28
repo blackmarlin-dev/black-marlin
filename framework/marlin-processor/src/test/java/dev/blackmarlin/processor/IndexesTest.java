@@ -440,4 +440,19 @@ class IndexesTest {
         withTags("@Via(table = \"user tags\", from = \"user_id\", to = \"tag_id\") List<Tag> tags", List.of())
             .assertError("but those aren't table and column names");
     }
+
+    // ------------------------------------------------------------------ @Column(unique = true) (ADR 0083)
+
+    @Test
+    void aUniqueColumnNeedsAUniqueIndex() {
+        String user = USER.formatted("", "").replace("String email,", "@Column(unique = true) String email,");
+        compile(user, snapshot(usersTable(List.of())))
+            .assertError("users needs the unique index (email) for @Column(unique = true) on User.email.",
+                "Run `marlin g migration` to draft it, or remove unique = true.");
+        compile(user, snapshot(usersTable(List.of(index("users_email_key", List.of("email"), true, "btree", null)))))
+            .assertSucceeded();
+        Compilation both = compile(USER.formatted("", "@Unique").replace("String email,", "@Column(unique = true) String email,"),
+            snapshot(usersTable(List.of(index("users_email_key", List.of("email"), true, "btree", null)))));
+        both.assertSucceeded();
+    }
 }

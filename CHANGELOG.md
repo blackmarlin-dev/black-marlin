@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`@Column` rules (ADR 0083, phase 2):** `@Column` takes JPA's attributes: `name`,
+  `nullable`, `unique`, `length`, `precision`, `scale`, `columnDefinition`, `insertable`,
+  `updatable` and `comment`. They create nothing: the build checks each against
+  `db/schema.json` and names the fix, and `marlin g migration` drafts the change. `insertable`
+  and `updatable` leave columns out of the generated `INSERT` and `UPDATE`, so a component can
+  read a default, a trigger's value or a generated column. `marlin db sync` now records column
+  sizes (`character varying(80)`, `numeric(19,4)`) and comments; sync again to check them.
+  `@Column` on a MongoDB document fails the build, naming `@Field`.
 - **Money and currency (ADR 0083, phase 1):** `marlin add money` adds marlin-money. `Money` is an
   amount and its `Currency`, always at the currency's decimals: arithmetic in one currency,
   a `RoundingMode` for anything that makes more decimals, `split` and `allocate` that never lose

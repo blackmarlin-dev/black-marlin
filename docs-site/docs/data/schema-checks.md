@@ -23,13 +23,15 @@ Order.java:18: error: Order.customerEmail maps to column customer_email, which o
 | Required columns | A `NOT NULL` column with no default has no component, so every insert would fail |
 | The id | `@Id` isn't the table's single-column primary key, or a `Long` id has no identity or default |
 | `@Version` | Its column allows null |
-| Generated columns | A component maps to a `generated always as` column, which inserts can't write |
+| Generated columns | A component maps to a `generated always as` column, which inserts can't write, without `@Column(insertable = false, updatable = false)` |
+| `@Column` | `nullable = true` on a `NOT NULL` column; a column shorter than `length`, or a `numeric` with another scale or fewer digits than `precision`; a `columnDefinition` of another type; `insertable = false` on a `NOT NULL` column with no default. A different `comment` is a warning |
 | Postgres enums | A column is a `create type ... as enum`; marlin-data stores enums as text, so use text with a check constraint |
 | Stored codes | An enum with numeric `@Stored` values maps to a text column, or one with text values maps to a number column |
 | Indexes | An `@Index` or `@Unique` the table lacks, or has with other columns, order, method, uniqueness or predicate (predicates compared as Postgres prints them, ignoring case, spaces and brackets) |
 
 A snapshot written before indexes were recorded skips the index checks with a warning until you
-run `marlin db sync` again.
+run `marlin db sync` again; one written before column sizes and comments were recorded skips
+those `@Column` checks the same way.
 
 ## `@Query` SQL
 
@@ -91,6 +93,7 @@ into SQL, so the draft fixes exactly what the build would report:
 | A primitive on a nullable column | `set not null` |
 | A database-generated id without a default | an identity column that starts after the highest id |
 | A `NOT NULL` column the record doesn't map | `drop not null`, with the `drop column` alternative in a comment |
+| An `@Column` the column doesn't match | `drop not null`, a wider `character varying` or `numeric`, the type `columnDefinition` starts with, or `comment on column`. New tables and columns take the size, the definition and the comment |
 | A foreign key a result shape needs | the key, with an index for a `List` |
 | A declared `@Index` or `@Unique` the table lacks | `create [unique] index`, with its method, order and predicate; one declared differently is dropped and created again. A comment suggests `create index concurrently`, in a migration of its own, for large tables |
 
@@ -103,8 +106,8 @@ into SQL, so the draft fixes exactly what the build would report:
 alter table orders add column priority integer not null default 0;
 ```
 
-Columns are `NOT NULL` unless the component has an annotation named `Nullable` (JSpecify's,
-Jakarta's or your own). A primitive never holds null. Read the draft before you commit it: it
+Columns are `NOT NULL` unless the component has `@Column(nullable = true)` or an annotation
+named `Nullable` (JSpecify's, Jakarta's or your own). A primitive never holds null. Read the draft before you commit it: it
 never drops a column or a table, and it doesn't write indexes other than the declared ones, or
 foreign keys other than those shapes need. Then run `marlin db sync`, which applies it to a throwaway database,
 and build. When the records already match, the migration is written empty for your own SQL, as
