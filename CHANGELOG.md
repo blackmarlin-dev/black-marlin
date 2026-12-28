@@ -5,12 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
-- **Comparison suites (ADR 0088, phases 1 to 3):** `benchmarks/gateway/run.sh` now runs Spring
+- **Comparison suites (ADR 0088):** `benchmarks/gateway/run.sh` now runs Spring
   Cloud Gateway on WebFlux and on Web MVC beside marlin-gateway, one at a time in front of the
   same app, and checks that each answers what the app answers. `benchmarks/frameworks/run.sh
   --suite data` runs a find, a list, an insert and a versioned update through marlin-data, Spring
   Data JPA, Panache and TypeORM. `--suite queries` runs a join and a report through both of
   marlin-data's query builders and TypeORM's QueryBuilder, checked against the same SQL.
+  `--suite clients` calls an upstream through marlin-client's `Http` and `@HttpClient`, Spring's
+  `RestClient`, HTTP interfaces and `RestTemplate`, Quarkus REST Client, and NestJS's
+  `HttpService`, axios and undici.
 - **Trace context on every hop (ADR 0076, phase 1):** each request continues a valid W3C
   `traceparent` or starts a trace, and every hop the app makes carries it on: marlin-client
   calls, the gateway, Kafka events (through the outbox too), gRPC calls, queue jobs and

@@ -14,8 +14,8 @@
 #
 # Suites: routes (the default: the five routes above); data (find, list, insert and a versioned
 # update through each ORM: Marlin, Spring Boot, Quarkus, NestJS); queries (a join and a report
-# through Marlin's two query builders and TypeORM's). An entry such as marlin:typeorm starts the
-# app with that variant.
+# through Marlin's two query builders and TypeORM's); clients (a GET and a POST to an upstream
+# through each HTTP client). An entry such as marlin:typeorm starts the app with that variant.
 #
 # Needs a JDK 25, Node 20+, Python 3.10+, Docker and oha (brew install oha); marlin-native also
 # needs GRAALVM_HOME set to a GraalVM for JDK 25. Laptop numbers compare frameworks on one
@@ -57,7 +57,7 @@ while [ $# -gt 0 ]; do
     --force) force=true; shift ;;
     --cool) cool="$2"; shift 2 ;;
     --suite) suite="$2"; shift 2 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
 done
@@ -67,7 +67,8 @@ case "$suite" in
   routes) entries="$all" ;;
   data) entries="marlin spring-boot quarkus nestjs" ;;
   queries) entries="marlin:typed marlin:typeorm nestjs" ;;
-  *) echo "error: unknown suite '$suite'. Pick from: routes, data, queries." >&2; exit 1 ;;
+  clients) entries="marlin:http marlin:interface spring-boot:rest-client spring-boot:http-interface spring-boot:rest-template quarkus nestjs:http-service nestjs:axios nestjs:undici" ;;
+  *) echo "error: unknown suite '$suite'. Pick from: routes, data, queries, clients." >&2; exit 1 ;;
 esac
 $frameworks_given || frameworks="$entries"
 for f in $frameworks; do
@@ -175,6 +176,15 @@ variant_name() {
     marlin:typed) echo ", ADR 0085's typed query builder" ;;
     marlin:typeorm) echo ", ADR 0086's query builder in TypeORM's syntax" ;;
     nestjs) [ "$suite" = queries ] && echo ", TypeORM's QueryBuilder" || true ;;
+    marlin:http) echo ", marlin-client's Http by hand" ;;
+    marlin:interface) echo ", a marlin-client @HttpClient interface" ;;
+    spring-boot:rest-client) echo ", RestClient (JDK HttpClient underneath)" ;;
+    spring-boot:http-interface) echo ", an @HttpExchange interface on RestClient" ;;
+    spring-boot:rest-template) echo ", RestTemplate (deprecated for removal in Spring Framework 7)" ;;
+    quarkus) [ "$suite" = clients ] && echo ", Quarkus REST Client" || true ;;
+    nestjs:http-service) echo ", HttpService from @nestjs/axios $(node -p "require('$here/nestjs/package.json').dependencies['@nestjs/axios']")" ;;
+    nestjs:axios) echo ", axios $(node -p "require('$here/nestjs/package.json').dependencies.axios") on its own" ;;
+    nestjs:undici) echo ", undici $(node -p "require('$here/nestjs/package.json').dependencies.undici")'s request()" ;;
     *) true ;;
   esac
 }
@@ -238,6 +248,7 @@ wait_for() {
 container="marlin-bench-postgres-$$"
 cleanup() {
   stop_app
+  [ -n "${upstream_pid:-}" ] && kill -TERM "$upstream_pid" 2>/dev/null || true
   [ -n "${sampler:-}" ] && kill "$sampler" 2>/dev/null || true
   docker rm -f "$container" >/dev/null 2>&1 || true
 }
@@ -274,6 +285,22 @@ if [ "$suite" = queries ]; then
 fi
 db_port="$(docker port "$container" 5432/tcp | head -1 | sed 's/.*://')"
 
+# The clients suite's upstream: the engines benchmark app, on its own port. Its CPU isn't counted.
+upstream_port=$((port + 1))
+upstream_pid=""
+if [ "$suite" = clients ]; then
+  (cd "$root" && ./gradlew --quiet :benchmarks:engines:installDist)
+  echo "==> Starting the upstream (benchmarks/engines) on $upstream_port"
+  JAVA_OPTS="$jvm_opts" "$root/benchmarks/engines/build/install/engines/bin/engines" --marlin.server.port="$upstream_port" \
+    --marlin.server.host=127.0.0.1 --marlin.log.level=warn >"$here/build/upstream.log" 2>&1 &
+  upstream_pid=$!
+  until curl -sf -o /dev/null "http://127.0.0.1:$upstream_port/json"; do
+    kill -0 "$upstream_pid" 2>/dev/null || { echo "error: the upstream exited; see $here/build/upstream.log" >&2; exit 1; }
+    sleep 0.05
+  done
+fi
+export UPSTREAM="http://127.0.0.1:$upstream_port"
+
 # shellcheck source=../guard.sh
 guard_force=$force
 guard_skip=$smoke
@@ -298,6 +325,8 @@ data-insert|POST|/data/orders|201|$new_order
 data-update|PUT|/data/order|200|" ;;
   queries) scenarios="query-join|GET|/query/orders?country=NG|200|
 query-report|GET|/query/report?country=NG|200|" ;;
+  clients) scenarios="client-get|GET|/client/json|200|
+client-post|GET|/client/order|200|" ;;
 esac
 
 # Every app must do the same work: same bodies and content types, same validation, same rows.
@@ -357,6 +386,15 @@ import json, sys
 o = json.load(sys.stdin)
 assert set(o) == {"id", "customerId", "status", "total", "version", "createdAt"} and int(o["version"]) >= 1, o' \
         || { echo "error: $f PUT /data/order answered a different body" >&2; exit 1; }
+      ;;
+    clients)
+      curl -s "http://127.0.0.1:$port/client/json" | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"message": "Hello, World!"}' \
+        || { echo "error: $f /client/json answered other than the upstream" >&2; exit 1; }
+      curl -s "http://127.0.0.1:$port/client/order" | python3 -c '
+import json, sys, uuid
+o = json.load(sys.stdin)
+uuid.UUID(o["id"])
+assert (o["customer"], o["items"]) == ("acme", 2), o' || { echo "error: $f /client/order answered other than the upstream" >&2; exit 1; }
       ;;
     queries)
       for q in orders report; do
@@ -489,6 +527,7 @@ done
   echo "| Node | $(node -v) |"
   echo "| Python | $(python3 -V 2>&1 | cut -d' ' -f2) |"
   echo "| Postgres | $image in Docker ($(docker info --format '{{.NCPU}} CPUs' 2>/dev/null)), $([ "$suite" = routes ] && echo "10,000 rows" || echo "100,000 orders of 1,000 customers"), a pool of $pool connections per process |"
+  [ "$suite" = clients ] && echo "| Upstream | the benchmarks/engines app (Marlin on Helidon) on port $upstream_port, on the same machine; its CPU isn't counted in requests per CPU-second |"
   $smoke || echo "| Load | $(oha --version | head -1), $duration per scenario after a $warmup warm-up, on the same machine |"
   echo
   echo "| App | Stack |"

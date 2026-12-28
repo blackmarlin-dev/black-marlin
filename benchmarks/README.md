@@ -15,7 +15,9 @@ Planned: native images, JWT-authenticated routes, and Micronaut.
   without load. See `frameworks/README.md` for the fairness settings. `--suite data` runs finds,
   lists, inserts and versioned updates through marlin-data, Spring Data JPA, Panache and TypeORM;
   `--suite queries` runs a join and a report through marlin-data's two query builders and
-  TypeORM's QueryBuilder, each checked against the same SQL (ADR 0088).
+  TypeORM's QueryBuilder, each checked against the same SQL; `--suite clients` calls an upstream
+  through marlin-client's two styles, Spring's `RestClient`, HTTP interfaces and `RestTemplate`,
+  Quarkus REST Client, and NestJS's `HttpService`, axios and undici (ADR 0088).
 
 - `engines/`: the same Marlin app on the Helidon and JDK engines. `engines/run.sh` measures
   startup, memory, throughput and latency with oha; `--smoke` checks the harness without load.

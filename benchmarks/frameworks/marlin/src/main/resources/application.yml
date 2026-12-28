@@ -4,6 +4,10 @@ marlin:
     host: 127.0.0.1
   log:
     level: warn
+  # The clients suite's upstream (ADR 0088): the engines benchmark app.
+  clients:
+    upstream:
+      url: ${UPSTREAM:http://127.0.0.1:18491}
 db:
   url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5432}/bench
   user: bench

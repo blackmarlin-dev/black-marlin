@@ -78,9 +78,10 @@ entry such as `marlin:typeorm` starts the app with `VARIANT=typeorm`.
 ```sh
 benchmarks/frameworks/run.sh --suite data       # Marlin, Spring Boot, Quarkus, NestJS
 benchmarks/frameworks/run.sh --suite queries    # marlin:typed, marlin:typeorm, NestJS
+benchmarks/frameworks/run.sh --suite clients    # nine HTTP clients in four apps
 ```
 
-Both use 1,000 customers in ten countries and 100,000 orders, a quarter of them paid
+The data and queries suites use 1,000 customers in ten countries and 100,000 orders, a quarter of them paid
 (`schema.sql`, `orders.sql`).
 
 **data**: marlin-data, Spring Data JPA (Hibernate), Hibernate ORM with Panache, and TypeORM, each
@@ -112,6 +113,37 @@ TypeORM's syntax (ADR 0086), and TypeORM's QueryBuilder:
 - Each app's answers must equal what `expected-queries.sql` gives straight from Postgres.
 - TypeORM's `getRawMany()` returns ids, counts and sums as strings, as its docs show. The check
   compares them as numbers.
+
+**clients**: each app answers a route by calling an upstream, the `engines` benchmark app on the
+next port, and reading its JSON into a record or an object. The upstream runs on the same
+machine, and its CPU isn't counted in the app's requests per CPU-second.
+
+| Route | Work |
+| --- | --- |
+| `GET /client/json` | GET the upstream's `/json` and answer with it |
+| `GET /client/order` | POST an order to the upstream's `/orders` and answer with the order it creates |
+
+| Entry | Client |
+| --- | --- |
+| `marlin:http` | marlin-client's `Http` by hand |
+| `marlin:interface` | a marlin-client `@HttpClient` interface |
+| `spring-boot:rest-client` | `RestClient`, from Spring Boot's `RestClient.Builder` |
+| `spring-boot:http-interface` | an `@HttpExchange` interface on `RestClient` |
+| `spring-boot:rest-template` | `RestTemplate`, from `RestTemplateBuilder` |
+| `quarkus` | Quarkus REST Client (`@RegisterRestClient`) |
+| `nestjs:http-service` | `HttpService` from `@nestjs/axios` |
+| `nestjs:axios` | an axios instance |
+| `nestjs:undici` | undici's `request()` |
+
+- Each client keeps its connections alive, as its defaults do. An app with several clients starts
+  once for each, so only one client is warm at a time.
+- marlin-client and Spring's clients run on the JDK's HttpClient: Spring Boot picks it when
+  Apache HttpClient, Jetty and Reactor Netty aren't on the classpath, as here. Quarkus's REST
+  Client runs on Vert.x. axios runs on Node's `http`, and undici on its own.
+- marlin-client sends the request id and the W3C trace context on every call, as it does by
+  default (ADR 0076). The others send neither.
+- `RestTemplate` is deprecated for removal in Spring Framework 7. It's here because many apps
+  still call it.
 
 ## Reading the numbers
 
