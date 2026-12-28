@@ -93,6 +93,41 @@ class MongoRepositoriesTest {
     }
 
     @Test
+    void aModuleInAnotherPackageCreatesTheRepository() {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.entity.Order", """
+            package shop.entity;
+            import dev.blackmarlin.mongo.Document;
+            import dev.blackmarlin.mongo.Id;
+            import java.util.UUID;
+            @Document("orders")
+            public record Order(@Id UUID id, String email) {}
+            """);
+        sources.put("shop.repository.OrdersRepository", """
+            package shop.repository;
+            import dev.blackmarlin.mongo.CrudRepository;
+            import dev.blackmarlin.mongo.Repository;
+            import java.util.UUID;
+            import shop.entity.Order;
+            @Repository
+            public interface OrdersRepository extends CrudRepository<Order, UUID> {}
+            """);
+        sources.put("shop.AppModule", IMPORTS + """
+            import shop.repository.OrdersRepository;
+            @Module(providers = OrdersRepository.class)
+            public final class AppModule {
+                @Provides static Mongo mongo(Config config) {
+                    return Mongo.builder().fromConfig(config).build();
+                }
+            }
+            """);
+        var compilation = Compilation.compile(sources);
+        compilation.assertSucceeded();
+        String repository = compilation.generatedSource("shop.repository.OrdersRepository_Impl");
+        assertTrue(repository.contains("public final class OrdersRepository_Impl"), repository);
+    }
+
+    @Test
     void theDevUiCatalogDescribesDocumentsIndexesAndWhatEachMethodSends() {
         var compilation = Compilation.compile(sources("""
             @Repository

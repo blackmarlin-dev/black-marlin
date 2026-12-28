@@ -736,9 +736,10 @@ final class MongoRepositoryGenerator {
             .append("import dev.blackmarlin.mongo.MongoQuery;\nimport dev.blackmarlin.mongo.Page;\nimport dev.blackmarlin.mongo.PageRequest;\n")
             .append("import dev.blackmarlin.mongo.Values;\nimport java.util.List;\nimport java.util.Map;\n\n")
             .append("@javax.annotation.processing.Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n")
-            .append("final class ").append(simple).append(" extends DocumentRepository<").append(entity.qualified()).append(", ")
+            // Public, so a module in another package can create it, as with SQL repositories.
+            .append("public final class ").append(simple).append(" extends DocumentRepository<").append(entity.qualified()).append(", ")
             .append(entity.id().type()).append("> implements ").append(repo.getQualifiedName()).append(" {\n")
-            .append("    ").append(simple).append("(Mongo mongo").append(tenantScoped ? ", MongoTenants tenants" : "").append(") {\n")
+            .append("    public ").append(simple).append("(Mongo mongo").append(tenantScoped ? ", MongoTenants tenants" : "").append(") {\n")
             .append("        super(mongo, ").append(codec).append(".INSTANCE, ").append(MarlinProcessor.q(entity.collection()))
             .append(", ").append(codec).append(".schema(), ").append(codec).append(".indexes(), Map.of(")
             .append(entity.fields().stream().map(f -> MarlinProcessor.q(f.javaName()) + ", " + MarlinProcessor.q(f.name()))
