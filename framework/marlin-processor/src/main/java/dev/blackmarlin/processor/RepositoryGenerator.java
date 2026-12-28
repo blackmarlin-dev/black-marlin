@@ -74,7 +74,8 @@ final class RepositoryGenerator {
 
     private record Prop(String name, String column, TypeMirror type, Codec codec, boolean id, boolean version,
                         boolean createdAt, boolean updatedAt, boolean tenant, boolean json, boolean createdBy,
-                        boolean updatedBy, boolean deletedAt, Element element, String where, String index) {
+                        boolean updatedBy, boolean deletedAt, Element element, String where, String index,
+                        ColumnRules rules) {
 
         /** Whether the component is @Encrypt: {@code where} is its {@code table.column}. */
         boolean encrypted() {
@@ -468,8 +469,12 @@ final class RepositoryGenerator {
         Set<String> columns = new HashSet<>();
         for (RecordComponentElement component : type.getRecordComponents()) {
             String name = component.getSimpleName().toString();
-            AnnotationMirror column = annotation(component, D + "Column");
-            String columnName = column == null ? snake(name) : stringValue(column, "value");
+            if (!ColumnRules.check(env, component, simple + "." + name, component.asType(), fail)) {
+                ok = false;
+                continue;
+            }
+            ColumnRules rules = ColumnRules.of(env, component);
+            String columnName = rules.column(name);
             if (!columns.add(columnName)) {
                 fail.accept(component, simple + " maps two components to column " + columnName + ". Give one a different"
                     + " @Column name.");
@@ -497,7 +502,7 @@ final class RepositoryGenerator {
             props.add(new Prop(name, columnName, component.asType(), codec, has(component, D + "Id"), has(component, D + "Version"),
                 has(component, D + "CreatedAt"), has(component, D + "UpdatedAt"), has(component, D + "TenantId"),
                 has(component, D + "Json"), has(component, D + "CreatedBy"), has(component, D + "UpdatedBy"),
-                has(component, D + "DeletedAt"), component, where, index));
+                has(component, D + "DeletedAt"), component, where, index, rules));
         }
         if (!ok) {
             return null;
@@ -930,8 +935,7 @@ final class RepositoryGenerator {
                 List<Column> columns = new ArrayList<>();
                 String[] why = new String[1];
                 for (RecordComponentElement c : record.getRecordComponents()) {
-                    AnnotationMirror column = annotation(c, D + "Column");
-                    String label = column == null ? snake(c.getSimpleName().toString()) : stringValue(column, "value");
+                    String label = ColumnRules.of(env, c).column(c.getSimpleName().toString());
                     if (has(c, D + "Encrypt")) {
                         why[0] = simple + "." + c.getSimpleName() + " is @Encrypt, but only entities decrypt their columns."
                             + " Leave it out of " + simple + ".";
@@ -1199,7 +1203,8 @@ final class RepositoryGenerator {
 
         /** The columns written on insert, in order, and their value placeholders. */
         private List<Prop> insertProps(boolean withId) {
-            return e.props().stream().filter(p -> !p.updatedAt() && (withId || !p.id())).toList();
+            // @Column(insertable = false): a default or a trigger fills it.
+            return e.props().stream().filter(p -> !p.updatedAt() && (withId || !p.id()) && p.rules().insertable()).toList();
         }
 
         /** Searchable @Encrypt components, whose blind index columns are written after the others. */
@@ -1392,7 +1397,7 @@ final class RepositoryGenerator {
          */
         private List<Prop> updatedProps() {
             return e.props().stream().filter(p -> !p.id() && !p.tenant() && !p.createdAt() && !p.version() && !p.updatedAt()
-                && !p.actor() && !p.deletedAt()).toList();
+                && !p.actor() && !p.deletedAt() && p.rules().updatable()).toList();
         }
 
         /**
@@ -2649,9 +2654,8 @@ final class RepositoryGenerator {
                 }
             } else if (env.getTypeUtils().asElement(item) instanceof TypeElement record && record.getKind() == ElementKind.RECORD) {
                 for (RecordComponentElement c : record.getRecordComponents()) {
-                    AnnotationMirror column = annotation(c, D + "Column");
                     out.add(new SchemaCheck.Expected(record.getSimpleName() + "." + c.getSimpleName(),
-                        column == null ? snake(c.getSimpleName().toString()) : stringValue(column, "value"), c.asType(),
+                        ColumnRules.of(env, c).column(c.getSimpleName().toString()), c.asType(),
                         has(c, D + "Json")));
                 }
             } else {
@@ -2680,7 +2684,6 @@ final class RepositoryGenerator {
             if (env.getTypeUtils().asElement(item) instanceof TypeElement record && record.getKind() == ElementKind.RECORD) {
                 List<Column> columns = new ArrayList<>();
                 for (RecordComponentElement c : record.getRecordComponents()) {
-                    AnnotationMirror column = annotation(c, D + "Column");
                     if (has(c, D + "Encrypt")) {
                         fail.accept(c, record.getSimpleName() + "." + c.getSimpleName() + " is @Encrypt, but only entities decrypt"
                             + " their columns. Return " + e.simple() + " from the query, or a result shape that starts with it.");
@@ -2690,7 +2693,7 @@ final class RepositoryGenerator {
                     if (codec == null) {
                         return null;
                     }
-                    columns.add(new Column(column == null ? snake(c.getSimpleName().toString()) : stringValue(column, "value"), codec));
+                    columns.add(new Column(ColumnRules.of(env, c).column(c.getSimpleName().toString()), codec));
                 }
                 String mapperName = "map" + record.getSimpleName();
                 mappers.putIfAbsent(item.toString(), mapper(mapperName, item.toString(), columns));

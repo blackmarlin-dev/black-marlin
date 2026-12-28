@@ -534,7 +534,14 @@ pub(super) fn from_table(project: &Project, wanted: &str) -> Result<FromTable> {
     for c in table["columns"].as_array().into_iter().flatten() {
         let name = c["name"].as_str().unwrap_or_default();
         let ty = c["type"].as_str().unwrap_or_default();
+        // db sync records sizes since ADR 0083: character varying(80), numeric(19,4).
+        let (ty, size) = match ty.split_once('(') {
+            Some((base, rest)) if !ty.ends_with("[]") => (base.trim_end(), rest.trim_end_matches(')')),
+            _ => (ty, ""),
+        };
+        let string_n = (ty == "character varying" && !size.is_empty()).then(|| format!("string({size})"));
         let short = match ty {
+            "character varying" if string_n.is_some() => string_n.as_deref().unwrap_or("string"),
             "uuid" => "uuid",
             "text" | "citext" => "text",
             "character varying" | "character" => "string",
@@ -656,15 +663,15 @@ mod tests {
             "indexes": [{ "columns": ["email"], "unique": true, "method": "btree", "where": null },
                         { "columns": ["placed_on"], "unique": false, "method": "btree", "where": null }],
             "foreignKeys": [],
-            "columns": [column("code", "bigint", false), column("email", "character varying", false), column("placed_on", "date", true),
-                        column("Total2", "numeric", false), column("shape", "point", true)] }] });
+            "columns": [column("code", "bigint", false), column("email", "character varying(120)", false), column("placed_on", "date", true),
+                        column("Total2", "numeric(19,4)", false), column("shape", "point", true)] }] });
         std::fs::write(root.join("db/schema.json"), schema.to_string()).unwrap();
         let p = Project::load(&root).unwrap();
         let read = from_table(&p, "orders").unwrap();
         let pairs: Vec<(String, String, bool, bool, bool)> = read.specs.iter().map(|s| (s.name.clone(), s.ty.clone(), s.optional, s.unique, s.index)).collect();
         assert_eq!(pairs, [
             ("code".into(), "long".into(), false, false, false),
-            ("email".into(), "string".into(), false, true, false),
+            ("email".into(), "string(120)".into(), false, true, false),
             ("placedOn".into(), "date".into(), true, false, true),
             ("total2".into(), "decimal".into(), false, false, false),
         ]);

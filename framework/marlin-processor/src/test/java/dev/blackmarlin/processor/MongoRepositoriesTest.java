@@ -505,4 +505,13 @@ class MongoRepositoriesTest {
                 "public class Payments { public Payments() {} @Transactional(String.class) public void save() {} }"))
             .assertError("@Transactional(String.class) names a class that doesn't run transactions", "such as Db or Mongo");
     }
+
+    @Test
+    void columnIsForTablesNotDocuments() {
+        Map<String, String> source = new LinkedHashMap<>();
+        source.put("shop.Bad", "package shop; @dev.blackmarlin.mongo.Document(\"bad\") public record Bad("
+            + "@dev.blackmarlin.mongo.Id String id, @dev.blackmarlin.data.Column(\"full_name\") String name) {}");
+        Compilation.compile(source).assertError("@Column on Bad.name is for table columns, and MongoDB documents have fields.",
+            "@Field(\"...\") from dev.blackmarlin.mongo");
+    }
 }

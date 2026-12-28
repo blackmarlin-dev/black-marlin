@@ -649,4 +649,152 @@ class SchemaCheckTest {
         assertContains(draft(project(table("orders", auditedColumns(false), "id")), order),
             "-- Order.deletedAt is @DeletedAt: live rows hold null.\nalter table orders alter column deleted_at drop not null;");
     }
+
+    // ------------------------------------------------------------------ @Column rules (ADR 0083)
+
+    /** A column as marlin db sync writes it since ADR 0083: with its size in the type and its comment. */
+    private static String detailed(String name, String type, boolean nullable, String defaultValue, String comment) {
+        String c = column(name, type, nullable, defaultValue);
+        return c.substring(0, c.length() - 1) + ", \"comment\": " + (comment == null ? "null" : "\"" + comment + "\"") + "}";
+    }
+
+    /** {@link #ORDERS_COLUMNS} as a current marlin db sync writes them. */
+    private static List<String> detailedColumns() {
+        return ORDERS_COLUMNS.stream().map(c -> c.substring(0, c.length() - 1) + ", \"comment\": null}").toList();
+    }
+
+    @Test
+    void columnAttributesThatMatchCompile() {
+        String order = ORDER.replace("String customerEmail,", "@Column(length = 200, unique = true) String customerEmail,")
+            .replace("BigDecimal total,", "@Column(precision = 12, scale = 2) BigDecimal total,")
+            .replace("String note,", "@Column(nullable = true) String note,");
+        compile(project(table("orders", detailedColumns(), "id")), order).assertSucceeded();
+    }
+
+    @Test
+    void theNameCanBeValueOrName() {
+        String order = ORDER.replace("String customerEmail,", "@Column(name = \"customer_email\") String email,");
+        compile(project(table("orders", ORDERS_COLUMNS, "id")), order).assertSucceeded();
+        compile(project(table("orders", ORDERS_COLUMNS, "id")),
+            ORDER.replace("String customerEmail,", "@Column(value = \"customer_email\", name = \"customer_email\") String email,"))
+            .assertError("@Column on Order.email sets both value and name, which are the same thing. Keep one:");
+        compile(project(table("orders", ORDERS_COLUMNS, "id")),
+            ORDER.replace("String customerEmail,", "@Column(name = \" \") String customerEmail,"))
+            .assertError("@Column on Order.customerEmail has an empty name.", "leave name out to use customer_email");
+    }
+
+    @Test
+    void attributesMustFitTheComponent() {
+        Project project = project(table("orders", detailedColumns(), "id"));
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(length = 12) BigDecimal total,"))
+            .assertError("@Column(length = 12) on Order.total goes on a String, but it's BigDecimal.",
+                "use precision and scale for a BigDecimal.");
+        compile(project, ORDER.replace("String customerEmail,", "@Column(precision = 10) String customerEmail,"))
+            .assertError("@Column precision and scale on Order.customerEmail go on a BigDecimal, but it's String.",
+                "use length for a String.");
+        compile(project, ORDER.replace("String customerEmail,", "@Column(length = 0) String customerEmail,"))
+            .assertError("@Column(length = 0) on Order.customerEmail can't hold any text. Use 1 or more.");
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(scale = 2) BigDecimal total,"))
+            .assertError("@Column(scale = 2) on Order.total needs a precision too", "@Column(precision = 19, scale = 2)");
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(precision = 2, scale = 4) BigDecimal total,"))
+            .assertError("@Column(precision = 2, scale = 4) on Order.total isn't a numeric Postgres can make.");
+        compile(project, ORDER.replace("@Version long version,", "@Column(nullable = true) @Version long version,"))
+            .assertError("@Column(nullable = true) on Order.version can't hold null: it's a long. Use Long");
+    }
+
+    @Test
+    void aNullableComponentOnANotNullColumnFails() {
+        String order = ORDER.replace("String customerEmail,", "@Column(nullable = true) String customerEmail,");
+        compile(project(table("orders", ORDERS_COLUMNS, "id")), order)
+            .assertError("orders.customer_email is NOT NULL, but Order.customerEmail has @Column(nullable = true).",
+                "Change the column in a new migration (`marlin g migration` drafts it), or change the attribute.");
+        assertContains(draft(project(table("orders", ORDERS_COLUMNS, "id")), order),
+            "-- Order.customerEmail is @Column(nullable = true).\nalter table orders alter column customer_email drop not null;");
+    }
+
+    @Test
+    void aShorterColumnThanTheLengthFails() {
+        String order = ORDER.replace("String customerEmail,", "@Column(length = 320) String customerEmail,");
+        compile(project(table("orders", detailedColumns(), "id")), order)
+            .assertError("orders.customer_email is character varying(200), but Order.customerEmail has @Column(length = 320).");
+        assertContains(draft(project(table("orders", detailedColumns(), "id")), order),
+            "alter table orders alter column customer_email type character varying(320);");
+        compile(project(table("orders", detailedColumns(), "id")),
+            ORDER.replace("String customerEmail,", "@Column(length = 80) String customerEmail,")).assertSucceeded();
+    }
+
+    @Test
+    void precisionAndScaleMustFit() {
+        Project project = project(table("orders", detailedColumns(), "id"));
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(precision = 19, scale = 4) BigDecimal total,"))
+            .assertError("orders.total is numeric(12,2), but Order.total has @Column(precision = 19, scale = 4).",
+                "Change the column in a new migration (`marlin g migration` drafts it), or change the attribute.");
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(precision = 10, scale = 2) BigDecimal total,"))
+            .assertSucceeded();
+        compile(project(table("orders", with(detailedColumns(), "total", detailed("total", "numeric", false, null, null)),
+            "id")), ORDER.replace("BigDecimal total,", "@Column(precision = 19, scale = 4) BigDecimal total,")).assertSucceeded();
+    }
+
+    @Test
+    void aColumnDefinitionIsComparedByItsType() {
+        Project project = project(table("orders", detailedColumns(), "id"));
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(columnDefinition = \"decimal(12, 2) not null\")"
+            + " BigDecimal total,")).assertSucceeded();
+        compile(project, ORDER.replace("@CreatedAt Instant createdAt)", "@Column(columnDefinition = \"timestamptz default now()\")"
+            + " @CreatedAt Instant createdAt)")).assertSucceeded();
+        compile(project, ORDER.replace("BigDecimal total,", "@Column(columnDefinition = \"numeric(19,4)\") BigDecimal total,"))
+            .assertError("orders.total is numeric(12,2), but Order.total's columnDefinition starts with numeric(19,4).");
+    }
+
+    @Test
+    void aDraftUsesSizesDefinitionsAndComments() {
+        String order = DRAFT_ORDER.replace("String customerEmail,", "@Column(length = 200, comment = \"Where receipts go\")"
+            + " String customerEmail,").replace("BigDecimal total,", "@Column(precision = 19, scale = 4) BigDecimal total,")
+            .replace("List<String> tags,", "@Column(columnDefinition = \"text[] not null default '{}'\") List<String> tags,");
+        assertContains(draft(project(), order),
+            "    customer_email character varying(200) not null,",
+            "    total numeric(19,4) not null,",
+            "    tags text[] not null default '{}',",
+            "comment on column orders.customer_email is 'Where receipts go';");
+    }
+
+    @Test
+    void aDifferentCommentWarns() {
+        String order = ORDER.replace("String note,", "@Column(nullable = true, comment = \"For the courier\") String note,");
+        Compilation c = compile(project(table("orders", detailedColumns(), "id")), order);
+        c.assertSucceeded();
+        c.assertWarning("orders.note's comment is empty, but Order.note says \"For the courier\".",
+            "Run `marlin g migration` to draft `comment on column`");
+        assertContains(draft(project(table("orders", detailedColumns(), "id")), order),
+            "comment on column orders.note is 'For the courier';");
+    }
+
+    @Test
+    void anOldSnapshotSkipsSizesOnceWithAWarning() {
+        Compilation c = compile(project(table("orders", ORDERS_COLUMNS, "id")),
+            ORDER.replace("BigDecimal total,", "@Column(precision = 19, scale = 4) BigDecimal total,")
+                .replace("String customerEmail,", "@Column(length = 400) String customerEmail,"));
+        c.assertSucceeded();
+        c.assertWarning("db/schema.json was written before marlin db sync recorded column sizes and comments",
+            "Run `marlin db sync` again.");
+    }
+
+    @Test
+    void aColumnInsertsLeaveOutNeedsADefault() {
+        String order = ORDER.replace("String customerEmail,", "@Column(insertable = false) String customerEmail,");
+        compile(project(table("orders", ORDERS_COLUMNS, "id")), order)
+            .assertError("orders.customer_email is NOT NULL with no default, but Order.customerEmail has"
+                + " @Column(insertable = false)", "Give the column a default in a new migration");
+        compile(project(table("orders", ORDERS_COLUMNS, "id")),
+            ORDER.replace("Status status,", "@Column(insertable = false) Status status,"))
+            .assertSucceeded();
+    }
+
+    @Test
+    void aReadOnlyComponentCanMapAGeneratedColumn() {
+        compile(project(table("orders",
+                with(ORDERS_COLUMNS, "note", column("note", "text", true, "upper(customer_email)", false, false, true)), "id")),
+            ORDER.replace("String note,", "@Column(insertable = false, updatable = false) String note,"))
+            .assertSucceeded();
+    }
 }

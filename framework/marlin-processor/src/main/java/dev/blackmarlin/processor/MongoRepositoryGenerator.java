@@ -201,6 +201,12 @@ final class MongoRepositoryGenerator {
                 ok = false;
             }
             AnnotationMirror named = annotation(component, PACKAGE + "Field");
+            if (annotation(component, RepositoryGenerator.D + "Column") != null) {
+                fail.accept(component, "@Column on " + type.getSimpleName() + "." + component.getSimpleName() + " is for table"
+                    + " columns, and MongoDB documents have fields. Name the field with @Field(\"...\") from"
+                    + " dev.blackmarlin.mongo, and set sizes in the document's validator.");
+                ok = false;
+            }
             if (id && named != null) {
                 fail.accept(component, "@Id on " + type.getSimpleName() + "." + component.getSimpleName()
                     + " is always stored as MongoDB's _id. Remove @Field from the id component.");

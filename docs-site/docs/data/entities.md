@@ -87,6 +87,57 @@ Column types: `String`, `UUID`, numbers and their boxes, `boolean`, `BigDecimal`
 text, or [as codes](#enums-stored-as-codes)), and `List` of `String`, `UUID`, `Integer` or `Long`
 (Postgres arrays). Anything else fails the build and suggests `@Json`.
 
+### Column sizes and rules
+
+`@Column` also says what the column is like: how long a `String` can be, the digits a
+`BigDecimal` holds, whether it allows null, and whether inserts and updates write it.
+
+```java
+@Table("accounts")
+public record Account(
+    @Id UUID id,
+    @Column(length = 80, unique = true, comment = "Where statements go")
+    String email,
+    @Column(nullable = true) String nickname,
+    @Column(precision = 12, scale = 2) BigDecimal accountBalance,
+    @Column(insertable = false, updatable = false) Instant openedAt,
+    @Column(insertable = false, updatable = false) String emailDomain) {
+}
+```
+
+| Attribute | Meaning |
+| --- | --- |
+| `name`, or `value` | The column, when it isn't the component's name in snake_case. |
+| `nullable` | The column allows null. Without it, a draft writes `not null`. |
+| `unique` | A unique index on the column, like `@Unique`. |
+| `length` | The most characters a `String` holds: `character varying(80)`. |
+| `precision`, `scale` | A `BigDecimal`'s digits in all, and after the point: `numeric(12,2)`. |
+| `columnDefinition` | The column in SQL, such as `"numeric(19,4) default 0"`. The build compares its type. |
+| `insertable`, `updatable` | `false` leaves the column out of inserts or updates. The row read back has what Postgres set. |
+| `comment` | The column's comment in the database. |
+
+Migrations still make the table: `@Column` runs no SQL. With
+[`db/schema.json`](schema-checks.md), the build compares each attribute with the column, and
+[`marlin g migration`](schema-checks.md#drafting-migrations) drafts the change:
+
+```text
+Account.java:15: error: accounts.account_balance is numeric(12,2), but
+  Account.accountBalance has @Column(precision = 19, scale = 4). Change the
+  column in a new migration (`marlin g migration` drafts it), or change the
+  attribute.
+```
+
+- A column at least as big passes: `character varying(120)` or `text` for `length = 80`, and
+  `numeric(14,2)` or plain `numeric` for `precision = 12, scale = 2`. A different scale fails.
+- `insertable = false` needs a default, an identity or a trigger on a `NOT NULL` column, or
+  every insert fails. With both `false`, a component can read a generated column
+  (`generated always as (...) stored`).
+- A different `comment` is a warning, and the draft writes `comment on column`.
+- The build rejects what can't fit the component: `length` on anything but a `String`,
+  `precision` on anything but a `BigDecimal`, a `scale` without a `precision`, and
+  `nullable = true` on a primitive.
+- A MongoDB document names its fields with `@Field`; `@Column` there fails the build.
+
 ### Enums stored as codes
 
 An enum is stored by its constant's name unless its constants carry `@Stored`. Then every table,
@@ -369,6 +420,7 @@ are there to check.
 | `@SoftDelete` or `@SQLDelete` (Hibernate) | `@DeleteDateColumn()` | `@DeletedAt` |
 | `@JdbcTypeCode(SqlTypes.JSON)` | A `jsonb` column | `@Json` |
 | `@Table(indexes = ...)` | `@Index()` | `@Index` and `@Unique`, checked against the table |
+| `@Column(length = 80, precision = 19, scale = 4)` | `@Column({ length: 80, nullable: true })` | `@Column(length = 80)`, checked against the table |
 
 What's different:
 
@@ -379,6 +431,8 @@ What's different:
   `UUID customerId`; [result shapes](relations.md) load related rows when a query asks for them.
 - **No schema from code.** The table comes from a migration you commit. `marlin g migration`
   drafts it from the record.
+- **Not null unless it says so.** JPA's `@Column` assumes a column allows null. Here a component
+  is `NOT NULL` unless it has `@Column(nullable = true)` or a `@Nullable`, as in TypeORM.
 
 ## When it fails
 
@@ -396,6 +450,23 @@ Bookmark.java:24: error: Bookmark.link is a java.net.URI, which marlin-data can'
 Bookmark.java:23: error: Bookmark.notes maps to column notes, which bookmarks doesn't
   have. Did you mean note? Name the column with @Column("..."), or add it in a new
   migration and run `marlin db sync`.
+```
+
+**A generated column without `@Column(insertable = false, updatable = false)`**:
+
+```text
+Account.java:17: error: accounts.email_domain is a generated column, so
+  inserts and updates can't write it, and Account.emailDomain would write it.
+  Remove emailDomain from Account, or mark it @Column(insertable = false,
+  updatable = false) to read it.
+```
+
+**`@Column(unique = true)` without the index**:
+
+```text
+Account.java:13: error: accounts needs the unique index (email) for
+  @Column(unique = true) on Account.email. Run `marlin g migration` to draft
+  it, or remove unique = true.
 ```
 
 **`@Stored` on only some constants**:

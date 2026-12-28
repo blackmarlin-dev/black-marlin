@@ -99,6 +99,15 @@ final class Indexes {
                     out.add(d);
                 }
             }
+            // @Column(unique = true) is @Unique on the component, unless it has one already (ADR 0083).
+            String c = component.getSimpleName().toString();
+            if (ColumnRules.of(env, component).unique() && columns.containsKey(c)
+                && out.stream().noneMatch(d -> d.unique() && d.where().isEmpty() && d.components().equals(List.of(c)))) {
+                String base = table.contains(".") ? table.substring(table.indexOf('.') + 1) : table;
+                String column = columns.get(c).toLowerCase(Locale.ROOT);
+                out.add(new Declared(base.toLowerCase(Locale.ROOT) + "_" + column + "_key", List.of(c), List.of(column),
+                    List.of(false), true, "btree", "", component, "@Column(unique = true) on " + simple + "." + c, ""));
+            }
         }
         Set<String> names = new HashSet<>();
         for (Declared d : out) {

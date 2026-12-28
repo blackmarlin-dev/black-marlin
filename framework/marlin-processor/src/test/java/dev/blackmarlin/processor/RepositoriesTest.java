@@ -529,4 +529,25 @@ class RepositoriesTest {
         orders("@Query(\"select id, extra from orders\")\nList<Odd> odd();\nrecord Odd(UUID id, Map<String, String> extra) {}")
             .assertError("Odd.extra is a java.util.Map<java.lang.String,java.lang.String>");
     }
+
+    @Test
+    void insertableAndUpdatableLeaveColumnsOutOfTheSql() {
+        String order = ORDER.replace("String customerEmail,", "@Column(updatable = false) String customerEmail,")
+            .replace("BigDecimal total,", "@Column(insertable = false, updatable = false) BigDecimal total,");
+        Compilation c = compile("AppModule", """
+                @Module(providers = Orders.class)
+                public final class AppModule {
+                    @Provides
+                    static Db db(Config config) {
+                        return Db.builder().fromConfig(config, "db").build();
+                    }
+                }
+                """, "Order", order, "Orders", "@Repository\npublic interface Orders extends CrudRepository<Order, UUID> {\n}");
+        c.assertSucceeded();
+        String source = c.generatedSource("shop.Orders_Impl");
+        assertTrue(source.contains("\"insert into orders (id, customer_email, status, tags, ship_to, version, created_at,"
+            + " updated_at) values ("), source);
+        assertTrue(source.contains("set status = ?, tags = ?, ship_to = ?, updated_at = now()"), source);
+        assertTrue(source.contains("select id, customer_email, status, total, tags"), "reads still read it: " + source);
+    }
 }

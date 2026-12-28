@@ -65,8 +65,12 @@ final class SchemaCheck {
     record Query(String key, String method, String sql, List<Param> params, List<Expected> expected) {
     }
 
+    /**
+     * @param comment  the column's comment, or null
+     * @param detailed whether the snapshot records sizes and comments ({@code marlin db sync} since ADR 0083)
+     */
     private record Column(String name, String type, boolean isEnum, boolean nullable, boolean hasDefault,
-                          boolean identity, boolean generated, String defaultValue) {
+                          boolean identity, boolean generated, String defaultValue, String comment, boolean detailed) {
     }
 
     /** A single-column foreign key: {@code column} of the owning table references {@code references} of {@code target}. */
@@ -362,7 +366,8 @@ final class SchemaCheck {
                         columns.put(name, new Column(name, (String) m.get("type"), Boolean.TRUE.equals(m.get("enum")),
                             !Boolean.FALSE.equals(m.get("nullable")), m.get("default") != null,
                             Boolean.TRUE.equals(m.get("identity")), Boolean.TRUE.equals(m.get("generated")),
-                            m.get("default") instanceof String d ? d : null));
+                            m.get("default") instanceof String d ? d : null, m.get("comment") instanceof String k ? k : null,
+                            m.containsKey("comment")));
                     }
                 }
             }
@@ -455,9 +460,11 @@ final class SchemaCheck {
                 continue;
             }
             String place = table.qualified() + "." + column.name();
-            if (column.generated()) {
+            ColumnRules rules = m.component().endsWith("(blind index)") ? ColumnRules.NONE : ColumnRules.of(env, m.element());
+            if (column.generated() && !rules.readOnly()) {
                 fail.accept(m.element(), place + " is a generated column, so inserts and updates can't write it, and "
-                    + where + " would write it. Remove " + m.component() + " from " + simple + ", or read it with a @Query.");
+                    + where + " would write it. Remove " + m.component() + " from " + simple + ", or mark it"
+                    + " @Column(insertable = false, updatable = false) to read it.");
                 ok = false;
                 continue;
             }
@@ -521,6 +528,7 @@ final class SchemaCheck {
                         : "Use " + boxed(m.type()) + ", or add NOT NULL to the column in a new migration."));
                 ok = false;
             }
+            ok &= checkRules(table, column, place, where, m, rules, fail);
             if (has(m.element(), "DeletedAt") && !column.nullable() && draft != null) {
                 draft(table.qualified(), "-- " + where + " is @DeletedAt: live rows hold null.\nalter table " + table.qualified()
                     + " alter column " + column.name() + " drop not null;");
@@ -569,6 +577,110 @@ final class SchemaCheck {
             }
         }
         return ok;
+    }
+
+    // ------------------------------------------------------------------ @Column rules (ADR 0083)
+
+    /** Whether the build already said the snapshot predates column sizes and comments. */
+    private boolean saidNoDetails;
+
+    /** Checks what {@code @Column} says against the column, or drafts the change. */
+    private boolean checkRules(Table table, Column column, String place, String where, Mapped m, ColumnRules rules,
+                               BiConsumer<Element, String> fail) {
+        if (rules == ColumnRules.NONE) {
+            return true;
+        }
+        boolean ok = true;
+        String t = table.qualified();
+        String change = " Change the column in a new migration (`marlin g migration` drafts it), or change the attribute.";
+        if (rules.nullable() && !column.nullable()) {
+            if (draft != null) {
+                draft(t, "-- " + where + " is @Column(nullable = true).\nalter table " + t + " alter column " + column.name()
+                    + " drop not null;");
+            } else {
+                fail.accept(m.element(), place + " is NOT NULL, but " + where + " has @Column(nullable = true)." + change);
+                ok = false;
+            }
+        }
+        if (!rules.insertable() && !column.nullable() && !column.hasDefault() && !column.identity() && !column.generated()) {
+            String problem = place + " is NOT NULL with no default, but " + where + " has @Column(insertable = false), so"
+                + " inserts leave it out and would fail. Give the column a default in a new migration, or remove insertable"
+                + " = false.";
+            if (draft != null) {
+                draft(t, "-- " + problem.replace("\n", " ") + "\n-- alter table " + t + " alter column " + column.name()
+                    + " set default ...;");
+            } else {
+                fail.accept(m.element(), problem);
+                ok = false;
+            }
+        }
+        boolean sized = rules.length() > 0 || rules.precision() > 0 || !rules.definition().isEmpty() || !rules.comment().isEmpty();
+        if (sized && !column.detailed()) {
+            if (!saidNoDetails) {
+                saidNoDetails = true;
+                env.getMessager().printMessage(Diagnostic.Kind.WARNING, "db/schema.json was written before marlin db sync"
+                    + " recorded column sizes and comments, so @Column's length, precision, scale, columnDefinition and"
+                    + " comment aren't checked against it yet. Run `marlin db sync` again.");
+            }
+            return ok;
+        }
+        String base = base(column.type());
+        java.util.regex.Matcher modifier = java.util.regex.Pattern.compile("\\((\\d+)(?:,(\\d+))?\\)").matcher(column.type());
+        boolean modified = modifier.find();
+        if (rules.length() > 0 && (base.equals("character varying") || base.equals("character")) && modified
+            && Integer.parseInt(modifier.group(1)) < rules.length()) {
+            if (draft != null) {
+                draft(t, "-- " + where + " is @Column(length = " + rules.length() + ").\nalter table " + t + " alter column "
+                    + column.name() + " type character varying(" + rules.length() + ");");
+            } else {
+                fail.accept(m.element(), place + " is " + column.type() + ", but " + where + " has @Column(length = "
+                    + rules.length() + ")." + change);
+                ok = false;
+            }
+        }
+        if (rules.precision() > 0 && base.equals("numeric") && modified) {
+            int p = Integer.parseInt(modifier.group(1));
+            int s = modifier.group(2) == null ? 0 : Integer.parseInt(modifier.group(2));
+            if (s != rules.scale() || p - s < rules.precision() - rules.scale()) {
+                if (draft != null) {
+                    draft(t, "-- " + where + " is " + rules.numeric() + ".\nalter table " + t + " alter column " + column.name()
+                        + " type numeric(" + rules.precision() + "," + rules.scale() + ");");
+                } else {
+                    fail.accept(m.element(), place + " is " + column.type() + ", but " + where + " has " + rules.numeric() + "."
+                        + change);
+                    ok = false;
+                }
+            }
+        }
+        if (!rules.definition().isEmpty()) {
+            String defined = ColumnRules.definedType(rules.definition());
+            if (!defined.equals(ColumnRules.normalize(column.type()))) {
+                if (draft != null) {
+                    draft(t, "-- " + where + " has @Column(columnDefinition = " + MarlinProcessor.q(rules.definition())
+                        + ").\nalter table " + t + " alter column " + column.name() + " type " + defined + ";");
+                } else {
+                    fail.accept(m.element(), place + " is " + column.type() + ", but " + where + "'s columnDefinition starts"
+                        + " with " + defined + "." + change);
+                    ok = false;
+                }
+            }
+        }
+        if (!rules.comment().isEmpty() && !rules.comment().equals(column.comment())) {
+            if (draft != null) {
+                draft(t, "comment on column " + t + "." + column.name() + " is " + literal(rules.comment()) + ";");
+            } else {
+                env.getMessager().printMessage(Diagnostic.Kind.WARNING, place + "'s comment is "
+                    + (column.comment() == null ? "empty" : MarlinProcessor.q(column.comment())) + ", but " + where
+                    + " says " + MarlinProcessor.q(rules.comment()) + ". Run `marlin g migration` to draft"
+                    + " `comment on column`, or change the attribute.", m.element());
+            }
+        }
+        return ok;
+    }
+
+    /** A SQL string literal. */
+    private static String literal(String text) {
+        return "'" + text.replace("'", "''") + "'";
     }
 
     // ------------------------------------------------------------------ @Index and @Unique
@@ -627,8 +739,8 @@ final class SchemaCheck {
             }
             if (named == null) {
                 fail.accept(d.element(), table.qualified() + " needs " + kind + d.definition() + " for " + d.label() + "."
-                    + " Run `marlin g migration` to draft it, or remove the " + d.label().substring(0, d.label().indexOf(' '))
-                    + ".");
+                    + " Run `marlin g migration` to draft it, or remove " + (d.label().startsWith("@Column(unique = true)")
+                    ? "unique = true" : "the " + d.label().substring(0, d.label().indexOf(' '))) + ".");
             } else {
                 fail.accept(d.element(), table.qualified() + " has an index named " + named.name() + ", but it's "
                     + (named.unique() ? "unique " : "") + named.definition() + ", and " + d.label() + " declares "
@@ -835,18 +947,36 @@ final class SchemaCheck {
 
     private String createTable(TypeElement type, String table, List<Mapped> mapped, boolean generatedId) {
         List<String> lines = new ArrayList<>();
+        List<String> comments = new ArrayList<>();
         for (Mapped m : mapped) {
             String column = m.column().toLowerCase(Locale.ROOT);
+            ColumnRules rules = rules(m);
             if (m.id()) {
                 lines.add(column + " " + sqlType(m) + (generatedId ? " generated by default as identity" : "") + " primary key");
+            } else if (!rules.definition().isEmpty()) {
+                lines.add(column + " " + rules.definition());
             } else {
                 lines.add(column + " " + sqlType(m) + (nullable(m) ? "" : " not null") + ownDefault(m) + enumCheck(m, column));
             }
+            if (!rules.comment().isEmpty()) {
+                comments.add("\ncomment on column " + table + "." + column + " is " + literal(rules.comment()) + ";");
+            }
         }
-        return "-- " + type.getSimpleName() + "\ncreate table " + table + " (\n    " + String.join(",\n    ", lines) + "\n);";
+        return "-- " + type.getSimpleName() + "\ncreate table " + table + " (\n    " + String.join(",\n    ", lines) + "\n);"
+            + String.join("", comments);
     }
 
     private String addColumn(String table, String where, Mapped m, String column) {
+        ColumnRules rules = rules(m);
+        String comment = rules.comment().isEmpty() ? ""
+            : "\ncomment on column " + table + "." + column + " is " + literal(rules.comment()) + ";";
+        if (!rules.definition().isEmpty()) {
+            return "-- " + where + "\nalter table " + table + " add column " + column + " " + rules.definition() + ";" + comment;
+        }
+        return addColumnOnly(table, where, m, column) + comment;
+    }
+
+    private String addColumnOnly(String table, String where, Mapped m, String column) {
         String add = "alter table " + table + " add column " + column + " " + sqlType(m);
         if (nullable(m)) {
             return "-- " + where + "\n" + add + enumCheck(m, column) + ";";
@@ -865,10 +995,23 @@ final class SchemaCheck {
             + enumCheck(m, column) + ";";
     }
 
-    /** The natural column type of a component. */
+    /** The natural column type of a component, sized by @Column's length, or precision and scale. */
     private String sqlType(Mapped m) {
         List<String> accepted = accepted(m.type(), m.json());
-        return accepted.isEmpty() ? "text" : accepted.getFirst();
+        String natural = accepted.isEmpty() ? "text" : accepted.getFirst();
+        ColumnRules rules = rules(m);
+        if (rules.length() > 0 && natural.equals("text")) {
+            return "character varying(" + rules.length() + ")";
+        }
+        if (rules.precision() > 0 && natural.equals("numeric")) {
+            return "numeric(" + rules.precision() + "," + rules.scale() + ")";
+        }
+        return natural;
+    }
+
+    /** The component's @Column rules; none for an encrypted value's blind index. */
+    private ColumnRules rules(Mapped m) {
+        return m.component().endsWith("(blind index)") || m.encrypted() ? ColumnRules.NONE : ColumnRules.of(env, m.element());
     }
 
     /**
@@ -881,6 +1024,11 @@ final class SchemaCheck {
             return false;
         }
         if (has(m.element(), "DeletedAt") || has(m.element(), "CreatedBy") || has(m.element(), "UpdatedBy")) {
+            return true;
+        }
+        if (m.element().getAnnotationMirrors().stream().anyMatch(a -> ((TypeElement) a.getAnnotationType().asElement())
+            .getQualifiedName().contentEquals(ColumnRules.COLUMN) && a.getElementValues().entrySet().stream()
+            .anyMatch(e -> e.getKey().getSimpleName().contentEquals("nullable") && Boolean.TRUE.equals(e.getValue().getValue())))) {
             return true;
         }
         return m.element().getAnnotationMirrors().stream().anyMatch(a -> a.getAnnotationType().asElement().getSimpleName()
@@ -912,8 +1060,8 @@ final class SchemaCheck {
         if (!values.isEmpty()) {
             return values.getFirst();
         }
-        return switch (sqlType(m)) {
-            case "text" -> "''";
+        return switch (base(sqlType(m))) {
+            case "text", "character varying" -> "''";
             case "integer", "bigint", "smallint", "double precision", "real", "numeric" -> "0";
             case "boolean" -> "false";
             case "timestamp with time zone", "timestamp without time zone" -> "now()";
