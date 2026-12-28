@@ -127,6 +127,8 @@ public final class QueryChecks implements Plugin {
         private final TypeMirror relation;
         private final TypeMirror aggregate;
         private final TypeElement expression;
+        /** The createQueryBuilder checks, when marlin-data has the builder. */
+        private final BuilderChecks builders;
 
         Scanner(Trees trees, Types types, Elements elements, CompilationUnitTree unit) {
             this.trees = trees;
@@ -140,6 +142,8 @@ public final class QueryChecks implements Plugin {
             this.relation = types.erasure(elements.getTypeElement(RELATION).asType());
             this.aggregate = types.erasure(elements.getTypeElement(AGGREGATE).asType());
             this.expression = elements.getTypeElement(EXPRESSION);
+            this.builders = BuilderChecks.available(elements) ? new BuilderChecks(trees, types, elements, unit, this::error)
+                : null;
         }
 
         @Override
@@ -152,6 +156,9 @@ public final class QueryChecks implements Plugin {
             ExpressionTree sub = subqueryArgument(node);
             if (sub != null) {
                 check(sub);
+            }
+            if (builders != null) {
+                builders.visit(node);
             }
             return super.visitMethodInvocation(node, unused);
         }

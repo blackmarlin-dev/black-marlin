@@ -24,6 +24,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
@@ -135,8 +136,8 @@ class QueryBuilderTest {
 
         var nowhere = books.createQueryBuilder("book").leftJoinAndSelect("book.chapters", "chapter");
         assertEquals("leftJoinAndSelect loads book.chapters, but getMany() returns Book, which has nowhere to put them."
-            + " Name a record: getMany(BookWithChapters.class), with a chapters component; or use leftJoin to filter"
-            + " without loading.", assertThrows(IllegalStateException.class, nowhere::getMany).getMessage());
+            + " Name a record: getMany(BookWithChapters.class), with a component named chapters; or use leftJoin to"
+            + " filter without loading.", assertThrows(IllegalStateException.class, nowhere::getMany).getMessage());
     }
 
     @Test
@@ -196,38 +197,52 @@ class QueryBuilderTest {
                 .groupBy("order.status").getSql());
     }
 
+    /**
+     * The build fails these when a chain starts at createQueryBuilder (QueryBuilderChecksTest in
+     * marlin-processor); each starts from a variable here, so the runtime checks are what's tested.
+     */
     @Test
-    void mistakesFailWithTheFix(Orders orders) {
+    void mistakesFailWithTheFixWhenTheyRun(Orders orders) {
         assertEquals("where(\"order.stauts = :s\"): order.stauts isn't a property of Order. Did you mean order.status?",
-            message(() -> orders.createQueryBuilder("order").where("order.stauts = :s", Map.of("s", 1)).getMany()));
+            message(() -> qb(orders).where("order.stauts = :s", Map.of("s", 1)).getMany()));
         assertEquals("where(\"order.status = :status\") uses :status, but it has no value. Pass Map.of(\"status\", ...) or"
             + " setParameter(\"status\", ...).",
-            message(() -> orders.createQueryBuilder("order").where("order.status = :status").getMany()));
+            message(() -> qb(orders).where("order.status = :status").getMany()));
+        BiFunction<QueryBuilder<Order>, String, QueryBuilder<Order>> where = QueryBuilder::where;
         assertEquals("where(\"order.reference = 'A'; drop table orders\") can't hold ; or a comment: it's one expression,"
             + " with values in parameters.",
-            message(() -> orders.createQueryBuilder("order").where("order.reference = 'A'; drop table orders").getMany()));
+            message(() -> where.apply(qb(orders), "order.reference = 'A'; drop table orders").getMany()));
         assertEquals("where(\"o.total > 1\") uses o, which isn't an alias here (order). Join it first, as in"
             + " leftJoin(\"order.<relation>\", \"o\").",
-            message(() -> orders.createQueryBuilder("order").where("o.total > 1").getMany()));
+            message(() -> qb(orders).where("o.total > 1").getMany()));
         assertEquals("where(\"reference = :r\"): reference isn't alias.property. Write it with its alias, such as"
             + " order.reference (aliases: order).",
-            message(() -> orders.createQueryBuilder("order").where("reference = :r", Map.of("r", "A")).getMany()));
+            message(() -> qb(orders).where("reference = :r", Map.of("r", "A")).getMany()));
         assertEquals("getMany() returns whole Order rows, but addSelect(\"order.reference\") picks values. Read them with"
             + " getRawMany(), or getMany(Record.class) with a record of them.",
-            message(() -> orders.createQueryBuilder("order").select("order.reference").getMany()));
+            message(() -> qb(orders).select("order.reference").getMany()));
         assertEquals("addSelect(\"SUM(order.total)\") needs a name for its value: addSelect(\"SUM(order.total)\","
             + " \"total\").",
-            message(() -> orders.createQueryBuilder("order").select("SUM(order.total)").getRawMany()));
+            message(() -> qb(orders).select("SUM(order.total)").getRawMany()));
         assertEquals("addSelect(\"order.reference\") reads order.reference, which isn't grouped or aggregated. Add"
             + " addGroupBy(\"order.reference\"), or aggregate it, as in MAX(order.reference).",
-            message(() -> orders.createQueryBuilder("order").select("order.reference").addSelect("order.status")
+            message(() -> qb(orders).select("order.reference").addSelect("order.status")
                 .groupBy("order.status").getRawMany()));
         assertEquals("innerJoin(\"order.customer\", \"c\"): Order has no relation customer. Relations come from foreign"
             + " keys to or from its table, and it has none.",
-            message(() -> orders.createQueryBuilder("order").innerJoin("order.customer", "c")));
+            message(() -> qb(orders).innerJoin("order.customer", "c")));
         assertEquals("setLock(\"pessimistic_write\") locks rows until the transaction ends, but this select runs outside"
             + " one, so the lock would end with the statement. Run it in a @Transactional method or in db.inTransaction(...).",
-            message(() -> orders.createQueryBuilder("order").setLock("pessimistic_write").getMany()));
+            message(() -> qb(orders).setLock("pessimistic_write").getMany()));
+        var everyRow = qb(orders).update().set(Map.of("status", Status.NEW));
+        assertEquals("update() without where(...) would change every Order. Add a condition; to change every row, use the"
+            + " repository's update()...all().", message(everyRow::execute));
+    }
+
+    /** A builder in a variable, which the build leaves to the runtime checks. */
+    private static QueryBuilder<Order> qb(Orders orders) {
+        var qb = orders.createQueryBuilder("order");
+        return qb;
     }
 
     @Test
@@ -251,9 +266,6 @@ class QueryBuilderTest {
             .where("order.status = :s", Map.of("s", Status.SHIPPED)).orderBy("order.reference").getMany()));
         assertEquals(1, orders.createQueryBuilder("order").where("order.reference = 'B'").getOneOrFail().version(),
             "the @Version moves on");
-        assertEquals("update() without where(...) would change every Order. Add a condition; to change every row, use the"
-            + " repository's update()...all().",
-            message(() -> orders.createQueryBuilder("order").update().set(Map.of("status", Status.NEW)).execute()));
         assertEquals(1, orders.createQueryBuilder("order").delete().from(Order.class).where("reference = :r",
             Map.of("r", "A")).execute());
         assertEquals(3, orders.count());

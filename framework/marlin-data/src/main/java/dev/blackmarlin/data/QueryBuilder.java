@@ -6,7 +6,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -97,7 +96,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
     QueryBuilder(CrudRepository<E, ?> repository, String alias) {
         this.repository = repository;
         this.model = repository.select().model();
-        this.alias = QueryText.name(alias, "createQueryBuilder(\"" + alias + "\")");
+        this.alias = QueryTokens.name(alias, "createQueryBuilder(\"" + alias + "\")");
     }
 
     // ------------------------------------------------------------------ joins
@@ -124,19 +123,12 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
 
     private QueryBuilder<E> join(String path, String joinAlias, boolean left, boolean selected, String method) {
         String call = method + "(\"" + path + "\", \"" + joinAlias + "\")";
-        int dot = path == null ? -1 : path.indexOf('.');
-        if (dot < 0) {
-            throw new IllegalArgumentException(call + " needs a path, alias.relation, such as \"" + alias + "."
-                + (model.relations().isEmpty() ? "orders" : model.relations().getFirst().name()) + "\".");
+        String wrong = QueryTokens.joinPath(call, path, alias, joins.stream().map(Join::alias).toList(),
+            model.relations().isEmpty() ? "orders" : model.relations().getFirst().name());
+        if (wrong != null) {
+            throw new IllegalArgumentException(wrong);
         }
-        String from = path.substring(0, dot);
-        String name = path.substring(dot + 1);
-        if (!from.equals(alias)) {
-            boolean joined = joins.stream().anyMatch(j -> j.alias().equals(from));
-            throw new IllegalArgumentException(call + (joined ? " joins from " + from + ", a joined table. Joins start from "
-                + alias + "; write a query that goes further with @Query." : ": " + from + " isn't an alias here. Start the"
-                + " path from " + alias + ", as in \"" + alias + "." + name + "\"."));
-        }
+        String name = path.substring(path.indexOf('.') + 1);
         Relation<E, ?> relation = null;
         for (Relation<E, ?> r : model.relations()) {
             if (r.name().equals(name)) {
@@ -144,19 +136,16 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
             }
         }
         if (relation == null) {
-            List<String> names = model.relations().stream().map(Relation::name).toList();
-            throw new IllegalArgumentException(call + ": " + model.entity() + " has no relation " + name + "."
-                + (names.isEmpty() ? " Relations come from foreign keys to or from its table, and it has none."
-                : QueryText.closest(name, names, alias + ".") + " Its relations, from foreign keys: "
-                + String.join(", ", names) + "."));
+            throw new IllegalArgumentException(QueryTokens.unknownRelation(call, model.entity(), alias, name,
+                model.relations().stream().map(Relation::name).toList()));
         }
-        QueryText.name(joinAlias, call);
+        QueryTokens.name(joinAlias, call);
         if (joinAlias.equals(alias) || joins.stream().anyMatch(j -> j.alias().equals(joinAlias))) {
-            throw new IllegalArgumentException(call + " uses the alias " + joinAlias + " twice. Give each join its own.");
+            throw new IllegalArgumentException(QueryTokens.aliasTwice(call, joinAlias));
         }
         for (Join<E> j : joins) {
             if (j.relation() == relation) {
-                throw new IllegalArgumentException(call + " joins " + path + " again, as " + j.alias() + ". Join it once.");
+                throw new IllegalArgumentException(QueryTokens.relationTwice(call, path, j.alias()));
             }
         }
         joins.add(new Join<>(joinAlias, relation, left, selected, method));
@@ -219,7 +208,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
 
     /** A value for {@code :name}, for a condition added elsewhere. */
     public QueryBuilder<E> setParameter(String name, Object value) {
-        parameters.put(QueryText.name(name, "setParameter(\"" + name + "\", ...)"), value);
+        parameters.put(QueryTokens.name(name, "setParameter(\"" + name + "\", ...)"), value);
         return this;
     }
 
@@ -261,7 +250,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
 
     public QueryBuilder<E> addSelect(String selection, String name) {
         String call = "addSelect(\"" + selection + "\", \"" + name + "\")";
-        selections.add(new Selection(selection, QueryText.name(name, call), call));
+        selections.add(new Selection(selection, QueryTokens.name(name, call), call));
         return this;
     }
 
@@ -329,11 +318,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
     /** Orders by another value, after the earlier ones. */
     public QueryBuilder<E> addOrderBy(String sort, String order) {
         String call = "orderBy(\"" + sort + "\", \"" + order + "\")";
-        String direction = order == null ? "" : order.toUpperCase(Locale.ROOT);
-        if (!direction.equals("ASC") && !direction.equals("DESC")) {
-            throw new IllegalArgumentException(call + " takes \"ASC\" or \"DESC\".");
-        }
-        orders.add(new Order(sort, direction.equals("DESC"), call));
+        orders.add(new Order(sort, QueryTokens.descending(order, call), call));
         return this;
     }
 
@@ -376,8 +361,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
     /** Includes soft-deleted rows. */
     public QueryBuilder<E> withDeleted() {
         if (model.deletedColumn() == null) {
-            throw new IllegalStateException(model.entity() + " has no @DeletedAt component, so there are no deleted rows to"
-                + " include. Remove withDeleted().");
+            throw new IllegalStateException(QueryTokens.nothingDeleted(model.entity()));
         }
         withDeleted = true;
         return this;
@@ -392,29 +376,11 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
      */
     public QueryBuilder<E> setLock(String mode) {
         String call = "setLock(\"" + mode + "\")";
-        lock = switch (mode == null ? "" : mode) {
-            case "pessimistic_read" -> "for share";
-            case "pessimistic_write" -> "for update";
-            case "for_no_key_update" -> "for no key update";
-            case "for_key_share" -> "for key share";
-            case "pessimistic_partial_write" -> {
-                onLocked = " skip locked";
-                onLockedCall = call;
-                yield "for update";
-            }
-            case "pessimistic_write_or_fail" -> {
-                onLocked = " nowait";
-                onLockedCall = call;
-                yield "for update";
-            }
-            case "optimistic" -> throw new IllegalArgumentException(call + ": marlin-data checks a @Version on every"
-                + " update(entity) and answers 409 when the row changed. Remove setLock, or lock the rows with"
-                + " \"pessimistic_write\".");
-            case "dirty_read" -> throw new IllegalArgumentException(call + ": Postgres never reads uncommitted rows."
-                + " Remove setLock.");
-            default -> throw new IllegalArgumentException(call + " isn't a lock. Use \"pessimistic_write\","
-                + " \"pessimistic_read\", \"for_no_key_update\" or \"for_key_share\".");
-        };
+        lock = QueryTokens.lockClause(mode, call);
+        if (mode.equals("pessimistic_partial_write") || mode.equals("pessimistic_write_or_fail")) {
+            onLocked = mode.equals("pessimistic_partial_write") ? " skip locked" : " nowait";
+            onLockedCall = call;
+        }
         lockCall = call;
         return this;
     }
@@ -422,11 +388,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
     /** What a lock does about rows others hold: {@code "skip_locked"} leaves them out, {@code "nowait"} fails. */
     public QueryBuilder<E> setOnLocked(String behaviour) {
         String call = "setOnLocked(\"" + behaviour + "\")";
-        onLocked = switch (behaviour == null ? "" : behaviour) {
-            case "skip_locked" -> " skip locked";
-            case "nowait" -> " nowait";
-            default -> throw new IllegalArgumentException(call + " takes \"skip_locked\" or \"nowait\".");
-        };
+        onLocked = QueryTokens.onLocked(behaviour, call);
         onLockedCall = call;
         return this;
     }
@@ -569,17 +531,15 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
 
     private WriteQueryBuilder<E> write(WriteQueryBuilder.Kind kind, String method) {
         if (!joins.isEmpty()) {
-            throw new IllegalStateException(method + " changes " + model.entity() + "'s own rows, but this builder joins "
-                + joins.getFirst().alias() + ". Start from createQueryBuilder(\"" + alias + "\") without joins, or use the"
-                + " typed update().join(...).");
+            throw new IllegalStateException(QueryTokens.writeWithJoins(method, model.entity(), joins.getFirst().alias(),
+                alias));
         }
         return new WriteQueryBuilder<>(repository, model, alias, kind, method, wheres.copy(), parameters);
     }
 
     void entity(Class<?> entity, String method) {
         if (!entity.getSimpleName().equals(model.entity())) {
-            throw new IllegalArgumentException(method + "(" + entity.getSimpleName() + ".class) on " + model.entity()
-                + "'s query builder. Start from " + entity.getSimpleName() + "'s repository.");
+            throw new IllegalArgumentException(QueryTokens.otherEntity(method, entity.getSimpleName(), model.entity()));
         }
     }
 
@@ -626,10 +586,9 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
         Select<E> select = select(values);
         Names<E> names = new Names<>(alias, model, joins, null, false);
         for (Order o : orders) {
-            String[] path = QueryText.path(QueryText.tokens(o.text(), o.call()));
+            String[] path = QueryTokens.path(QueryTokens.tokens(o.text(), o.call()));
             if (path == null) {
-                throw new IllegalStateException(o.call() + " orders whole rows, which order by alias.property. Order by an"
-                    + " expression with getRawMany(), or getMany(Record.class) and the values selected.");
+                throw new IllegalStateException(QueryTokens.orderWhole(o.call()));
             }
             select.orderBy(new Ordering<>(names.property(path[0], path[1], o.call()), o.descending()));
         }
@@ -647,31 +606,24 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
         grouped(method);
         Selection partial = partial();
         if (partial != null) {
-            throw new IllegalStateException(method + " returns whole " + model.entity() + " rows, but " + partial.call()
-                + " picks values. Read them with getRawMany(), or getMany(Record.class) with a record of them.");
+            throw new IllegalStateException(QueryTokens.picksValues(method, model.entity(), partial.call()));
         }
         Join<E> load = loads();
         if (load != null) {
-            String path = alias + "." + load.relation().name();
-            String component = load.relation().name();
-            throw new IllegalStateException(load.method() + " loads " + path + ", but " + method + " returns "
-                + model.entity() + ", which has nowhere to put them. Name a record: getMany(" + model.entity() + "With"
-                + Character.toUpperCase(component.charAt(0)) + component.substring(1) + ".class), with a " + component
-                + " component; or use " + (load.left() ? "leftJoin" : "innerJoin") + " to filter without loading.");
+            throw new IllegalStateException(QueryTokens.nowhereToLoad(load.method(), alias + "." + load.relation().name(),
+                method, model.entity(), load.relation().name(), load.left()));
         }
     }
 
     private void grouped(String method) {
         if (!groups.isEmpty() || !havings.isEmpty()) {
-            throw new IllegalStateException(method + " reads rows, but groupBy(...) and having(...) make groups. Read the"
-                + " groups with getRawMany(), or getMany(Record.class) with a record of the selected values.");
+            throw new IllegalStateException(QueryTokens.grouped(method));
         }
     }
 
     private void unlocked(String method) {
         if (lock != null) {
-            throw new IllegalStateException(method + " can't lock rows: Postgres locks the rows a select returns. Remove "
-                + lockCall + ", or lock the rows with getMany() first.");
+            throw new IllegalStateException(QueryTokens.unlocked(method, lockCall));
         }
     }
 
@@ -719,18 +671,17 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
             if (s.text().equals(alias) || joins.stream().anyMatch(j -> j.alias().equals(s.text()))) {
                 continue;
             }
-            List<QueryText.Token> tokens = QueryText.tokens(s.text(), s.call());
-            String[] path = QueryText.path(tokens);
+            List<QueryTokens.Token> tokens = QueryTokens.tokens(s.text(), s.call());
+            String[] path = QueryTokens.path(tokens);
             if (path != null) {
                 Property<E, ?> p = names.property(path[0], path[1], s.call());
                 out.add(new Column<>(List.of(p.col()), s.alias() != null ? s.alias() : path[0] + "_" + path[1], true, p,
                     false, s.call(), s.alias() != null ? s.alias() : path[1]));
             } else if (s.alias() == null) {
-                throw new IllegalArgumentException(s.call() + " needs a name for its value: addSelect(\"" + s.text()
-                    + "\", \"total\").");
+                throw new IllegalArgumentException(QueryTokens.needsName(s.call(), s.text()));
             } else {
                 out.add(new Column<>(QueryText.parts(tokens, names, values, s.call()), s.alias(), true, null,
-                    QueryText.aggregates(tokens), s.call(), s.alias()));
+                    QueryTokens.aggregates(tokens), s.call(), s.alias()));
             }
         }
         Set<String> labels = new LinkedHashSet<>();
@@ -748,9 +699,8 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
         List<Column<E>> out = new ArrayList<>();
         if (partial() == null) {
             if (shape.columns() == null) {
-                throw new IllegalStateException(shape.name() + "'s components aren't all columns of " + model.entity()
-                    + ". Select each by its name, as in addSelect(\"COUNT(photo.id)\", \"" + shape.components().getLast()
-                    + "\").");
+                throw new IllegalStateException(QueryTokens.notColumns(shape.name(), model.entity(),
+                    shape.components().getLast()));
             }
             for (int i = 0; i < shape.columns().size(); i++) {
                 out.add(new Column<>(List.of(new Condition.Col(null, shape.columns().get(i), shape.components().get(i))),
@@ -769,16 +719,13 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
             String component = shape.components().get(i);
             Column<E> c = byName.remove(component);
             if (c == null) {
-                throw new IllegalStateException(shape.name() + "." + component + " has no selected value. Add"
-                    + " addSelect(\"" + alias + "." + component + "\"), or name a value after it: addSelect(\"...\", \""
-                    + component + "\").");
+                throw new IllegalStateException(QueryTokens.noValueFor(shape.name(), component, alias));
             }
             out.add(new Column<>(c.parts(), shape.labels().get(i), false, c.property(), c.aggregate(), c.call(), component));
         }
         if (!byName.isEmpty()) {
             Column<E> extra = byName.values().iterator().next();
-            throw new IllegalStateException(extra.call() + " isn't a component of " + shape.name() + ". Remove it, or name"
-                + " it after one of " + String.join(", ", shape.components()) + ".");
+            throw new IllegalStateException(QueryTokens.notAComponent(extra.call(), shape.name(), shape.components()));
         }
         return out;
     }
@@ -803,12 +750,12 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
         List<Condition<E>> grouping = new ArrayList<>();
         for (String g : groups) {
             String call = "groupBy(\"" + g + "\")";
-            grouping.add(Condition.ofParts(QueryText.parts(QueryText.tokens(g, call), named, values, call)));
+            grouping.add(Condition.ofParts(QueryText.parts(QueryTokens.tokens(g, call), named, values, call)));
         }
         Condition<E> having = havings.isEmpty() ? Condition.always() : Condition.ofParts(havings.parts(plain, values));
         List<Condition<E>> ordering = new ArrayList<>();
         for (Order o : orders) {
-            ordering.add(Condition.ofParts(QueryText.parts(QueryText.tokens(o.text(), o.call()), named, values, o.call())));
+            ordering.add(Condition.ofParts(QueryText.parts(QueryTokens.tokens(o.text(), o.call()), named, values, o.call())));
         }
         Set<Relation<?, ?>> read = new LinkedHashSet<>();
         for (Column<E> c : columns) {
@@ -843,8 +790,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
                 if (c.parts().size() == 1 && c.parts().getFirst() instanceof Condition.Col col && !c.aggregate()
                     && !groupSql.contains(selected.get(i))) {
                     String path = col.via() == null ? alias + "." + col.name() : aliasOf(col.via()) + "." + col.name();
-                    throw new IllegalStateException(c.call() + " reads " + path + ", which isn't grouped or aggregated. Add"
-                        + " addGroupBy(\"" + path + "\"), or aggregate it, as in MAX(" + path + ").");
+                    throw new IllegalStateException(QueryTokens.ungrouped(c.call(), path));
                 }
             }
         }
@@ -883,8 +829,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
             params.add(offset);
         }
         if (lock != null && (aggregated || distinct)) {
-            throw new IllegalStateException(lockCall + " can't lock grouped or distinct values: Postgres locks rows one by"
-                + " one. Remove it, or lock the rows with getMany().");
+            throw new IllegalStateException(QueryTokens.lockGrouped(lockCall));
         }
         sql.append(select.lockSql(check));
         return new Rendered<>(select, sql.toString(), params);
@@ -943,9 +888,7 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
                     return find(j.relation().properties(), name, propertyName, alias + "." + j.relation().name(), call);
                 }
             }
-            throw new IllegalArgumentException(call + " uses " + name + ", which isn't an alias here (" + String.join(", ",
-                aliases()) + ")." + (joins.isEmpty() ? " Join it first, as in leftJoin(\"" + alias + ".<relation>\", \""
-                + name + "\")." : QueryText.closest(name, aliases(), "")));
+            throw new IllegalArgumentException(QueryTokens.unknownAlias(call, name, List.copyOf(aliases())));
         }
 
         private Property<E, ?> find(List<Property<E, ?>> properties, String name, String propertyName, String owner,
@@ -955,10 +898,8 @@ public final class QueryBuilder<E> implements WhereExpressionBuilder {
                     return p;
                 }
             }
-            List<String> names = properties.stream().map(Property::name).toList();
-            String closest = QueryText.closest(propertyName, names, name + ".");
-            throw new IllegalArgumentException(call + ": " + name + "." + propertyName + " isn't a property of " + owner + "."
-                + (closest.isEmpty() ? " Its properties: " + String.join(", ", names) + "." : closest));
+            throw new IllegalArgumentException(QueryTokens.unknownProperty(call, name, propertyName, owner,
+                properties.stream().map(Property::name).toList()));
         }
 
         @Override

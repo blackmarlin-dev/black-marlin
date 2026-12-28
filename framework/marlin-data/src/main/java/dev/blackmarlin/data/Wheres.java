@@ -84,7 +84,7 @@ final class Wheres implements WhereExpressionBuilder {
                 out.add("(");
             }
             out.addAll(e.group() != null ? e.group().parts(scope, values)
-                : QueryText.parts(QueryText.tokens(e.text(), e.call()), scope, values, e.call()));
+                : QueryText.parts(e.text(), scope, values, e.call()));
             if (several) {
                 out.add(")");
             }

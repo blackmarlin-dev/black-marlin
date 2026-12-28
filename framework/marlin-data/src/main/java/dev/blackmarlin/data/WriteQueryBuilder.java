@@ -57,8 +57,7 @@ public final class WriteQueryBuilder<E> implements WhereExpressionBuilder {
     /** Names the entity, as TypeORM's {@code delete().from(User)} does: {@code from(User.class)}. */
     public WriteQueryBuilder<E> from(Class<?> entity) {
         if (!entity.getSimpleName().equals(model.entity())) {
-            throw new IllegalArgumentException("from(" + entity.getSimpleName() + ".class) on " + model.entity() + "'s query"
-                + " builder. Start from " + entity.getSimpleName() + "'s repository.");
+            throw new IllegalArgumentException(QueryTokens.otherEntity("from", entity.getSimpleName(), model.entity()));
         }
         return this;
     }
@@ -115,7 +114,7 @@ public final class WriteQueryBuilder<E> implements WhereExpressionBuilder {
     }
 
     public WriteQueryBuilder<E> setParameter(String name, Object value) {
-        parameters.put(QueryText.name(name, "setParameter(\"" + name + "\", ...)"), value);
+        parameters.put(QueryTokens.name(name, "setParameter(\"" + name + "\", ...)"), value);
         return this;
     }
 
@@ -132,21 +131,13 @@ public final class WriteQueryBuilder<E> implements WhereExpressionBuilder {
         all.putAll(parameters);
         QueryBuilder.Names<E> names = QueryBuilder.Names.writes(alias, model);
         if (wheres.isEmpty()) {
-            throw new IllegalStateException(method + " without where(...) would " + switch (kind) {
-                case UPDATE -> "change every " + model.entity() + ". Add a condition; to change every row, use the"
-                    + " repository's update()...all().";
-                case DELETE -> "delete every " + model.entity() + ". Add a condition; to empty the table, write the SQL"
-                    + " with Db.";
-                case SOFT_DELETE -> "mark every " + model.entity() + " deleted. Add a condition.";
-                case RESTORE -> "restore every deleted " + model.entity() + ". Add a condition.";
-            });
+            throw new IllegalStateException(QueryTokens.unconditional(method, model.entity()));
         }
         Condition<E> condition = Condition.ofParts(wheres.parts(names, all));
         switch (kind) {
             case UPDATE -> {
                 if (values.isEmpty()) {
-                    throw new IllegalStateException("update() sets nothing. Add set(Map.of(\"" + model.properties().getLast()
-                        .name() + "\", ...)).");
+                    throw new IllegalStateException(QueryTokens.setsNothing(model.properties().getLast().name()));
                 }
                 Update<E> update = repository.update();
                 for (Map.Entry<String, Object> e : values.entrySet()) {
@@ -189,8 +180,7 @@ public final class WriteQueryBuilder<E> implements WhereExpressionBuilder {
                 }
             }
         }
-        throw new IllegalStateException(method + ": " + model.entity() + " has no @DeletedAt component, so no row is marked"
-            + " deleted. Use delete(), or add an Instant component with @DeletedAt.");
+        throw new IllegalStateException(QueryTokens.notSoft(method, model.entity()));
     }
 
     private Property<E, ?> property(String name, String call) {
@@ -199,9 +189,7 @@ public final class WriteQueryBuilder<E> implements WhereExpressionBuilder {
                 return p;
             }
         }
-        List<String> names = model.properties().stream().map(Property::name).toList();
-        String closest = QueryText.closest(name, names, "");
-        throw new IllegalArgumentException(call + ": " + model.entity() + " has no property " + name + "."
-            + (closest.isEmpty() ? " Its properties: " + String.join(", ", names) + "." : closest));
+        throw new IllegalArgumentException(QueryTokens.unknownSet(call, model.entity(), name,
+            model.properties().stream().map(Property::name).toList()));
     }
 }
