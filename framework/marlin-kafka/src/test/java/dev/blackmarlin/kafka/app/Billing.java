@@ -12,7 +12,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 public class Billing {
 
     /** What a consumer saw: the event, its context, and the tenant it ran for. */
-    public record Seen(Object event, EventContext context, String tenant) {
+    public record Seen(Object event, EventContext context, String tenant, dev.blackmarlin.core.tracing.TraceContext trace) {
     }
 
     public final BlockingQueue<Seen> seen = new LinkedBlockingQueue<>();
@@ -30,11 +30,13 @@ public class Billing {
         if (event.customer().equals("broken") || event.customer().equals("flaky") && context.attempt() < 3) {
             throw new IllegalStateException("billing is down for " + event.customer());
         }
-        seen.add(new Seen(event, context, scope.dataScope()));
+        seen.add(new Seen(event, context, scope.dataScope(),
+            dev.blackmarlin.core.tracing.TraceContext.current().orElse(null)));
     }
 
     @Consumer
     public void shipped(Shipment shipment, EventContext context) {
-        seen.add(new Seen(shipment, context, scope.dataScope()));
+        seen.add(new Seen(shipment, context, scope.dataScope(),
+            dev.blackmarlin.core.tracing.TraceContext.current().orElse(null)));
     }
 }

@@ -98,6 +98,9 @@ final class ConsoleRenderer implements Renderer {
         if (e.requestId() != null && e.level().ordinal() >= Level.WARN.ordinal()) {
             out.append("  ").append(paint("req " + e.requestId(), DIM));
         }
+        if (e.traceId() != null && e.level().ordinal() >= Level.WARN.ordinal()) {
+            out.append("  ").append(paint("trace=" + e.traceId(), DIM));
+        }
         out.append('\n');
         if (e.error() != null) {
             Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -116,6 +119,9 @@ final class ConsoleRenderer implements Renderer {
             .append(paint(padLeft(duration(r.durationNanos()), 8), durationStyle(r.durationNanos())));
         if (r.status() >= 500) {
             out.append("   ").append(paint("req " + r.requestId(), DIM));
+            if (r.traceId() != null) {
+                out.append("  ").append(paint("trace=" + r.traceId(), DIM));
+            }
         } else if (r.detail() != null) {
             out.append("   ").append(paint(r.detail().replace('\n', ' '), DIM));
         }

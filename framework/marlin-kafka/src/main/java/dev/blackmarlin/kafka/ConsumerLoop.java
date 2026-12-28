@@ -1,5 +1,6 @@
 package dev.blackmarlin.kafka;
 
+import dev.blackmarlin.core.tracing.TraceContext;
 import dev.blackmarlin.core.spi.DataScope;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -206,14 +207,20 @@ final class ConsumerLoop<T> {
         try {
             String tenant = headers.get(Kafka.TENANT_HEADER);
             DataScope scope = kafka.scope();
-            if (scope != null && tenant != null) {
-                scope.runIn("tenant:" + tenant, () -> {
+            TraceContext trace = kafka.tracing()
+                ? TraceContext.continuedOrStarted(headers.get(TraceContext.TRACEPARENT), headers.get(TraceContext.TRACESTATE))
+                : null;
+            TraceContext.runIn(trace, () -> {
+                if (scope != null && tenant != null) {
+                    scope.runIn("tenant:" + tenant, () -> {
+                        definition.handle(event, context);
+                        return null;
+                    });
+                } else {
                     definition.handle(event, context);
-                    return null;
-                });
-            } else {
-                definition.handle(event, context);
-            }
+                }
+                return null;
+            });
             tries.remove(partition);
             kafka.countHandled(topic, "handled");
             return true;

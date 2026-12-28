@@ -1,5 +1,6 @@
 package dev.blackmarlin.queue;
 
+import dev.blackmarlin.core.tracing.TraceContext;
 import dev.blackmarlin.core.Lifecycle;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.json.Json;
@@ -60,6 +61,7 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
     private final QueueStore store;
     private final Config config;
     private final Clock clock;
+    private final boolean tracing;
     private final String owner = Instances.id();
     private final Map<String, Class<?>> types = new ConcurrentHashMap<>();
     private final Map<String, String> typeSources = new ConcurrentHashMap<>();
@@ -81,6 +83,7 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
         this.store = b.store == null ? new InMemoryQueueStore() : b.store;
         this.config = b.config;
         this.clock = b.clock;
+        this.tracing = b.config == null || b.config.getBoolean(TraceContext.ENABLED, true);
     }
 
     public static Builder builder() {
@@ -108,7 +111,7 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
         Instant runAt = a.runAt != null ? a.runAt : a.delay != null ? now.plus(a.delay) : now;
         String id = a.id != null ? a.id : UUID.randomUUID().toString();
         NewJob job = new NewJob(name, id, Json.write(a.payload), a.priority, a.attempts > 0 ? a.attempts : s.attempts(),
-            a.backoff != null ? a.backoff : s.backoff(), runAt, now);
+            a.backoff != null ? a.backoff : s.backoff(), runAt, now, trace());
         Transactions tx = transactions;
         if (store.transactional()) {
             store.add(job);
@@ -408,6 +411,31 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
         }
     }
 
+    /** The trace a job added now keeps, so its worker continues it (ADR 0076); null with tracing off. */
+    private String trace() {
+        if (!tracing) {
+            return null;
+        }
+        return TraceContext.current()
+            .map(t -> t.traceState() == null ? t.traceparent() : t.traceparent() + " " + t.traceState())
+            .orElse(null);
+    }
+
+    /** The trace a claimed job runs in: the one it was added in, as a new span, or a new one. */
+    private TraceContext trace(Claimed job) {
+        if (!tracing) {
+            return null;
+        }
+        String stored = job.trace();
+        if (stored == null) {
+            return TraceContext.start();
+        }
+        int space = stored.indexOf(' ');
+        return space < 0
+            ? TraceContext.continuedOrStarted(stored, null)
+            : TraceContext.continuedOrStarted(stored.substring(0, space), stored.substring(space + 1));
+    }
+
     private <T> void run(Workers.Definition<T> worker, Claimed job) {
         String key = job.queue() + "\n" + job.id();
         running.put(key, new Running(job.queue(), job.id(), Thread.currentThread()));
@@ -424,7 +452,11 @@ public final class Queues implements Lifecycle, dev.blackmarlin.core.metrics.Met
             }
             long started = System.nanoTime();
             try {
-                worker.handler().handle(payload, new QueueJob(job.queue(), job.id(), job.attempt(), job.maxAttempts(), job.addedAt()));
+                T work = payload;
+                TraceContext.runIn(trace(job), () -> {
+                    worker.handler().handle(work, new QueueJob(job.queue(), job.id(), job.attempt(), job.maxAttempts(), job.addedAt()));
+                    return null;
+                });
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (Throwable failure) {

@@ -59,6 +59,21 @@ class HttpTest {
     }
 
     @Test
+    void callsCarryTheTraceTheyRunIn() throws Exception {
+        stub.on("GET", "/v1/ping").reply(200, Map.of());
+        var trace = dev.blackmarlin.core.tracing.TraceContext.continued(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "rojo=1").orElseThrow();
+        dev.blackmarlin.core.tracing.TraceContext.runIn(trace, () -> http.get("/ping").send());
+        StubServer.Request sent = stub.lastRequest();
+        assertEquals("00-4bf92f3577b34da6a3ce929d0e0e4736-" + trace.spanId() + "-01", sent.header("traceparent").orElseThrow(),
+            "this hop's span is the next one's parent");
+        assertEquals("rojo=1", sent.header("tracestate").orElseThrow());
+
+        http.get("/ping").send();
+        assertTrue(stub.lastRequest().header("traceparent").isEmpty(), "outside traced work there's nothing to send");
+    }
+
+    @Test
     void decodesGenericTypes() {
         stub.on("GET", "/v1/repos").reply(200, List.of(Map.of("name", "a", "stars", 1), Map.of("name", "b", "stars", 2)));
 

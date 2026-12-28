@@ -25,10 +25,33 @@ public final class DatabaseQueueStore implements QueueStore {
 
     private static final String COLUMNS = "id, state, payload, priority, attempts, max_attempts, added_at, run_at, finished_at, error";
 
+    private static final System.Logger LOG = System.getLogger(DatabaseQueueStore.class.getName());
+
     private final Db db;
+    /** Whether marlin_queue_jobs has the trace column (ADR 0076); checked on first use. */
+    private volatile Boolean traced;
 
     public DatabaseQueueStore(Db db) {
         this.db = db;
+    }
+
+    /**
+     * Whether jobs keep their trace. Tables made before ADR 0076 lack the column; they keep working,
+     * and workers start a new trace for each job until the migration adds it.
+     */
+    private boolean traced() {
+        Boolean known = traced;
+        if (known == null) {
+            known = db.queryOne("select count(*) from pg_attribute where attrelid = to_regclass('marlin_queue_jobs')"
+                + " and attname = 'trace' and not attisdropped", r -> r.getLong(1) > 0).orElse(false);
+            if (!known) {
+                LOG.log(System.Logger.Level.WARNING, "marlin_queue_jobs has no trace column, so each job's worker starts a new"
+                    + " trace instead of continuing the one that added the job. Run `marlin add queue` to write the migration"
+                    + " that adds it, or add one with: alter table marlin_queue_jobs add column trace text;");
+            }
+            traced = known;
+        }
+        return known;
     }
 
     @Override
@@ -38,6 +61,11 @@ public final class DatabaseQueueStore implements QueueStore {
 
     @Override
     public boolean add(NewJob j) {
+        if (j.trace() != null && traced()) {
+            return db.update("insert into marlin_queue_jobs (queue, id, payload, state, priority, attempts, max_attempts, backoff,"
+                + " run_at, added_at, trace) values (?, ?, ?, 'waiting', ?, 0, ?, ?, ?, ?, ?) on conflict (queue, id) do nothing",
+                j.queue(), j.id(), j.payload(), j.priority(), j.maxAttempts(), j.backoff(), j.runAt(), j.addedAt(), j.trace()) == 1;
+        }
         return db.update("insert into marlin_queue_jobs (queue, id, payload, state, priority, attempts, max_attempts, backoff,"
             + " run_at, added_at) values (?, ?, ?, 'waiting', ?, 0, ?, ?, ?, ?) on conflict (queue, id) do nothing",
             j.queue(), j.id(), j.payload(), j.priority(), j.maxAttempts(), j.backoff(), j.runAt(), j.addedAt()) == 1;
@@ -45,11 +73,13 @@ public final class DatabaseQueueStore implements QueueStore {
 
     @Override
     public Optional<Claimed> claim(String queue, Instant now, Instant lockedUntil, String owner) {
+        boolean withTrace = traced();
         return db.queryOne("update marlin_queue_jobs set state = 'active', attempts = attempts + 1, locked_until = ?, locked_by = ?"
             + " where queue = ? and id = (select id from marlin_queue_jobs where queue = ? and state = 'waiting' and run_at <= ?"
             + " order by priority desc, run_at, added_at, id limit 1 for update skip locked)"
-            + " returning id, payload, attempts, max_attempts, backoff, added_at",
-            r -> new Claimed(queue, r.getString(1), r.getString(2), r.getInt(3), r.getInt(4), r.getString(5), instant(r, 6)),
+            + " returning id, payload, attempts, max_attempts, backoff, added_at" + (withTrace ? ", trace" : ""),
+            r -> new Claimed(queue, r.getString(1), r.getString(2), r.getInt(3), r.getInt(4), r.getString(5), instant(r, 6),
+                withTrace ? r.getString(7) : null),
             lockedUntil, owner, queue, queue, now);
     }
 

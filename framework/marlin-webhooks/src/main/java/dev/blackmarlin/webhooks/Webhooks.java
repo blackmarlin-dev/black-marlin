@@ -4,6 +4,7 @@ import dev.blackmarlin.core.audit.Audit;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.json.Json;
+import dev.blackmarlin.core.tracing.TraceContext;
 import dev.blackmarlin.queue.PermanentFailure;
 import dev.blackmarlin.queue.Queue;
 import dev.blackmarlin.queue.QueueJob;
@@ -176,15 +177,21 @@ public final class Webhooks {
         Instant now = clock.instant();
         byte[] body = delivery.payload().getBytes(StandardCharsets.UTF_8);
         long timestamp = now.getEpochSecond();
-        HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint.url()))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpoint.url()))
             .timeout(timeout)
             .header("Content-Type", "application/json")
             .header("User-Agent", "Marlin-Webhooks")
             .header(StandardWebhooks.ID, delivery.id())
             .header(StandardWebhooks.TIMESTAMP, Long.toString(timestamp))
-            .header(StandardWebhooks.SIGNATURE, StandardWebhooks.sign(endpoint.signingSecrets(now), delivery.id(), timestamp, body))
-            .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-            .build();
+            .header(StandardWebhooks.SIGNATURE, StandardWebhooks.sign(endpoint.signingSecrets(now), delivery.id(), timestamp, body));
+        // The worker runs in the trace the event was sent in (ADR 0076), so a subscriber can join it.
+        TraceContext.current().ifPresent(trace -> {
+            builder.header(TraceContext.TRACEPARENT, trace.traceparent());
+            if (trace.traceState() != null) {
+                builder.header(TraceContext.TRACESTATE, trace.traceState());
+            }
+        });
+        HttpRequest request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
 
         Integer status = null;
         String responseBody = null;

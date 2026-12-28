@@ -4,6 +4,7 @@ import dev.blackmarlin.core.Lifecycle;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.config.ConfigChange;
 import dev.blackmarlin.core.config.ConfigException;
+import dev.blackmarlin.core.tracing.TraceContext;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.core.metrics.Counter;
 import dev.blackmarlin.core.metrics.Metrics;
@@ -98,6 +99,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     private final Duration backoff;
     private final Duration backoffMax;
     private final boolean createTopics;
+    private final boolean tracing;
     private final EventTypes types;
     private final Outbox outbox;
 
@@ -117,6 +119,11 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
     final Map<String, Counter> handled = new ConcurrentHashMap<>();
     private volatile Metrics metrics;
 
+    /** Whether consumers continue the trace an event carries ({@code marlin.tracing.enabled}). */
+    boolean tracing() {
+        return tracing;
+    }
+
     private Kafka(Builder b) {
         this.assemble = b::assemble;
         this.clientProperties = Map.copyOf(b.assemble(b.configured));
@@ -125,6 +132,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         this.backoff = b.backoff;
         this.backoffMax = b.backoffMax;
         this.createTopics = b.createTopics;
+        this.tracing = b.tracing;
         this.types = EventTypes.load(b.loader);
         this.outbox = b.outbox;
     }
@@ -164,7 +172,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         send(record);
     }
 
-    /** The headers an event carries: which record it is, for sealed events, and the tenant. */
+    /** The headers an event carries: which record it is, for sealed events, the tenant and the trace. */
     private Map<String, String> headers(EventType<Object> type, Object event) {
         Map<String, String> headers = new LinkedHashMap<>();
         String name = type.name(event);
@@ -174,6 +182,14 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         String tenant = tenant();
         if (tenant != null) {
             headers.put(TENANT_HEADER, tenant);
+        }
+        if (tracing) {
+            TraceContext.current().ifPresent(trace -> {
+                headers.put(TraceContext.TRACEPARENT, trace.traceparent());
+                if (trace.traceState() != null) {
+                    headers.put(TraceContext.TRACESTATE, trace.traceState());
+                }
+            });
         }
         return headers;
     }
@@ -708,6 +724,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
         private Duration backoff = Duration.ofSeconds(1);
         private Duration backoffMax = Duration.ofSeconds(30);
         private boolean createTopics;
+        private boolean tracing = true;
         private ClassLoader loader = Kafka.class.getClassLoader();
         private Outbox outbox;
 
@@ -729,6 +746,7 @@ public final class Kafka implements Events, Lifecycle, MetricsSource {
             this.backoff = config.getDuration("marlin.kafka.retry-backoff", backoff);
             this.backoffMax = config.getDuration("marlin.kafka.retry-backoff-max", backoffMax);
             this.createTopics = config.getBoolean("marlin.kafka.create-topics", config.hasProfile("dev") || config.hasProfile("test"));
+            this.tracing = config.getBoolean(TraceContext.ENABLED, true);
             return this;
         }
 

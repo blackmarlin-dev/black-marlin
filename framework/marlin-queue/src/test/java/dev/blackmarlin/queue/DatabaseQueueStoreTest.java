@@ -24,9 +24,21 @@ class DatabaseQueueStoreTest extends QueueStoreContract {
         Map<String, String> settings = new PostgresTestResource().start(
             Config.load(Path.of("build/no-config"), new String[0], Map.of(), DatabaseQueueStoreTest.class.getClassLoader()));
         db = Db.builder().url(settings.get("db.url")).user(settings.get("db.user")).password(settings.get("db.password")).build();
-        String schema = new String(DatabaseQueueStoreTest.class.getResourceAsStream("/dev/blackmarlin/queue/marlin_queue.sql")
-            .readAllBytes(), StandardCharsets.UTF_8);
+        url = settings.get("db.url");
+        user = settings.get("db.user");
+        password = settings.get("db.password");
         db.update("drop table if exists marlin_queue_jobs");
+        migrate(db, "marlin_queue.sql");
+        migrate(db, "marlin_queue_trace.sql");
+    }
+
+    static String url;
+    static String user;
+    static String password;
+
+    private static void migrate(Db db, String file) throws Exception {
+        String schema = new String(DatabaseQueueStoreTest.class.getResourceAsStream("/dev/blackmarlin/queue/" + file)
+            .readAllBytes(), StandardCharsets.UTF_8);
         for (String statement : schema.replaceAll("(?m)^--.*$", "").split(";")) {
             if (!statement.isBlank()) {
                 db.update(statement);
@@ -42,6 +54,23 @@ class DatabaseQueueStoreTest extends QueueStoreContract {
     @Override
     QueueStore store() {
         return new DatabaseQueueStore(db);
+    }
+
+    @Test
+    void aTableFromBeforeTheTraceColumnStillRunsJobs() throws Exception {
+        db.update("drop schema if exists before_traces cascade");
+        db.update("create schema before_traces");
+        try (Db old = Db.builder().url(url + (url.contains("?") ? "&" : "?") + "currentSchema=before_traces")
+            .user(user).password(password).build()) {
+            migrate(old, "marlin_queue.sql");
+            QueueStore store = new DatabaseQueueStore(old);
+            store.add(new QueueStore.NewJob(queue, "old", "{}", 0, 3, "none", NOW, NOW, TRACE));
+            QueueStore.Claimed claimed = store.claim(queue, NOW, LEASE, "w").orElseThrow();
+            assertEquals("old", claimed.id());
+            assertEquals(null, claimed.trace(), "the job runs, in a new trace");
+        } finally {
+            db.update("drop schema if exists before_traces cascade");
+        }
     }
 
     @Test

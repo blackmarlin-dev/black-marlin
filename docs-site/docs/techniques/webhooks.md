@@ -104,6 +104,7 @@ Webhooks library:
 | `webhook-id` | The delivery's id. It stays the same on every attempt, so receivers can spot a repeat. |
 | `webhook-timestamp` | When the attempt was sent, in seconds. |
 | `webhook-signature` | `v1,<base64>`: an HMAC-SHA256 of `id.timestamp.body` with the endpoint's secret. |
+| `traceparent` | The [trace](tracing.md) the event was sent in, with a span for this delivery. A subscriber that reads W3C Trace Context joins it. |
 
 ### Retries and failing endpoints
 

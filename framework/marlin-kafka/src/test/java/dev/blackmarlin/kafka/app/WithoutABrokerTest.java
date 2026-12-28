@@ -48,6 +48,23 @@ class WithoutABrokerTest {
     }
 
     @Test
+    void testEventsDeliversInTheTraceTheEventWasPublishedIn() throws Exception {
+        TestEvents events = new TestEvents();
+        try (TestApp app = TestApp.builder(AppModule.class).property("marlin.test.kafka.enabled", "false")
+            .override(Events.class, events).start()) {
+            dev.blackmarlin.core.tracing.TraceContext trace = dev.blackmarlin.core.tracing.TraceContext.start();
+            dev.blackmarlin.core.tracing.TraceContext.runIn(trace, () -> {
+                app.get(Events.class).publish(new OrderPlaced(UUID.randomUUID(), "ada", 10));
+                return null;
+            });
+            events.deliver();
+            Billing.Seen seen = app.get(Billing.class).seen.poll();
+            assertEquals(trace.traceId(), seen.trace().traceId());
+            assertEquals(trace.spanId(), seen.trace().parentId());
+        }
+    }
+
+    @Test
     void testEventsFailsWithWhatWasPublished() {
         TestEvents events = new TestEvents();
         events.publish(new Shipment.Delivered("P-1"));

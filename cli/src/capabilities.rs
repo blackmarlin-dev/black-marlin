@@ -1144,6 +1144,13 @@ fn devices_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>>
 const SIGN_OUT_OTHERS_WITH_SECOND_FACTOR: &str = "    @Post(\"/sign-out-others\")\n    @SecondFactor(within = \"PT10M\")\n";
 const SIGN_OUT_OTHERS: &str = "    @Post(\"/sign-out-others\")\n";
 
+/// Whether `migrations` has a `V<n>__<suffix>.sql`.
+fn has_migration(migrations: &std::path::Path, suffix: &str) -> bool {
+    std::fs::read_dir(migrations)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with(&format!("__{suffix}.sql"))))
+        .unwrap_or(false)
+}
+
 /// Writes `V<n>__<suffix>.sql` with `content` unless a migration with that suffix is there, numbered
 /// after the migrations already planned in `writes` so the versions stay in order.
 fn migration_once(project: &Project, suffix: &str, content: &str, writes: &mut Vec<(std::path::PathBuf, String)>) {
@@ -1550,6 +1557,9 @@ struct Backing {
     database_first: bool,
     /// The migration's name suffix and SQL, for the Postgres variant.
     migration: (&'static str, &'static str),
+    /// Migrations added since, written after `migration` for a new table and on their own when an
+    /// app with an older table runs `marlin add` again.
+    upgrades: &'static [(&'static str, &'static str)],
     redis_note: &'static str,
     db_note: &'static str,
     none_note: &'static str,
@@ -1564,6 +1574,7 @@ const SCHEDULER_BACKING: Backing = Backing {
     mongo: None,
     database_first: false,
     migration: ("marlin_scheduler", crate::templates::SCHEDULER_MIGRATION),
+    upgrades: &[],
     redis_note: "scheduler/SchedulerModule provides a RedisJobLock, so each run happens on one instance.",
     db_note: "scheduler/SchedulerModule provides a DatabaseJobLock (table marlin_job_runs), so each run happens on one instance.",
     none_note: "No lock: with several instances, each one runs every job. Run `marlin add redis` or `marlin add postgres`, \
@@ -1579,6 +1590,7 @@ const QUEUE_BACKING: Backing = Backing {
     mongo: None,
     database_first: false,
     migration: ("marlin_queue", crate::templates::QUEUE_MIGRATION),
+    upgrades: &[("marlin_queue_trace", crate::templates::QUEUE_TRACE_MIGRATION)],
     redis_note: "queue/QueueModule provides Queues with jobs in Redis. Import QueueModule in the modules that add jobs.",
     db_note: "queue/QueueModule provides Queues with jobs in Postgres (table marlin_queue_jobs): a job added in a transaction \
         is queued only if it commits. Import QueueModule in the modules that add jobs.",
@@ -1597,6 +1609,7 @@ const LOCKS_BACKING: Backing = Backing {
         Import LocksModule where services need them.")),
     database_first: true,
     migration: ("marlin_locks", crate::templates::LOCKS_MIGRATION),
+    upgrades: &[],
     redis_note: "locks/LocksModule provides Locks in Redis. Import LocksModule where services need them.",
     db_note: "locks/LocksModule provides Locks in Postgres (table marlin_locks). Import LocksModule where services need them.",
     none_note: "locks/LocksModule keeps locks in this instance's memory, so they don't stop other instances. Run \
@@ -1612,7 +1625,15 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
     let base = project.java_main().join(project.base_package.replace('.', "/"));
     let file = base.join(format!("{}/{}.java", backing.package, backing.class));
     if on_disk(&file) {
-        return Ok((vec![], None));
+        // An older table gains what was added since; the module and its edits stay.
+        let mut writes = Vec::new();
+        let migrations = project.resources().join("db/migration");
+        if has_migration(&migrations, backing.migration.0) {
+            for (suffix, sql) in backing.upgrades {
+                migration_once(project, suffix, sql, &mut writes);
+            }
+        }
+        return Ok((writes, None));
     }
     let mut writes = Vec::new();
     let values = [("basePkg", project.base_package.as_str())];
@@ -1643,13 +1664,9 @@ fn backed_module(project: &Project, build: &str, backing: &Backing) -> Result<(W
         backing.redis_note
     } else if postgres {
         let (suffix, sql) = backing.migration;
-        let migrations = project.resources().join("db/migration");
-        let has_migration = std::fs::read_dir(&migrations)
-            .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().ends_with(&format!("__{suffix}.sql"))))
-            .unwrap_or(false);
-        if !has_migration {
-            let version = crate::generate::next_migration_version(&migrations);
-            writes.push((migrations.join(format!("V{version}__{suffix}.sql")), sql.to_string()));
+        migration_once(project, suffix, sql, &mut writes);
+        for (suffix, sql) in backing.upgrades {
+            migration_once(project, suffix, sql, &mut writes);
         }
         let (db_module, db_import) = database_module(project, &mut writes);
         writes.push((file, crate::templates::fill(backing.db_template, &values)
@@ -2110,7 +2127,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "webhooks" => &["marlin_webhooks"],
         "flags" => &["marlin_flags"],
         "audit" => &["marlin_audit_log"],
-        "queue" => &["marlin_queue"],
+        "queue" => &["marlin_queue", "marlin_queue_trace"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
         "kafka" => &["marlin_outbox"],
@@ -2788,6 +2805,23 @@ mod tests {
         let (queue, _) = super::backed_module(&project, "x // marlin:postgres\ny // marlin:redis\n", &super::QUEUE_BACKING).unwrap();
         assert!(queue.iter().any(|(p, t)| p.ends_with("queue/QueueModule.java") && t.contains("Redis")),
             "the queue still prefers Redis");
+
+        let (queue, _) = super::backed_module(&project, "x // marlin:postgres\n", &super::QUEUE_BACKING).unwrap();
+        let names: Vec<String> = queue.iter().filter(|(p, _)| p.extension().is_some_and(|e| e == "sql"))
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        assert_eq!(names, ["V2__marlin_queue.sql", "V3__marlin_queue_trace.sql"], "a new table gets its upgrades in order");
+
+        // An app with the table from before the trace column gets only the upgrade.
+        let queue_module = project.java_main().join("com/acme/shop/queue/QueueModule.java");
+        std::fs::create_dir_all(queue_module.parent().unwrap()).unwrap();
+        std::fs::write(&queue_module, "// edited\n").unwrap();
+        std::fs::write(project.resources().join("db/migration/V2__marlin_queue.sql"), "create table marlin_queue_jobs ();\n").unwrap();
+        let (upgrade, _) = super::backed_module(&project, "x // marlin:postgres\n", &super::QUEUE_BACKING).unwrap();
+        assert_eq!(upgrade.len(), 1, "{upgrade:?}");
+        assert!(upgrade[0].0.ends_with("V3__marlin_queue_trace.sql") && upgrade[0].1.contains("add column if not exists trace"));
+        std::fs::write(project.resources().join("db/migration/V3__marlin_queue_trace.sql"), "-- applied\n").unwrap();
+        let (again, _) = super::backed_module(&project, "x // marlin:postgres\n", &super::QUEUE_BACKING).unwrap();
+        assert!(again.is_empty(), "nothing twice: {again:?}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

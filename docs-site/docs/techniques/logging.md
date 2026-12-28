@@ -166,6 +166,8 @@ In JSON:
 
 - Every line has `time` (UTC, milliseconds), `level`, `logger` and `message`. Lines logged during a
   request have its `requestId`, and lines logged by a thread have `thread`.
+- Lines logged in traced work have `trace_id` and `span_id`, shared with the other services the
+  action passed through; see [Distributed tracing](tracing.md).
 - SLF4J key-values become fields: `addKeyValue("total", 1200)` gives `"total":1200`. Numbers and
   booleans stay numbers and booleans; anything else is its `toString()`. A key that clashes with a
   standard field is written as `kv.<key>`.
@@ -182,7 +184,8 @@ response.
 
 Every response carries an `X-Request-Id` header. A plausible id sent by the client or a proxy is
 kept; otherwise Black Marlin makes one. Warnings and errors logged during a request end with
-`req <id>`, and so does the request line of a 5xx, so you can find the error behind a 500.
+`req <id>` and `trace=<trace id>`, and so does the request line of a 5xx, so you can find the
+error behind a 500, here and in the services it called.
 
 Security events, such as sign-ins, denied requests and role changes, go to the
 `dev.blackmarlin.audit` logger with their fields (`action`, `outcome`, `actor`, `target`, `ip`).

@@ -104,7 +104,9 @@ public final class Audit {
         Object subject = ctx.map(c -> c.<Object>attribute(Context.SUBJECT)).orElse(null);
         AuditEvent event = new AuditEvent(clock.instant(), action, outcome, subject == null ? null : subject.toString(), target,
             ctx.map(c -> c.method() == null ? null : c.method() + " " + c.path()).orElse(null),
-            ctx.map(Context::requestId).orElse(null), ctx.map(Context::clientAddress).orElse(null), text);
+            ctx.map(Context::requestId).orElse(null), ctx.map(Context::clientAddress).orElse(null), text,
+            dev.blackmarlin.core.tracing.TraceContext.current().map(dev.blackmarlin.core.tracing.TraceContext::traceId)
+                .orElse(null));
         record(event);
     }
 

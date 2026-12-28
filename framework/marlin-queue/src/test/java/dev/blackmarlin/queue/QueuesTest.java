@@ -66,6 +66,35 @@ class QueuesTest {
     }
 
     @Test
+    void aWorkerContinuesTheTraceTheJobWasAddedIn() throws Exception {
+        List<dev.blackmarlin.core.tracing.TraceContext> seen = new CopyOnWriteArrayList<>();
+        Queues queues = start(config(), worker("emails", Email.class,
+            (email, job) -> seen.add(dev.blackmarlin.core.tracing.TraceContext.current().orElseThrow())));
+        dev.blackmarlin.core.tracing.TraceContext trace = dev.blackmarlin.core.tracing.TraceContext.continued(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "vendor=x").orElseThrow();
+        dev.blackmarlin.core.tracing.TraceContext.runIn(trace, () -> queues.of("emails", Email.class).add(new Email("ada@example.com")));
+        queues.of("emails", Email.class).add(new Email("grace@example.com"));
+
+        assertTrue(queues.awaitIdle(Duration.ofSeconds(5)));
+        assertEquals(trace.traceId(), seen.get(0).traceId());
+        assertEquals(trace.spanId(), seen.get(0).parentId(), "a new span under the one that added the job");
+        assertEquals("vendor=x", seen.get(0).traceState());
+        assertFalse(trace.traceId().equals(seen.get(1).traceId()), "a job added outside a trace starts one");
+    }
+
+    @Test
+    void tracingOffLeavesJobsOutOfTraces() throws Exception {
+        List<Boolean> traced = new CopyOnWriteArrayList<>();
+        Queues queues = start(config("--marlin.tracing.enabled=false"), worker("emails", Email.class,
+            (email, job) -> traced.add(dev.blackmarlin.core.tracing.TraceContext.current().isPresent())));
+        dev.blackmarlin.core.tracing.TraceContext.runIn(dev.blackmarlin.core.tracing.TraceContext.start(),
+            () -> queues.of("emails", Email.class).add(new Email("ada@example.com")));
+
+        assertTrue(queues.awaitIdle(Duration.ofSeconds(5)));
+        assertEquals(List.of(false), traced);
+    }
+
+    @Test
     void aFailedAttemptRunsAgainAfterItsBackoff() throws Exception {
         List<Integer> attempts = new CopyOnWriteArrayList<>();
         Queues queues = start(config("--marlin.queues.emails.backoff=fixed 20ms"), worker("emails", Email.class, (email, job) -> {

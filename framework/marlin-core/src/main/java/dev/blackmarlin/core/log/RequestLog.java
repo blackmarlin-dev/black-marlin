@@ -13,9 +13,16 @@ package dev.blackmarlin.core.log;
  * @param durationNanos time from the logger middleware to the end of error handling
  * @param detail        the problem detail of a 4xx response, or {@code null}
  * @param requestId     the request's id, also sent as the {@code X-Request-Id} header
+ * @param traceId       the request's W3C trace id (ADR 0076), or {@code null} with tracing off
  */
 public record RequestLog(String method, String path, int status, long durationNanos, String detail,
-                         String requestId) {
+                         String requestId, String traceId) {
+
+    /** A request without a trace id. */
+    public RequestLog(String method, String path, int status, long durationNanos, String detail, String requestId) {
+        this(method, path, status, durationNanos, detail, requestId, null);
+    }
+
 
     @Override
     public String toString() {

@@ -161,6 +161,16 @@ public final class GatewayFeature implements Feature {
         ctx.header("Host").ifPresent(host -> exchange.header("X-Forwarded-Host",
             trusted ? ctx.header("X-Forwarded-Host").orElse(host) : host));
         exchange.header("X-Request-Id", ctx.requestId());
+        var trace = ctx.trace();
+        if (trace != null) {
+            // The gateway is a hop of the trace: the service's parent is the gateway's span, not the caller's.
+            exchange.header(dev.blackmarlin.core.tracing.TraceContext.TRACEPARENT, trace.traceparent());
+            if (trace.traceState() != null) {
+                exchange.header(dev.blackmarlin.core.tracing.TraceContext.TRACESTATE, trace.traceState());
+            } else {
+                exchange.removeHeader(dev.blackmarlin.core.tracing.TraceContext.TRACESTATE);
+            }
+        }
     }
 
     /** Headers named in {@code Connection}, which are hop-by-hop too. */

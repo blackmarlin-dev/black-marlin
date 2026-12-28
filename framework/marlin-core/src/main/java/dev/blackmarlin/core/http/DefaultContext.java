@@ -69,6 +69,11 @@ final class DefaultContext implements Context {
     private boolean responded;
     private final Map<String, Object> attributes = new HashMap<>();
     private String requestId;
+    /** Whether requests carry trace context ({@code marlin.tracing.enabled}), set by the pipeline. */
+    boolean tracing = true;
+    /** Whether the response carries {@code traceresponse}, set by the pipeline. */
+    boolean traceResponse;
+    private dev.blackmarlin.core.tracing.TraceContext trace;
     /** The value last sent with {@link #json}, which interceptors see. */
     private Object jsonValue;
     /** The detail of the problem response sent for this request, for the request log. */
@@ -145,6 +150,9 @@ final class DefaultContext implements Context {
         status = finalStatus();
         if (!responseHeaders.containsKey(REQUEST_ID_HEADER)) {
             putHeader(REQUEST_ID_HEADER, requestId());
+        }
+        if (traceResponse && tracing) {
+            putHeader("traceresponse", trace().traceresponse());
         }
         boolean noBody = method == HttpMethod.HEAD || status == 204 || status == 304;
         byte[] body = noBody ? new byte[0] : responseBody;
@@ -381,6 +389,19 @@ final class DefaultContext implements Context {
     static String hex8(int value) {
         String hex = Integer.toHexString(value);
         return hex.length() == 8 ? hex : "0".repeat(8 - hex.length()) + hex;
+    }
+
+    @Override
+    public dev.blackmarlin.core.tracing.TraceContext trace() {
+        if (!tracing) {
+            return null;
+        }
+        if (trace == null) {
+            trace = dev.blackmarlin.core.tracing.TraceContext.continuedOrStarted(
+                header(dev.blackmarlin.core.tracing.TraceContext.TRACEPARENT).orElse(null),
+                header(dev.blackmarlin.core.tracing.TraceContext.TRACESTATE).orElse(null));
+        }
+        return trace;
     }
 
     @Override

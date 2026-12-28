@@ -28,6 +28,7 @@ public final class InMemoryQueueStore implements QueueStore {
         final int maxAttempts;
         final String backoff;
         final Instant addedAt;
+        final String trace;
         State state;
         int attempts;
         long seq;
@@ -44,6 +45,7 @@ public final class InMemoryQueueStore implements QueueStore {
             this.maxAttempts = j.maxAttempts();
             this.backoff = j.backoff();
             this.addedAt = j.addedAt();
+            this.trace = j.trace();
             this.runAt = j.runAt();
         }
 
@@ -133,7 +135,8 @@ public final class InMemoryQueueStore implements QueueStore {
             job.owner = owner;
             job.lockedUntil = lockedUntil;
             q.active.put(job.id, job);
-            return Optional.of(new Claimed(name, job.id, job.payload, job.attempts, job.maxAttempts, job.backoff, job.addedAt));
+            return Optional.of(new Claimed(name, job.id, job.payload, job.attempts, job.maxAttempts, job.backoff, job.addedAt,
+                job.trace));
         }
     }
 

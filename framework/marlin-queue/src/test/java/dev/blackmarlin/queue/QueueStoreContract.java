@@ -47,6 +47,16 @@ abstract class QueueStoreContract {
         return store.claim(queue, NOW, LEASE, owner);
     }
 
+    static final String TRACE = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 vendor=x, other=y";
+
+    @Test
+    void aJobKeepsTheTraceItWasAddedIn() {
+        store.add(new NewJob(queue, "traced", "{}", 0, 3, "none", NOW, NOW, TRACE));
+        store.add(job("untraced", -1, NOW));
+        assertEquals(TRACE, claim("w").orElseThrow().trace());
+        assertNull(claim("w").orElseThrow().trace());
+    }
+
     @Test
     void jobsRunByPriorityThenInOrderOfArrival() {
         store.add(job("a", 0, NOW));

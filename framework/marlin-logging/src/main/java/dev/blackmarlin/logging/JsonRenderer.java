@@ -30,7 +30,7 @@ final class JsonRenderer implements Renderer {
     private static final DateTimeFormatter TIME =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final Set<String> STANDARD = Set.of("time", "level", "logger", "thread", "message", "requestId",
-        "error");
+        "trace_id", "span_id", "error");
 
     private final LogSettings settings;
 
@@ -56,6 +56,10 @@ final class JsonRenderer implements Renderer {
         if (e.requestId() != null) {
             line.field("requestId", e.requestId());
         }
+        if (e.traceId() != null) {
+            // OpenTelemetry's log data model names them so, so collectors link the line to the trace.
+            line.field("trace_id", e.traceId()).field("span_id", e.spanId());
+        }
         for (Map.Entry<String, Object> kv : e.keyValues()) {
             String key = kv.getKey() == null ? "null" : kv.getKey();
             line.field(STANDARD.contains(key) ? "kv." + key : key, kv.getValue());
@@ -79,6 +83,9 @@ final class JsonRenderer implements Renderer {
             .field("status", r.status())
             .field("durationMs", BigDecimal.valueOf(r.durationNanos(), 6).setScale(3, java.math.RoundingMode.HALF_UP))
             .field("requestId", r.requestId());
+        if (r.traceId() != null) {
+            line.field("trace_id", r.traceId());
+        }
         if (r.detail() != null) {
             line.field("detail", r.detail());
         }

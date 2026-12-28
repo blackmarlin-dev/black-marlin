@@ -191,6 +191,8 @@ pub const LOCKS_MIGRATION: &str = include_str!("../../framework/marlin-locks/src
 
 /// The marlin_queue_jobs table for DatabaseQueueStore; the framework's copy, so the two agree.
 pub const QUEUE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue.sql");
+/// The trace column marlin_queue_jobs gained with ADR 0076, for tables made before it.
+pub const QUEUE_TRACE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue_trace.sql");
 
 /// The marlin_outbox table for DatabaseOutbox; the framework's copy, so the two agree.
 pub const KAFKA_MIGRATION: &str = include_str!("../../framework/marlin-kafka/src/main/resources/dev/blackmarlin/kafka/marlin_outbox.sql");
