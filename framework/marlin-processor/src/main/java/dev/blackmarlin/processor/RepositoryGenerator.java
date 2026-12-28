@@ -135,6 +135,8 @@ final class RepositoryGenerator {
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
     /** The entities and repositories, for the Dev UI's Data section. */
     private final DataCatalog catalog = new DataCatalog();
+    /** Per audited entity, the SQL of its writes and their audit entries (ADR 0061). */
+    private final Map<String, AuditSql> audits = new HashMap<>();
     /** Every repository's entity in this compilation, by name: candidates for relation paths. */
     private final Map<String, TypeElement> roundEntities = new LinkedHashMap<>();
 
@@ -315,6 +317,9 @@ final class RepositoryGenerator {
         String key = type.getQualifiedName().toString();
         if (!entities.containsKey(key)) {
             Entity entity = entity(type, repo, fail);
+            if (entity != null && !audit(entity, fail)) {
+                entity = null;
+            }
             List<Indexes.Declared> declared = entity == null ? null : indexes(entity, fail);
             boolean ok = declared != null && schema.check(type, entity.table(), entity.props().stream()
                 .<SchemaCheck.Mapped>mapMulti((p, out) -> {
@@ -338,6 +343,65 @@ final class RepositoryGenerator {
             entities.put(key, ok ? Optional.of(entity) : Optional.empty());
         }
         return entities.get(key).orElse(null);
+    }
+
+    /**
+     * Records the entity's audit settings when it's {@code @Audited}, itself or through a
+     * package-info above it (ADR 0061). False after reporting a mistake.
+     */
+    private boolean audit(Entity entity, BiConsumer<Element, String> fail) {
+        TypeElement type = entity.type();
+        String simple = entity.simple();
+        AnnotationMirror audited = annotation(type, D + "Audited");
+        boolean excluded = has(type, D + "NotAudited");
+        if (audited != null && excluded) {
+            fail.accept(type, simple + " is both @Audited and @NotAudited. Keep one.");
+            return false;
+        }
+        if (audited == null && !excluded) {
+            audited = packageAudited(type);
+        }
+        if (audited == null || excluded) {
+            for (Prop p : entity.props()) {
+                if (has(p.element(), D + "NotAudited")) {
+                    fail.accept(p.element(), simple + "." + p.name() + " is @NotAudited, but " + simple + " isn't audited,"
+                        + " so it does nothing. Put @Audited on " + simple + ", or remove @NotAudited.");
+                    return false;
+                }
+            }
+            return true;
+        }
+        Boolean logged = schema.hasTable(AuditSql.LOG);
+        if (Boolean.FALSE.equals(logged)) {
+            fail.accept(type, simple + " is @Audited, but db/schema.json has no table " + AuditSql.LOG + ". Run"
+                + " `marlin add audit`, which writes its migration, then `marlin db sync`.");
+            return false;
+        }
+        Object level = value(audited, "level");
+        boolean advanced = level != null && level.toString().endsWith("ADVANCED");
+        List<AuditSql.Column> columns = entity.props().stream()
+            .filter(p -> !p.id() && !p.version() && !p.updatedAt() && !p.updatedBy() && !p.tenant() && !p.deletedAt())
+            .map(p -> new AuditSql.Column(p.name(), p.column(), p.encrypted() || has(p.element(), D + "NotAudited"),
+                p.encrypted() ? p.index() : p.column()))
+            .toList();
+        audits.put(entity.qualified(), new AuditSql(entity.table(), entity.id().column(),
+            entity.tenant() == null ? null : entity.tenant().column(), advanced, columns));
+        return true;
+    }
+
+    /** The {@code @Audited} on the package-info of the type's package or the nearest one above it, or null. */
+    private AnnotationMirror packageAudited(TypeElement type) {
+        String name = env.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+        while (!name.isEmpty()) {
+            javax.lang.model.element.PackageElement pkg = env.getElementUtils().getPackageElement(name);
+            AnnotationMirror found = pkg == null ? null : annotation(pkg, D + "Audited");
+            if (found != null) {
+                return found;
+            }
+            int dot = name.lastIndexOf('.');
+            name = dot < 0 ? "" : name.substring(0, dot);
+        }
+        return null;
     }
 
     /** The entity as the Dev UI shows it: components with their columns and markers, and its indexes. */
@@ -754,6 +818,8 @@ final class RepositoryGenerator {
         private final Set<String> resolving = new HashSet<>();
         /** Whether the repository extends SoftDeleteRepository, so it has restoreById and purgeById. */
         private final boolean softRepo;
+        /** The SQL of audited writes, when the entity is @Audited (ADR 0061); otherwise null. */
+        private final AuditSql audit;
         /** Whether a related entity is tenant-scoped, so the class needs Tenants even if its own entity isn't. */
         private boolean relatedTenants;
         private final Map<String, String> constants = new LinkedHashMap<>();
@@ -775,6 +841,7 @@ final class RepositoryGenerator {
 
         Writer(Entity e, String impl, TypeElement repo, boolean softRepo) {
             this.e = e;
+            this.audit = audits.get(e.qualified());
             this.softRepo = softRepo;
             this.repo = repo;
             this.repoName = repo.getQualifiedName().toString();
@@ -1139,6 +1206,28 @@ final class RepositoryGenerator {
             return params.isEmpty() ? "" : ", " + String.join(", ", params);
         }
 
+        /** For an audited write, the parameters with who and which request after them; otherwise as {@link #args}. */
+        private String writeArgs(List<String> params) {
+            return audit == null ? args(params) : ", dev.blackmarlin.data.Repositories.audited(" + array(params) + ")";
+        }
+
+        /** An array of parameters, with who and which request after them for an audited write. */
+        private String writeArray(String values) {
+            return audit == null ? values : "dev.blackmarlin.data.Repositories.audited(" + values + ")";
+        }
+
+        /**
+         * The call that runs a delete, soft delete or restore and gives how many rows it changed:
+         * for an audited entity, the statement that also writes an entry per row.
+         */
+        private String changeRows(String name, java.util.function.Function<Boolean, String> sql, String action, List<String> params) {
+            if (audit == null) {
+                return "db.update(" + sql(name, sql) + args(params) + ")";
+            }
+            return "db.queryOne(" + sql(name, f -> audit.rows(sql.apply(f), action)) + ", row -> row.getLong(1)" + writeArgs(params)
+                + ").orElseThrow()";
+        }
+
         /** The parameters as one array, with the tenant last when filtered. */
         private String array(List<String> params) {
             StringBuilder s = new StringBuilder(tenant() ? "params(tenant" : "new Object[] {");
@@ -1200,14 +1289,14 @@ final class RepositoryGenerator {
                 + "        return db.queryOne(" + sql("EXISTS_BY_ID", f -> "select exists(select 1 from " + e.table()
                 + where(id + " = ?", f) + ")") + ", row -> row.getBoolean(1)" + args(byId) + ").orElseThrow();\n"));
             methods.add(method("boolean deleteById(" + idType() + " id)", prelude()
-                + "        return db.update(" + sql("DELETE_BY_ID", f -> delete(id + " = ?", f)) + args(byId) + ") > 0;\n"));
+                + "        return " + changeRows("DELETE_BY_ID", f -> delete(id + " = ?", f), "delete", byId) + " > 0;\n"));
             if (softRepo) {
                 methods.add(method("boolean restoreById(" + idType() + " id)", prelude()
-                    + "        return db.update(" + sql("RESTORE_BY_ID", f -> "update " + e.table() + " set " + e.deletedAt().column()
-                    + " = null" + where(id + " = ?", f, " is not null")) + args(byId) + ") > 0;\n"));
+                    + "        return " + changeRows("RESTORE_BY_ID", f -> "update " + e.table() + " set " + e.deletedAt().column()
+                    + " = null" + where(id + " = ?", f, " is not null"), "restore", byId) + " > 0;\n"));
                 methods.add(method("boolean purgeById(" + idType() + " id)", prelude()
-                    + "        return db.update(" + sql("PURGE_BY_ID", f -> "delete from " + e.table() + where(id + " = ?", f, null))
-                    + args(byId) + ") > 0;\n"));
+                    + "        return " + changeRows("PURGE_BY_ID", f -> "delete from " + e.table() + where(id + " = ?", f, null),
+                    "delete", byId) + " > 0;\n"));
             }
             insert();
             update();
@@ -1315,15 +1404,25 @@ final class RepositoryGenerator {
             return "dev.blackmarlin.data.Repositories.actor(" + given + ", " + parse + ", " + q(e.simple() + "." + p.name()) + ")";
         }
 
+        /** An insert with RETURNING, with its audit entries when the entity is audited. */
+        private String logged(String insert) {
+            return audit == null ? insert : audit.insert(insert, e.columns());
+        }
+
+        /** An upsert with RETURNING, with its audit entry when the entity is audited. */
+        private String upserted(String upsert) {
+            return audit == null ? upsert : audit.upsert(upsert, e.columns());
+        }
+
         private void insert() {
             String t = entityType();
             String returning = " returning " + e.columns();
             Prop created = createdAt();
-            String withId = constant("INSERT", insertSql(true) + " values " + valuesRow(true, false) + returning);
+            String withId = constant("INSERT", logged(insertSql(true) + " values " + valuesRow(true, false) + returning));
             if (created != null) {
                 // The row's own creation time, such as when importing: bound instead of now().
-                withId = "(created ? " + constant("INSERT_CREATED_AT", insertSql(true) + " values " + valuesRow(true, true) + returning)
-                    + " : " + withId + ")";
+                withId = "(created ? " + constant("INSERT_CREATED_AT", logged(insertSql(true) + " values " + valuesRow(true, true)
+                    + returning)) + " : " + withId + ")";
             }
             String createdLine = created == null ? "" : "        boolean created = " + created.accessor("entity") + " != null;\n";
             StringBuilder values = new StringBuilder();
@@ -1353,18 +1452,20 @@ final class RepositoryGenerator {
 
             String body;
             if (e.generatedId()) {
-                String generated = constant("INSERT_GENERATED_ID", insertSql(false) + " values " + valuesRow(false, false) + returning);
+                String generated = constant("INSERT_GENERATED_ID", logged(insertSql(false) + " values " + valuesRow(false, false)
+                    + returning));
                 if (created != null) {
-                    generated = "(created ? " + constant("INSERT_GENERATED_ID_CREATED_AT", insertSql(false) + " values "
-                        + valuesRow(false, true) + returning) + " : " + generated + ")";
+                    generated = "(created ? " + constant("INSERT_GENERATED_ID_CREATED_AT", logged(insertSql(false) + " values "
+                        + valuesRow(false, true) + returning)) + " : " + generated + ")";
                 }
                 body = createdLine + "        boolean withId = " + e.id().accessor("entity") + " != null;\n"
                     + "        try {\n"
                     + "            return db.queryOne(withId ? " + withId + " : " + generated + ", " + mapRef()
-                    + ", insertValues(entity, withId)).orElseThrow();\n";
+                    + ", " + writeArray("insertValues(entity, withId)") + ").orElseThrow();\n";
             } else {
                 body = createdLine + "        try {\n"
-                    + "            return db.queryOne(" + withId + ", " + mapRef() + ", insertValues(entity, true)).orElseThrow();\n";
+                    + "            return db.queryOne(" + withId + ", " + mapRef() + ", " + writeArray("insertValues(entity, true)")
+                    + ").orElseThrow();\n";
             }
             body += "        } catch (dev.blackmarlin.data.DataException e) {\n"
                 + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + uniqueArg() + ");\n"
@@ -1402,9 +1503,13 @@ final class RepositoryGenerator {
                 all.append("            String sql = dev.blackmarlin.data.Repositories.multiRowInsert(withId ? ").append(q(insertSql(true)))
                     .append(" : ").append(q(insertSql(false))).append(", rowSql, ").append(q(returning.strip())).append(");\n");
             }
+            if (audit != null) {
+                all.append("            sql = \"with marlin_changed as (\" + sql + \")\" + ")
+                    .append(constant("AUDIT_INSERTED", audit.insertLog(e.columns()))).append(";\n");
+            }
             all.append("            try {\n");
             all.append("                out.addAll(db.query(sql, ").append(mapRef())
-                .append(", dev.blackmarlin.data.Repositories.flatten(rows)));\n");
+                .append(", ").append(writeArray("dev.blackmarlin.data.Repositories.flatten(rows)")).append("));\n");
             all.append("            } catch (dev.blackmarlin.data.DataException e) {\n");
             all.append("                throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(uniqueArg()).append(");\n");
             all.append("            }\n");
@@ -1477,10 +1582,10 @@ final class RepositoryGenerator {
             }
             String finalCondition = condition;
             String sets = String.join(", ", setClauses(null));
-            String statement = sql("UPDATE", f -> "update " + e.table() + " set " + sets + where(finalCondition, f)
-                + " returning " + e.columns());
+            String statement = sql("UPDATE", f -> audit != null ? audit.update(sets, where(finalCondition, f), e.columns())
+                : "update " + e.table() + " set " + sets + where(finalCondition, f) + " returning " + e.columns());
             methods.add(method(t + " update(" + t + " entity)", prelude() + "        try {\n"
-                + "            return updated(db.queryOne(" + statement + ", " + mapRef() + args(params) + "), entity);\n"
+                + "            return updated(db.queryOne(" + statement + ", " + mapRef() + writeArgs(params) + "), entity);\n"
                 + "        } catch (dev.blackmarlin.data.DataException e) {\n"
                 + "            throw dev.blackmarlin.data.Repositories.translate(e, " + q(e.simple()) + uniqueArg() + ");\n"
                 + "        }\n"));
@@ -1508,21 +1613,36 @@ final class RepositoryGenerator {
                 Matcher.quoteReplacement("insert into " + e.table() + " as existing "));
             String tail = " on conflict (" + e.id().column() + ") do update set " + String.join(", ", setClauses("excluded."))
                 + guard + " returning " + e.columns();
-            String sql = constant("UPSERT", head + " values " + valuesRow(true, false) + tail);
+            String sql = constant("UPSERT", upserted(head + " values " + valuesRow(true, false) + tail));
             Prop created = createdAt();
             if (created != null) {
-                sql = "(" + created.accessor("entity") + " != null ? " + constant("UPSERT_CREATED_AT", head + " values "
-                    + valuesRow(true, true) + tail) + " : " + sql + ")";
+                sql = "(" + created.accessor("entity") + " != null ? " + constant("UPSERT_CREATED_AT", upserted(head + " values "
+                    + valuesRow(true, true) + tail)) + " : " + sql + ")";
             }
+            boolean locked = audit != null && audit.advanced();
+            // An advanced entry reads the row before the upsert, so the row is locked first.
+            String values = locked ? writeArray("dev.blackmarlin.data.Repositories.prepend(" + e.id().accessor("entity")
+                + ", insertValues(entity, true))") : writeArray("insertValues(entity, true)");
             StringBuilder body = new StringBuilder();
             if (e.generatedId()) {
                 body.append("        if (").append(e.id().accessor("entity")).append(" == null) {\n");
                 body.append("            return insert(entity);\n        }\n");
             }
             body.append("        try {\n");
-            body.append("            return db.queryOne(").append(sql).append(", ").append(mapRef())
-                .append(", insertValues(entity, true)).orElseThrow(() -> dev.blackmarlin.core.http.HttpStatusException.conflict(\n");
-            body.append("                \"Another ").append(Indexes.words(e.simple())).append(" already has this ID.\"));\n");
+            String indent = "            ";
+            if (locked) {
+                body.append("            // The audit entry holds the row's values before the upsert, so the row is locked first.\n");
+                body.append("            return db.inTransaction(tx -> {\n");
+                body.append("                db.queryOne(").append(constant("LOCK_BY_ID", audit.lock())).append(", row -> 1, ")
+                    .append(e.id().accessor("entity")).append(");\n");
+                indent = "                ";
+            }
+            body.append(indent).append("return db.queryOne(").append(sql).append(", ").append(mapRef())
+                .append(", ").append(values).append(").orElseThrow(() -> dev.blackmarlin.core.http.HttpStatusException.conflict(\n");
+            body.append(indent).append("    \"Another ").append(Indexes.words(e.simple())).append(" already has this ID.\"));\n");
+            if (locked) {
+                body.append("            });\n");
+            }
             body.append("        } catch (dev.blackmarlin.data.DataException e) {\n");
             body.append("            throw dev.blackmarlin.data.Repositories.translate(e, ").append(q(e.simple())).append(uniqueArg()).append(");\n");
             body.append("        }\n");
@@ -2431,9 +2551,10 @@ final class RepositoryGenerator {
                         fail.accept(m, name + " deletes rows, so it returns long (how many), int or void.");
                         return false;
                     }
-                    String prefix = type.equals("void") ? "" : "return " + (type.equals("long") ? "(long) " : "");
-                    methods.add(method(m, prelude() + "        " + prefix + "db.update(" + sql(constName,
-                        f -> delete(condition, f)) + args(bound) + ");\n"));
+                    String cast = audit == null ? (type.equals("long") ? "(long) " : "") : (type.equals("int") ? "(int) (long) " : "");
+                    String prefix = type.equals("void") ? "" : "return " + cast;
+                    methods.add(method(m, prelude() + "        " + prefix + changeRows(constName, f -> delete(condition, f), "delete",
+                        bound) + ";\n"));
                     return noExtras(m, sort, page, order, limit, fail);
                 }
                 default -> {
@@ -2603,6 +2724,15 @@ final class RepositoryGenerator {
                     fail.accept(m, name + " changes rows, so it returns int or long (how many) or void, not " + type
                         + ". Add RETURNING to the SQL to get rows back.");
                     return false;
+                }
+                String action = audit == null ? null : audit.action(parsed.sql());
+                if (action != null) {
+                    // A write to the audited table itself: an entry per row it changes (ADR 0061).
+                    String audited = constant(constName + "_AUDITED", audit.rows(parsed.sql(), action));
+                    String prefix = type.equals("void") ? "" : "return " + (type.equals("int") ? "(int) (long) " : "");
+                    methods.add(method(m, guard + "        " + prefix + "db.queryOne(" + audited + ", row -> row.getLong(1), "
+                        + "dev.blackmarlin.data.Repositories.audited(new Object[] {" + String.join(", ", args) + "})).orElseThrow();\n"));
+                    return describe(m, parsed.sql(), described, List.of(), fail);
                 }
                 String prefix = type.equals("void") ? "" : "return " + (type.equals("long") ? "(long) " : "");
                 methods.add(method(m, guard + "        " + prefix + "db.update(" + sqlConst + joined + ");\n"));
@@ -2889,7 +3019,8 @@ final class RepositoryGenerator {
                 .append(", ").append(q(e.columns())).append(",\n            ").append(implSimple).append("::map, ")
                 .append(meta).append('.').append(e.id().name()).append(", ").append(tenant() ? q(tenantColumn()) : "null")
                 .append(", ").append(soft() ? q(e.deletedAt().column()) : "null")
-                .append(", ").append(meta).append(".PROPERTIES, ").append(meta).append(".RELATIONS);\n\n");
+                .append(", ").append(meta).append(".PROPERTIES, ").append(meta).append(".RELATIONS")
+                .append(audit == null ? "" : ",\n            " + q(audit.rowsLog())).append(");\n\n");
             s.append("    private final ").append(DB).append(" db;\n");
             if (usesTenants()) {
                 s.append("    private final ").append(TENANTS).append(" tenants;\n");

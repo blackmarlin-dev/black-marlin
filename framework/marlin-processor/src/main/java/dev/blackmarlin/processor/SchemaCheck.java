@@ -235,6 +235,11 @@ final class SchemaCheck {
         return table.links().stream().filter(l -> l.target().equals(key(to))).toList();
     }
 
+    /** Whether the snapshot has {@code tableName}; null without a snapshot, or while drafting a migration. */
+    Boolean hasTable(String tableName) {
+        return tables == null || draft != null ? null : tables.containsKey(key(tableName));
+    }
+
     /** Whether {@code column} alone is unique in {@code table} (its primary key or a unique index); null without a snapshot. */
     Boolean unique(String tableName, String column) {
         if (tables == null) {

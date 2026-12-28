@@ -303,6 +303,9 @@ else wrote the row. Outside a request (a job or an import), on a public route, t
 value is written. Use `String`, or `UUID` or `Long` when your subjects are those. A subject that
 doesn't fit the type fails the write and says so. Deleting doesn't change `@UpdatedBy`.
 
+These keep only the latest change. For every change, with the values before and after, see
+[Audit logs](audit-logs.md).
+
 ## Soft delete
 
 Soft delete is switched on by the entity, not the repository. Give the entity a nullable

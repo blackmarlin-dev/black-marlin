@@ -106,9 +106,13 @@ Before the launch on 1 January 2027, in this order, one at a time:
     `marlin seed` with `marlin g seed` (done).
 14. The performance programme (ADR 0046): measurement first, then the hot path, startup and the
     data path.
+15. Audit logs on data (ADR 0061): `marlin add audit` and `@Audited`, with each change recorded
+    in the same statement and `AuditLog` to read it (done). Failed attempts, retention, the Dev
+    UI view, tamper evidence and MongoDB follow after launch.
 
-After the launch: audit logs on data (ADR 0061) first, locations and risk checks (ADR 0059), then the next batteries (ADR 0060) with Firebase sign-in, App Check and push (`marlin add firebase`, ADR 0063), MySQL
-and Oracle (ADR 0048) and durable workflows (ADR 0055).
+After the launch: the rest of audit logs (ADR 0061), locations and risk checks (ADR 0059), then
+the next batteries (ADR 0060) with Firebase sign-in, App Check and push (`marlin add firebase`,
+ADR 0063), MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
 
 ## Later
 

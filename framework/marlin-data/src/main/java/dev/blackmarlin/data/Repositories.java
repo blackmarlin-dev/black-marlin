@@ -239,6 +239,28 @@ public final class Repositories {
     }
 
     /**
+     * {@code values}, then who made the change and the request id: the parameters of a write to
+     * an {@code @Audited} table, whose audit entry comes last in the statement (ADR 0061). Either
+     * is null outside a request or without a signed-in caller.
+     */
+    public static Object[] audited(Object... values) {
+        java.util.Optional<dev.blackmarlin.core.http.Context> request = dev.blackmarlin.core.http.RequestScope.find();
+        Object[] out = java.util.Arrays.copyOf(values, values.length + 2);
+        out[values.length] = request.flatMap(dev.blackmarlin.core.access.Principal::current)
+            .map(dev.blackmarlin.core.access.Principal::subject).orElse(null);
+        out[values.length + 1] = request.map(dev.blackmarlin.core.http.Context::requestId).orElse(null);
+        return out;
+    }
+
+    /** {@code first}, then {@code values}. */
+    public static Object[] prepend(Object first, Object... values) {
+        Object[] out = new Object[values.length + 1];
+        out[0] = first;
+        System.arraycopy(values, 0, out, 1, values.length);
+        return out;
+    }
+
+    /**
      * The value of a {@code @CreatedBy} or {@code @UpdatedBy} column: the current request's
      * principal, parsed to the column's type, or {@code given} when there's no principal.
      *

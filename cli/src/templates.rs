@@ -85,6 +85,7 @@ templates! {
     WEBHOOKS_CONTROLLER => "webhooks/WebhookEndpointsController.java",
     WEBHOOKS_TEST => "webhooks/WebhookEndpointsControllerTest.java",
     FLAGS_MODULE => "flags/FlagsModule.java",
+    AUDIT_MODULE => "audit/AuditModule.java",
     FLAGS_CONTROLLER => "flags/FlagsController.java",
     FLAGS_TEST => "flags/FlagsControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
@@ -180,6 +181,9 @@ pub const WEBHOOKS_MIGRATION: &str = include_str!("../../framework/marlin-webhoo
 
 /// The marlin_flags table for DatabaseFlagStore; the framework's copy, so the two agree.
 pub const FLAGS_MIGRATION: &str = include_str!("../../framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql");
+
+/// The marlin_audit_log table that @Audited tables write to; the framework's copy, so the two agree.
+pub const AUDIT_MIGRATION: &str = include_str!("../../framework/marlin-audit/src/main/resources/dev/blackmarlin/audit/marlin_audit_log.sql");
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
 pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");
