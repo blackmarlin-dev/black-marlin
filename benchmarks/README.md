@@ -12,7 +12,10 @@ Planned: native images, JWT-authenticated routes, and Micronaut.
   from Postgres) in Black Marlin, Spring Boot, Quarkus, NestJS on Express and on Fastify, and
   FastAPI. `frameworks/run.sh` checks that every app does the same work, then measures startup,
   memory, throughput, latency and requests per CPU-second; `--smoke` builds and checks every app
-  without load. See `frameworks/README.md` for the fairness settings.
+  without load. See `frameworks/README.md` for the fairness settings. `--suite data` runs finds,
+  lists, inserts and versioned updates through marlin-data, Spring Data JPA, Panache and TypeORM;
+  `--suite queries` runs a join and a report through marlin-data's two query builders and
+  TypeORM's QueryBuilder, each checked against the same SQL (ADR 0088).
 
 - `engines/`: the same Marlin app on the Helidon and JDK engines. `engines/run.sh` measures
   startup, memory, throughput and latency with oha; `--smoke` checks the harness without load.

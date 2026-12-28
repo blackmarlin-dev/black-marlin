@@ -10,6 +10,12 @@
 #   benchmarks/frameworks/run.sh --smoke                  # builds, starts and checks every app; no load
 #   benchmarks/frameworks/run.sh --force                  # record even if the machine check fails (marked forced)
 #   benchmarks/frameworks/run.sh --cool 900               # wait up to 900 s for full CPU speed before each app (default 600)
+#   benchmarks/frameworks/run.sh --suite data             # another suite (ADR 0088): data, queries or clients
+#
+# Suites: routes (the default: the five routes above); data (find, list, insert and a versioned
+# update through each ORM: Marlin, Spring Boot, Quarkus, NestJS); queries (a join and a report
+# through Marlin's two query builders and TypeORM's). An entry such as marlin:typeorm starts the
+# app with that variant.
 #
 # Needs a JDK 25, Node 20+, Python 3.10+, Docker and oha (brew install oha); marlin-native also
 # needs GRAALVM_HOME set to a GraalVM for JDK 25. Laptop numbers compare frameworks on one
@@ -32,11 +38,13 @@ smoke=false
 force=false
 cool=600
 image="postgres:17-alpine"
+suite=routes
+frameworks_given=false
 jvm_opts="-Xmx512m -XX:+UseCompactObjectHeaders"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --frameworks) frameworks="$2"; shift 2 ;;
+    --frameworks) frameworks="$2"; frameworks_given=true; shift 2 ;;
     --duration) duration="$2"; shift 2 ;;
     --warmup) warmup="$2"; shift 2 ;;
     --connections) connections="$2"; shift 2 ;;
@@ -48,14 +56,25 @@ while [ $# -gt 0 ]; do
     --smoke) smoke=true; starts=1; shift ;;
     --force) force=true; shift ;;
     --cool) cool="$2"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --suite) suite="$2"; shift 2 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "error: unknown option $1. See $0 --help." >&2; exit 1 ;;
   esac
 done
 
+# Each suite's entries; an entry app:variant starts the app with VARIANT set.
+case "$suite" in
+  routes) entries="$all" ;;
+  data) entries="marlin spring-boot quarkus nestjs" ;;
+  queries) entries="marlin:typed marlin:typeorm nestjs" ;;
+  *) echo "error: unknown suite '$suite'. Pick from: routes, data, queries." >&2; exit 1 ;;
+esac
+$frameworks_given || frameworks="$entries"
 for f in $frameworks; do
-  case " $all " in *" $f "*) ;; *) echo "error: unknown framework '$f'. Pick from: $all." >&2; exit 1 ;; esac
+  case " $entries " in *" $f "*) ;; *) echo "error: suite $suite has no entry '$f'. Pick from: $entries." >&2; exit 1 ;; esac
 done
+# The apps to build: each entry's app, once.
+apps=$(for f in $frameworks; do echo "${f%%:*}"; done | awk '!seen[$0]++' | paste -sd ' ' -)
 need() { command -v "$1" >/dev/null || { echo "error: $1 isn't installed. $2" >&2; exit 1; }; }
 need java "Install a JDK 25 (sdk install java 25-tem)."
 need node "Install Node 20 or later (nvm install --lts)."
@@ -111,9 +130,10 @@ build_app() {
 
 # Starts the app in the background and sets $pid.
 start_app() {
-  local log="$here/build/$1.log"
+  local log="$here/build/${1/:/-}.log"
   export PORT="$port" DB_HOST=127.0.0.1 DB_PORT="$db_port" DB_POOL="$pool"
-  case "$1" in
+  if [[ "$1" == *:* ]]; then export VARIANT="${1#*:}"; else unset VARIANT; fi
+  case "${1%%:*}" in
     marlin) JAVA_OPTS="$jvm_opts" "$here/marlin/build/install/frameworks-marlin/bin/frameworks-marlin" >"$log" 2>&1 & ;;
     marlin-aot) JAVA_OPTS="$jvm_opts -XX:AOTCache=$here/build/marlin.aot" \
       "$here/marlin/build/install/frameworks-marlin/bin/frameworks-marlin" >"$log" 2>&1 & ;;
@@ -147,6 +167,16 @@ app_size() {
       kb=$(( $(du -sk "$site" | cut -f1) - $(du -sk "$site"/pip* | awk '{s+=$1} END {print s}') )) ;;
   esac
   echo $(( kb / 1024 ))
+}
+
+# What an entry's variant runs, for the report.
+variant_name() {
+  case "$1" in
+    marlin:typed) echo ", ADR 0085's typed query builder" ;;
+    marlin:typeorm) echo ", ADR 0086's query builder in TypeORM's syntax" ;;
+    nestjs) [ "$suite" = queries ] && echo ", TypeORM's QueryBuilder" || true ;;
+    *) true ;;
+  esac
 }
 
 app_version() {
@@ -217,8 +247,8 @@ trap cleanup EXIT
 
 mkdir -p "$here/build" "$here/results"
 if $build; then
-  for f in $frameworks; do
-    case "$f" in nestjs-fastify) [[ " $frameworks " == *" nestjs "* ]] && continue ;; esac
+  for f in $apps; do
+    case "$f" in nestjs-fastify) [[ " $apps " == *" nestjs "* ]] && continue ;; esac
     echo "==> Building $f"
     build_app "$f"
   done
@@ -234,6 +264,14 @@ for _ in $(seq 1 120); do
   sleep 0.5
 done
 docker exec -i "$container" psql -q -v ON_ERROR_STOP=1 -U bench -d bench <"$here/schema.sql" >/dev/null
+seed_orders() { docker exec -i "$container" psql -q -v ON_ERROR_STOP=1 -U bench -d bench <"$here/orders.sql" >/dev/null; }
+seed_orders
+if [ "$suite" = queries ]; then
+  # psql writes the expected answers inside the container; copy them out.
+  docker exec -i -w /tmp "$container" sh -c 'mkdir -p build && psql -q -t -A -v ON_ERROR_STOP=1 -U bench -d bench' \
+    <"$here/expected-queries.sql" >/dev/null
+  for q in orders report; do docker cp "$container:/tmp/build/expected-query-$q.json" "$here/build/" >/dev/null; done
+fi
 db_port="$(docker port "$container" 5432/tcp | head -1 | sed 's/.*://')"
 
 # shellcheck source=../guard.sh
@@ -245,12 +283,22 @@ guard_check
 
 order='{"customer":"acme","lines":[{"sku":"A-1","quantity":2},{"sku":"B-7","quantity":1}]}'
 bad_order='{"customer":"","lines":[{"sku":"A-1","quantity":0}]}'
-# name | method | path | expected status
-scenarios="plaintext|GET|/plaintext|200
-json|GET|/json|200
-validate|POST|/orders|201
-db|GET|/db|200
-queries-20|GET|/queries?count=20|200"
+new_order='{"customerId":7,"total":12.5}'
+bad_new_order='{"customerId":0,"total":-1}'
+# name | method | path | expected status | body (for POST and PUT)
+case "$suite" in
+  routes) scenarios="plaintext|GET|/plaintext|200|
+json|GET|/json|200|
+validate|POST|/orders|201|$order
+db|GET|/db|200|
+queries-20|GET|/queries?count=20|200|" ;;
+  data) scenarios="data-find|GET|/data/order|200|
+data-list|GET|/data/orders?status=PAID|200|
+data-insert|POST|/data/orders|201|$new_order
+data-update|PUT|/data/order|200|" ;;
+  queries) scenarios="query-join|GET|/query/orders?country=NG|200|
+query-report|GET|/query/report?country=NG|200|" ;;
+esac
 
 # Every app must do the same work: same bodies and content types, same validation, same rows.
 check_app() {
@@ -263,9 +311,9 @@ check_app() {
   case "$type" in application/json*) ;; *) echo "error: $f /json answered Content-Type '$type', expected application/json" >&2; exit 1 ;; esac
   curl -s "http://127.0.0.1:$port/json" | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"message": "Hello, World!"}' \
     || { echo "error: $f /json answered a different body" >&2; exit 1; }
-  status=$(curl -s -o "$here/build/$f-order.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$order" "http://127.0.0.1:$port/orders")
+  status=$(curl -s -o "$here/build/$slug-order.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$order" "http://127.0.0.1:$port/orders")
   [ "$status" = 201 ] || { echo "error: $f POST /orders answered $status, expected 201" >&2; exit 1; }
-  python3 -c 'import json,sys,uuid; o=json.load(open(sys.argv[1])); uuid.UUID(o["id"]); assert (o["customer"], o["items"]) == ("acme", 2)' "$here/build/$f-order.json" \
+  python3 -c 'import json,sys,uuid; o=json.load(open(sys.argv[1])); uuid.UUID(o["id"]); assert (o["customer"], o["items"]) == ("acme", 2)' "$here/build/$slug-order.json" \
     || { echo "error: $f POST /orders answered a different body" >&2; exit 1; }
   status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$bad_order" "http://127.0.0.1:$port/orders")
   case "$status" in 400|422) ;; *) echo "error: $f accepted an invalid order with $status; it must validate" >&2; exit 1 ;; esac
@@ -273,6 +321,56 @@ check_app() {
     || { echo "error: $f /db answered a different body" >&2; exit 1; }
   curl -s "http://127.0.0.1:$port/queries?count=20" | python3 -c 'import json,sys; ws=json.load(sys.stdin); assert len(ws) == 20 and all(set(w) == {"id","randomNumber"} for w in ws)' \
     || { echo "error: $f /queries?count=20 answered a different body" >&2; exit 1; }
+}
+
+# The suite's own routes give the same answers in every app. Ids and totals are compared as
+# numbers: TypeORM gives bigint and numeric columns as strings.
+check_suite() {
+  local f="$1" status
+  case "$suite" in
+    data)
+      curl -s "http://127.0.0.1:$port/data/order" | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+assert set(o) == {"id", "customerId", "status", "total", "version", "createdAt"}, o
+assert 1 <= int(o["id"]) <= 100000 and o["createdAt"]' || { echo "error: $f /data/order answered a different body" >&2; exit 1; }
+      curl -s "http://127.0.0.1:$port/data/orders?status=PAID" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)
+assert [int(o["id"]) for o in rows] == list(range(1, 200, 4)), [o.get("id") for o in rows][:5]
+assert all(o["status"] == "PAID" and float(o["total"]) == (int(o["id"]) % 1000) + 0.99 for o in rows)' \
+        || { echo "error: $f /data/orders?status=PAID answered other rows than the 50 newest paid orders" >&2; exit 1; }
+      status=$(curl -s -o "$here/build/$slug-new-order.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        -d "$new_order" "http://127.0.0.1:$port/data/orders")
+      [ "$status" = 201 ] || { echo "error: $f POST /data/orders answered $status, expected 201" >&2; exit 1; }
+      python3 -c '
+import json, sys
+o = json.load(open(sys.argv[1]))
+# Versions start at 0, except TypeORM'"'"'s @VersionColumn, which starts at 1.
+assert (o["customerId"], o["status"], float(o["total"]), int(o["version"]) in (0, 1)) == (7, "NEW", 12.5, True), o
+assert int(o["id"]) > 100000 and o["createdAt"]' "$here/build/$slug-new-order.json" \
+        || { echo "error: $f POST /data/orders answered a different body" >&2; exit 1; }
+      status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$bad_new_order" "http://127.0.0.1:$port/data/orders")
+      case "$status" in 400|422) ;; *) echo "error: $f accepted an invalid new order with $status; it must validate" >&2; exit 1 ;; esac
+      curl -s -X PUT "http://127.0.0.1:$port/data/order" | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+assert set(o) == {"id", "customerId", "status", "total", "version", "createdAt"} and int(o["version"]) >= 1, o' \
+        || { echo "error: $f PUT /data/order answered a different body" >&2; exit 1; }
+      ;;
+    queries)
+      for q in orders report; do
+        curl -s "http://127.0.0.1:$port/query/$q?country=NG" >"$here/build/$slug-query-$q.json"
+        python3 - "$here/build/$slug-query-$q.json" "$here/build/expected-query-$q.json" <<'EOF' \
+          || { echo "error: $f /query/$q?country=NG answered other rows than the SQL gives; compare $here/build/$slug-query-$q.json" >&2; exit 1; }
+import json, sys
+got, want = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+norm = lambda rows: [{k: (float(v) if k in ("total", "id", "customerId", "orders") else v) for k, v in r.items() if k != "createdAt"} for r in rows]
+assert norm(got) == norm(want), (norm(got)[:2], norm(want)[:2])
+EOF
+      done
+      ;;
+  esac
 }
 
 # The headers an app adds to /json beyond what HTTP needs: the work it does per request that the
@@ -286,7 +384,7 @@ app_headers() {
 median() { tr ' ' '\n' | grep . | sort -n | awk '{a[NR]=$1} END {print a[int((NR+1)/2)]}'; }
 
 stamp="$(date +%Y-%m-%d-%H%M)"
-report="$here/results/$stamp$($smoke && echo -smoke || true).md"
+report="$here/results/$stamp$([ "$suite" = routes ] || echo "-$suite")$($smoke && echo -smoke || true).md"
 startup_rows=""
 load_rows=""
 machine_rows=""
@@ -296,7 +394,10 @@ pivot="$here/build/pivot-$$.tsv"
 : >"$pivot"
 
 for f in $frameworks; do
+  slug="${f/:/-}"
   echo "==> $f"
+  # The app before changed the orders: each app of the data suite starts on the same rows.
+  if [ "$suite" = data ]; then seed_orders; fi
   # The app before heated the CPU: each app starts at full speed, or the comparison means nothing.
   guard_settle "$f"
   firsts=""; dbs=""
@@ -311,13 +412,14 @@ for f in $frameworks; do
     if [ "$run" -lt "$starts" ]; then stop_app; fi
   done
   check_app "$f"
+  check_suite "$f"
   headers=$(app_headers)
   header_rows+="| $f | ${headers:-none} |"$'\n'
   sleep 2
   idle_rss=$(rss_mb)
   echo "    first response $(echo "$firsts" | median) ms, idle $idle_rss MB"
 
-  peak_file="$here/build/$f-peak"
+  peak_file="$here/build/$slug-peak"
   echo "$idle_rss" >"$peak_file"
   ( while kill -0 "$pid" 2>/dev/null; do
       now=$(rss_mb); [ "${now:-0}" -gt "$(cat "$peak_file")" ] && echo "$now" >"$peak_file"; sleep 0.5
@@ -326,17 +428,18 @@ for f in $frameworks; do
 
   if ! $smoke; then
     index=0
-    while IFS='|' read -r name method path status; do
+    while IFS='|' read -r name method path status body; do
       index=$((index + 1))
       args=()
-      [ "$method" = POST ] && args=(-m POST -H "Content-Type: application/json" -d "$order")
+      [ "$method" != GET ] && args=(-m "$method")
+      [ -n "$body" ] && args+=(-H "Content-Type: application/json" -d "$body")
       for c in $connections; do
         echo "    $name, $c connections: warm-up $warmup, then $duration"
         oha --no-tui -z "$warmup" -c "$c" ${args[@]+"${args[@]}"} "http://127.0.0.1:$port$path" >/dev/null
         cpu_before=$(cpu_seconds)
-        oha --no-tui --output-format json -z "$duration" -c "$c" ${args[@]+"${args[@]}"} "http://127.0.0.1:$port$path" >"$here/build/$f-$name-$c.json"
+        oha --no-tui --output-format json -z "$duration" -c "$c" ${args[@]+"${args[@]}"} "http://127.0.0.1:$port$path" >"$here/build/$slug-$name-$c.json"
         cpu_after=$(cpu_seconds)
-        load_rows+="$(python3 - "$here/build/$f-$name-$c.json" "$f" "$name" "$c" "$status" "$cpu_before" "$cpu_after" "$pivot" "$index" <<'EOF'
+        load_rows+="$(python3 - "$here/build/$slug-$name-$c.json" "$f" "$name" "$c" "$status" "$cpu_before" "$cpu_after" "$pivot" "$index" <<'EOF'
 import json, sys
 path, framework, scenario, conns, expected, before, after, pivot, index = sys.argv[1:]
 data = json.load(open(path))
@@ -364,16 +467,17 @@ EOF
   machine_rows+="| $f | $guard_part_status |"$'\n'
   # Still the same answers after the load, not an error mode that answers fast.
   $smoke || check_app "$f"
+  $smoke || [ "$suite" = data ] || check_suite "$f"
   peak=$(cat "$peak_file")
   after=$(rss_mb)
-  size=$(app_size "$f")
+  size=$(app_size "${f%%:*}")
   startup_rows+="| $f | $(echo "$firsts" | median) | $(echo "$dbs" | median) | $idle_rss | $($smoke && echo - || echo "$peak") | $($smoke && echo - || echo "$after") | $size |"$'\n'
-  versions+="| $f | $(app_version "$f") |"$'\n'
+  versions+="| $f | $(app_version "${f%%:*}")$(variant_name "$f") |"$'\n'
   stop_app
 done
 
 {
-  echo "# Framework benchmark, $stamp"
+  echo "# Framework benchmark$([ "$suite" = routes ] || echo ", $suite suite"), $stamp"
   echo
   $smoke && echo "**Smoke run: every app built, started and checked once, without load.**" && echo
   guard_banner
@@ -384,7 +488,7 @@ done
   echo "| JVM options | \`$jvm_opts\` |"
   echo "| Node | $(node -v) |"
   echo "| Python | $(python3 -V 2>&1 | cut -d' ' -f2) |"
-  echo "| Postgres | $image in Docker ($(docker info --format '{{.NCPU}} CPUs' 2>/dev/null)), 10,000 rows, a pool of $pool connections per process |"
+  echo "| Postgres | $image in Docker ($(docker info --format '{{.NCPU}} CPUs' 2>/dev/null)), $([ "$suite" = routes ] && echo "10,000 rows" || echo "100,000 orders of 1,000 customers"), a pool of $pool connections per process |"
   $smoke || echo "| Load | $(oha --version | head -1), $duration per scenario after a $warmup warm-up, on the same machine |"
   echo
   echo "| App | Stack |"

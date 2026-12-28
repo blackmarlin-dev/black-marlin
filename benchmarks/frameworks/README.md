@@ -69,6 +69,50 @@ which apps on other frameworks may not do, so a report shows who did which work.
   Quarkus can use the same JDK feature; they run here without it, as they ship by default. App
   size includes the cache file.
 
+## Other suites (ADR 0088)
+
+`--suite` runs other routes through the same harness: the same machine checks, one app at a time,
+the same answers checked before load, and the same report. Each suite has its own entries; an
+entry such as `marlin:typeorm` starts the app with `VARIANT=typeorm`.
+
+```sh
+benchmarks/frameworks/run.sh --suite data       # Marlin, Spring Boot, Quarkus, NestJS
+benchmarks/frameworks/run.sh --suite queries    # marlin:typed, marlin:typeorm, NestJS
+```
+
+Both use 1,000 customers in ten countries and 100,000 orders, a quarter of them paid
+(`schema.sql`, `orders.sql`).
+
+**data**: marlin-data, Spring Data JPA (Hibernate), Hibernate ORM with Panache, and TypeORM, each
+through its repository or active record:
+
+| Route | Work |
+| --- | --- |
+| `GET /data/order` | One order by a random id |
+| `GET /data/orders?status=PAID` | The 50 newest paid orders, by a derived finder or its equivalent |
+| `POST /data/orders` | Validate a new order and insert it; the database gives the id |
+| `PUT /data/order` | Read a random order, change its total, write it back |
+
+- Before each app, `orders.sql` seeds the orders again, so each starts on the same rows.
+- The list must be the 50 newest paid orders the seed made, with their totals.
+- **Versions:** marlin-data, JPA and Panache check the version as they write. TypeORM's `save()`
+  increments `@VersionColumn` but doesn't check it, and TypeORM has no write-time check, so its
+  update does less work. Its versions also start at 1, not 0.
+- TypeORM's `@CreateDateColumn` needs the column's `DEFAULT now()`, which the schema has, as
+  TypeORM's migrations would write. The other three set the time themselves.
+
+**queries**: the same two queries in marlin-data's typed builder (ADR 0085), its builder with
+TypeORM's syntax (ADR 0086), and TypeORM's QueryBuilder:
+
+| Route | Work |
+| --- | --- |
+| `GET /query/orders?country=NG` | Orders joined to customers: the 50 newest paid orders of customers in one country, with the customer's name |
+| `GET /query/report?country=NG` | The 20 customers in one country who paid the most, with their order count and sum |
+
+- Each app's answers must equal what `expected-queries.sql` gives straight from Postgres.
+- TypeORM's `getRawMany()` returns ids, counts and sums as strings, as its docs show. The check
+  compares them as numbers.
+
 ## Reading the numbers
 
 These are laptop numbers. They compare frameworks on one machine and do not predict production.

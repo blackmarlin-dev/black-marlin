@@ -1,6 +1,6 @@
 # 0088. Comparison suites: gateway, data, query builders and HTTP clients
 
-**Status:** In progress: phase 1 of 4 built · **Date:** 2026-12-29 · **Builds on:** [0046](0046-performance-programme.md), [0018](0018-http-client-generated-on-java-net-http.md), [0066](0066-marlin-gateway.md), [0085](0085-typed-query-builder.md), [0086](0086-typeorm-style-query-builder.md)
+**Status:** In progress: phase 3 of 4 built · **Date:** 2026-12-29 · **Builds on:** [0046](0046-performance-programme.md), [0018](0018-http-client-generated-on-java-net-http.md), [0066](0066-marlin-gateway.md), [0085](0085-typed-query-builder.md), [0086](0086-typeorm-style-query-builder.md)
 
 ## Context
 `benchmarks/` already compares some of Marlin with other stacks:
@@ -81,3 +81,21 @@ Cloud Gateway's reference shows: one route, `Path=/**`, to the upstream, under
 alone, with the same JVM options, after `guard_settle`. Each answer is compared with the
 upstream's before load. The report adds requests per CPU-second of the gateway's process and its
 RSS at the end.
+
+**Phases 2 and 3 (2026-12-29).** `frameworks/run.sh --suite data|queries`, on the routes suite's
+harness. An entry `app:variant` starts the app with `VARIANT` set, so Marlin's two builders run as
+`marlin:typed` and `marlin:typeorm`, each started on its own. The Marlin app picks its builder
+once, in a `@Provides` method, so requests don't branch on it.
+- `schema.sql` adds customers and orders, and `orders.sql` seeds the orders again before each app
+  of the data suite: updates change totals, and each app starts on the same rows.
+- Expected answers: the data suite's list must be the seed's 50 newest paid orders. The queries
+  suite's answers must equal `expected-queries.sql`, run in the same Postgres.
+- What differs is in the README:
+  - TypeORM's `save()` doesn't check `@VersionColumn` (TypeORM has no write-time version check),
+    and its versions start at 1.
+  - `@CreateDateColumn` needs the column's `DEFAULT now()`.
+  - `getRawMany()` gives numbers as strings.
+- marlin-data finds a relation from `customerId` only when `Customer` has a repository too,
+  since relations come from the round's repository entities, so the Marlin app declares
+  `Customers`.
+- CI runs both suites with `--smoke`.
