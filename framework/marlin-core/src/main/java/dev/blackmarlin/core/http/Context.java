@@ -2,6 +2,7 @@ package dev.blackmarlin.core.http;
 
 import dev.blackmarlin.core.config.Config;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 /** The current request and its response. One per request. */
@@ -47,6 +48,30 @@ public interface Context {
     <T> T query(String name, Class<T> type);
 
     Optional<String> header(String name);
+
+    /**
+     * Every value of a request header, in the order sent, such as several {@code Accept} lines.
+     *
+     * @param name header name, matched case-insensitively
+     * @return its values; empty when absent
+     */
+    List<String> headers(String name);
+
+    /** The names of the request's headers, each once, as a gateway passes them on. */
+    List<String> headerNames();
+
+    /**
+     * The path exactly as the client sent it, still percent-encoded, for passing it on unchanged.
+     * {@link #path()} is the decoded one routes match.
+     *
+     * @return the raw path
+     * @throws HttpStatusException 400 when Marlin refused the path, such as one with a {@code ..}
+     *                             segment or an encoded slash, as routing would answer
+     */
+    String rawPath();
+
+    /** The query string as the client sent it, without the {@code ?}, or {@code null} when none. */
+    String rawQuery();
 
     /**
      * A request header converted to {@code type}, as {@code @Header} parameters bind it. A missing
@@ -170,6 +195,15 @@ public interface Context {
 
     /** Sets a cookie on the response. A cookie set twice in one response is sent once, as last set. */
     Context cookie(Cookie cookie);
+
+    /**
+     * Adds a {@code Set-Cookie} line exactly as given, as a gateway passes on one from the service
+     * behind it. Build the app's own cookies with {@link #cookie(Cookie)}, which checks them.
+     *
+     * @param setCookie the header's value, such as {@code id=abc; Path=/; HttpOnly}
+     * @return this context
+     */
+    Context setCookieHeader(String setCookie);
 
     /** Sends a value as JSON. */
     void json(Object value);

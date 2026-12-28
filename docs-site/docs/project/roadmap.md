@@ -127,14 +127,16 @@ ADR 0063), MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
   diff for its errors, which you review before it's applied. Model names stay configuration.
   Meanwhile `marlin mcp` and the generated `AGENTS.md` give Claude Code, Codex, Gemini CLI and
   others the same knowledge.
-- `marlin-gateway`: a gateway on the same core that routes HTTP/1.1, HTTP/2 and gRPC traffic to
-  services by name.
+- More of `marlin-gateway` ([API gateway](../microservices/gateway.md) has routes, access
+  checks and streaming): routes written from the workspace's apps, retries, a circuit breaker,
+  rate limits, a backend-for-frontend, and SSE, gRPC and WebSocket traffic.
 - A system of services from one command. `marlin new fintech-backend --workspace --apps
   user-service,payment-service` already writes the apps side by side, each in its own layout
   (`marlin g app <name> --arch`), runs them together with service discovery, and builds an image
-  for each from one pipeline (ADR 0056). Still to come: a gateway (`--gateway`). Then
-  `marlin link payment-service --calls identity-service --via grpc`, or `--publishes` and
-  `--consumes` for Kafka, adds the client, the server side and the contract check for one link.
+  for each from one pipeline (ADR 0056); `marlin add gateway --project edge` makes one app the
+  gateway. Then `marlin link payment-service --calls identity-service --via grpc`, or
+  `--publishes` and `--consumes` for Kafka, adds the client, the server side and the contract
+  check for one link.
 - CORS per controller or method: `@Cors("partners")` uses a named policy from
   `marlin.cors.policies.partners.*` in place of the app-wide one, preflight requests included.
   Origins stay in configuration, since they differ between environments.

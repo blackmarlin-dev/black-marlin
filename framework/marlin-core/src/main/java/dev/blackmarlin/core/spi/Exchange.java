@@ -21,6 +21,14 @@ public interface Exchange {
     /** Values of a request header, matched case-insensitively. Empty when absent. */
     List<String> header(String name);
 
+    /**
+     * The names of the request's headers, each once, for passing them all on as a gateway does.
+     * Engines override this; the default knows none.
+     */
+    default List<String> headerNames() {
+        return List.of();
+    }
+
     /** The whole request body. Marlin reads it through {@link #bodyStream()}. */
     byte[] body() throws IOException;
 

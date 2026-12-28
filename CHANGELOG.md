@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **API gateway (ADR 0066, phase 1):** `marlin add gateway` (or `marlin new edge --features
+  gateway`) makes an app a gateway. Routes under `marlin.gateway.routes` match a path and
+  methods and go to a URL or a service name, with `strip-prefix`, a timeout, and an access rule
+  that every route must have. Bodies stream both ways. Hop-by-hop headers are dropped,
+  `X-Forwarded-*` and the request id are set, and every `Set-Cookie` comes back. An unreachable
+  service is a 502 that doesn't tell the caller where it runs. `GatewayFilter` providers run
+  Java before the request goes on. `Context` gains `headers(name)`, `headerNames()`,
+  `rawPath()`, `rawQuery()` and `setCookieHeader(...)`. `benchmarks/gateway` measures the
+  gateway against calling the app directly.
 - **OAuth claims and `marlin identity check` (ADR 0065, phase 1):** `auth.roles-claim` and
   `auth.permissions-claim` (and `rolesClaim(...)`, `permissionsClaim(...)`) take several claims
   and dotted paths, so Keycloak's `realm_access.roles` and `resource_access.<client>.roles`

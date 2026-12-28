@@ -1,0 +1,4 @@
+# Each test sets its routes; the upstream is a server the test starts.
+marlin:
+  log:
+    level: warn

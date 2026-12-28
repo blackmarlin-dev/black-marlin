@@ -47,6 +47,11 @@ final class JdkExchange implements Exchange {
     }
 
     @Override
+    public List<String> headerNames() {
+        return List.copyOf(exchange.getRequestHeaders().keySet());
+    }
+
+    @Override
     public byte[] body() throws IOException {
         try (InputStream in = exchange.getRequestBody()) {
             return in.readAllBytes();

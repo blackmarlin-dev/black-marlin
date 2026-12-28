@@ -194,6 +194,22 @@ abstract class EngineContract {
     }
 
     @Test
+    void theRawPathQueryEveryHeaderAndSetCookieLinesAreThereForAGateway() throws Exception {
+        MarlinApp marlin = app();
+        marlin.route(HttpMethod.GET, "/files/{name}", List.of(), ctx -> {
+            ctx.setCookieHeader("a=1; Path=/; Partitioned");
+            ctx.setCookieHeader("b=2; Path=/");
+            ctx.text(ctx.rawPath() + "|" + ctx.rawQuery() + "|" + ctx.headers("X-Tag") + "|"
+                + ctx.headerNames().stream().anyMatch(name -> name.equalsIgnoreCase("X-Tag")));
+        }, "test#files");
+        RunningApp app = listen(marlin);
+
+        HttpResponse<String> response = get(app, "/files/a%20b?q=caf%C3%A9", "X-Tag", "one", "X-Tag", "two");
+        assertEquals("/files/a%20b|q=caf%C3%A9|[one, two]|true", response.body());
+        assertEquals(List.of("a=1; Path=/; Partitioned", "b=2; Path=/"), response.headers().allValues("Set-Cookie"));
+    }
+
+    @Test
     void bodiesRoundTripIncludingLargeOnes() throws Exception {
         MarlinApp marlin = app();
         marlin.route(HttpMethod.POST, "/echo", List.of(), ctx -> {

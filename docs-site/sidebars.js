@@ -100,6 +100,7 @@ module.exports = {
       'microservices/kafka',
       'microservices/grpc',
       'microservices/service-discovery',
+      'microservices/gateway',
     ]),
     section('APIs and clients', [
       'apis/openapi',

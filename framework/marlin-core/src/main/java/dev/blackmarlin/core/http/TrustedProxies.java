@@ -104,6 +104,11 @@ public final class TrustedProxies {
         return client;
     }
 
+    /** Whether {@code address} is one of {@code marlin.server.trusted-proxies}, whose forwarding headers count. */
+    public boolean trusts(String address) {
+        return !ranges.isEmpty() && trusted(address);
+    }
+
     private boolean trusted(String address) {
         byte[] bytes = parse(address);
         return bytes != null && ranges.stream().anyMatch(r -> r.contains(bytes));

@@ -45,6 +45,13 @@ final class HelidonExchange implements Exchange {
     }
 
     @Override
+    public List<String> headerNames() {
+        List<String> names = new java.util.ArrayList<>();
+        request.headers().forEach(header -> names.add(header.name()));
+        return names;
+    }
+
+    @Override
     public byte[] body() throws IOException {
         try (InputStream in = bodyStream()) {
             return in.readAllBytes();
