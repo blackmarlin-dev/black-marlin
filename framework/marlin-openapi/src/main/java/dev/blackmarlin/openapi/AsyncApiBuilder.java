@@ -20,7 +20,8 @@ import java.util.Map;
 final class AsyncApiBuilder {
 
     /** What the document says about the app: its name and version, brokers and default group. */
-    record App(String title, String version, String bootstrapServers, String groupId) {
+    /** What the document says about the app; {@code moneyMinorUnits} is {@code marlin.money.json: minor-units}. */
+    record App(String title, String version, String bootstrapServers, String groupId, boolean moneyMinorUnits) {
     }
 
     private AsyncApiBuilder() {
@@ -61,6 +62,11 @@ final class AsyncApiBuilder {
             ((Map<String, Object>) m.getOrDefault("unions", Map.of())).forEach((type, permitted) ->
                 schemas.put(SpecBuilder.simple(type), Map.of("oneOf", ((List<String>) permitted).stream()
                     .map(p -> Map.of("$ref", "#/components/schemas/" + SpecBuilder.simple(p))).toList())));
+        }
+
+        // marlin-money's Money (ADR 0083), when an event holds one.
+        if (Json.write(schemas).contains("\"#/components/schemas/Money\"")) {
+            schemas.putIfAbsent("Money", SpecBuilder.money(app.moneyMinorUnits()));
         }
 
         Map<String, Object> channels = new LinkedHashMap<>();

@@ -268,6 +268,9 @@ fn java_schema(meta: &Value, ty: &str) -> Value {
         "int" | "java.lang.Integer" | "long" | "java.lang.Long" | "short" | "java.lang.Short" => json!({"type":"integer"}),
         "double" | "java.lang.Double" | "float" | "java.lang.Float" | "java.math.BigDecimal" => json!({"type":"number"}),
         "boolean" | "java.lang.Boolean" => json!({"type":"boolean"}),
+        "dev.blackmarlin.money.Money" => json!({"type":"object", "required":["amount","currency"], "properties":{
+            "amount":{"type":"string", "pattern":"^-?[0-9]+(\\.[0-9]+)?$"}, "currency":{"type":"string"}}}),
+        "dev.blackmarlin.money.Currency" => json!({"type":"string"}),
         "java.util.List" | "java.util.Set" | "java.util.Collection" => json!({"type":"array", "items":java_schema(meta,args.first().map(String::as_str).unwrap_or("java.lang.Object"))}),
         _ if meta["schemas"][&raw].is_array() => json!({"$ref":format!("#/components/schemas/{simple}")}),
         _ => json!({"type":"object"}),

@@ -5,6 +5,16 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Money and currency (ADR 0083, phase 1):** `marlin add money` adds marlin-money. `Money` is an
+  amount and its `Currency`, always at the currency's decimals: arithmetic in one currency,
+  a `RoundingMode` for anything that makes more decimals, `split` and `allocate` that never lose
+  a minor unit, `ExchangeRate` values, minor units for payment providers, and formatting by
+  locale. `Currency` holds the ISO 4217 table and the currencies an app declares under
+  `marlin.money.currencies`. In JSON the amount is a string (`marlin.money.json: minor-units`
+  for whole minor units); `@Positive`, `@MinMoney`, `@MaxMoney`, `@Currencies` and `@InCurrency`
+  check request bodies; OpenAPI, AsyncAPI and the TypeScript client know the type. New page:
+  [Money and currency](docs-site/docs/techniques/money.md).
+
 - **Records from a field list (ADR 0070):** `marlin g entity transaction amount:decimal
   'type:enum(DEPOSIT,WITHDRAWAL)' 'note:text?' --migration --repo` writes the record with its
   imports and annotations (`@Table` or `@Document` from the app's database, `@CreatedAt`,

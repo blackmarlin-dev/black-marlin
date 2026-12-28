@@ -32,11 +32,16 @@ import javax.lang.model.util.Types;
 final class Validation {
 
     static final String PACKAGE = "dev.blackmarlin.validation.";
+    /** marlin-money's constraints and type (ADR 0083), recognised by name when the module is used. */
+    static final String MONEY_PACKAGE = "dev.blackmarlin.money.";
+    static final String MONEY = MONEY_PACKAGE + "Money";
+    private static final String MONEY_CHECK = MONEY_PACKAGE + "MoneyCheck";
+    private static final Set<String> MONEY_KINDS = Set.of("MinMoney", "MaxMoney", "Currencies", "InCurrency");
     private static final String CHECK = "dev.blackmarlin.core.validation.Check";
     private static final String VIOLATIONS = "dev.blackmarlin.core.validation.Violations";
     private static final List<String> ORDER = List.of(
         "NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Positive", "PositiveOrZero", "Email", "Pattern",
-        "MaxSize", "ContentType");
+        "MaxSize", "ContentType", "InCurrency", "Currencies", "MinMoney", "MaxMoney");
     private static final Set<String> REQUIRING = Set.of("NotNull", "NotBlank", "NotEmpty");
 
     /** Reports a build error on an element. */
@@ -88,17 +93,17 @@ final class Validation {
                 }
                 case "Min", "Max" -> "@" + kind + "(" + number("value") + ")";
                 case "Pattern" -> "@Pattern(" + MarlinProcessor.q(text("regexp")) + ")";
-                case "MaxSize" -> "@MaxSize(" + MarlinProcessor.q(text("value")) + ")";
-                case "ContentType" -> {
+                case "MaxSize", "MinMoney", "MaxMoney", "InCurrency" -> "@" + kind + "(" + MarlinProcessor.q(text("value")) + ")";
+                case "ContentType", "Currencies" -> {
                     String types = String.join(", ", texts("value").stream().map(MarlinProcessor::q).toList());
-                    yield "@ContentType(" + (texts("value").size() == 1 ? types : "{" + types + "}") + ")";
+                    yield "@" + kind + "(" + (texts("value").size() == 1 ? types : "{" + types + "}") + ")";
                 }
                 default -> "@" + kind;
             };
         }
     }
 
-    private enum Shape { STRING, COLLECTION, MAP, ARRAY, NUMBER, OTHER }
+    private enum Shape { STRING, COLLECTION, MAP, ARRAY, NUMBER, MONEY, OTHER }
 
     private final ProcessingEnvironment env;
     private final Map<String, Boolean> needs = new HashMap<>();
@@ -114,7 +119,9 @@ final class Validation {
         List<Constraint> out = new ArrayList<>();
         for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
             String name = ((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().toString();
-            if (!name.startsWith(PACKAGE) || !ORDER.contains(name.substring(PACKAGE.length()))) {
+            String kind = name.substring(name.lastIndexOf('.') + 1);
+            boolean known = name.startsWith(MONEY_PACKAGE) ? MONEY_KINDS.contains(kind) : name.equals(PACKAGE + kind) && ORDER.contains(kind);
+            if (!known) {
                 continue;
             }
             Map<String, Object> values = new LinkedHashMap<>();
@@ -122,7 +129,7 @@ final class Validation {
                 : env.getElementUtils().getElementValuesWithDefaults(mirror).entrySet()) {
                 values.put(e.getKey().getSimpleName().toString(), e.getValue().getValue());
             }
-            out.add(new Constraint(name.substring(PACKAGE.length()), values));
+            out.add(new Constraint(kind, values));
         }
         out.sort((a, b) -> Integer.compare(ORDER.indexOf(a.kind()), ORDER.indexOf(b.kind())));
         return out;
@@ -158,9 +165,18 @@ final class Validation {
                 case "MaxSize", "ContentType" -> isUploads(type) ? null
                     : "@" + c.kind() + " goes on an Upload or a List<Upload> in a @Form record, but " + field + " is "
                         + typeName + "." + (c.kind().equals("MaxSize") ? " For text length use @Size." : " Remove it or change the type.");
-                case "Min", "Max", "Positive", "PositiveOrZero" -> shape == Shape.NUMBER ? null
-                    : "@" + c.kind() + " goes on a number, but " + field + " is " + typeName + "."
+                case "Positive", "PositiveOrZero" -> shape == Shape.NUMBER || shape == Shape.MONEY ? null
+                    : "@" + c.kind() + " goes on a number or Money, but " + field + " is " + typeName + "."
                         + (shape == Shape.STRING ? " For text length use @Size." : " Remove it or change the type.");
+                case "Min", "Max" -> shape == Shape.NUMBER ? null
+                    : "@" + c.kind() + " goes on a number, but " + field + " is " + typeName + "."
+                        + (shape == Shape.STRING ? " For text length use @Size."
+                            : shape == Shape.MONEY ? " For an amount use @" + c.kind() + "Money(\"0.01\")."
+                            : " Remove it or change the type.");
+                case "MinMoney", "MaxMoney", "Currencies", "InCurrency" -> shape == Shape.MONEY ? null
+                    : "@" + c.kind() + " goes on a Money field, but " + field + " is " + typeName + "."
+                        + (shape == Shape.NUMBER && c.kind().endsWith("Money") ? " For a number use @" + c.kind().replace("Money", "") + "."
+                            : " Remove it, or make the field dev.blackmarlin.money.Money.");
                 default -> null;
             };
             if (problem == null && c.kind().equals("Size")) {
@@ -195,6 +211,21 @@ final class Validation {
                     }
                 }
             }
+            if (problem == null && (c.kind().equals("MinMoney") || c.kind().equals("MaxMoney")) && amount(c.text("value")) == null) {
+                problem = c.display() + " on " + field + " isn't an amount. Write it with digits and a point, such as \"0.01\".";
+            }
+            if (problem == null && (c.kind().equals("Currencies") || c.kind().equals("InCurrency"))) {
+                List<String> codes = c.kind().equals("InCurrency") ? List.of(c.text("value")) : c.texts("value");
+                if (codes.isEmpty()) {
+                    problem = "@Currencies on " + field + " accepts nothing. List the codes, such as @Currencies({\"NGN\", \"USD\"}).";
+                }
+                for (String code : codes) {
+                    if (problem == null && !code.matches("[A-Z][A-Z0-9]{1,11}")) {
+                        problem = c.display() + " on " + field + ": " + MarlinProcessor.q(code)
+                            + " isn't a currency code. Write it in capitals, such as \"NGN\".";
+                    }
+                }
+            }
             if (c.kind().equals("Min")) {
                 min = c.number("value");
             }
@@ -210,26 +241,69 @@ final class Validation {
             reporter.error(on, "@Min(" + min + ") and @Max(" + max + ") on " + field + " can never both pass. Make @Max at least @Min.");
             ok = false;
         }
+        if (ok) {
+            ok = checkMoney(on, field, constraints, reporter);
+        }
         return ok;
+    }
+
+    /** Money constraints that can't all pass together. */
+    private static boolean checkMoney(Element on, String field, List<Constraint> constraints, Reporter reporter) {
+        Constraint low = find(constraints, "MinMoney");
+        Constraint high = find(constraints, "MaxMoney");
+        if (low != null && high != null && amount(low.text("value")).compareTo(amount(high.text("value"))) > 0) {
+            reporter.error(on, low.display() + " and " + high.display() + " on " + field
+                + " can never both pass. Make @MaxMoney at least @MinMoney.");
+            return false;
+        }
+        Constraint in = find(constraints, "InCurrency");
+        Constraint listed = find(constraints, "Currencies");
+        if (in != null && listed != null && !listed.texts("value").contains(in.text("value"))) {
+            reporter.error(on, in.display() + " and " + listed.display() + " on " + field + " can never both pass. Add "
+                + in.text("value") + " to @Currencies, or remove one of them.");
+            return false;
+        }
+        return true;
+    }
+
+    private static Constraint find(List<Constraint> constraints, String kind) {
+        return constraints.stream().filter(c -> c.kind().equals(kind)).findFirst().orElse(null);
+    }
+
+    private static java.math.BigDecimal amount(String text) {
+        try {
+            return new java.math.BigDecimal(text.strip());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ generated checks
 
-    /** One {@code Check.x(...)} statement per constraint. */
-    List<String> calls(String check, String out, String field, String value, List<Constraint> constraints, Patterns patterns,
-                       String hint) {
+    /**
+     * One {@code Check.x(...)} statement per constraint; {@code MoneyCheck.x(...)} for a Money field.
+     * {@code @InCurrency} has none: reading the JSON enforces it.
+     */
+    List<String> calls(String check, String out, String field, String value, TypeMirror type, List<Constraint> constraints,
+                       Patterns patterns, String hint) {
         List<String> lines = new ArrayList<>();
+        boolean money = shape(unwrapOptional(type)) == Shape.MONEY;
         for (Constraint c : constraints) {
+            if (c.kind().equals("InCurrency")) {
+                continue;
+            }
             String message = MarlinProcessor.q(c.message());
-            String head = check + "." + method(c.kind()) + "(" + out + ", " + field + ", " + value;
+            String owner = money && !c.kind().equals("NotNull") ? MONEY_CHECK : check;
+            String head = owner + "." + method(c.kind()) + "(" + out + ", " + field + ", " + value;
             lines.add(switch (c.kind()) {
                 case "Size" -> head + ", " + c.number("min") + ", " + sizeMax(c.number("max")) + ", " + message + ");";
                 case "Min", "Max" -> head + ", " + c.number("value") + "L, " + message + ");";
                 case "Pattern" -> head + ", " + patterns.constant(hint, c.text("regexp")) + ", " + message + ");";
                 case "MaxSize" -> head + ", " + Forms.parseSize(c.text("value")) + "L, " + MarlinProcessor.q(c.text("value").strip())
                     + ", " + message + ");";
-                case "ContentType" -> head + ", new String[] {" + String.join(", ", c.texts("value").stream().map(MarlinProcessor::q).toList())
-                    + "}, " + message + ");";
+                case "ContentType", "Currencies" -> head + ", new String[] {"
+                    + String.join(", ", c.texts("value").stream().map(MarlinProcessor::q).toList()) + "}, " + message + ");";
+                case "MinMoney", "MaxMoney" -> head + ", " + MarlinProcessor.q(c.text("value").strip()) + ", " + message + ");";
                 default -> head + ", " + message + ");";
             });
         }
@@ -249,6 +323,9 @@ final class Validation {
     /** JSON Schema keywords for the constraints, as a JSON object, or {@code null} if there are none. */
     String schemaJson(TypeMirror type, List<Constraint> constraints) {
         Shape shape = shape(unwrapOptional(type));
+        if (shape == Shape.MONEY) {
+            return moneySchemaJson(constraints);
+        }
         boolean items = shape == Shape.COLLECTION || shape == Shape.ARRAY;
         Map<String, String> keywords = new LinkedHashMap<>();
         for (Constraint c : constraints) {
@@ -280,6 +357,21 @@ final class Validation {
         List<String> parts = new ArrayList<>();
         keywords.forEach((k, v) -> parts.add(MarlinProcessor.q(k) + ":" + v));
         return "{" + String.join(",", parts) + "}";
+    }
+
+    /**
+     * A Money field's currency rules, for OpenAPI: {@code {"x-marlin-currencies":["NGN"],"x-marlin-in-currency":"NGN"}}.
+     * Number keywords don't apply to the object.
+     */
+    private static String moneySchemaJson(List<Constraint> constraints) {
+        Constraint in = find(constraints, "InCurrency");
+        Constraint listed = find(constraints, "Currencies");
+        List<String> codes = in != null ? List.of(in.text("value")) : listed != null ? listed.texts("value") : List.of();
+        if (codes.isEmpty()) {
+            return null;
+        }
+        return "{\"x-marlin-currencies\":[" + String.join(",", codes.stream().map(MarlinProcessor::q).toList()) + "]"
+            + (in == null ? "" : ",\"x-marlin-in-currency\":" + MarlinProcessor.q(in.text("value"))) + "}";
     }
 
     // ------------------------------------------------------------------ checks for generated clients
@@ -445,7 +537,7 @@ final class Validation {
                 patternFields.put(constant, regexp);
                 return constant;
             };
-            for (String call : calls("Check", out, fieldPath, accessor, cs, patterns, field)) {
+            for (String call : calls("Check", out, fieldPath, accessor, component.asType(), cs, patterns, field)) {
                 body.add("        " + call);
             }
             if (cascade) {
@@ -581,6 +673,9 @@ final class Validation {
             return Shape.OTHER;
         }
         TypeMirror erased = types.erasure(type);
+        if (erased.toString().equals(MONEY)) {
+            return Shape.MONEY;
+        }
         if (assignable(erased, "java.lang.CharSequence")) {
             return Shape.STRING;
         }

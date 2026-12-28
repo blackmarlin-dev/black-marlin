@@ -35,6 +35,7 @@ include(
     "framework:marlin-network",
     "framework:marlin-webhooks",
     "framework:marlin-flags",
+    "framework:marlin-money",
     "framework:marlin-oauth2",
     "framework:marlin-redis",
     "framework:marlin-cache",

@@ -134,6 +134,11 @@ fn java_ty(meta: &Value, ty: &str, depth: usize) -> Ty {
             .unwrap_or("java.lang.Object")
     };
     match raw.as_str() {
+        "dev.blackmarlin.money.Money" => Ty::Object(vec![
+            Field { name: "amount".into(), ty: Ty::Text, required: true },
+            Field { name: "currency".into(), ty: Ty::Text, required: true },
+        ]),
+        "dev.blackmarlin.money.Currency" => Ty::Text,
         "java.lang.String"
         | "java.lang.CharSequence"
         | "char"

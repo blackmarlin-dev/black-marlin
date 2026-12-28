@@ -30,7 +30,7 @@ class AsyncApiBuilderTest {
         Map<String, Object> metadata = (Map<String, Object>) Json.parse(METADATA);
         assertTrue(AsyncApiBuilder.hasEvents(List.of(metadata)));
         return (Map<String, Object>) Json.parse(AsyncApiBuilder.build(List.of(metadata),
-            new AsyncApiBuilder.App("shop", "1.2.0", "b1:9092, b2:9092", "shop")));
+            new AsyncApiBuilder.App("shop", "1.2.0", "b1:9092, b2:9092", "shop", false)));
     }
 
     @Test

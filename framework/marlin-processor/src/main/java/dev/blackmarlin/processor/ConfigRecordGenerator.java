@@ -342,7 +342,7 @@ final class ConfigRecordGenerator {
                     patternFields.put(constant, regexp);
                     return constant;
                 };
-                for (String call : validation.calls("Check", "out", MarlinProcessor.q(key), local, constraints, patterns, field)) {
+                for (String call : validation.calls("Check", "out", MarlinProcessor.q(key), local, type, constraints, patterns, field)) {
                     checks.add("        " + call);
                 }
             }

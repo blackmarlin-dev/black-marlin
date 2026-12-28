@@ -221,6 +221,9 @@ final class SpecBuilder {
                 "field", Map.of("type", "string", "examples", List.of("lines[0].quantity")),
                 "message", Map.of("type", "string", "examples", List.of("must be greater than 0"))))));
         schemas.put("Problem", Map.of("type", "object", "properties", problem));
+        if (Json.write(Map.of("paths", paths, "schemas", schemas)).contains("\"" + MONEY_REF + "\"")) {
+            schemas.putIfAbsent("Money", money("minor-units".equals(app.config().getString("marlin.money.json", "decimal-string"))));
+        }
 
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("openapi", "3.1.0");
@@ -237,12 +240,61 @@ final class SpecBuilder {
         return Json.write(spec);
     }
 
+    private static final String MONEY = "dev.blackmarlin.money.Money";
+    private static final String MONEY_REF = "#/components/schemas/Money";
+
+    /** marlin-money's Money (ADR 0083): the amount a string, or whole minor units in minor-units mode. */
+    static Map<String, Object> money(boolean minorUnits) {
+        Map<String, Object> amount = new LinkedHashMap<>();
+        if (minorUnits) {
+            amount.put("type", "integer");
+            amount.put("format", "int64");
+            amount.put("description", "In the currency's minor units, such as kobo or cents");
+            amount.put("examples", List.of(125000));
+        } else {
+            amount.put("type", "string");
+            amount.put("pattern", "^-?[0-9]+(\\.[0-9]+)?$");
+            amount.put("description", "A decimal, with at most the currency's decimals");
+            amount.put("examples", List.of("1250.00"));
+        }
+        Map<String, Object> currency = new LinkedHashMap<>();
+        currency.put("type", "string");
+        currency.put("description", "An ISO 4217 code, or one the app declares");
+        currency.put("examples", List.of("NGN"));
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("amount", amount);
+        properties.put("currency", currency);
+        Map<String, Object> money = new LinkedHashMap<>();
+        money.put("type", "object");
+        money.put("required", List.of("amount", "currency"));
+        money.put("properties", properties);
+        return money;
+    }
+
+    /** A Money field with @Currencies or @InCurrency: Money, with the currencies it takes. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> moneyField(Object constraints) {
+        if (!(constraints instanceof Map<?, ?> keywords) || !(keywords.get("x-marlin-currencies") instanceof List<?> codes)) {
+            return Map.of("$ref", MONEY_REF);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("allOf", List.of(Map.of("$ref", MONEY_REF),
+            Map.of("properties", Map.of("currency", Map.of("enum", codes)))));
+        if (keywords.get("x-marlin-in-currency") instanceof String fixed) {
+            out.put("description", "In " + fixed + ". A request may send the amount alone, such as \"1250.00\".");
+        }
+        return out;
+    }
+
     static Map<String, Object> objectSchema(List<Map<String, Object>> fields) {
         Map<String, Object> properties = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         for (Map<String, Object> field : fields) {
             String name = (String) field.get("name");
-            properties.put(name, withConstraints(schema((String) field.get("type")), field.get("constraints")));
+            String type = (String) field.get("type");
+            properties.put(name, MONEY.equals(type) || ("java.util.Optional<" + MONEY + ">").equals(type)
+                ? moneyField(field.get("constraints"))
+                : withConstraints(schema(type), field.get("constraints")));
             if (Boolean.TRUE.equals(field.get("required"))) {
                 required.add(name);
             }
@@ -278,6 +330,9 @@ final class SpecBuilder {
             case "java.util.UUID" -> Map.of("type", "string", "format", "uuid");
             case "dev.blackmarlin.core.http.Upload" -> Map.of("type", "string", "format", "binary");
             case "java.net.URI" -> Map.of("type", "string", "format", "uri");
+            case MONEY -> Map.of("$ref", MONEY_REF);
+            case "dev.blackmarlin.money.Currency" -> Map.of("type", "string", "description", "An ISO 4217 code, or one the app declares",
+                "examples", List.of("NGN"));
             case "int", "java.lang.Integer", "short", "java.lang.Short" -> Map.of("type", "integer", "format", "int32");
             case "long", "java.lang.Long", "java.math.BigInteger" -> Map.of("type", "integer", "format", "int64");
             case "double", "java.lang.Double", "float", "java.lang.Float", "java.math.BigDecimal" -> Map.of("type", "number");

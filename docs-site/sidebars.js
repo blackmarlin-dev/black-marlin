@@ -85,6 +85,7 @@ module.exports = {
       'techniques/queues',
       'techniques/webhooks',
       'techniques/feature-flags',
+      'techniques/money',
       'techniques/locks',
       'techniques/mail',
       'techniques/templates',
