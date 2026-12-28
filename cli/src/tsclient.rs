@@ -128,7 +128,7 @@ pub fn run(project: Option<&Project>, o: Options) -> Result<Output> {
              In a backend project it's kept in marlin.yml (ts-client.out), so later runs and `marlin dev` need no --out."
         );
     };
-    let (meta, app) = match o.from {
+    let (mut meta, app) = match o.from {
         Some(from) => {
             let contract = contract(from, o.token_env)?;
             let app = contract["app"].as_str().map(str::to_string).or(project.map(|p| p.name.clone())).unwrap_or_else(|| "api".into());
@@ -144,6 +144,10 @@ pub fn run(project: Option<&Project>, o: Options) -> Result<Output> {
             (crate::metadata::compiled(project, "write a client from", "marlin ts-client")?, project.name.clone())
         }
     };
+    // marlin-money's amounts (ADR 0083): strings, or whole minor units when the app says so.
+    if let (Some(p), None, Some(map)) = (project, o.from, meta.as_object_mut()) {
+        map.insert("moneyJson".into(), Value::String(money_json(p)));
+    }
     let base = match project {
         Some(p) if o.from.is_none() => p.root.clone(),
         _ => std::env::current_dir().context("cannot read the current folder")?,
@@ -547,6 +551,12 @@ fn package_version(given: Option<&str>, meta: &Value, project: Option<&Project>)
     Ok(version)
 }
 
+/// `marlin.money.json` in application.yml: `decimal-string` (the default) or `minor-units`.
+fn money_json(project: &Project) -> String {
+    let config = std::fs::read_to_string(project.resources().join("application.yml")).unwrap_or_default();
+    crate::yaml::flatten(&config).get("marlin.money.json").cloned().unwrap_or_else(|| "decimal-string".into())
+}
+
 const INDEX: &str = "\nexport { createClient } from \"./client\";\nexport type { Api } from \"./client\";\n\
 export * from \"./schemas\";\nexport { ApiError, bearer } from \"./runtime\";\n\
 export { createCache, indexedDbStorage, tanstack } from \"./cache\";\n\
@@ -709,6 +719,8 @@ impl<'a> Gen<'a> {
             | "java.lang.Short" | "java.lang.Byte" | "java.lang.Double" | "java.lang.Float" | "java.math.BigDecimal"
             | "java.math.BigInteger" | "java.lang.Number" => "number".into(),
             "boolean" | "java.lang.Boolean" => "boolean".into(),
+            "dev.blackmarlin.money.Money" => format!("{prefix}Money"),
+            "dev.blackmarlin.money.Currency" => "string".into(),
             "java.util.List" | "java.util.Set" | "java.util.SortedSet" | "java.util.Collection" | "java.lang.Iterable" => {
                 format!("{}[]", paren(&arg(0)))
             }
@@ -740,6 +752,15 @@ impl<'a> Gen<'a> {
         let mut types = String::new();
         if types_too {
             types.push_str("\n// Types, as the API sends and reads them. Dates are ISO-8601 strings.\n");
+            if self.meta.to_string().contains("dev.blackmarlin.money.Money") {
+                let amount = if self.meta["moneyJson"] == "minor-units" {
+                    "  /** Whole minor units, such as kobo or cents. */\n  amount: number;\n"
+                } else {
+                    "  /** A decimal such as \"1250.00\"; do arithmetic with a decimal library. */\n  amount: string;\n"
+                };
+                types.push_str(&format!("\n/** An amount of one currency (marlin-money). */\nexport interface Money {{\n{amount}  \
+                                       /** An ISO 4217 code, such as \"NGN\", or one the app declares. */\n  currency: string;\n}}\n"));
+            }
         }
         let mut out = String::new();
         for (fqn, constants) in &self.enums {
@@ -1745,6 +1766,24 @@ mod tests {
         m["schemas"]["com.acme.shop.Problem"] = json!([{ "name": "code", "type": "java.lang.String" }]);
         let gen = Gen::new(&m);
         assert_eq!(gen.names["com.acme.shop.Problem"], "Problem_");
+    }
+
+    #[test]
+    fn money_is_a_string_amount_and_a_currency_or_minor_units() {
+        let mut m = meta();
+        m["schemas"]["shop.Charge"] = json!([{ "name": "total", "type": "dev.blackmarlin.money.Money", "required": true },
+                                             { "name": "shares", "type": "java.util.List<dev.blackmarlin.money.Money>" },
+                                             { "name": "currency", "type": "dev.blackmarlin.money.Currency" }]);
+        let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(schemas.contains("export interface Money {\n  /** A decimal such as \"1250.00\"; do arithmetic with a decimal \
+                                  library. */\n  amount: string;\n"), "{schemas}");
+        assert!(schemas.contains("export interface Charge {\n  total: Money;\n  shares?: Money[] | null;\n  currency?: string | null;\n}"),
+            "{schemas}");
+        m["moneyJson"] = json!("minor-units");
+        let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(schemas.contains("  amount: number;\n"), "{schemas}");
+        let plain = file(&generate(&meta(), "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(!plain.contains("interface Money"), "only when the API has Money: {plain}");
     }
 
     #[test]

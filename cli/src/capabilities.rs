@@ -190,6 +190,21 @@ const CAPABILITIES: &[Capability] = &[
                the TypeScript client) and, for admins, the rules and PUT and DELETE /flags/{name} for flags in marlin_flags.",
     },
     Capability {
+        name: "money",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-money\")"],
+        build_block: "",
+        config: "marlin:\n  money:\n    # decimal-string sends {\"amount\": \"1250.00\", \"currency\": \"NGN\"}; minor-units sends\n    # {\"amount\": 125000, \"currency\": \"NGN\"}, as payment providers do. One setting for the whole app.\n    json: decimal-string\n    # Currencies ISO 4217 doesn't have, such as points or a stablecoin:\n    # currencies:\n    #   USDT: { scale: 6, name: Tether USD }\n",
+        test_config: "",
+        env: "",
+        note: "Use dev.blackmarlin.money.Money for amounts: Money.of(\"1250.00\", Currency.of(\"NGN\")), Money.ofMinor(125_000, ngn) \
+               for a payment provider's kobo or cents. Amounts of two currencies don't mix, and anything that makes more decimals \
+               than the currency has takes a RoundingMode; split(3) and allocate(70, 30) never lose a minor unit. In JSON the amount \
+               is a string. In request bodies, @Positive, @MinMoney(\"0.01\"), @Currencies({\"NGN\", \"USD\"}) and \
+               @InCurrency(\"NGN\") check it. Storing Money in tables comes with ADR 0083's phase 2; until then keep a BigDecimal \
+               column and a currency column.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -2451,6 +2466,20 @@ mod tests {
         assert!(config.contains("MONGO_DATABASE:shop"), "{config}");
         assert!(read(&project, "src/main/java/com/acme/shop/mongo/MongoModule.java").contains("@Module(exports = Mongo.class)"));
         assert!(read(&project, "src/main/java/com/acme/shop/AppModule.java").contains("MongoModule.class"));
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn money_adds_the_module_and_its_settings_and_remove_takes_them_back() {
+        let project = app_in("money", Some("layer"), "");
+        super::add(&project, "money", false).unwrap();
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-money\")"));
+        let config = read(&project, "src/main/resources/application.yml");
+        assert!(config.contains("  money:\n"), "{config}");
+        assert!(config.contains("    json: decimal-string"), "{config}");
+        super::remove(&project, "money", false).unwrap();
+        assert!(!read(&project, "build.gradle.kts").contains("marlin-money"));
+        assert!(!read(&project, "src/main/resources/application.yml").contains("money:"));
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 

@@ -54,7 +54,8 @@ public final class OpenApiFeature implements Feature {
             String name = config.getString("app.name", "Black Marlin app");
             byte[] doc = AsyncApiBuilder.build(metadata, new AsyncApiBuilder.App(name, config.getString("app.version", "0.1.0"),
                 config.get("marlin.kafka.bootstrap-servers").orElse(null),
-                config.get("marlin.kafka.group-id").orElse(name))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                config.get("marlin.kafka.group-id").orElse(name),
+                "minor-units".equals(config.getString("marlin.money.json", "decimal-string")))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             app.internalRoute(HttpMethod.GET, asyncPath, ctx -> ctx.bytes(doc, "application/json"), "marlin-openapi#asyncapi");
         }
 

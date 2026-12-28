@@ -17,6 +17,7 @@ dependencies {
     testImplementation(project(":framework:marlin-grpc"))
     testImplementation(project(":framework:marlin-webhooks"))
     testImplementation(project(":framework:marlin-flags"))
+    testImplementation(project(":framework:marlin-money"))
     // Runs compiled test apps over HTTP, such as @Form uploads.
     testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(platform(libs.junit.bom))

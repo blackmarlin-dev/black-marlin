@@ -2188,7 +2188,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                             + ",\"required\":" + required + (schema == null ? "" : ",\"constraints\":" + schema) + "}");
                         if (!constraints.isEmpty() && v.check(parameter, in + " parameter '" + bound + "'", type, constraints, this::fail)) {
                             String hint = bound;
-                            checks.addAll(v.calls(CHECK, violations, q(bound), local, constraints,
+                            checks.addAll(v.calls(CHECK, violations, q(bound), local, type, constraints,
                                 (h, regexp) -> wiringField("java.util.regex.Pattern", Validation.constantName(hint, fieldNames),
                                     "java.util.regex.Pattern.compile(" + q(regexp) + ")"), hint));
                             paramChecks = true;
@@ -3404,6 +3404,10 @@ public final class MarlinProcessor extends AbstractProcessor {
         Element element = declared.asElement();
         if (element instanceof TypeElement t && t.getQualifiedName().contentEquals("dev.blackmarlin.kafka.EventContext")) {
             return;   // a consumer's context, not part of any API
+        }
+        if (element instanceof TypeElement t && (t.getQualifiedName().contentEquals(Validation.MONEY)
+            || t.getQualifiedName().contentEquals(Validation.MONEY_PACKAGE + "Currency"))) {
+            return;   // Money and Currency have their own JSON (ADR 0083); OpenAPI and clients know them by name
         }
         if (element.getKind() == ElementKind.ENUM) {
             List<String> constants = element.getEnclosedElements().stream()
