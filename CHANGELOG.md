@@ -5,6 +5,17 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Row locks, bulk updates and subqueries in `select` (ADR 0085, phase 3):** `forUpdate()`,
+  `forNoKeyUpdate()` and `forShare()`, with `skipLocked()` or `noWait()`, lock the rows a select
+  returns, and refuse to run outside a transaction. A repository's `update().set(...).where(...)`
+  changes rows in one statement, keeping `@Version`, `@UpdatedAt` and `@UpdatedBy` as
+  `update(entity)` does; it needs a `where` or `all()`. `hardDelete()` removes rows of a
+  soft-delete entity. `Order_.customerId.in(customers.select(Customer_.id).where(...))` filters
+  by a subquery, and `Customer_.orders.exists(...)` by a related row, with the related table's
+  tenant and soft-delete filters. The build checks each of these chains. `Condition.sql()` and
+  `params()` now refuse a condition with a subquery, whose SQL only a query can write. New page:
+  [Row locks and bulk updates](docs-site/docs/data/locks-and-updates.md).
+
 - **Projections and aggregates in `select` (ADR 0085, phase 2):** a record declared in a
   repository is read by `select(Record.class)`, its components taking the entity's columns of
   the same names, or the values `columns(...)` gives in order. Properties gain `count()`,

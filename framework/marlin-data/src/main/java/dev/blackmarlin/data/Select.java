@@ -64,6 +64,22 @@ public final class Select<E> {
     private Integer limit;
     private long offset;
     private boolean withDeleted;
+    /** {@code for update} and the rest, with the method that set it for messages; null when unlocked. */
+    private String lock;
+    private String lockMethod;
+    private String lockWait = "";
+    /** Writes this select's columns and {@code exists} subqueries into a condition's SQL. */
+    private final Condition.Renderer renderer = new Condition.Renderer() {
+        @Override
+        public String column(Condition.Col c) {
+            return Select.this.column(c);
+        }
+
+        @Override
+        public String exists(Condition.Exists exists, List<Object> params) {
+            return Select.this.exists(exists, params);
+        }
+    };
 
     /**
      * Called by generated repositories.
@@ -221,6 +237,76 @@ public final class Select<E> {
         return this;
     }
 
+    /**
+     * Locks the rows it returns until the transaction ends, so no other transaction changes or
+     * locks them meanwhile: {@code select ... for update}. Run it in a transaction
+     * ({@code @Transactional} or {@code db.inTransaction(...)}); outside one, the lock would end
+     * with the statement, so it throws. Add {@link #skipLocked} to skip rows others hold, as a
+     * job queue does, or {@link #noWait} to fail instead of waiting.
+     */
+    public Select<E> forUpdate() {
+        return lock("for update", "forUpdate()");
+    }
+
+    /** As {@link #forUpdate}, but lets others insert rows that reference these: for changes that keep the key. */
+    public Select<E> forNoKeyUpdate() {
+        return lock("for no key update", "forNoKeyUpdate()");
+    }
+
+    /** A shared lock: others can read and share-lock the rows, but not change them until the transaction ends. */
+    public Select<E> forShare() {
+        return lock("for share", "forShare()");
+    }
+
+    /** Leaves out rows another transaction has locked, instead of waiting for them. */
+    public Select<E> skipLocked() {
+        return lockWait(" skip locked", "skipLocked()");
+    }
+
+    /** Fails at once when another transaction holds one of the rows, instead of waiting. */
+    public Select<E> noWait() {
+        return lockWait(" nowait", "noWait()");
+    }
+
+    private Select<E> lock(String clause, String method) {
+        if (lock != null) {
+            throw new IllegalStateException(method + " after " + lockMethod + ": a select takes one lock. Keep one.");
+        }
+        lock = clause;
+        lockMethod = method;
+        return this;
+    }
+
+    private Select<E> lockWait(String clause, String method) {
+        if (lock == null) {
+            throw new IllegalStateException(method + " goes after forUpdate(), forNoKeyUpdate() or forShare().");
+        }
+        lockWait = clause;
+        return this;
+    }
+
+    /** {@code for update [of table] [skip locked]}, or nothing; fails outside a transaction. */
+    private String lockSql() {
+        if (lock == null) {
+            return "";
+        }
+        if (!db.inTransaction()) {
+            throw new IllegalStateException(lockMethod + " locks rows until the transaction ends, but this select runs"
+                + " outside one, so the lock would end with the statement. Run it in a @Transactional method or in"
+                + " db.inTransaction(...).");
+        }
+        String table = model.table().substring(model.table().lastIndexOf('.') + 1);
+        return " " + lock + (joins.isEmpty() ? "" : " of " + table) + lockWait;
+    }
+
+    /** Refuses a lock for a statement that returns no rows to lock. */
+    private void unlocked(String method) {
+        if (lock != null) {
+            throw new IllegalStateException(method + " can't lock rows: Postgres locks the rows a select returns. Remove "
+                + lockMethod + ", or lock the rows with list() first.");
+        }
+    }
+
     public List<E> list() {
         List<Object> params = new ArrayList<>();
         String sql = "select " + columns() + " from " + model.table() + filtered(where, params) + orderSql(keys());
@@ -232,7 +318,7 @@ public final class Select<E> {
             sql += " offset ?";
             params.add(offset);
         }
-        return db.query(sql, model.mapper(), params.toArray());
+        return db.query(sql + lockSql(), model.mapper(), params.toArray());
     }
 
     /** The first row in order. */
@@ -242,6 +328,11 @@ public final class Select<E> {
     }
 
     public long count() {
+        unlocked("count()");
+        return countRows();
+    }
+
+    private long countRows() {
         List<Object> params = new ArrayList<>();
         String sql = joins.isEmpty()
             ? "select count(*) from " + model.table() + whereSql(where, params)
@@ -251,6 +342,7 @@ public final class Select<E> {
     }
 
     public boolean exists() {
+        unlocked("exists()");
         List<Object> params = new ArrayList<>();
         String sql = "select exists(select 1 from " + model.table() + joinSql(joins, params) + whereSql(where, params) + ")";
         return db.queryOne(sql, row -> row.getBoolean(1), params.toArray()).orElseThrow();
@@ -262,7 +354,7 @@ public final class Select<E> {
         limit = request.size();
         offset = request.offset();
         List<E> items = list();
-        return new Page<>(items, request.page(), request.size(), count());
+        return new Page<>(items, request.page(), request.size(), countRows());
     }
 
     /**
@@ -293,7 +385,7 @@ public final class Select<E> {
         String sql = "select " + columns() + " from " + model.table() + filtered(condition, params) + orderSql(keys)
             + " limit ?";
         params.add(size + 1);
-        List<E> rows = db.query(sql, model.mapper(), params.toArray());
+        List<E> rows = db.query(sql + lockSql(), model.mapper(), params.toArray());
         if (rows.size() <= size) {
             return new Slice<>(rows, null);
         }
@@ -306,6 +398,7 @@ public final class Select<E> {
      * when the aggregate is null, as every aggregate but {@code count} is over no rows.
      */
     public <T> Optional<T> aggregate(Aggregate<E, T> aggregate) {
+        unlocked("aggregate(" + aggregate + ")");
         if (!orders.isEmpty() || limit != null || offset > 0) {
             throw new IllegalStateException("aggregate(" + aggregate + ") reads one value over every matching row, so"
                 + " remove orderBy(...), limit() and offset().");
@@ -321,6 +414,7 @@ public final class Select<E> {
      * write the SQL yourself. With {@link DeletedAt}, marks live rows deleted instead.
      */
     public long delete() {
+        unlocked("delete()");
         if (where.isAlways()) {
             throw new IllegalStateException("delete() without where(...) would delete every " + model.entity()
                 + ". Add a condition; to empty the table, write the SQL with Db.");
@@ -328,13 +422,42 @@ public final class Select<E> {
         List<Object> params = new ArrayList<>();
         if (model.deletedColumn() != null) {
             withDeleted = false;
-        }
-        String rows = joins.isEmpty() ? whereSql(where, params)
-            : " where " + root(model.id().column()) + " in (" + matching(where, params) + ")";
-        if (model.deletedColumn() != null) {
+            String rows = rows(params);
             return db.update("update " + model.table() + " set " + model.deletedColumn() + " = now()" + rows, params.toArray());
         }
+        String rows = rows(params);
         return db.update("delete from " + model.table() + rows, params.toArray());
+    }
+
+    /**
+     * Removes the matching rows of an entity with {@link DeletedAt}, instead of marking them
+     * deleted; with {@link #withDeleted}, rows already marked too, such as to empty the trash.
+     * Needs a {@link #where}, as {@link #delete} does.
+     */
+    public long hardDelete() {
+        unlocked("hardDelete()");
+        if (model.deletedColumn() == null) {
+            throw new IllegalStateException(model.entity() + " has no @DeletedAt component, so delete() already removes"
+                + " rows. Use delete().");
+        }
+        if (where.isAlways()) {
+            throw new IllegalStateException("hardDelete() without where(...) would delete every " + model.entity()
+                + ". Add a condition; to empty the table, write the SQL with Db.");
+        }
+        List<Object> params = new ArrayList<>();
+        String rows = rows(params);
+        return db.update("delete from " + model.table() + rows, params.toArray());
+    }
+
+    /** The where clause of an update or delete: straight, or through {@code id in (...)} with joins. */
+    String rows(List<Object> params) {
+        return joins.isEmpty() ? whereSql(where, params)
+            : " where " + root(model.id().column()) + " in (" + matching(where, params) + ")";
+    }
+
+    /** Whether a {@link #where} narrows the rows. */
+    boolean filters() {
+        return !where.isAlways();
     }
 
     // ------------------------------------------------------------------ for Projection
@@ -357,8 +480,8 @@ public final class Select<E> {
     }
 
     /** A condition's SQL, with its columns qualified once there are joins; its params are the caller's to add. */
-    String condition(Condition<E> condition) {
-        return condition.render(this::column);
+    String condition(Condition<E> condition, List<Object> params) {
+        return condition.render(renderer, params);
     }
 
     /** The relations whose columns {@code expressions} read. */
@@ -476,13 +599,55 @@ public final class Select<E> {
         return out.toString();
     }
 
+    /**
+     * {@code exists (select 1 from <table> <alias> where <alias>.<key> = <root>.<key> and ...)}:
+     * the related table's tenant and soft-delete filters, then the condition on its own columns.
+     */
+    private String exists(Condition.Exists x, List<Object> params) {
+        Relation<?, ?> r = x.relation();
+        String alias = r.alias();
+        StringBuilder out = new StringBuilder(x.negated() ? "not exists (select 1 from " : "exists (select 1 from ");
+        out.append(r.table()).append(' ').append(alias).append(" where ").append(alias).append('.').append(r.targetColumn())
+            .append(" = ").append(model.table()).append('.').append(r.rootColumn());
+        if (r.tenantColumn() != null) {
+            if (scope == null) {
+                throw new IllegalStateException(r + " is tenant-scoped, but this select has no current tenant to filter it"
+                    + " by. Use the repository's select(), which has one.");
+            }
+            String current = scope.get();
+            if (current != null) {
+                out.append(" and ").append(alias).append('.').append(r.tenantColumn()).append(" = ?");
+                params.add(r.tenant(current));
+            }
+        }
+        if (r.deletedColumn() != null) {
+            out.append(" and ").append(alias).append('.').append(r.deletedColumn()).append(" is null");
+        }
+        if (!x.inner().isAlways()) {
+            out.append(" and (").append(x.inner().render(new Condition.Renderer() {
+                @Override
+                public String column(Condition.Col c) {
+                    if (c.via() != null) {
+                        throw new IllegalStateException(r + ".exists(...) takes a condition on the related table's own"
+                            + " columns, not " + c.describe() + ". Write that query with @Query.");
+                    }
+                    return alias + "." + c.column();
+                }
+
+                @Override
+                public String exists(Condition.Exists nested, List<Object> ignored) {
+                    throw new IllegalStateException(r + ".exists(...) can't hold another exists(...). Write that query with"
+                        + " @Query.");
+                }
+            }, params)).append(')');
+        }
+        return out.append(')').toString();
+    }
+
     private String whereSql(Condition<E> condition, List<Object> params) {
         Object tenantValue = currentTenant();
         boolean live = model.deletedColumn() != null && !withDeleted;
-        String sql = condition.isAlways() ? null : condition.render(this::column);
-        if (!condition.isAlways()) {
-            params.addAll(condition.params());
-        }
+        String sql = condition.isAlways() ? null : condition.render(renderer, params);
         if (tenantValue == null && !live) {
             return sql == null ? "" : " where " + sql;
         }

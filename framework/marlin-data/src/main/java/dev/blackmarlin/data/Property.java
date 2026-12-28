@@ -185,6 +185,19 @@ public non-sealed class Property<E, T> extends Expression<E, T> {
         return Condition.of(List.of(col(), " = any(?)"), List.of(Sql.array(sqlType, bound(values))));
     }
 
+    /**
+     * One of the values a subquery selects, such as
+     * {@code Order_.customerId.in(customers.select(Customer_.id).where(Customer_.country.eq("NG")))}.
+     */
+    public Condition<E> in(Subquery<?, ? extends T> subquery) {
+        return Condition.in(col(), subquery, false);
+    }
+
+    /** None of the values a subquery selects. A null among them matches no rows, as in SQL; select a column that's never null. */
+    public Condition<E> notIn(Subquery<?, ? extends T> subquery) {
+        return Condition.in(col(), subquery, true);
+    }
+
     public Condition<E> notIn(Collection<? extends T> values) {
         return Condition.of(List.of("not (", col(), " = any(?))"), List.of(Sql.array(sqlType, bound(values))));
     }

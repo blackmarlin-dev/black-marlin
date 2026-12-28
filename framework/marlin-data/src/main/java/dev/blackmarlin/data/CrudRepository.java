@@ -68,4 +68,18 @@ public interface CrudRepository<T, ID> {
      * the entity's columns of the same names, or the values {@link Projection#columns} gives.
      */
     <P extends Record> Projection<T, P> select(Class<P> type);
+
+    /**
+     * One column of the matching rows, for {@link Property#in(Subquery)}:
+     * {@code Order_.customerId.in(customers.select(Customer_.id).where(Customer_.country.eq("NG")))}.
+     */
+    default <V> Subquery<T, V> select(Property<T, V> column) {
+        return new Subquery<>(select(), column);
+    }
+
+    /**
+     * Changes columns of the rows a condition picks, in one statement:
+     * {@code update().set(Order_.status, SHIPPED).where(Order_.status.eq(PAID)).execute()}.
+     */
+    Update<T> update();
 }

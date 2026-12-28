@@ -244,8 +244,7 @@ public final class Projection<E, P> {
             sql.append(" group by ").append(String.join(", ", grouping));
         }
         if (!having.isAlways()) {
-            sql.append(" having ").append(select.condition(having));
-            params.addAll(having.params());
+            sql.append(" having ").append(select.condition(having, params));
         }
         if (ordered) {
             sql.append(orderSql(selected, grouped, grouping));

@@ -1,6 +1,6 @@
 # 0085. The typed query builder: joins, projections, aggregates, locks, updates and subqueries
 
-**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0048](0048-one-database-of-each-kind.md)
+**Status:** Built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0048](0048-one-database-of-each-kind.md)
 
 ## Context
 `select()` (ADR 0014, A2) builds a query on one entity from the generated `Order_` properties,
@@ -121,8 +121,10 @@ Optional<Account> account = accounts.select()
     .first();
 ```
 `forUpdate()`, `forNoKeyUpdate()`, `forShare()`, with `.skipLocked()` or `.noWait()`. A locking
-select outside a transaction throws, naming `@Transactional` or `db.transaction(...)`, since the
-lock would end with the statement. The ledger (ADR 0084) and job queues use it.
+select outside a transaction throws, naming `@Transactional` or `db.inTransaction(...)`, since
+the lock would end with the statement. `count()`, `exists()`, `delete()` and `aggregate(...)`
+return no rows to lock and refuse one; with joins, only the root's rows are locked
+(`for update of orders`). The ledger (ADR 0084) and job queues use it.
 
 ### 5. Updates and deletes by condition
 ```java
@@ -132,8 +134,10 @@ long shipped = orders.update()
     .where(Order_.status.eq(Status.PAID).and(Order_.createdAt.lt(cutoff)))
     .execute();
 ```
-- `set` takes a property and a value of its type; `setNull` needs a nullable column. `@Version`
-  is incremented and `@UpdatedAt` and `@UpdatedBy` are set, as `update(entity)` does.
+- `set` takes a property and a value of its type; `setNull` refuses a primitive component, at
+  build time. `@Version` is incremented and `@UpdatedAt` and `@UpdatedBy` are set, as
+  `update(entity)` does; with no one signed in, `@UpdatedBy` keeps its value. Those columns, the
+  id and the `@TenantId` can't be set, and neither can a relation's.
 - Like `delete()`, `update()` refuses to run without a `where`; `.all()` says you mean every row.
 - On a soft-delete entity, `delete()` sets `deleted_at` as it does today; `hardDelete()` removes.
 
@@ -148,8 +152,9 @@ customers.select()
     .where(Customer_.orders.exists(Order_.status.eq(Status.PAID)))
     .list();
 ```
-A subquery is a `select` of one property, so `in` checks its type against the outer property's.
-`exists` and `notExists` take a to-many relation and a condition on it.
+A subquery is a repository's `select` of one property, so `in` checks its type against the outer
+property's. `exists` and `notExists` take a relation and a condition on the related entity's own
+columns; both filter the related table by tenant and soft delete, as joins do.
 
 ### 7. `distinct`, and what stays the same
 `distinct()` on a projection (section 2): an entity's rows are unique by their id, and a join
@@ -193,6 +198,20 @@ Before launch, in three phases with their own commits:
 - The metamodel grows by one path per relation, and the processor by checks for projections
   and aggregates.
 - One query model now renders all of marlin-data's builders, so a second dialect is one renderer.
+
+## Phase 3 as built (2026-12-28)
+- Conditions keep their values in order with their SQL, so an `exists` adds the related table's
+  tenant parameter where it stands; `Condition.sql()` and `params()` refuse a condition with a
+  subquery, whose SQL depends on the query that runs it.
+- `select(Property)` is a default method of `CrudRepository`, returning a `Subquery`; `update()`
+  is generated, with the columns it keeps current. An `exists` inside `exists`, or a relation's
+  column in one, is refused with `@Query` as the fix.
+- `hardDelete()` removes rows of a soft-delete entity, and with `withDeleted()` rows already
+  marked; `delete()` keeps marking them.
+- Build checks: a lock on a statement without rows, a second lock or a wait without one; an
+  update that sets nothing, has no `where` or `all()`, sets a column twice, a relation's column
+  or one it keeps current, or clears a primitive; a relation's column in `exists`; and a
+  subquery's paths without their joins, checked as a chain of its own.
 
 ## Phase 2 as built (2026-12-28)
 - Projection records are the records declared in the repository that aren't result shapes; the

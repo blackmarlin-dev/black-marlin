@@ -54,6 +54,7 @@ module.exports = {
       'data/entities',
       'data/repositories',
       'data/queries',
+      'data/locks-and-updates',
       'data/relations',
       'data/sql',
       'data/migrations',

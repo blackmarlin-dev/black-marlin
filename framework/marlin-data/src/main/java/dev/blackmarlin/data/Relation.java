@@ -84,6 +84,30 @@ public class Relation<E, T> {
         return new TextProperty<>(this, propertyName, column, sqlType);
     }
 
+    /**
+     * Whether a related row meets {@code condition}, a condition on the related entity's own
+     * columns: {@code customers.select().where(Customer_.orders.exists(Order_.status.eq(PAID)))}.
+     * Written as {@code exists (select 1 ...)}, so it needs no join and never repeats a row.
+     */
+    public final Condition<E> exists(Condition<T> condition) {
+        return Condition.exists(this, condition, false);
+    }
+
+    /** Whether there's a related row at all. */
+    public final Condition<E> exists() {
+        return Condition.exists(this, Condition.always(), false);
+    }
+
+    /** Whether no related row meets {@code condition}. */
+    public final Condition<E> notExists(Condition<T> condition) {
+        return Condition.exists(this, condition, true);
+    }
+
+    /** Whether there's no related row. */
+    public final Condition<E> notExists() {
+        return Condition.exists(this, Condition.always(), true);
+    }
+
     /** The path, such as {@code customer}. */
     public String name() {
         return name;

@@ -891,6 +891,18 @@ final class RepositoryGenerator {
                     + "    private java.util.List<?> shape(Class<?> shape, java.util.List<" + t + "> rows) {\n" + body + "    }\n");
             }
             projections();
+            updates();
+        }
+
+        /** update(): an Update through select(), with the columns it keeps current as update(entity) does. */
+        private void updates() {
+            String actor = e.updatedBy() == null ? "null" : "() -> dev.blackmarlin.data.Sql.typed(" + actor(e.updatedBy(), "null")
+                + ", " + q(e.updatedBy().codec().sqlType()) + ")";
+            methods.add(method("dev.blackmarlin.data.Update<" + entityType() + "> update()",
+                "        return new dev.blackmarlin.data.Update<>(select(), new dev.blackmarlin.data.Update.Audit("
+                    + (e.version() == null ? "null" : q(e.version().column())) + ", "
+                    + (e.updatedAt() == null ? "null" : q(e.updatedAt().column())) + ",\n            "
+                    + (e.updatedBy() == null ? "null" : q(e.updatedBy().column())) + ", " + actor + "));\n"));
         }
 
         /**
