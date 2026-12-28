@@ -34,6 +34,8 @@ final class MapperGenerator {
     static final String MAPPER = "dev.blackmarlin.annotations.Mapper";
     private static final String MAPPING = "dev.blackmarlin.annotations.Mapping";
     private static final String MAPPINGS = "dev.blackmarlin.annotations.Mapping.List";
+    /** On a target's component: its value when nothing else fills it, as for builders. */
+    private static final String DEFAULT = "dev.blackmarlin.annotations.Default";
 
     record Result(String implName) {
     }
@@ -68,6 +70,9 @@ final class MapperGenerator {
         final BiConsumer<Element, String> fail;
         final Map<String, String> helpers = new LinkedHashMap<>();
         final Map<String, String> names = new HashMap<>();
+        /** The mappers in {@code @Mapper(uses = ...)}, and a field for each one a method calls. */
+        final List<TypeElement> uses = new ArrayList<>();
+        final Map<String, String> fields = new LinkedHashMap<>();
         boolean ok = true;
 
         Unit(TypeElement mapper, BiConsumer<Element, String> fail) {
@@ -92,6 +97,9 @@ final class MapperGenerator {
             return Optional.empty();
         }
         Unit unit = new Unit(type, fail);
+        if (!uses(unit)) {
+            return Optional.empty();
+        }
         List<String> methods = new ArrayList<>();
         for (ExecutableElement m : abstractMethods(type)) {
             String code = method(unit, m);
@@ -103,8 +111,59 @@ final class MapperGenerator {
             return Optional.empty();
         }
         String impl = implName(type);
-        write(type, impl, render(type, impl, methods, unit.helpers.values()));
+        write(type, impl, render(type, impl, unit.fields.values(), methods, unit.helpers.values()));
         return Optional.of(new Result(impl));
+    }
+
+    /** The mappers a mapper names in {@code uses}, checked; false after reporting a mistake. */
+    private boolean uses(Unit unit) {
+        String simple = unit.mapper.getSimpleName().toString();
+        for (TypeElement used : used(unit.mapper)) {
+            if (!applies(used) || used.getKind() != ElementKind.INTERFACE) {
+                unit.fail(unit.mapper, simple + " uses " + used.getSimpleName() + ", which isn't a @Mapper interface. Put @Mapper"
+                    + " on it, or write the conversion as a default method in " + simple + ".");
+                return false;
+            }
+            List<String> cycle = cycle(used, unit.mapper, new ArrayList<>(List.of(simple)));
+            if (cycle != null) {
+                unit.fail(unit.mapper, "Mappers use each other in a cycle: " + String.join(" uses ", cycle) + ", so each would"
+                    + " build the other forever. Move the shared methods into one of them, or into a third mapper both use.");
+                return false;
+            }
+            unit.uses.add(used);
+        }
+        return true;
+    }
+
+    /** The path from {@code from} back to {@code start} through {@code uses}, or null when there's none. */
+    private List<String> cycle(TypeElement from, TypeElement start, List<String> path) {
+        path.add(from.getSimpleName().toString());
+        if (from.equals(start)) {
+            return path;
+        }
+        if (path.size() > 16 || !applies(from)) {
+            return null;
+        }
+        for (TypeElement next : used(from)) {
+            List<String> found = cycle(next, start, new ArrayList<>(path));
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private List<TypeElement> used(TypeElement mapper) {
+        List<TypeElement> out = new ArrayList<>();
+        AnnotationMirror a = ScheduledJobs.annotation(mapper, MAPPER);
+        if (a != null && value(a, "uses") instanceof List<?> list) {
+            for (Object item : list) {
+                if (((AnnotationValue) item).getValue() instanceof DeclaredType t && t.asElement() instanceof TypeElement e) {
+                    out.add(e);
+                }
+            }
+        }
+        return out;
     }
 
     private List<ExecutableElement> abstractMethods(TypeElement type) {
@@ -166,16 +225,20 @@ final class MapperGenerator {
                 code = ruled(unit, m, where, rule, type, read);
             } else {
                 Value value = byName(unit, m, where, name, read);
-                if (value == null) {
+                AnnotationMirror fallback = ScheduledJobs.annotation(c, DEFAULT);
+                if (value == null && fallback != null) {
+                    code = constant(unit, m, where, new Rule(name, "", string(fallback, "value"), "", false, fallback), type);
+                } else if (value == null) {
                     if (unit.ok) {
                         unit.fail(m, where + ": nothing fills " + target.getSimpleName() + "." + name + ". Add a parameter named "
                             + name + sources(params) + ", or @Mapping(target = \"" + name + "\", from = \"...\"), with constant ="
-                            + " or ignore = true instead of from.");
+                            + " or ignore = true instead of from. Or give the component @Default(\"...\").");
                     }
                     ok = false;
                     continue;
+                } else {
+                    code = convert(unit, m, where, value, type, name);
                 }
-                code = convert(unit, m, where, value, type, name);
             }
             if (code == null) {
                 ok = false;
@@ -504,11 +567,26 @@ final class MapperGenerator {
             if (method != null) {
                 return method.getSimpleName() + "(" + value.code() + ")";
             }
+            for (TypeElement used : unit.uses) {
+                ExecutableElement theirs = methodFor(used, from, target);
+                if (theirs != null) {
+                    String field = decapitalized(used.getSimpleName().toString());
+                    unit.fields.putIfAbsent(field, "    private final " + used.getQualifiedName() + " " + field + " = new "
+                        + implName(used) + "();\n");
+                    return field + "." + theirs.getSimpleName() + "(" + value.code() + ")";
+                }
+            }
             unit.fail(m, where + ": " + what + " is " + record(from).getSimpleName() + ", and the record needs "
                 + record(target).getSimpleName() + ". Add a method to " + unit.mapper.getSimpleName() + ": "
                 + record(target).getSimpleName() + " to" + record(target).getSimpleName() + "(" + record(from).getSimpleName()
-                + " " + decapitalized(record(from).getSimpleName().toString()) + ");");
+                + " " + decapitalized(record(from).getSimpleName().toString()) + "); or name a mapper that has one in"
+                + " @Mapper(uses = ...).");
             return null;
+        }
+        List<? extends TypeMirror> fromMap = map(from);
+        List<? extends TypeMirror> targetMap = map(target);
+        if (fromMap != null && targetMap != null) {
+            return mapOf(unit, m, where, value, from, target, fromMap, targetMap, what);
         }
         String fromKind = collection(from);
         String targetKind = collection(target);
@@ -526,6 +604,44 @@ final class MapperGenerator {
         unit.fail(m, where + ": " + what + " is " + MarlinProcessor.shown(from.toString()) + ", and the record needs "
             + MarlinProcessor.shown(target.toString()) + ". Convert it with a default method in " + unit.mapper.getSimpleName()
             + " and @Mapping(target = \"" + what.replace("'s elements", "") + "\", using = \"...\").");
+        return null;
+    }
+
+    /** A Map converted key by key and value by value, through a helper method; null after reporting why it can't. */
+    private String mapOf(Unit unit, ExecutableElement m, String where, Value value, TypeMirror from, TypeMirror target,
+                         List<? extends TypeMirror> fromArgs, List<? extends TypeMirror> targetArgs, String what) {
+        String key = "map:" + from + ">" + target;
+        String name = unit.names.get(key);
+        if (name == null) {
+            String k = convert(unit, m, where, new Value("key", fromArgs.get(0)), targetArgs.get(0), what + "'s keys");
+            String v = k == null ? null : convert(unit, m, where, new Value("entry", fromArgs.get(1)), targetArgs.get(1),
+                what + "'s values");
+            if (v == null) {
+                return null;
+            }
+            TypeElement valueType = (TypeElement) env.getTypeUtils().asElement(targetArgs.get(1));
+            String base = "to" + (valueType == null ? "" : valueType.getSimpleName()) + "Map";
+            name = base;
+            for (int n = 2; unit.names.containsValue(name); n++) {
+                name = base + n;
+            }
+            unit.names.put(key, name);
+            String result = "java.util.Map<" + targetArgs.get(0) + ", " + targetArgs.get(1) + ">";
+            unit.helpers.put(key, "    private " + result + " " + name + "(" + from + " value) {\n"
+                + "        if (value == null) {\n            return null;\n        }\n"
+                + "        var out = new java.util.LinkedHashMap<" + targetArgs.get(0) + ", " + targetArgs.get(1) + ">();\n"
+                + "        value.forEach((key, entry) -> out.put(" + k + ", " + v + "));\n"
+                + "        return out;\n    }\n");
+        }
+        return name + "(" + value.code() + ")";
+    }
+
+    /** The key and value types of {@code java.util.Map<K, V>}; otherwise null. */
+    private List<? extends TypeMirror> map(TypeMirror type) {
+        if (type.getKind() == TypeKind.DECLARED && ((DeclaredType) type).getTypeArguments().size() == 2
+            && ((TypeElement) ((DeclaredType) type).asElement()).getQualifiedName().contentEquals("java.util.Map")) {
+            return ((DeclaredType) type).getTypeArguments();
+        }
         return null;
     }
 
@@ -556,6 +672,9 @@ final class MapperGenerator {
 
     private String constant(Unit unit, ExecutableElement m, String where, Rule rule, TypeMirror type) {
         String text = rule.constant();
+        // A @Default on the component, or constant = in a @Mapping, as the developer wrote it.
+        String said = rule.mirror() != null && rule.mirror().getAnnotationType().toString().equals(DEFAULT)
+            ? "@Default(\"" + text + "\") on " + rule.target() : "constant = \"" + text + "\"";
         String kind = type.getKind().isPrimitive() ? type.toString() : type.toString();
         try {
             switch (kind) {
@@ -586,11 +705,11 @@ final class MapperGenerator {
                         if (constants(e).contains(text)) {
                             return e.getQualifiedName() + "." + text;
                         }
-                        unit.fail(m, where + ": constant = \"" + text + "\" isn't a constant of " + e.getSimpleName() + ". Use one of "
+                        unit.fail(m, where + ": " + said + " isn't a constant of " + e.getSimpleName() + ". Use one of "
                             + String.join(", ", constants(e)) + ".");
                         return null;
                     }
-                    unit.fail(m, where + ": constant = \"" + text + "\" can't be a " + MarlinProcessor.shown(type.toString())
+                    unit.fail(m, where + ": " + said + " can't be a " + MarlinProcessor.shown(type.toString())
                         + "; constants are text, numbers, true or false and enum constants. Use a default method and"
                         + " @Mapping(target = \"" + rule.target() + "\", using = \"...\") instead.");
                     return null;
@@ -598,8 +717,10 @@ final class MapperGenerator {
         } catch (NumberFormatException e) {
             // reported below
         }
-        unit.fail(m, where + ": constant = \"" + text + "\" isn't a " + MarlinProcessor.shown(type.toString()) + ", the type of "
-            + rule.target() + ". Write it as one, such as constant = \"" + example(kind) + "\".");
+        boolean fallback = said.startsWith("@Default");
+        unit.fail(m, where + ": " + said + " isn't a " + MarlinProcessor.shown(type.toString())
+            + (fallback ? "" : ", the type of " + rule.target()) + ". Write it as one, such as "
+            + (fallback ? "@Default(\"" + example(kind) + "\")" : "constant = \"" + example(kind) + "\"") + ".");
         return null;
     }
 
@@ -791,7 +912,8 @@ final class MapperGenerator {
         return (pkg.isEmpty() ? "" : pkg + ".") + binary.replace('.', '_') + "_Impl";
     }
 
-    private String render(TypeElement type, String impl, List<String> methods, java.util.Collection<String> helpers) {
+    private String render(TypeElement type, String impl, java.util.Collection<String> fields, List<String> methods,
+                          java.util.Collection<String> helpers) {
         String pkg = env.getElementUtils().getPackageOf(type).getQualifiedName().toString();
         String simple = impl.substring(impl.lastIndexOf('.') + 1);
         StringBuilder s = new StringBuilder();
@@ -802,6 +924,10 @@ final class MapperGenerator {
             .append(" (ADR 0091): each method is a constructor call. Don't edit. */\n");
         s.append("@javax.annotation.processing.Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n");
         s.append("public final class ").append(simple).append(" implements ").append(type.getQualifiedName()).append(" {\n");
+        if (!fields.isEmpty()) {
+            s.append("\n");
+            fields.forEach(s::append);
+        }
         for (String method : methods) {
             s.append("\n").append(method);
         }

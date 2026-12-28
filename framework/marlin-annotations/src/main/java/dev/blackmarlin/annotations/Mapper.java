@@ -41,6 +41,13 @@ public @interface Mapper {
     /** What a component of a source record that nothing reads is: fine, or a build error. */
     Unread unread() default Unread.IGNORE;
 
+    /**
+     * Other mappers whose methods this one calls for records inside records, such as
+     * {@code uses = AddressMapper.class} for an order's address. Each is a {@code @Mapper}
+     * interface; mappers can't use each other in a cycle.
+     */
+    Class<?>[] uses() default {};
+
     /** For {@link #unread()}. */
     enum Unread {
         /** Leaving source components out is fine, as for a DTO smaller than its entity. */

@@ -9,10 +9,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `levels` audit tables per environment beside `@Audited`. Config adds tables and raises levels,
   never lowers them, and is chosen once at startup, so a write costs what it does with
   `@Audited`. `marlin.audit.enabled: false` turns auditing off outside prod only.
-- **Record mappers (ADR 0091, phase 1):** a `@Mapper` interface becomes a generated class with a
+- **Record mappers (ADR 0091):** a `@Mapper` interface becomes a generated class with a
   constructor call per method, from an entity to a view, a request to an entity, or a patch onto
-  a row. Components match by name; `@Mapping` adds paths, constants, methods and `ignore`. A
-  component nothing fills, or a type that doesn't convert, fails the build.
+  a row. Components match by name; `@Mapping` adds paths, constants, methods and `ignore`, and
+  `@Default` fills what nothing else does. Maps, other mappers (`uses`) and nested records
+  convert. A component nothing fills, or a type that doesn't convert, fails the build.
+  `marlin g mapper order --from Order --to OrderView` writes one for two records.
 - **In-process events (ADR 0089):** `marlin add events` adds marlin-events. Modules emit records
   with `AppEvents.emit`, and `@OnEvent` methods in other modules run during the emit, after the
   transaction commits (`when = AFTER_COMMIT`), or on a virtual thread (`async = true`). The
