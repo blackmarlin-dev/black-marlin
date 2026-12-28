@@ -84,8 +84,10 @@ marlin:
       catalog: [http://10.0.0.5:6275, http://10.0.0.6:6275]
 ```
 
-Requests are spread over the instances. An instance that refuses connections is left out for
-`marlin.discovery.eject-for` (30 seconds by default).
+Requests are spread over the instances in turn. When an instance refuses the connection, the
+request goes to the next one, up to three in all. Nothing reached the service, so this is safe
+for a POST too. The instance that refused is left out for `marlin.discovery.eject-for` (30
+seconds by default).
 
 ## Routes from your apps
 
@@ -324,7 +326,8 @@ The gateway couldn't reach billing at http://127.0.0.1:6276: nothing accepted
   marlin.gateway.routes.billing.to points at it.
 ```
 
-The instance is then left out for `marlin.discovery.eject-for`, and requests go to the others.
+The gateway tries up to three instances before answering 502, and leaves each one that refused
+out for `marlin.discovery.eject-for`.
 
 A service that doesn't start answering within the route's `timeout` is answered 504, and the log
 names the timeout setting. A body over `marlin.gateway.max-body-size` is answered 413.

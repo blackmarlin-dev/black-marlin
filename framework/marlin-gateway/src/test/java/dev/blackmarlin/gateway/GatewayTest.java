@@ -307,6 +307,34 @@ class GatewayTest {
     }
 
     @Test
+    void aRefusedConnectionGoesToAnotherInstanceEvenForAPost() throws Exception {
+        String down;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            down = "http://127.0.0.1:" + socket.getLocalPort();
+        }
+        try (TestApp app = gateway("marlin.gateway.routes.orders.to", "orders",
+            "marlin.discovery.services.orders[0]", down, "marlin.discovery.services.orders[1]", upstreamUrl)) {
+            // Round-robin starts at each instance in turn; every call still arrives once, body and all.
+            for (int i = 0; i < 4; i++) {
+                TestResponse response = app.client().send("POST", "/api/orders/42/lines", "{\"n\":" + i + "}");
+                assertEquals(201, response.status(), response.body());
+                assertEquals("got {\"n\":" + i + "}", response.body());
+            }
+            assertEquals(4, calls.get(), "each POST reached the service once");
+        }
+        String other;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            other = "http://127.0.0.1:" + socket.getLocalPort();
+        }
+        try (TestApp app = gateway("marlin.gateway.routes.orders.to", "orders",
+            "marlin.discovery.services.orders[0]", down, "marlin.discovery.services.orders[1]", other)) {
+            TestResponse refused = app.client().get("/api/orders/1");
+            assertEquals(502, refused.status());
+            assertTrue(refused.body().contains("The gateway couldn't reach orders."), refused.body());
+        }
+    }
+
+    @Test
     void routesAreMatchedMostSpecificFirstAndStripKeepsTheRest() {
         assertEquals("/b/c", GatewayRoute.strip("/a/b/c", 1));
         assertEquals("/", GatewayRoute.strip("/a", 3));

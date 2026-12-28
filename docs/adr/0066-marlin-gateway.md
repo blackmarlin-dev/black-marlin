@@ -126,7 +126,12 @@ marlin:
 3. The backend-for-frontend and token exchange, together with ADR 0065.
 4. GW6 (SSE, then gRPC, then WebSockets), GW5 (canary, flags, mirroring) and the Dev UI section.
 
-Phase 1 was built before launch (2026-12-28); the rest follow it.
+Phase 1 was built before launch (2026-12-28), with GW2 and the retry of refused connections from
+phase 2. The rest of phase 2 comes after launch (decided 2026-12-29): retrying a request whose
+connection was refused is the one traffic feature before it. After launch: ejecting instances
+that time out (by consecutive failures, with a cap on how many are out at once), least-in-flight
+picking, active health checks, the circuit breaker and retry budget, and in phase 4 weights,
+canary and mirroring.
 
 ## Not doing
 - **A scripting language or plugin runtime** (Lua, WASM). Filters are Java, built and tested like
@@ -239,6 +244,9 @@ when they do, without review; written routes show up in a diff and can be change
 - A gateway keeps no data of its own: `marlin add`, `marlin new` and `marlin g app` refuse
   postgres, mongo and accounts with a gateway, before writing anything, and name the two apps to
   make instead.
-- **Still to come in phase 2:** `marlin routes --project edge`, the gateway's routes in
-  `marlin security diff`, load balancing and health, rate limits, retries and the circuit
-  breaker.
+- A refused connection sends the request to the next instance not yet tried, up to three
+  (`CONNECT_TRIES`), whatever its method: `Http1` throws `ConnectFailed` only before any byte is
+  sent. Each instance that refused is ejected for `marlin.discovery.eject-for`, and the 502's
+  log names every address tried.
+- **After launch:** `marlin routes --project edge`, the gateway's routes in `marlin security
+  diff`, rate limits, and the traffic work listed under Phases.
