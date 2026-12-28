@@ -17,6 +17,7 @@ mod deployment;
 mod doctor;
 mod fields;
 mod generate;
+mod identity;
 mod java;
 mod keys;
 mod mcp;
@@ -181,6 +182,13 @@ enum Command {
     /// List the Kafka topics: each one's event, key and consumers. In a folder of services or a
     /// workspace, which services or libraries declare each topic and who consumes it.
     Topics,
+
+    /// Check a workspace's OAuth settings together: scopes and audiences callers ask for against
+    /// what the apps check and accept (ADR 0065).
+    Identity {
+        #[command(subcommand)]
+        action: IdentityAction,
+    },
 
     /// Record who may call each route in access.lock.json, or fail when a route became more open.
     Security {
@@ -471,6 +479,13 @@ enum SecurityAction {
         #[arg(long, value_name = "REF")]
         against: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum IdentityAction {
+    /// Fail when a caller asks for a scope its target never checks, for an audience the target
+    /// doesn't accept, or when two apps accept one audience. Run it in CI.
+    Check,
 }
 
 #[derive(Subcommand)]
@@ -803,6 +818,15 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                         anyhow::anyhow!("this workspace has no apps yet. Add one with `marlin g app <name>`.")
                     })),
                 }
+            }
+        },
+        Command::Identity { action } => match action {
+            IdentityAction::Check => {
+                let start = match dir.as_deref() {
+                    Some(d) => d.to_path_buf(),
+                    None => std::env::current_dir()?,
+                };
+                identity::check(&start).map(Some)
             }
         },
         Command::Security { action } => {

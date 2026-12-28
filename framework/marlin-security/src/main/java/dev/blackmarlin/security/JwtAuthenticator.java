@@ -98,8 +98,8 @@ public final class JwtAuthenticator implements Authenticator {
     private final Set<JwtAlgorithm> algorithms;
     private final String issuer;
     private final String audience;
-    private final String rolesClaim;
-    private final String permissionsClaim;
+    private final List<String> rolesClaims;
+    private final List<String> permissionsClaims;
     private final long leewaySeconds;
     private final boolean requireExpiry;
     private final Clock clock;
@@ -109,8 +109,8 @@ public final class JwtAuthenticator implements Authenticator {
         this.algorithms = algorithms;
         this.issuer = b.issuer;
         this.audience = b.audience;
-        this.rolesClaim = b.rolesClaim;
-        this.permissionsClaim = b.permissionsClaim;
+        this.rolesClaims = b.rolesClaims;
+        this.permissionsClaims = b.permissionsClaims;
         this.leewaySeconds = b.leewaySeconds;
         this.requireExpiry = b.requireExpiry;
         this.clock = b.clock;
@@ -127,8 +127,8 @@ public final class JwtAuthenticator implements Authenticator {
             return Optional.empty();
         }
         Map<String, Object> claims = verify(header.get().substring(7).trim());
-        return Optional.of(new Principal(claims.get("sub").toString(), names(claims.get(rolesClaim)),
-            names(claims.get(permissionsClaim)), claims));
+        return Optional.of(new Principal(claims.get("sub").toString(), names(claims, rolesClaims),
+            names(claims, permissionsClaims), claims));
     }
 
     /**
@@ -185,6 +185,34 @@ public final class JwtAuthenticator implements Authenticator {
         return HttpStatusException.unauthorized("Invalid bearer token: " + why + ".");
     }
 
+    /** The names in every one of these claims, together. */
+    private static Set<String> names(Map<String, Object> claims, List<String> paths) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String path : paths) {
+            names.addAll(names(claim(claims, path)));
+        }
+        return names;
+    }
+
+    /**
+     * A claim by name, or by a path into nested objects such as Keycloak's
+     * {@code realm_access.roles}. A claim whose whole name has dots, such as Auth0's
+     * {@code https://acme.dev/roles}, is found by its name first.
+     */
+    static Object claim(Map<String, Object> claims, String path) {
+        if (claims.containsKey(path)) {
+            return claims.get(path);
+        }
+        Object at = claims;
+        for (String part : path.split("\\.")) {
+            if (!(at instanceof Map<?, ?> map)) {
+                return null;
+            }
+            at = map.get(part);
+        }
+        return at;
+    }
+
     /** A claim holding names: a JSON list, or a space-separated string like OAuth's scope. */
     private static Set<String> names(Object claim) {
         Set<String> names = new LinkedHashSet<>();
@@ -230,8 +258,8 @@ public final class JwtAuthenticator implements Authenticator {
         private Duration keysRefresh = Duration.ofMinutes(10);
         private String issuer;
         private String audience;
-        private String rolesClaim = "roles";
-        private String permissionsClaim = "permissions";
+        private List<String> rolesClaims = List.of("roles");
+        private List<String> permissionsClaims = List.of("permissions");
         private long leewaySeconds = 30;
         private boolean requireExpiry = true;
         private Clock clock = Clock.systemUTC();
@@ -305,7 +333,8 @@ public final class JwtAuthenticator implements Authenticator {
 
         /**
          * Reads {@code <prefix>.jwt-secret}, {@code .issuer-uri}, {@code .jwks-uri},
-         * {@code .public-key}, {@code .issuer} and {@code .audience}; blank values count as unset.
+         * {@code .public-key}, {@code .issuer}, {@code .audience}, and {@code .roles-claim} and
+         * {@code .permissions-claim} (names separated by commas); blank values count as unset.
          */
         public Builder fromConfig(Config config, String prefix) {
             this.config = config;
@@ -316,6 +345,8 @@ public final class JwtAuthenticator implements Authenticator {
             config.get(prefix + ".public-key").filter(v -> !v.isBlank()).ifPresent(v -> publicKey(v));
             config.get(prefix + ".issuer").filter(v -> !v.isBlank()).ifPresent(this::issuer);
             config.get(prefix + ".audience").filter(v -> !v.isBlank()).ifPresent(this::audience);
+            config.get(prefix + ".roles-claim").filter(v -> !v.isBlank()).ifPresent(v -> rolesClaim(v.split(",")));
+            config.get(prefix + ".permissions-claim").filter(v -> !v.isBlank()).ifPresent(v -> permissionsClaim(v.split(",")));
             return this;
         }
 
@@ -331,16 +362,32 @@ public final class JwtAuthenticator implements Authenticator {
             return this;
         }
 
-        /** The claim with the caller's roles. Default {@code roles}. */
-        public Builder rolesClaim(String claim) {
-            this.rolesClaim = claim;
+        /**
+         * The claims with the caller's roles, merged. Default {@code roles}. A dotted name is a path
+         * into nested claims, as Keycloak issues them:
+         * {@code rolesClaim("realm_access.roles", "resource_access.orders-api.roles")}.
+         */
+        public Builder rolesClaim(String... claims) {
+            this.rolesClaims = claimNames(claims, "rolesClaim");
             return this;
         }
 
-        /** The claim with the caller's permissions. Default {@code permissions}; OAuth servers often use {@code scope}. */
-        public Builder permissionsClaim(String claim) {
-            this.permissionsClaim = claim;
+        /**
+         * The claims with the caller's permissions, merged. Default {@code permissions}. For service
+         * tokens from an OAuth server, {@code permissionsClaim("scope")} makes each scope a
+         * permission, so {@code @Permission("invoices:write")} reads it.
+         */
+        public Builder permissionsClaim(String... claims) {
+            this.permissionsClaims = claimNames(claims, "permissionsClaim");
             return this;
+        }
+
+        private static List<String> claimNames(String[] claims, String setting) {
+            List<String> names = java.util.Arrays.stream(claims).map(String::trim).filter(c -> !c.isEmpty()).toList();
+            if (names.isEmpty()) {
+                throw new IllegalArgumentException(setting + " needs a claim name, such as \"roles\" or \"realm_access.roles\".");
+            }
+            return names;
         }
 
         /** Clock skew allowed on {@code exp} and {@code nbf}. Default 30 seconds. */

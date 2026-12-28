@@ -59,9 +59,50 @@ Tokens are rejected, with the reason, when they are:
   tokens for this API only.
 
 Tokens must have `exp`; `allowTokensWithoutExpiry()` turns that off for tokens you can revoke
-another way. Roles come from the `roles` claim and permissions from `permissions`, each a JSON
-list or a space-separated string. Change them with `rolesClaim(...)` and
-`permissionsClaim(...)`, for example `permissionsClaim("scope")` for OAuth scopes.
+another way.
+
+### Roles, permissions and scopes
+
+Roles come from the `roles` claim and permissions from `permissions`, each a JSON list or a
+space-separated string. Identity providers put them elsewhere, so both are settings:
+
+```yaml
+auth:
+  issuer-uri: https://id.acme.dev/realms/shop
+  audience: orders
+  # Keycloak: realm roles and this API's client roles, merged
+  roles-claim: realm_access.roles, resource_access.orders.roles
+  # OAuth scopes as permissions, for service tokens
+  permissions-claim: scope
+```
+
+- A dotted name reads a nested claim, as Keycloak issues them. A claim whose whole name has
+  dots, such as Auth0's `https://acme.dev/roles`, is found by its name first.
+- Several claims, separated by commas, are merged.
+- With `permissions-claim: scope`, each OAuth scope is a permission, so
+  `@Permission("invoices:write")` accepts a service token that has that scope.
+
+In code, the same settings are `rolesClaim(...)` and `permissionsClaim(...)` on the builder.
+
+### Checking a workspace's settings
+
+In a workspace, each app's `auth.audience` and each caller's `marlin.clients.<name>.oauth2`
+scopes have to agree. `marlin identity check` reads them all, with each app's access map, and
+fails when:
+
+- a caller asks for a scope that no route of its target checks, a typo or a stale scope;
+- a caller asks for an audience its target doesn't accept, so every call would get 401;
+- two apps accept the same audience, so a token meant for one is accepted by the other.
+
+```text
+1 problem in the OAuth settings of 2 apps:
+  - orders asks for scope invoices:wirte to call billing, but no route of
+    billing checks it. Did you mean invoices:write? Fix
+    marlin.clients.billing.oauth2.scope in orders.
+```
+
+It checks the base config and each profile, and exits 1 when it finds a problem, so it can run
+in CI next to `marlin security diff`. Build the apps first, so their access maps are current.
 
 ## API keys
 
@@ -144,7 +185,7 @@ assertEquals(401, client.withHeader("X-Device-Token", "unknown").get("/devices/m
 | --- | --- | --- |
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | `passport-jwt` with `jwks-rsa` | `auth.issuer-uri` and `auth.audience` |
 | `jwk-set-uri` | `jwksUri` in `jwks-rsa` | `auth.jwks-uri` |
-| A `JwtAuthenticationConverter` for roles | Code in the strategy's `validate` | `rolesClaim(...)`, `permissionsClaim(...)` |
+| A `JwtAuthenticationConverter` for roles | Code in the strategy's `validate` | `auth.roles-claim`, `auth.permissions-claim` |
 | A custom `AuthenticationProvider` or filter | A custom Passport strategy | An `Authenticator` provider |
 
 ## When it fails

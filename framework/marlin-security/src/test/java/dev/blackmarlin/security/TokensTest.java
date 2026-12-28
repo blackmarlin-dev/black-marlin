@@ -346,4 +346,47 @@ class TokensTest {
             + " new auth.jwt-secret has 5. Set a long random value", refused.error());
         assertEquals(200, call(jwt, after).status());
     }
+
+    // ------------------------------------------------------------------ claim paths (ADR 0065, I1)
+
+    private static final String SECRET = "a-test-secret-that-is-long-enough-0123456789";
+
+    private static String keycloakToken() {
+        return Jwt.sign(claims(Map.of(
+            "roles", List.of(),
+            "realm_access", Map.of("roles", List.of("ADMIN", "offline_access")),
+            "resource_access", Map.of("orders-api", Map.of("roles", List.of("CLERK"))),
+            "https://acme.dev/roles", List.of("AUDITOR"),
+            "scope", "openid invoices:read invoices:write")), SECRET);
+    }
+
+    @Test
+    void rolesComeFromNestedAndNamespacedClaims() {
+        JwtAuthenticator jwt = JwtAuthenticator.builder().secret(SECRET).audience("orders-api")
+            .rolesClaim("realm_access.roles", "resource_access.orders-api.roles", "https://acme.dev/roles").build();
+        TestResponse me = call(jwt, keycloakToken());
+        assertEquals(200, me.status(), me.body());
+        assertEquals("\"ada [ADMIN, AUDITOR, CLERK, offline_access]\"", me.body());
+    }
+
+    @Test
+    void scopesArePermissionsAndClaimsComeFromConfig() {
+        dev.blackmarlin.core.config.Config config = dev.blackmarlin.core.config.Config.load(new String[] {
+            "--auth.jwt-secret=" + SECRET, "--auth.audience=orders-api",
+            "--auth.roles-claim=realm_access.roles, resource_access.orders-api.roles",
+            "--auth.permissions-claim=scope"});
+        JwtAuthenticator jwt = JwtAuthenticator.builder().fromConfig(config, "auth").build();
+        try (TestApp app = TestApp.builder(TokensModule.class).override(Authenticator.class, jwt).start()) {
+            var client = app.client().withHeader("Authorization", "Bearer " + keycloakToken());
+            assertEquals("\"ada [ADMIN, CLERK, offline_access]\"", client.get("/me").body());
+            assertEquals("\"[invoices:read, invoices:write, openid]\"", client.get("/me/permissions").body());
+        }
+    }
+
+    @Test
+    void aClaimPathNeedsAName() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> JwtAuthenticator.builder().rolesClaim(" "));
+        assertEquals("rolesClaim needs a claim name, such as \"roles\" or \"realm_access.roles\".", e.getMessage());
+    }
 }
