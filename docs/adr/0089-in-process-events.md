@@ -1,0 +1,96 @@
+# 0089. In-process events between modules
+
+**Status:** Proposed, before launch · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0076](0076-trace-context.md)
+
+## Context
+Inside one app, modules often have to react to each other. When an order is placed, the mail module
+sends a receipt, loyalty awards points and stats count the sale. Today the orders module has two
+ways to make that happen:
+- **Inject each module's service and call it.** Orders then depends on every module that cares,
+  and grows with each new one.
+- **Publish a Kafka event (ADR 0036).** That needs a broker for what is a call inside one process,
+  and the event leaves the app.
+
+NestJS has `@nestjs/event-emitter`: `eventEmitter.emit("order.created", payload)` and
+`@OnEvent("order.created")`. Spring has `ApplicationEventPublisher` with `@EventListener`, and
+`@TransactionalEventListener` for after the commit. Quarkus has CDI's `Event.fire` and `@Observes`.
+
+NestJS's events are named by strings, and their payloads aren't checked. Listeners run in the
+middle of a transaction that might still roll back, so a receipt can go out for an order that was
+never saved.
+
+## Decision
+
+### EV1. Events are records; listeners are methods
+```java
+public record OrderPlaced(UUID orderId, String customerEmail, Money total) {
+}
+```
+```java
+@Injectable
+public class Receipts {
+
+    @OnEvent(after = After.COMMIT)
+    void send(OrderPlaced event) {
+        ...
+    }
+}
+```
+```java
+appEvents.emit(new OrderPlaced(order.id(), order.email(), order.total()));
+```
+- A listener takes one parameter: the event's type. A sealed interface lets one listener take a
+  family of events, such as `OrderEvent`.
+- The processor finds the listeners and generates a dispatcher for each event type: direct calls
+  in a fixed order (`@OnEvent(order = ...)`, then by class name). There's no reflection and no
+  string names to mistype. The build fails for a listener with no parameter or more than one.
+- `AppEvents` is the name, since `Events` is marlin-kafka's.
+
+### EV2. When a listener runs
+- **Now (the default):** on the caller's thread, inside its transaction, before `emit` returns.
+  An exception goes to the caller and rolls the transaction back, as a direct call would.
+- **`after = After.COMMIT`:** once the transaction commits, through `Db.afterCommit`. It doesn't
+  run on a rollback. Outside a transaction it runs at once.
+- **`async = true`:** on a virtual thread after `emit` returns, or after the commit with
+  `After.COMMIT`. A failure is logged with the event and the listener, and the caller never sees it.
+
+### EV3. Not durable, and said so
+An event is lost if the process stops between the commit and an `After.COMMIT` or async listener.
+Work that must happen goes into the queue (ADR 0020) or Kafka's outbox (ADR 0036) inside the
+transaction. A listener can do that itself:
+
+```java
+@OnEvent
+void award(OrderPlaced event) {
+    loyaltyJobs.add(new AwardPoints(event.orderId()));   // a queue job, in the same transaction
+}
+```
+
+The docs put this first, so in-process events aren't mistaken for messaging.
+
+### EV4. Tracing, tests and the Dev UI
+- Listeners run under the emitter's trace (ADR 0076), so a slow listener shows up in the request
+  that emitted the event.
+- `TestApp` records events: `app.appEvents().emitted(OrderPlaced.class)`. A test can replace a
+  listener the way it overrides a provider.
+- Events and their listeners go into `marlin-metadata.json`, and a Dev UI section lists them with
+  recent emits and async failures.
+- A listener that emits an event, which runs a listener that emits it again, stops at a depth of
+  16 and names the cycle.
+
+## Not doing
+- String names and wildcards such as EventEmitter2's `order.*`. Types and sealed interfaces do
+  the same job and are checked by the compiler.
+- Delivery to other instances or apps: that's Kafka, or `EventChannels` for browsers.
+- Persisting events or replaying them later.
+
+## Phases
+1. EV1 to EV3 with the processor checks and `TestApp` recording.
+2. Metadata, the Dev UI section and the cycle limit's diagnostics.
+
+## Consequences
+- Modules react to each other without depending on each other, inside one process.
+- Running after the commit is one setting, so the "email for a rolled-back order" bug is easy to
+  avoid.
+- One more processor feature: `marlin-metadata.json`, `cli/src/metadata.rs` and the OpenAPI builder
+  change together, per AGENTS.md.
