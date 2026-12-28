@@ -42,6 +42,16 @@ subprojects {
             options.encoding = "UTF-8"
             // -parameters keeps parameter names for error messages; -Werror is left off during 0.x.
             options.compilerArgs.addAll(listOf("-parameters", "-Xlint:all,-processing,-serial"))
+            // Marlin's query checks (a javac plugin in marlin-processor, ADR 0086), wherever the
+            // processor is on the processor path, as generated apps' compileJava runs them.
+            val processorPath = options.annotationProcessorPath
+            options.compilerArgumentProviders.add(CommandLineArgumentProvider {
+                if (processorPath?.files?.any { it.path.contains("marlin-processor") } == true) {
+                    listOf("-Xplugin:Marlin")
+                } else {
+                    emptyList()
+                }
+            })
         }
 
         tasks.withType<Test>().configureEach {

@@ -330,12 +330,16 @@ BookmarksRepository.java:23: error: The @Query on BookmarksRepository.search isn
   db/schema.json.
 ```
 
-**A path without its join** fails when the query runs:
+**A path without its join** fails the build, when the chain is written in one expression:
 
 ```text
-java.lang.IllegalStateException: Book_.author.name needs .join(Book_.author) or
+BookSearch.java:10: error: Book_.author.name needs .join(Book_.author) or
 .leftJoin(Book_.author) on this select.
 ```
+
+A chain that starts from a variable is checked when the query runs, with the same message.
+The build check is a javac plugin in marlin-processor, which `marlin new` turns on with
+`-Xplugin:Marlin` in `compileJava`; an app made before it can add the same lines.
 
 **A condition on an entity the query doesn't start from** doesn't compile, since `where`
 takes conditions on the root: `orders.select().where(Customer_.country.eq("NG"))` is an

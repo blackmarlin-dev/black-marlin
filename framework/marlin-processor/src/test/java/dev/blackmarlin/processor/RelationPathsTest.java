@@ -97,6 +97,40 @@ class RelationPathsTest {
     }
 
     @Test
+    void aPathWithoutItsJoinFailsTheBuild() {
+        Compilation c = Compilation.compile(sources("", "shop.Search", """
+            public class Search {
+                static List<Order> unjoined(Orders orders) {
+                    return orders.select()
+                        .where(Order_.total.gt(100L).and(Order_.customer.country.eq("NG")))
+                        .list();
+                }
+
+                static long ordered(Orders orders) {
+                    return orders.select().join(Order_.customer).orderBy(Order_.customer.name.asc()).count();
+                }
+
+                static List<Order> heldInAVariable(Orders orders) {
+                    Condition<Order> nigerian = Order_.customer.country.eq("NG");
+                    return orders.select().where(nigerian).list();
+                }
+
+                static List<Customer> nested(Customers customers) {
+                    class Report {
+                        List<Customer> run() {
+                            return customers.select().orderBy(Customer_.orders.total.desc()).list();
+                        }
+                    }
+                    return new Report().run();
+                }
+            }
+            """));
+        c.assertError("Order_.customer.country needs .join(Order_.customer) or .leftJoin(Order_.customer) on this select.");
+        c.assertError("Customer_.orders.total needs .join(Customer_.orders) or .leftJoin(Customer_.orders) on this select.");
+        assertTrue(c.errors().size() == 2, "a joined path and a condition in a variable pass: " + c.errors());
+    }
+
+    @Test
     void aResultShapeNamesItsPathsAfterItsComponents() {
         Compilation c = Compilation.compile(sources("""
                 record Placed(Order order, @Via("customer_id") Customer buyer) {

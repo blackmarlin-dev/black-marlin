@@ -56,8 +56,8 @@ List<Order> nigerian = orders.select()
   `Order_.billingAddress.city` and `Order_.shippingAddress.city`.
 - `join` is an inner join, `leftJoin` a left join. A path used without its join fails when the
   query runs, naming the join to add: "Order_.customer.country needs .join(Order_.customer) or
-  .leftJoin(Order_.customer) on this select." (The processor reads declarations, not method
-  bodies, so this can't be a build error until ADR 0086 brings the Tree API.)
+  .leftJoin(Order_.customer) on this select." Written in one chain, it fails the build with the
+  same message, through ADR 0086's javac plugin.
 - A relation's path is found where the processor already looks: the entity's result shapes in
   its own repository (`@Via`, named by the component, so `Book_.author` and `Book_.editor`), the
   foreign keys in `db/schema.json` (named by the column without `_id`, and by the other table for
