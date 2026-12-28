@@ -48,8 +48,16 @@ import javax.tools.Diagnostic;
  *       result shape;
  *   <li>without {@code columns(...)}, each component is a component of the entity, by name and
  *       type; with it, one value per component, each of the component's type;
- *   <li>in a grouped select, each column is grouped or an aggregate.
+ *   <li>in a grouped select, each column is grouped or an aggregate;
+ *   <li>a locked select returns rows, and {@code skipLocked()} or {@code noWait()} follows its
+ *       lock;
+ *   <li>{@code update()} sets something, has a {@code where} or {@code all()}, sets only the
+ *       entity's own columns, and none it keeps itself; {@code setNull} clears only a column that
+ *       can be null;
+ *   <li>{@code exists(...)} takes a condition on the related table's own columns.
  * </ul>
+ * A subquery, such as {@code customers.select(Customer_.id).where(...)} in {@code in(...)}, is
+ * checked as a chain of its own.
  * A chain that starts from a variable, or a condition held in one, is left to the runtime check,
  * since the build can't see every call that shapes it.
  */
@@ -60,10 +68,22 @@ public final class QueryChecks implements Plugin {
     static final String RELATION = "dev.blackmarlin.data.Relation";
     static final String EXPRESSION = "dev.blackmarlin.data.Expression";
     static final String AGGREGATE = "dev.blackmarlin.data.Aggregate";
+    static final String SUBQUERY = "dev.blackmarlin.data.Subquery";
+    static final String UPDATE = "dev.blackmarlin.data.Update";
+    static final String PROPERTY = "dev.blackmarlin.data.Property";
+    /** The select methods that lock, and the statements that can't. */
+    private static final Set<String> LOCKS = Set.of("forUpdate", "forNoKeyUpdate", "forShare");
+    private static final Set<String> UNLOCKABLE = Set.of("count", "exists", "delete", "hardDelete", "aggregate");
+    /** Components update() keeps itself, by annotation. */
+    private static final Map<String, String> MANAGED = Map.of("dev.blackmarlin.data.Id", "the id",
+        "dev.blackmarlin.data.TenantId", "the @TenantId", "dev.blackmarlin.data.Version", "the @Version",
+        "dev.blackmarlin.data.UpdatedAt", "the @UpdatedAt", "dev.blackmarlin.data.UpdatedBy", "the @UpdatedBy");
     /** The methods that run a select: a chain is read back from one of these. */
     private static final Map<String, Set<String>> TERMINALS = Map.of(
-        SELECT, Set.of("list", "first", "count", "exists", "page", "slice", "delete", "into", "aggregate"),
-        PROJECTION, Set.of("list", "first", "count", "page"));
+        SELECT, Set.of("list", "first", "count", "exists", "page", "slice", "delete", "hardDelete", "into", "aggregate"),
+        PROJECTION, Set.of("list", "first", "count", "page"),
+        SUBQUERY, Set.of(),
+        UPDATE, Set.of("execute"));
     /** The calls whose arguments may name a relation's properties. */
     private static final Set<String> READS = Set.of("where", "orderBy", "columns", "groupBy", "having", "aggregate");
 
@@ -82,7 +102,7 @@ public final class QueryChecks implements Plugin {
                     return;
                 }
                 Elements elements = task.getElements();
-                if (elements.getTypeElement(SELECT) == null || elements.getTypeElement(PROJECTION) == null) {
+                if (elements.getTypeElement(SELECT) == null || elements.getTypeElement(UPDATE) == null) {
                     return;
                 }
                 TreePath path = trees.getPath(event.getTypeElement());
@@ -101,6 +121,9 @@ public final class QueryChecks implements Plugin {
         private final CompilationUnitTree unit;
         private final TypeElement select;
         private final TypeElement projection;
+        private final TypeElement subquery;
+        private final TypeElement update;
+        private final TypeElement property;
         private final TypeMirror relation;
         private final TypeMirror aggregate;
         private final TypeElement expression;
@@ -111,6 +134,9 @@ public final class QueryChecks implements Plugin {
             this.unit = unit;
             this.select = elements.getTypeElement(SELECT);
             this.projection = elements.getTypeElement(PROJECTION);
+            this.subquery = elements.getTypeElement(SUBQUERY);
+            this.update = elements.getTypeElement(UPDATE);
+            this.property = elements.getTypeElement(PROPERTY);
             this.relation = types.erasure(elements.getTypeElement(RELATION).asType());
             this.aggregate = types.erasure(elements.getTypeElement(AGGREGATE).asType());
             this.expression = elements.getTypeElement(EXPRESSION);
@@ -123,14 +149,34 @@ public final class QueryChecks implements Plugin {
                 .contains(method.getSimpleName().toString())) {
                 check(node);
             }
+            ExpressionTree sub = subqueryArgument(node);
+            if (sub != null) {
+                check(sub);
+            }
             return super.visitMethodInvocation(node, unused);
         }
 
-        /** The {@code Select} or {@code Projection} method a call runs, or null for any other call. */
+        /** The {@code Select}, {@code Projection}, {@code Subquery} or {@code Update} method a call runs, or null. */
         private ExecutableElement chainMethod(MethodInvocationTree call) {
             Element element = element(call);
-            return element instanceof ExecutableElement m
-                && (m.getEnclosingElement().equals(select) || m.getEnclosingElement().equals(projection)) ? m : null;
+            return element instanceof ExecutableElement m && (m.getEnclosingElement().equals(select)
+                || m.getEnclosingElement().equals(projection) || m.getEnclosingElement().equals(subquery)
+                || m.getEnclosingElement().equals(update)) ? m : null;
+        }
+
+        /** The subquery of {@code property.in(subquery)} or {@code notIn}, or null. */
+        private ExpressionTree subqueryArgument(MethodInvocationTree call) {
+            return element(call) instanceof ExecutableElement m && m.getEnclosingElement().equals(property)
+                && (m.getSimpleName().contentEquals("in") || m.getSimpleName().contentEquals("notIn"))
+                && call.getArguments().size() == 1
+                && types.asElement(trees.getTypeMirror(TreePath.getPath(unit, call.getArguments().getFirst())))
+                    instanceof TypeElement t && t.equals(subquery) ? call.getArguments().getFirst() : null;
+        }
+
+        /** Whether {@code call} runs a method of {@code Relation}, such as {@code exists}. */
+        private boolean relationMethod(MethodInvocationTree call, String... names) {
+            return element(call) instanceof ExecutableElement m && m.getEnclosingElement() instanceof TypeElement t
+                && types.isSameType(types.erasure(t.asType()), relation) && Set.of(names).contains(m.getSimpleName().toString());
         }
 
         private Element element(Tree tree) {
@@ -141,20 +187,21 @@ public final class QueryChecks implements Plugin {
             return chainMethod(call).getSimpleName().toString();
         }
 
-        /** One chain, read back from its terminal call to the {@code select} that started it. */
-        private void check(MethodInvocationTree terminal) {
+        /** One chain, read back from its end to the {@code select} or {@code update} that started it. */
+        private void check(ExpressionTree end) {
             List<MethodInvocationTree> calls = new ArrayList<>();
-            ExpressionTree receiver = terminal;
+            ExpressionTree receiver = end;
             while (receiver instanceof MethodInvocationTree call && chainMethod(call) != null) {
                 calls.add(0, call);
                 receiver = call.getMethodSelect() instanceof MemberSelectTree member ? member.getExpression() : null;
             }
             // Only a chain that starts at a repository's select shows every call that shapes it.
             if (!(receiver instanceof MethodInvocationTree start) || !(start.getMethodSelect() instanceof MemberSelectTree name)
-                || !name.getIdentifier().contentEquals("select")) {
+                || !(name.getIdentifier().contentEquals("select") || name.getIdentifier().contentEquals("update"))) {
                 return;
             }
-            boolean projected = start.getArguments().size() == 1;
+            Element kind = types.asElement(trees.getTypeMirror(TreePath.getPath(unit, start)));
+            boolean projected = projection.equals(kind);
             joins(calls);
             for (MethodInvocationTree call : calls) {
                 String method = name(call);
@@ -178,6 +225,98 @@ public final class QueryChecks implements Plugin {
             }
             if (projected) {
                 projection(start, name, calls);
+            } else if (select.equals(kind)) {
+                locks(calls);
+            } else if (update.equals(kind)) {
+                update(start, calls);
+            }
+        }
+
+        /** A lock on a statement that returns no rows, a second lock, or a wait without one. */
+        private void locks(List<MethodInvocationTree> calls) {
+            String lock = null;
+            for (MethodInvocationTree call : calls) {
+                String method = name(call);
+                if (LOCKS.contains(method)) {
+                    if (lock != null) {
+                        error(call, method + "() after " + lock + ": a select takes one lock. Keep one.");
+                        return;
+                    }
+                    lock = method + "()";
+                } else if ((method.equals("skipLocked") || method.equals("noWait")) && lock == null) {
+                    error(call, method + "() goes after forUpdate(), forNoKeyUpdate() or forShare().");
+                    return;
+                } else if (UNLOCKABLE.contains(method) && lock != null) {
+                    String statement = method.equals("aggregate") ? "aggregate(" + describe(call.getArguments().getFirst()) + ")"
+                        : method + "()";
+                    error(call, statement + " can't lock rows: Postgres locks the rows a select returns. Remove " + lock
+                        + ", or lock the rows with list() first.");
+                    return;
+                }
+            }
+        }
+
+        /** An update that sets nothing, changes every row, or sets a column it shouldn't. */
+        private void update(MethodInvocationTree start, List<MethodInvocationTree> calls) {
+            if (!(trees.getTypeMirror(TreePath.getPath(unit, start)) instanceof DeclaredType type)
+                || type.getTypeArguments().size() != 1
+                || !(types.asElement(type.getTypeArguments().getFirst()) instanceof TypeElement entity)) {
+                return;
+            }
+            String en = entity.getSimpleName().toString();
+            boolean sets = false;
+            boolean filtered = false;
+            Set<String> seen = new HashSet<>();
+            for (MethodInvocationTree call : calls) {
+                String method = name(call);
+                if (method.equals("where") || method.equals("all")) {
+                    filtered = true;
+                }
+                if (!method.equals("set") && !method.equals("setNull")) {
+                    continue;
+                }
+                sets = true;
+                ExpressionTree target = call.getArguments().getFirst();
+                if (target instanceof MemberSelectTree member && path(member) != null) {
+                    VariableElement via = path(member);
+                    error(target, "set(" + via.getEnclosingElement().getSimpleName() + "." + via.getSimpleName() + "."
+                        + member.getIdentifier() + ", ...) changes another table. Update " + via.getSimpleName()
+                        + " through its own repository.");
+                    return;
+                }
+                if (!(element(target) instanceof VariableElement field) || field.getKind() != ElementKind.FIELD) {
+                    continue;   // a property held in a variable: the runtime check decides
+                }
+                String name = field.getSimpleName().toString();
+                RecordComponentElement component = entity.getRecordComponents().stream()
+                    .filter(c -> c.getSimpleName().contentEquals(name)).findFirst().orElse(null);
+                if (component == null) {
+                    continue;
+                }
+                String managed = component.getAnnotationMirrors().stream()
+                    .map(a -> MANAGED.get(a.getAnnotationType().toString())).filter(java.util.Objects::nonNull)
+                    .findFirst().orElse(null);
+                if (managed != null) {
+                    error(target, name + " is " + managed + " of " + en + ", which update() doesn't set. Leave it out"
+                        + (managed.equals("the id") || managed.equals("the @TenantId") ? "." : ": update() keeps it current."));
+                    return;
+                }
+                if (!seen.add(name)) {
+                    error(target, name + " is set twice on this update. Set it once.");
+                    return;
+                }
+                if (method.equals("setNull") && component.asType().getKind().isPrimitive()) {
+                    error(target, en + "." + name + " is " + component.asType() + ", which can't be null. Give it a value"
+                        + " with set(...).");
+                    return;
+                }
+            }
+            MethodInvocationTree last = calls.isEmpty() ? start : calls.getLast();
+            if (!sets) {
+                error(last, "update() sets nothing. Add set(...) or setNull(...).");
+            } else if (!filtered) {
+                error(last, "update() without where(...) would change every " + en + ". Add a condition, or call all() to"
+                    + " change every row.");
             }
         }
 
@@ -207,6 +346,22 @@ public final class QueryChecks implements Plugin {
         private void paths(ExpressionTree argument, Set<Element> joined) {
             new TreePathScanner<Void, Void>() {
                 @Override
+                public Void visitMethodInvocation(MethodInvocationTree node, Void unused) {
+                    if (subqueryArgument(node) != null) {
+                        return scan(new TreePath(getCurrentPath(), node.getMethodSelect()), null);   // checked on its own
+                    }
+                    if (relationMethod(node, "exists", "notExists") && node.getMethodSelect() instanceof MemberSelectTree on
+                        && element(on.getExpression()) instanceof VariableElement owner) {
+                        String relationName = owner.getEnclosingElement().getSimpleName() + "." + owner.getSimpleName();
+                        for (ExpressionTree inner : node.getArguments()) {
+                            existsPaths(inner, relationName);
+                        }
+                        return null;
+                    }
+                    return super.visitMethodInvocation(node, unused);
+                }
+
+                @Override
                 public Void visitMemberSelect(MemberSelectTree node, Void unused) {
                     VariableElement path = path(node);
                     if (path != null && !joined.contains(path)) {
@@ -218,6 +373,23 @@ public final class QueryChecks implements Plugin {
                     return super.visitMemberSelect(node, unused);
                 }
             }.scan(TreePath.getPath(unit, argument), null);
+        }
+
+        /** Reports a relation's property in the condition of {@code relationName.exists(...)}. */
+        private void existsPaths(ExpressionTree inner, String relationName) {
+            new TreePathScanner<Void, Void>() {
+                @Override
+                public Void visitMemberSelect(MemberSelectTree node, Void unused) {
+                    VariableElement path = path(node);
+                    if (path != null) {
+                        error(node, relationName + ".exists(...) takes a condition on the related table's own columns, not "
+                            + path.getEnclosingElement().getSimpleName() + "." + path.getSimpleName() + "."
+                            + node.getIdentifier() + ". Write that query with @Query.");
+                        return null;
+                    }
+                    return super.visitMemberSelect(node, unused);
+                }
+            }.scan(TreePath.getPath(unit, inner), null);
         }
 
         /** The relation field of a path property such as {@code Book_.author.name}, or null. */

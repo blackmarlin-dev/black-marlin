@@ -116,7 +116,8 @@ Conditions combine with `and`, `or` and `not()`. Comparing with `null` throws: w
 compared in SQL.
 
 A `Select` ends with `list()`, `first()`, `count()`, `exists()`, `page(PageRequest)`,
-`slice(size, cursor)`, or `delete()`. `delete()` refuses to run without a `where`.
+`slice(size, cursor)`, `aggregate(...)`, `delete()` or `hardDelete()`. `delete()` refuses to run
+without a `where`.
 `orderBy(Sort)` takes property names from a request, such as `?sort=total`, and answers 400 for an
 unknown one. Results are always ordered, with the id last, so pages never overlap.
 
@@ -226,6 +227,32 @@ Optional<BigDecimal> revenue = orders.select()
 - Joins work as above. A to-many join whose columns you read gives a row per related row, as
   in SQL, so `Book_.chapters.id.count()` counts each book's chapters. A join used only in
   `where` doesn't repeat rows.
+
+### Subqueries and exists
+
+A subquery is a repository's `select` of one property. `in` takes it when its type matches the
+outer property's, so a subquery of `String`s for a `UUID` column doesn't compile:
+
+```java
+// chapters is an injected Chapters repository
+List<Book> aboutParsing = books.select()
+    .where(Book_.id.in(chapters.select(Chapter_.bookId)
+        .where(Chapter_.title.contains("Parsing"))))
+    .list();
+```
+
+A relation's `exists` asks whether a related row meets a condition on the related entity's own
+columns, without a join, so it never repeats a row. `notExists` asks the opposite:
+
+```java
+List<Book> longBooks = books.select()
+    .where(Book_.chapters.exists(Chapter_.number.gt(20)))
+    .list();
+```
+
+Both filter the other table by the current tenant and leave out its deleted rows, as joins do.
+To lock rows or change them by condition, see
+[row locks and bulk updates](locks-and-updates.md).
 
 ## Keyset pagination
 
@@ -351,6 +378,7 @@ class OrdersQueriesTest {
 | `@Query` with JPQL, or `nativeQuery = true` | `query(sql)`, or `$queryRaw` | `@Query` with SQL, checked against Postgres by `marlin db sync` |
 | Specifications, the Criteria API or Querydsl | `QueryBuilder`, or Prisma's `where` objects | `select()` with the generated `Order_` properties |
 | `Join` in the Criteria API, or `join` in Querydsl | `leftJoin("order.customer", "customer")`, or Prisma's `include` | `join(Order_.customer)`, then `Order_.customer.name` |
+| `in` with a subquery, or `exists`, in the Criteria API or Querydsl | `where(qb => ...)` with a subquery, or Prisma's `some` | `Book_.id.in(chapters.select(Chapter_.bookId))`, `Book_.chapters.exists(...)` |
 | Projections, `groupBy` and `having` in the Criteria API or Querydsl | `select`, `addSelect`, `groupBy` and `getRawMany()`, or Prisma's `groupBy` | `select(Record.class)` with `columns(...)`, `groupBy` and `having` |
 | `Pageable` and `Page` | `skip` and `take` | `PageRequest` and `Page`; `slice()` for keyset pages |
 | Hibernate statistics, or a library that counts queries | Logging every query | `@QueryBudget` and `QueryLog` |
@@ -436,6 +464,14 @@ OrderReport.java:13: error: where(...) can't compare total.sum(): where
   select(Record.class) with groupBy(...).
 ```
 
+**A relation's column in `exists`**, which takes the related table's own columns:
+
+```text
+OrderJobs.java:15: error: Book_.chapters.exists(...) takes a condition on the
+  related table's own columns, not Chapter_.book.title. Write that query with
+  @Query.
+```
+
 Like a missing join, each is checked when the query runs if the chain starts from a variable.
 
 **A condition on an entity the query doesn't start from** doesn't compile, since `where`
@@ -445,6 +481,7 @@ takes conditions on the root: `orders.select().where(Customer_.country.eq("NG"))
 ## Related pages
 
 - [Repositories](repositories.md): the methods every repository has
+- [Row locks and bulk updates](locks-and-updates.md): `forUpdate()`, `update().set(...)`
 - [Relations](relations.md): a query that also loads related rows
 - [Schema checks](schema-checks.md#query-sql): `@Query` SQL checked against Postgres
 - [Raw SQL with Db](sql.md): queries a repository can't express
