@@ -103,7 +103,7 @@ fn tools() -> Value {
               "package": { "type": "string", "description": "The new base package, such as com.acme.orders." },
               "dryRun": { "type": "boolean" }, "build": { "type": "boolean", "description": "Compile afterwards (default true)." } },
             "required": ["package"] } },
-        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, event (a Kafka @Event record; topic sets its topic), consumer (a @Consumer of event), grpc (a .proto file and the @GrpcService serving it), grpc-client (a @GrpcClient provider for another service; proto is the path of its .proto file), builder or with (put @Builder or @With on the record named, with its import and, for @With, `implements <Record>With`), test. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
+        { "name": "marlin_generate", "description": "Generate code and register it in the nearest module. Kinds: module, controller, service, repository, guard, interceptor, middleware, entity, enum, dto, exception, validator, migration, resource, client, event (a Kafka @Event record; topic sets its topic), consumer (a @Consumer of event), grpc (a .proto file and the @GrpcService serving it), grpc-client (a @GrpcClient provider for another service; proto is the path of its .proto file), builder or with (put @Builder or @With on the record named, with its import and, for @With, `implements <Record>With`), config (a @Config record), field (add fields to the record named, with a migration for a @Table record), test. entity, dto, event, config and resource take fields (a SQL entity gets @Table and its conventions; a resource's requests, migration and tests follow the fields); enum takes constants. For test, name is c, s or res and target is the class (OrdersController, OrdersService, OrdersModule): it writes route or service tests from the compiled metadata, adding only missing test methods. Files go where the project's architecture (marlin.yml) puts them. Use dryRun first to preview.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string" },
               "path": { "type": "string", "description": "Package under the base package: `user.service` (exact) or `user` (nearest folder)." },
@@ -114,15 +114,31 @@ fn tools() -> Value {
               "proto": { "type": "string", "description": "For a grpc-client: the path of the service's .proto file, copied into src/main/proto." },
               "encrypt": { "type": "string", "description": "For a mongo-migration: encrypt the plain values of an @Encrypt field, as collection.field." },
               "empty": { "type": "boolean", "description": "For a migration: write it empty instead of drafting SQL from the @Table records." },
-              "with": { "type": "boolean", "description": "For kind builder: add @With too (withers and toBuilder())." },
+              "with": { "type": "boolean", "description": "For kind builder: add @With too (withers and toBuilder()). For entity, dto or event: add @With." },
+              "fields": { "type": "array", "description": "For entity, dto, event, config and resource: the record's fields. Types are short names (uuid, string, string(80), text, int, long, double, decimal, bool, instant, date, time, duration, email, url, json, bytes, list<T>, set<T>, map<K,V>, enum, enum(A,B)) or Java types (BigDecimal, an app's OrderStatus). Modifiers: optional (nullable), required (@NotBlank/@NotNull in requests), unique, index, default=value. On a SQL entity, createdAt/updatedAt instants, version:long and an optional deletedAt instant get @CreatedAt, @UpdatedAt, @Version and @DeletedAt.",
+                  "items": { "type": "object", "properties": {
+                      "name": { "type": "string" }, "type": { "type": "string" },
+                      "modifiers": { "type": "array", "items": { "type": "string" } } },
+                    "required": ["name", "type"] } },
+              "constants": { "type": "array", "items": { "type": "string" }, "description": "For kind enum: its constants, such as DEPOSIT and WITHDRAWAL." },
+              "builder": { "type": "boolean", "description": "For entity, dto or event: add @Builder." },
+              "store": { "type": "string", "description": "For entity, when the app has a SQL database and MongoDB: sql or mongo." },
+              "plain": { "type": "boolean", "description": "For entity: no annotations from field names (@CreatedAt on createdAt)." },
+              "repo": { "type": "boolean", "description": "For entity: also write its repository." },
+              "migration": { "type": "boolean", "description": "For a SQL entity: also write the migration that creates its table." },
+              "nested": { "type": "boolean", "description": "Write the record's enums inside it." },
+              "allowMissing": { "type": "boolean", "description": "Allow field types the app doesn't have yet." },
+              "fromTable": { "type": "string", "description": "For entity: read its components from this table in db/schema.json." },
               "project": project },
             "required": ["kind", "name"] } },
-        { "name": "marlin_remove_code", "description": "Remove code that marlin g wrote: the class and its test, its entries in every @Module list, a client's settings, or with kind resource (res) or module (m) the whole feature package and its parent's import. Kinds are marlin_generate's, except migrations, which are never removed; builder and with take @Builder or @With off the record named. When code that stays still uses the class, nothing is removed and the lines are listed (stillUses): change that code first. Files in a package that marlin g didn't write are only deleted with yes. Compiles the app afterwards (compiles). Use dryRun first.",
+        { "name": "marlin_remove_code", "description": "Remove code that marlin g wrote: the class and its test, its entries in every @Module list, a client's settings, or with kind resource (res) or module (m) the whole feature package and its parent's import. Kinds are marlin_generate's, except migrations, which are never removed; builder and with take @Builder or @With off the record named; field takes the components in fields off the record named, with a DROP COLUMN migration for a @Table record. When code that stays still uses the class, nothing is removed and the lines are listed (stillUses): change that code first. Files in a package that marlin g didn't write are only deleted with yes. Compiles the app afterwards (compiles). Use dryRun first.",
           "inputSchema": { "type": "object", "properties": {
               "kind": { "type": "string" }, "name": { "type": "string", "description": "The class name (OrdersController) or the name given to marlin g (orders)." },
               "path": { "type": "string", "description": "The package, when several classes share the name." },
               "dryRun": { "type": "boolean" },
               "yes": { "type": "boolean", "description": "Also delete files in the package that marlin g didn't write. List them with dryRun first." },
+              "force": { "type": "boolean", "description": "For kind field: remove the fields even though code reads them or creates the record (they're listed otherwise)." },
+              "fields": { "type": "array", "items": { "type": "string" }, "description": "For kind field: the components to take off the record named." },
               "check": { "type": "boolean", "description": "Compile afterwards (default true)." },
               "project": project },
             "required": ["kind", "name"] } }
@@ -199,6 +215,19 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 proto: args["proto"].as_str().map(str::to_string),
                 encrypt: args["encrypt"].as_str().map(str::to_string),
                 with: args["with"].as_bool().unwrap_or(false),
+                fields: match args.get("fields") {
+                    Some(fields) if !fields.is_null() => crate::fields::from_json(fields)?,
+                    _ => args["constants"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect(),
+                },
+                builder: args["builder"].as_bool().unwrap_or(false),
+                store: args["store"].as_str().map(str::to_string),
+                plain: args["plain"].as_bool().unwrap_or(false),
+                repo: args["repo"].as_bool().unwrap_or(false),
+                migration: args["migration"].as_bool().unwrap_or(false),
+                nested: args["nested"].as_bool().unwrap_or(false),
+                allow_missing: args["allowMissing"].as_bool().unwrap_or(false),
+                types: false,
+                from_table: args["fromTable"].as_str().map(str::to_string),
                 workspace: Default::default(),
             })
         }
@@ -208,6 +237,11 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
             };
             if crate::recordtools::is_kind(kind) {
                 return crate::recordtools::remove(&project, kind, item, args["dryRun"].as_bool().unwrap_or(false), true);
+            }
+            if kind == "field" {
+                let fields: Vec<String> = args["fields"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+                return crate::generate::remove_fields(&project, item, &fields, args["dryRun"].as_bool().unwrap_or(false), true,
+                    args["force"].as_bool().unwrap_or(false));
             }
             crate::remove_code::run(&project, &crate::remove_code::Args {
                 kind,

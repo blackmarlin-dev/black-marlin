@@ -1,6 +1,6 @@
 # 0070. Records from a field list: `marlin g entity Transaction id:uuid type:enum ...`
 
-**Status:** Proposed, after launch · **Date:** 2026-12-25 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0067](0067-builders-and-withers-for-records.md)
+**Status:** Built · **Date:** 2026-12-25 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md), [0067](0067-builders-and-withers-for-records.md)
 
 ## Context
 `marlin g entity Transaction` writes `record Transaction(UUID id) {}`, and `marlin g dto` an empty
@@ -129,3 +129,48 @@ structure, not a string to quote. `marlin g ... --dry-run --json` returns the fi
 - Generated records stay ordinary source: deleting the flag or editing the file afterwards needs
   nothing from Marlin.
 - `marlin g entity Transaction` without fields still writes what it writes today.
+
+## As built (2026-12-28)
+All four phases, in the CLI (`cli/src/fields.rs`, `cli/src/generate/records.rs` and
+`cli/src/generate/fieldedit.rs`). Differences from the decision above:
+
+- **Quoting.** Plain pairs need no quotes, but `?`, `()` and `<>` do: zsh reads `note:text?` and
+  `string(80)` as patterns ("no matches found"), and every shell reads `<` as a redirect.
+  `:optional` and `:required` are added as unquoted spellings of `?` and `!`. `!` is safe at the
+  end of a field; inside one (`!:unique`) bash and zsh read it as history expansion, so the
+  docs put it last.
+- **Types the store can't hold fail with the fix.** marlin-data has no column for `Duration`,
+  `BigInteger` or arrays other than `byte[]`; marlin-mongo can't store `Duration`, `LocalTime`,
+  `Set`, `Map` or `json`. A `url` is a `String` in tables and documents, a `URI` elsewhere. A
+  `list<T>` of strings, UUIDs, ints or longs is a Postgres array; other lists, sets, maps and the
+  app's records are `@Json` `jsonb`.
+- **SQL reserved words fail** as field names that become columns (`limit`, `order`, `user`),
+  suggesting the record's name in front (`orderLimit`). Java keywords fail too, with a name to
+  use instead.
+- **Resources:** the create request requires every field without `?` or a default, not only the
+  ones with `!`, because their columns are `not null`. The update request makes every field
+  optional, and the service keeps the current value of a field the request leaves out. The
+  controller test is filled from the fields; when a required field has no value it can make up
+  (a `ref`, an app's record), the test only checks the 400 and a note says why.
+- **Validation annotations** (`@NotBlank`, `@NotNull`, `@Size`, `@Email`) go on requests, not on
+  entities. `string(80)` still sizes the column.
+- **The app's own types come first:** an app's `Currency` enum is used before
+  `java.util.Currency`. Only `java.lang` names and primitives can't be shadowed.
+- **`g field`** drafts a not-null column without a default in three steps (add it nullable, a
+  commented `update` to fill the rows, then `set not null`), so the migration works on a table
+  with rows. It lists every `new Record(...)` that needs the new value.
+- **`remove field`** lists the code that reads the fields or creates the record and changes
+  nothing without `--force`, as `marlin remove` does for code still in use. It notes an enum or
+  record no file uses any more.
+- **`--from-table`** maps Postgres types back to short types, marks the primary key `@Id`, a
+  single-column unique index `:unique` and a single-column index `:index`, adds `@Column` where
+  the column isn't the field's name in snake_case, and leaves out columns marlin-data has no type
+  for, with a note.
+- **References:** `customer:ref(Customer)` becomes `UUID customerId` (the related entity's id
+  type) and `references customers (id)`, and the command prints the `@Via` result shape. In
+  MongoDB it's `@Ref(Customer.class) Customer customer`. Embedded Mongo records need nothing new:
+  a field typed as one of the app's records is stored embedded, as marlin-mongo already does.
+- **`marlin g config`** is a new kind, since `@Config` records had no generator.
+- **A framework fix found on the way:** a Mongo repository in another package than its module
+  didn't compile, because `<Repository>_Impl` was package-private. It's public now, as the SQL
+  one is.

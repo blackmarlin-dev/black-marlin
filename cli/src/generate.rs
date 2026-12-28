@@ -26,21 +26,34 @@ use crate::output::Output;
 use crate::project::Project;
 use crate::templates::{self as t, fill};
 
-#[derive(clap::Args, Clone)]
+mod fieldedit;
+mod records;
+pub use fieldedit::remove as remove_fields;
+use records::{check_flags as check_record_flags, plan_record, types, wants_record};
+
+#[derive(clap::Args, Clone, Default)]
 pub struct GenerateArgs {
     /// module (m, mo), controller (co, c), service (s), repository (repo), guard (gu), interceptor (itc),
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
     /// Mongo migration (mongo-migration), resource (res),
-    /// client (cl), event (ev), consumer (cons), grpc, grpc-client, or test: `marlin g test c|s|res <Class>`.
+    /// client (cl), event (ev), consumer (cons), grpc, grpc-client, config (a @Config record), or test:
+    /// `marlin g test c|s|res <Class>`.
     /// builder or with: put @Builder or @With on a record that exists (`marlin g builder Order --with`).
     /// In a workspace: app or library (lib), a project in apps/ or libs/.
     pub kind: String,
 
     /// Name, e.g. `payments`, `user-service`, `create-payment`. For `test`: the kind (c, s, res) or the class.
-    #[arg(default_value = "", required_unless_present = "list_undeclared")]
+    #[arg(default_value = "", required_unless_present_any = ["list_undeclared", "types", "from_table"])]
     pub name: String,
 
-    /// For `test`: the class to write tests for, after its kind (`marlin g test c OrdersController`).
+    /// For entity, dto, event, config and res: the fields, such as `amount:decimal! note:text?`
+    /// (`marlin g entity --types` lists the types and modifiers). For enum: its constants. For
+    /// `test`: the class to write tests for, after its kind (`marlin g test c OrdersController`).
+    #[arg(value_name = "FIELDS")]
+    pub fields: Vec<String>,
+
+    /// For `test`, from the MCP tool: the class to write tests for.
+    #[arg(skip)]
     pub target: Option<String>,
 
     /// Target package: `user.service` (exact) or `user` (nearest folder with that name).
@@ -88,9 +101,47 @@ pub struct GenerateArgs {
     #[arg(long, value_name = "COLLECTION.FIELD")]
     pub encrypt: Option<String>,
 
-    /// For a builder: add @With too, so the record gets withers and toBuilder().
+    /// For a builder: add @With too, so the record gets withers and toBuilder(). For an entity, dto
+    /// or event: add @With and `implements <Record>With`.
     #[arg(long)]
     pub with: bool,
+
+    /// For an entity, dto or event: add @Builder.
+    #[arg(long)]
+    pub builder: bool,
+
+    /// For an entity: where it's stored, sql or mongo, when the app has both.
+    #[arg(long, value_name = "sql|mongo")]
+    pub store: Option<String>,
+
+    /// For an entity: no annotations from field names (@CreatedAt on createdAt, @Version on version).
+    #[arg(long)]
+    pub plain: bool,
+
+    /// For an entity: also write its repository.
+    #[arg(long)]
+    pub repo: bool,
+
+    /// For an entity on a SQL database: also write the migration that creates its table.
+    #[arg(long)]
+    pub migration: bool,
+
+    /// Write the record's enums inside it instead of a file each.
+    #[arg(long)]
+    pub nested: bool,
+
+    /// Allow field types the app doesn't have yet, for writing several records in one go.
+    #[arg(long)]
+    pub allow_missing: bool,
+
+    /// Print the field types and modifiers, and write nothing.
+    #[arg(long)]
+    pub types: bool,
+
+    /// For an entity: read its components from this table in db/schema.json, for a database that
+    /// already exists (`marlin db sync` writes the snapshot).
+    #[arg(long, value_name = "TABLE")]
+    pub from_table: Option<String>,
 
     #[command(flatten)]
     pub workspace: crate::workspace::ProjectOptions,
@@ -119,6 +170,7 @@ pub enum Kind {
     Grpc,
     GrpcClient,
     Seed,
+    Config,
 }
 
 impl Kind {
@@ -145,10 +197,11 @@ impl Kind {
             "grpc" => Kind::Grpc,
             "grpc-client" => Kind::GrpcClient,
             "seed" | "seeder" => Kind::Seed,
+            "config" | "cfg" => Kind::Config,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co, c), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed or test."
+                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed, config or test."
             ),
         })
     }
@@ -169,18 +222,19 @@ impl Kind {
             Kind::Grpc => "GrpcService",
             Kind::GrpcClient => "GrpcClientModule",
             Kind::Seed => "Seeder",
+            Kind::Config => "Config",
             _ => "",
         }
     }
 
     /// Kinds that don't get their own folder by default.
     fn is_part(self) -> bool {
-        matches!(self, Kind::Entity | Kind::Enum | Kind::Dto | Kind::Exception | Kind::Validator | Kind::Event)
+        matches!(self, Kind::Entity | Kind::Enum | Kind::Dto | Kind::Exception | Kind::Validator | Kind::Event | Kind::Config)
     }
 
     fn role(self) -> Role {
         match self {
-            Kind::Module | Kind::Migration | Kind::MongoMigration | Kind::Resource => Role::Module,
+            Kind::Module | Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Config => Role::Module,
             Kind::Controller => Role::Controller,
             Kind::Service => Role::Service,
             // A single generated repository is a concrete class.
@@ -222,27 +276,60 @@ struct Plan {
 
 pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     // Tests only add test code and never change a method that exists, so they don't need a clean tree.
+    if args.types {
+        return Ok(types());
+    }
     if matches!(args.kind.to_lowercase().as_str(), "test" | "tests") {
-        let (kind, name) = match &args.target {
+        if args.fields.len() > 1 {
+            bail!("unexpected '{}': `marlin g test` takes a kind and a class, such as `marlin g test c OrdersController`", args.fields[1]);
+        }
+        let target = args.target.as_ref().or(args.fields.first());
+        let (kind, name) = match target {
             Some(class) => (Some(args.name.as_str()), class.as_str()),
             None => (None, args.name.as_str()),
         };
         return crate::testgen::run(project, kind, name, args.dry_run);
-    }
-    if let Some(extra) = &args.target {
-        bail!("unexpected '{extra}': `marlin g {}` takes one name", args.kind);
     }
     // @Builder and @With edit a record that exists instead of writing a file (ADR 0067).
     if crate::recordtools::is_kind(&args.kind) {
         if args.name.is_empty() {
             bail!("name the record, such as `marlin g {} Order`", args.kind.to_lowercase());
         }
+        if let Some(extra) = args.fields.first() {
+            bail!("unexpected '{extra}': `marlin g {}` takes the name of a record that exists", args.kind.to_lowercase());
+        }
         return crate::recordtools::add(project, &args.kind, &args.name, args.with, args.dry_run, args.force);
     }
-    if args.with {
-        bail!("--with is for builders: `marlin g builder {} --with`", if args.name.is_empty() { "Order" } else { &args.name });
+    // `marlin g field Transaction reference:string(40)` adds components to a record that exists.
+    if args.kind.eq_ignore_ascii_case("field") || args.kind.eq_ignore_ascii_case("fields") {
+        return fieldedit::add(project, args);
     }
     let kind = Kind::parse(&args.kind)?;
+    // `--from-table transactions` names the record after the table when no name is given.
+    let named;
+    let args = match (&args.from_table, args.name.is_empty()) {
+        (Some(table), true) => {
+            named = GenerateArgs { name: names::singular(table), ..args.clone() };
+            &named
+        }
+        _ => args,
+    };
+    // A record header, `'Transaction(BigDecimal amount)'`, is the same as name:type pairs.
+    let from_header;
+    let args = if args.name.contains('(') {
+        if !matches!(kind, Kind::Entity | Kind::Dto | Kind::Event | Kind::Config) {
+            bail!("a record header is for entity, dto, event and config; `marlin g {}` takes a name and fields, such as amount:decimal", args.kind);
+        }
+        let (name, specs) = crate::fields::parse_header(&args.name)?;
+        let mut a = args.clone();
+        a.name = name;
+        a.fields = specs.iter().map(|s| format!("{}:{}", s.name, s.ty)).chain(args.fields.iter().cloned()).collect();
+        from_header = a;
+        &from_header
+    } else {
+        args
+    };
+    check_record_flags(kind, args)?;
     if args.list_undeclared {
         if kind != Kind::Migration {
             bail!("--list-undeclared lists indexes for migrations: `marlin g migration --list-undeclared`.");
@@ -453,12 +540,19 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         ("path", path.as_str()),
         ("status", status),
     ];
+    if kind != Kind::Event && wants_record(kind, args) {
+        return plan_record(project, kind, args, plan, &dir, &pkg, &simple, None);
+    }
     if kind == Kind::Event {
         let topic = args.topic.clone().unwrap_or_else(|| names::kebab(&simple).replace('-', "."));
         if !topic.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) || topic.is_empty() || topic.len() > 249 {
             bail!("'{topic}' isn't a Kafka topic name. Use letters, digits, '.', '_' and '-', such as orders.placed.");
         }
-        plan.files.push((dir.join(format!("{simple}.java")), fill(t::EVENT, &[("pkg", &pkg), ("Name", &simple), ("topic", &topic)])));
+        if wants_record(kind, args) {
+            plan = plan_record(project, kind, args, plan, &dir, &pkg, &simple, Some(&topic))?;
+        } else {
+            plan.files.push((dir.join(format!("{simple}.java")), fill(t::EVENT, &[("pkg", &pkg), ("Name", &simple), ("topic", &topic)])));
+        }
         if project.library && !uses_kafka(project) {
             // A library has no broker of its own; it only needs @Event and @Key to compile. Apps
             // that publish or consume the event have marlin-kafka from `marlin add kafka`.
@@ -501,7 +595,8 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Validator => t::VALIDATOR,
         Kind::Client => t::CLIENT,
         Kind::Seed => t::SEEDER,
-        Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient => unreachable!(),
+        Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient
+        | Kind::Config => unreachable!(),
     };
     let secured = has_security(project);
     // With marlin-data, entities are @Table records and repositories @Repository interfaces, as
@@ -1203,6 +1298,14 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
         (String::new(), String::new())
     };
     let repository_class = if hexagonal { format!("InMemory{plural}Repository") } else { format!("{plural}Repository") };
+    // With fields (ADR 0070), the entity, requests, service, migration and test follow them.
+    let custom = if args.fields.is_empty() {
+        None
+    } else {
+        let enum_pkg = project.package_of(&arch.place(&dir, Role::Enum));
+        Some(records::resource(project, args, &singular, &plural, &table, data, hexagonal, &enum_pkg)?)
+    };
+    let enum_classes: Vec<String> = custom.iter().flat_map(|c| c.enums.iter().map(|(f, _)| f.trim_end_matches(".java").to_string())).collect();
 
     // The classes in each role, so files in other packages can import them.
     let classes = |role: Role| -> Vec<String> {
@@ -1215,6 +1318,7 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
             Role::Dto => vec![format!("Create{singular}Request"), format!("Update{singular}Request")],
             Role::Entity => vec![singular.clone()],
             Role::Exception => vec![format!("{singular}NotFoundException")],
+            Role::Enum => enum_classes.clone(),
             _ => vec![],
         }
     };
@@ -1242,6 +1346,19 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
                 vec![Repository, Entity, Exception, Dto]),
             (Controller, format!("{plural}Controller.java"), t::RES_CONTROLLER, vec![Service, Entity, Dto]),
         ]);
+    }
+    if let Some(custom) = &custom {
+        for (role, file, template, uses) in files.iter_mut() {
+            if let Some(own) = custom.files.get(file.as_str()) {
+                *template = own.as_str();
+            }
+            if matches!(role, Entity | Dto) || (*role == Service && hexagonal) {
+                uses.push(Enum);
+            }
+        }
+        for (file, template) in &custom.enums {
+            files.push((Enum, file.clone(), template.as_str(), vec![]));
+        }
     }
 
     let secured = has_security(project);
@@ -1278,13 +1395,20 @@ fn plan_resource(project: &Project, args: &GenerateArgs, mut plan: Plan) -> Resu
     let controller_dir = arch.place(&dir, Controller);
     plan.files.push((
         project.test_dir_for(&controller_dir).join(format!("{plural}ControllerTest.java")),
-        render(t::RES_CONTROLLER_TEST, &project.package_of(&controller_dir), &[Entity]),
+        render(
+            custom.as_ref().and_then(|c| c.files.get(&format!("{plural}ControllerTest.java"))).map_or(t::RES_CONTROLLER_TEST, String::as_str),
+            &project.package_of(&controller_dir),
+            &[Entity],
+        ),
     ));
     let migrations = project.resources().join("db/migration");
     plan.files.push((
         migrations.join(format!("V{}__create_{table}.sql", next_migration_version(&migrations))),
-        render(if data { t::RES_DATA_MIGRATION } else { t::RES_MIGRATION }, "", &[]),
+        render(custom.as_ref().map_or(if data { t::RES_DATA_MIGRATION } else { t::RES_MIGRATION }, |c| c.migration.as_str()), "", &[]),
     ));
+    if let Some(custom) = &custom {
+        plan.notes.extend(custom.notes.iter().cloned());
+    }
     if let Some(module) = nearest_module(project, &parent) {
         plan.registrations.push(Registration {
             module_file: module,
@@ -2266,7 +2390,7 @@ mod tests {
     }
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
-        GenerateArgs { kind: String::new(), name: name.into(), target: None, path: path.map(Into::into), flat: false, dry_run: true, force: true, empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None, with: false, workspace: Default::default() }
+        GenerateArgs { name: name.into(), path: path.map(Into::into), dry_run: true, force: true, ..Default::default() }
     }
 
     #[test]

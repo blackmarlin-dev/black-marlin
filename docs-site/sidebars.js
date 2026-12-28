@@ -106,6 +106,7 @@ module.exports = {
     ]),
     section('CLI', [
       'cli/overview',
+      'cli/records-from-fields',
     ]),
     section('Deployment', [
       'deployment/overview',

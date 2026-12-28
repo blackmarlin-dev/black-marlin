@@ -5,6 +5,20 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Records from a field list (ADR 0070):** `marlin g entity transaction amount:decimal
+  'type:enum(DEPOSIT,WITHDRAWAL)' 'note:text?' --migration --repo` writes the record with its
+  imports and annotations (`@Table` or `@Document` from the app's database, `@CreatedAt`,
+  `@UpdatedAt`, `@Version`, `@DeletedAt` and `@TenantId` from field names), its enums, the
+  migration and the repository. `g dto`, `g event`, `g enum`, the new `g config` and `g res` take
+  the same fields; a resource's requests, service, migration and controller test follow them.
+  `marlin g field` and `marlin remove field` change a record and draft the `ALTER TABLE`;
+  `g entity --from-table` reads a record from `db/schema.json`; `customer:ref(Customer)` writes
+  the key and its foreign key. `marlin g entity --types` lists the types. New page:
+  [Generating records from fields](docs-site/docs/cli/records-from-fields.md).
+
+- **Fix:** a MongoDB repository in a different package from its module failed to compile:
+  `<Repository>_Impl` is public now.
+
 - **createQueryBuilder mistakes fail the build (ADR 0086, phase 3):** the javac plugin checks
   each builder chain written in one expression: constant strings, aliases, properties and
   relations, parameters and their types, what the terminal returns, the record it reads into,

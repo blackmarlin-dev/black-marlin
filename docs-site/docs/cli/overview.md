@@ -187,7 +187,9 @@ the capability, and `marlin remove grpc Greeter` removes that service.
 | interceptor | `itc` | `providers`; apply it with `@UseInterceptors`, or to every route with `.useInterceptor(...)` in Main |
 | middleware | `mi` | register with `.use(...)` in Main |
 | seed | `seeder` | `providers` of `seed/SeedModule`, which the first seeder creates; [seeding](../data/seeding.md#seeders) |
-| entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | — |
+| entity, enum, dto, exception | `en`, `enum`, `dto`, `ex` | —; entity, dto and enum take fields: `marlin g entity wallet balance:decimal` ([records from fields](records-from-fields.md)) |
+| config | `cfg` | —; a `@Config` record from fields, such as `timeout:duration=10s` |
+| field | — | adds fields to a record and drafts the `ALTER TABLE` migration; `marlin remove field` takes them out ([records from fields](records-from-fields.md#changing-a-record)) |
 | migration | `mig` | `db/migration/V<n>__name.sql`, drafted from the `@Table` records when the project has `db/schema.json` (`--empty` to skip); `--list-undeclared` lists indexes no `@Index` or `@Unique` declares |
 | mongo-migration | — | `migrations/V<n>Name.java`, a numbered `@Migration` class that runs before the app listens; adds `marlin-mongo` if needed |
 | resource | `res` | the whole CRUD feature, imported by the parent module |
@@ -432,6 +434,7 @@ Change that code first, or pass --force to remove it anyway and fix these lines 
 ## Related pages
 
 - [Getting started](../introduction/getting-started.md): installing `marlin` and Java
+- [Generating records from fields](records-from-fields.md): `marlin g entity` with a field list
 - [Dev mode](../fundamentals/dev-mode.md): what `marlin dev` does
 - [Workspaces](../fundamentals/workspaces.md): several apps and libraries in one repository
 - [Coding agents](../ai/coding-agents.md): `marlin mcp`

@@ -819,11 +819,7 @@ mod tests {
         // Code generated in the library hangs from its own module; its tests start that module.
         let library = Project::load(&lib).unwrap();
         assert_eq!(library.root_module(), "AuthModule");
-        let args = crate::generate::GenerateArgs {
-            kind: "co".into(), name: "tokens".into(), target: None, path: None, flat: false, dry_run: false, force: true,
-            empty: false, list_undeclared: false, log: false, topic: None, event: None, proto: None, encrypt: None,
-            with: false, workspace: ProjectOptions::default(),
-        };
+        let args = crate::generate::GenerateArgs { kind: "co".into(), name: "tokens".into(), force: true, ..Default::default() };
         crate::generate::run(&library, &args).unwrap();
         let module = std::fs::read_to_string(lib.join("src/main/java/com/acme/auth/AuthModule.java")).unwrap();
         assert!(module.contains("controllers = TokensController.class"), "{module}");
