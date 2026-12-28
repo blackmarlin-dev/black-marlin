@@ -1,6 +1,6 @@
 # 0085. The typed query builder: joins, projections, aggregates, locks, updates and subqueries
 
-**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0048](0048-one-database-of-each-kind.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0048](0048-one-database-of-each-kind.md)
 
 ## Context
 `select()` (ADR 0014, A2) builds a query on one entity from the generated `Order_` properties,
@@ -77,15 +77,20 @@ List<Order> nigerian = orders.select()
 
 ### 2. Projections into records
 ```java
-public record OrderTotal(UUID id, BigDecimal total) {}
+@Repository
+public interface Orders extends CrudRepository<Order, UUID> {
+    record OrderTotal(UUID id, BigDecimal total) {}
+}
 
 List<OrderTotal> totals = orders.select(OrderTotal.class)
     .where(Order_.status.eq(Status.PAID))
     .list();
 ```
-The record's components are matched to the entity's by name and type at build time. A component
-the entity doesn't have fails with the closest name; `@Column("...")` on the component maps
-another name. The processor writes the projection's row mapper, as it does for entities.
+The record is declared in the entity's repository, as result shapes are: marlin-data reads rows
+without reflection, so the processor writes the record's row mapper, and it only sees the
+records it's given. The components are matched to the entity's by name and type at build time,
+and one the entity doesn't have fails with the closest name. A record with other names gives
+each component its value with `columns(...)` (section 3).
 
 ### 3. Aggregates, `group by` and `having`
 ```java
@@ -105,6 +110,7 @@ List<CustomerSpend> spend = orders.select(CustomerSpend.class)
   in order and type, or the build says which one differs.
 - A column in `columns` that's neither grouped nor aggregated fails the build, as Postgres would
   fail the query.
+- `having` compares aggregates; `where` filters rows before they're grouped and refuses them.
 - `orders.select().aggregate(Order_.total.sum())` returns one value, for a total without a record.
 
 ### 4. Row locks
@@ -147,9 +153,9 @@ A subquery is a `select` of one property, so `in` checks its type against the ou
 
 ### 7. `distinct`, and what stays the same
 `distinct()` on a projection (section 2): an entity's rows are unique by their id, and a join
-already returns each root row once. Paging (`page`, `slice`), `orderBy(Sort)` from a request,
-query budgets (ADR 0014, E1) and the Dev UI's query timeline work on every new form; `slice`
-orders by the root's own columns.
+already returns each root row once. `page`, `orderBy(Sort)` from a request, query budgets
+(ADR 0014, E1) and the Dev UI's query timeline work on every new form. `slice` stays on entity
+selects and orders by the root's own columns, since its cursor needs the row's id.
 
 ### 8. SQL dialects
 Rendering goes through one internal query model, so MySQL and Oracle (ADR 0048) render the same
@@ -187,6 +193,25 @@ Before launch, in three phases with their own commits:
 - The metamodel grows by one path per relation, and the processor by checks for projections
   and aggregates.
 - One query model now renders all of marlin-data's builders, so a second dialect is one renderer.
+
+## Phase 2 as built (2026-12-28)
+- Projection records are the records declared in the repository that aren't result shapes; the
+  processor writes a row mapper for each, and `select(Record.class)` refuses any other with the
+  fix. Without `columns(...)` a record needs every component to be the entity's by name and
+  type; `@Column` on a component isn't a way to map another name, `columns(...)` is.
+- Properties, aggregates and orderings share one `Expression` type. Number columns are
+  `NumberProperty<E, T, S, A>`, typed with what `sum` and `avg` return, and every generated
+  property carries a reader, so `aggregate(Order_.createdAt.max())` reads an `Instant`.
+- A to-many join whose columns a projection reads is joined straight, a row per related row, so
+  totals over it work; one only filtered by keeps going through `id in (...)`. Reading one
+  to-many relation while joining another is refused, since every total would count rows twice.
+- Ordering is total: after `orderBy`, a grouped select orders by its groups, a distinct one by
+  its columns, and any other by the id.
+- The build checks (ADR 0086's plugin): the record is the repository's and isn't a result
+  shape; its components without `columns(...)`; the count and types of `columns(...)`; ungrouped
+  columns; aggregates in `where`, and in an entity select's `orderBy`. The same checks run when
+  the query does, for chains held in variables; types in `columns(...)` are only checked at
+  build time, since the JDBC reads convert.
 
 ## Phase 1 as built (2026-12-28)
 - Conditions keep their columns as references until a `Select` renders them, so a query with

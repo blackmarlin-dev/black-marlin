@@ -60,15 +60,23 @@ public class Relation<E, T> {
         this.deletedColumn = deletedColumn;
     }
 
-    /** A property of the related table, as a property of {@code E}. */
-    protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser) {
-        return new Property<>(this, propertyName, column, sqlType, parser, Function.identity());
+    /** A property of the related table, as a property of {@code E}; {@code reader} reads its column. */
+    protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser,
+                                                Property.Reader<V> reader) {
+        return new Property<>(this, propertyName, column, sqlType, parser, Function.identity(), reader);
     }
 
     /** A property of the related table whose values are sent through {@code binder}, such as a stored enum. */
     protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser,
-                                                Function<? super V, ?> binder) {
-        return new Property<>(this, propertyName, column, sqlType, parser, binder);
+                                                Function<? super V, ?> binder, Property.Reader<V> reader) {
+        return new Property<>(this, propertyName, column, sqlType, parser, binder, reader);
+    }
+
+    /** A number column of the related table, with {@code sum()} and {@code avg()}. */
+    protected final <V extends Number, S, A> NumberProperty<E, V, S, A> number(String propertyName, String column,
+                                                                               String sqlType, Function<String, V> parser,
+                                                                               Property.Reader<V> reader) {
+        return new NumberProperty<>(this, propertyName, column, sqlType, parser, reader);
     }
 
     /** A text column of the related table. */

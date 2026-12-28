@@ -103,7 +103,8 @@ class StoredEnumsTest {
         assertTrue(impl.contains("shop.OrderStatus_Stored.code(status)"), "findByStatus and @Query: " + impl);
         assertTrue(impl.contains("dev.blackmarlin.data.Sql.array(\"text\", shop.OrderStatus_Stored.codes(statuses))"), impl);
         String meta = compilation.generatedSource("shop.Order_");
-        assertTrue(meta.contains("shop.OrderStatus::valueOf, shop.OrderStatus_Stored::code)"), "select() conditions: " + meta);
+        assertTrue(meta.contains("shop.OrderStatus::valueOf, shop.OrderStatus_Stored::code,\n"
+            + "            (row, c) -> shop.OrderStatus_Stored.read(row, c));"), "select() conditions: " + meta);
     }
 
     @Test

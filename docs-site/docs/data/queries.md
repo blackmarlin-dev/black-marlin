@@ -163,6 +163,70 @@ List<BookDetails> details = books.select()
     .list();
 ```
 
+### Projections and aggregates
+
+To read some columns instead of whole rows, declare a record in the repository and pass it to
+`select`. Each component reads the entity's column of the same name and type:
+
+```java
+@Repository
+public interface Orders extends CrudRepository<Order, UUID> {
+    record OrderTotal(UUID id, BigDecimal total) {}
+}
+```
+
+```java
+List<OrderTotal> totals = orders.select(OrderTotal.class)
+    .where(Order_.status.eq(Status.PAID))
+    .list();
+```
+
+The record goes in the repository because the build writes its row mapper there, as it does
+for the entity. For totals, give each component's value with `columns(...)`, in order, and
+group with `groupBy`:
+
+```java
+// in Orders: record CustomerSpend(String customerEmail, long orders,
+//                                 BigDecimal spent) {}
+List<CustomerSpend> spend = orders.select(CustomerSpend.class)
+    .columns(Order_.customerEmail, Order_.id.count(), Order_.total.sum())
+    .where(Order_.status.eq(Status.PAID))
+    .groupBy(Order_.customerEmail)
+    .having(Order_.total.sum().gt(new BigDecimal("100")))
+    .orderBy(Order_.total.sum().desc())
+    .list();
+```
+
+| Aggregate | On | Type |
+| --- | --- | --- |
+| `count()`, `countDistinct()` | every property | `Long` |
+| `min()`, `max()` | every property | the property's type |
+| `sum()` | numbers | `Long` for `int` and `short`, `Double` for `double`, `Float` for `float`, otherwise `BigDecimal` |
+| `avg()` | numbers | `Double` for `double` and `float`, otherwise `BigDecimal` |
+
+These are the types Postgres returns, and `columns(...)` must give each component its own
+type, or the build says which one differs. `where` filters rows before they're grouped, so it
+takes no aggregates; `having` filters the groups.
+
+For one value, end a `select()` with `aggregate`. Every aggregate but `count` is empty over no
+rows:
+
+```java
+Optional<BigDecimal> revenue = orders.select()
+    .where(Order_.status.eq(Status.PAID))
+    .aggregate(Order_.total.sum());
+```
+
+- `distinct()` leaves out repeated rows, as in `orders.select(Buyer.class).distinct()`.
+- A projection ends with `list()`, `first()`, `count()` or `page(PageRequest)`. Its `count()`
+  counts rows, groups or distinct values. Keyset `slice()` stays on entity selects, since a
+  cursor needs each row's id.
+- Results are ordered by `orderBy`, then by the id. A grouped select is ordered by its groups
+  instead, and a distinct one by its columns.
+- Joins work as above. A to-many join whose columns you read gives a row per related row, as
+  in SQL, so `Book_.chapters.id.count()` counts each book's chapters. A join used only in
+  `where` doesn't repeat rows.
+
 ## Keyset pagination
 
 `page()` uses `OFFSET`, so Postgres reads and throws away every earlier row: page 1000 is slow,
@@ -287,6 +351,7 @@ class OrdersQueriesTest {
 | `@Query` with JPQL, or `nativeQuery = true` | `query(sql)`, or `$queryRaw` | `@Query` with SQL, checked against Postgres by `marlin db sync` |
 | Specifications, the Criteria API or Querydsl | `QueryBuilder`, or Prisma's `where` objects | `select()` with the generated `Order_` properties |
 | `Join` in the Criteria API, or `join` in Querydsl | `leftJoin("order.customer", "customer")`, or Prisma's `include` | `join(Order_.customer)`, then `Order_.customer.name` |
+| Projections, `groupBy` and `having` in the Criteria API or Querydsl | `select`, `addSelect`, `groupBy` and `getRawMany()`, or Prisma's `groupBy` | `select(Record.class)` with `columns(...)`, `groupBy` and `having` |
 | `Pageable` and `Page` | `skip` and `take` | `PageRequest` and `Page`; `slice()` for keyset pages |
 | Hibernate statistics, or a library that counts queries | Logging every query | `@QueryBudget` and `QueryLog` |
 
@@ -334,12 +399,44 @@ BookmarksRepository.java:23: error: The @Query on BookmarksRepository.search isn
 
 ```text
 BookSearch.java:10: error: Book_.author.name needs .join(Book_.author) or
-.leftJoin(Book_.author) on this select.
+  .leftJoin(Book_.author) on this select.
 ```
 
 A chain that starts from a variable is checked when the query runs, with the same message.
 The build check is a javac plugin in marlin-processor, which `marlin new` turns on with
 `-Xplugin:Marlin` in `compileJava`; an app made before it can add the same lines.
+
+**A record component that isn't a column of the entity**, in a select without `columns(...)`:
+
+```text
+OrderReport.java:9: error: StatusCount.orders isn't a component of Order.
+  Rename it after one of Order's components, or give each component's value
+  with columns(...).
+```
+
+**A value of another type than its component**:
+
+```text
+OrderReport.java:10: error: Summary.total is BigDecimal, but columns(...)
+  gives it Order_.id.count(), which is Long. Make the component Long.
+```
+
+**A column that's neither grouped nor aggregated**, which Postgres would refuse:
+
+```text
+OrderReport.java:12: error: Summary.id isn't grouped or aggregated. Add its
+  column to groupBy(...), or aggregate it, such as with max().
+```
+
+**An aggregate in `where`**:
+
+```text
+OrderReport.java:13: error: where(...) can't compare total.sum(): where
+  filters rows before they're grouped. Compare it in having(...), on a
+  select(Record.class) with groupBy(...).
+```
+
+Like a missing join, each is checked when the query runs if the chain starts from a variable.
 
 **A condition on an entity the query doesn't start from** doesn't compile, since `where`
 takes conditions on the root: `orders.select().where(Customer_.country.eq("NG"))` is an

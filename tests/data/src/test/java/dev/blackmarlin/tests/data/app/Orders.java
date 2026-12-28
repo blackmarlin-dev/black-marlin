@@ -64,4 +64,8 @@ public interface Orders extends CrudRepository<Order, UUID> {
 
     record StatusCount(Order.Status status, long orders) {
     }
+
+    /** Read by select(Buyer.class): one column of Order, by name. */
+    record Buyer(String customerEmail) {
+    }
 }

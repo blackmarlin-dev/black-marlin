@@ -5,7 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -28,6 +30,8 @@ import java.util.function.Supplier;
  *
  * <p>{@link #join} and {@link #leftJoin} follow a generated {@link Relation}; its properties then
  * work in {@code where} and {@code orderBy}. Each root row comes back once, whatever the joins.
+ * {@link #aggregate} reads one total over the matching rows; a repository's
+ * {@code select(Record.class)} reads columns and grouped totals into records ({@link Projection}).
  *
  * <p>Results are always ordered, with the id last, so pages never overlap. A tenant-scoped entity
  * is filtered by the current tenant, and one with {@link DeletedAt} skips deleted rows unless
@@ -159,6 +163,10 @@ public final class Select<E> {
     }
     /** Adds a condition; several calls must all hold. */
     public Select<E> where(Condition<E> condition) {
+        if (condition.aggregate() != null) {
+            throw new IllegalStateException("where(...) can't compare " + condition.aggregate() + ": where filters rows"
+                + " before they're grouped. Compare it in having(...), on a select(Record.class) with groupBy(...).");
+        }
         where = where.and(condition);
         return this;
     }
@@ -181,6 +189,7 @@ public final class Select<E> {
     @SafeVarargs
     public final Select<E> orderBy(Ordering<E>... orderings) {
         for (Ordering<E> ordering : orderings) {
+            ordering.property();
             orders.add(ordering);
         }
         return this;
@@ -292,6 +301,22 @@ public final class Select<E> {
     }
 
     /**
+     * One aggregate over the matching rows, such as the sum of their totals:
+     * {@code orders.select().where(Order_.status.eq(PAID)).aggregate(Order_.total.sum())}. Empty
+     * when the aggregate is null, as every aggregate but {@code count} is over no rows.
+     */
+    public <T> Optional<T> aggregate(Aggregate<E, T> aggregate) {
+        if (!orders.isEmpty() || limit != null || offset > 0) {
+            throw new IllegalStateException("aggregate(" + aggregate + ") reads one value over every matching row, so"
+                + " remove orderBy(...), limit() and offset().");
+        }
+        List<Object> params = new ArrayList<>();
+        String sql = "select " + render(aggregate) + " as value" + from(relations(List.of(aggregate)), params);
+        List<T> rows = db.query(sql, row -> aggregate.read(row, "value"), params.toArray());
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.getFirst());
+    }
+
+    /**
      * Deletes the matching rows and returns how many. Needs a {@link #where}: to empty a table,
      * write the SQL yourself. With {@link DeletedAt}, marks live rows deleted instead.
      */
@@ -310,6 +335,64 @@ public final class Select<E> {
             return db.update("update " + model.table() + " set " + model.deletedColumn() + " = now()" + rows, params.toArray());
         }
         return db.update("delete from " + model.table() + rows, params.toArray());
+    }
+
+    // ------------------------------------------------------------------ for Projection
+
+    Db db() {
+        return db;
+    }
+
+    TableModel<E> model() {
+        return model;
+    }
+
+    /** An expression's SQL, with its columns qualified once there are joins. */
+    String render(Expression<E, ?> expression) {
+        StringBuilder out = new StringBuilder();
+        for (Object part : expression.parts()) {
+            out.append(part instanceof Condition.Col c ? column(c) : (String) part);
+        }
+        return out.toString();
+    }
+
+    /** A condition's SQL, with its columns qualified once there are joins; its params are the caller's to add. */
+    String condition(Condition<E> condition) {
+        return condition.render(this::column);
+    }
+
+    /** The relations whose columns {@code expressions} read. */
+    static <E> Set<Relation<?, ?>> relations(List<? extends Expression<E, ?>> expressions) {
+        Set<Relation<?, ?>> out = new LinkedHashSet<>();
+        for (Expression<E, ?> e : expressions) {
+            for (Object part : e.parts()) {
+                if (part instanceof Condition.Col c && c.via() != null) {
+                    out.add(c.via());
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * {@code from}, the joins and {@code where}, for a select that reads the columns of
+     * {@code read}: a to-many join it reads is joined straight, so each related row is a row, as
+     * SQL does; one it only filters by goes through {@code id in (...)}, so root rows don't repeat.
+     */
+    String from(Set<Relation<?, ?>> read, List<Object> params) {
+        List<Join<E>> many = joins.stream().filter(j -> !j.relation().single()).toList();
+        Join<E> straight = many.stream().filter(j -> read.contains(j.relation())).findFirst().orElse(null);
+        if (straight == null) {
+            return " from " + model.table() + filtered(where, params);
+        }
+        for (Join<E> other : many) {
+            if (other != straight) {
+                throw new IllegalStateException("This select reads " + straight.relation() + " and also joins "
+                    + other.relation() + ": each " + straight.relation() + " row would repeat once per "
+                    + other.relation() + " row, and totals would count it again. Run them as two selects.");
+            }
+        }
+        return " from " + model.table() + joinSql(joins, params) + whereSql(where, params);
     }
 
     // ------------------------------------------------------------------ SQL
@@ -331,7 +414,7 @@ public final class Select<E> {
     }
 
     /** A column of the root table: qualified by the table once there are joins. */
-    private String root(String column) {
+    String root(String column) {
         return joins.isEmpty() ? column : model.table() + "." + column;
     }
 

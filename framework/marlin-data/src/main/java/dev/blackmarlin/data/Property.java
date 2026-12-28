@@ -1,5 +1,7 @@
 package dev.blackmarlin.data;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -17,8 +19,17 @@ import java.util.function.Function;
  *
  * <p>A {@link Relation}'s properties, such as {@code Order_.customer.country}, are properties of
  * {@code E} too: they name a column of the joined table.
+ *
+ * <p>{@link #count()}, {@link #min()} and {@link #max()} aggregate the column, for a grouped
+ * {@link Projection}; {@link NumberProperty} adds {@code sum()} and {@code avg()}.
  */
-public class Property<E, T> {
+public non-sealed class Property<E, T> extends Expression<E, T> {
+
+    /** Reads a column from a result set by its label, as generated row mappers do. */
+    @FunctionalInterface
+    public interface Reader<T> {
+        T read(ResultSet row, String label) throws SQLException;
+    }
 
     private final Relation<E, ?> via;
     private final String name;
@@ -27,6 +38,7 @@ public class Property<E, T> {
     private final Function<E, T> getter;
     private final Function<String, T> parser;
     private final Function<? super T, ?> binder;
+    private final Reader<T> reader;
 
     /**
      * @param name    the record component, such as {@code createdAt}
@@ -49,6 +61,33 @@ public class Property<E, T> {
      */
     public Property(String name, String column, String sqlType, Function<E, T> getter, Function<String, T> parser,
                     Function<? super T, ?> binder) {
+        this(name, column, sqlType, getter, parser, binder, null);
+    }
+
+    /**
+     * @param name    the record component, such as {@code createdAt}
+     * @param column  the column, such as {@code created_at}
+     * @param sqlType the column type for arrays, such as {@code timestamptz}
+     * @param getter  reads the value from a row
+     * @param parser  reads the value back from its text, for keyset cursors
+     * @param reader  reads the column from a result set, for {@link #min()} and {@link #max()}
+     */
+    public Property(String name, String column, String sqlType, Function<E, T> getter, Function<String, T> parser,
+                    Reader<T> reader) {
+        this(name, column, sqlType, getter, parser, Function.identity(), reader);
+    }
+
+    /**
+     * @param name    the record component, such as {@code status}
+     * @param column  the column, such as {@code status}
+     * @param sqlType the column type for arrays, such as {@code text}
+     * @param getter  reads the value from a row
+     * @param parser  reads the value back from its text, for keyset cursors
+     * @param binder  what is sent for a value, such as a {@link Stored} enum's code
+     * @param reader  reads the column from a result set, for {@link #min()} and {@link #max()}
+     */
+    public Property(String name, String column, String sqlType, Function<E, T> getter, Function<String, T> parser,
+                    Function<? super T, ?> binder, Reader<T> reader) {
         this.via = null;
         this.name = name;
         this.column = column;
@@ -56,11 +95,12 @@ public class Property<E, T> {
         this.getter = getter;
         this.parser = parser;
         this.binder = binder;
+        this.reader = reader;
     }
 
     /** A joined table's property, which has no getter: {@code via} names the relation. */
     Property(Relation<E, ?> via, String name, String column, String sqlType, Function<String, T> parser,
-             Function<? super T, ?> binder) {
+             Function<? super T, ?> binder, Reader<T> reader) {
         this.via = via;
         this.name = name;
         this.column = column;
@@ -68,6 +108,7 @@ public class Property<E, T> {
         this.getter = null;
         this.parser = parser;
         this.binder = binder;
+        this.reader = reader;
     }
 
     /** The relation whose table holds the column, or {@code null} for the entity's own. */
@@ -120,28 +161,19 @@ public class Property<E, T> {
         return value instanceof Enum<?> e ? e.name() : value.toString();
     }
 
-    public Condition<E> eq(T value) {
-        return compare("=", bind(value));
+    @Override
+    List<Object> parts() {
+        return List.of(col());
     }
 
-    public Condition<E> ne(T value) {
-        return compare("<>", bind(value));
+    @Override
+    Object bindValue(T value) {
+        return bind(value);
     }
 
-    public Condition<E> gt(T value) {
-        return compare(">", bind(value));
-    }
-
-    public Condition<E> ge(T value) {
-        return compare(">=", bind(value));
-    }
-
-    public Condition<E> lt(T value) {
-        return compare("<", bind(value));
-    }
-
-    public Condition<E> le(T value) {
-        return compare("<=", bind(value));
+    @Override
+    boolean aggregate() {
+        return false;
     }
 
     public Condition<E> between(T low, T high) {
@@ -170,16 +202,29 @@ public class Property<E, T> {
         return Condition.of(List.of(col(), " is not null"), List.of());
     }
 
-    public Ordering<E> asc() {
-        return new Ordering<>(this, false);
+    /** How many rows have a value here (not null). */
+    public Aggregate<E, Long> count() {
+        return new Aggregate<>("count", false, this, Columns::longValue, v -> v);
     }
 
-    public Ordering<E> desc() {
-        return new Ordering<>(this, true);
+    /** How many different values there are, nulls left out. */
+    public Aggregate<E, Long> countDistinct() {
+        return new Aggregate<>("count", true, this, Columns::longValue, v -> v);
     }
 
+    /** The smallest value; null over no rows. */
+    public Aggregate<E, T> min() {
+        return new Aggregate<>("min", false, this, reader, this::bind);
+    }
+
+    /** The largest value; null over no rows. */
+    public Aggregate<E, T> max() {
+        return new Aggregate<>("max", false, this, reader, this::bind);
+    }
+
+    @Override
     protected Condition<E> compare(String operator, Object value) {
-        return Condition.of(List.of(col(), " " + operator + " ?"), List.of(required(value)));
+        return super.compare(operator, required(value));
     }
 
     private Object required(Object value) {

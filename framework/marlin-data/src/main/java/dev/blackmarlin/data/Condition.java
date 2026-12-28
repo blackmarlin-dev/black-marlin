@@ -17,11 +17,13 @@ import java.util.function.Function;
  * step: {@code if (status != null) where = where.and(Order_.status.eq(status));}.
  *
  * <p>The columns stay references until the query renders them: unqualified on one table, and
- * qualified by the table or the join's alias once a {@link Select} has joins.
+ * qualified by the table or the join's alias once a {@link Select} has joins. A condition on an
+ * aggregate, such as {@code Order_.total.sum().gt(min)}, goes in a grouped
+ * {@link Projection}'s {@code having}.
  */
 public final class Condition<E> {
 
-    private static final Condition<?> ALWAYS = new Condition<>(List.of(), List.of(), true);
+    private static final Condition<?> ALWAYS = new Condition<>(List.of(), List.of(), true, null);
 
     /** A column a condition names: the root table's ({@code via} null) or a joined relation's. */
     record Col(Relation<?, ?> via, String column, String name) {
@@ -36,6 +38,8 @@ public final class Condition<E> {
     private final List<Object> parts;
     private final List<Object> params;
     private final boolean always;
+    /** The first aggregate this compares, such as {@code total.sum()}, or {@code null}. */
+    private final String aggregate;
 
     /**
      * A condition written as SQL, with {@code ?} for each value, on the root table's columns:
@@ -45,18 +49,29 @@ public final class Condition<E> {
      * @param params the values for its {@code ?}s, in order
      */
     public Condition(String sql, List<Object> params) {
-        this(sql == null ? List.of() : List.of(sql), params, sql == null);
+        this(sql == null ? List.of() : List.of(sql), params, sql == null, null);
     }
 
-    private Condition(List<Object> parts, List<Object> params, boolean always) {
+    private Condition(List<Object> parts, List<Object> params, boolean always, String aggregate) {
         this.parts = List.copyOf(parts);
         this.params = params == null ? List.of() : java.util.Collections.unmodifiableList(new ArrayList<>(params));
         this.always = always;
+        this.aggregate = aggregate;
     }
 
     /** A condition from SQL text and column references, such as {@code [col, " = ?"]}. */
     static <E> Condition<E> of(List<Object> parts, List<Object> params) {
-        return new Condition<>(parts, params, false);
+        return new Condition<>(parts, params, false, null);
+    }
+
+    /** As above; {@code aggregate} names the aggregate it compares, or is {@code null}. */
+    static <E> Condition<E> of(List<Object> parts, List<Object> params, String aggregate) {
+        return new Condition<>(parts, params, false, aggregate);
+    }
+
+    /** The first aggregate this compares, such as {@code total.sum()}, or {@code null}: only having takes those. */
+    String aggregate() {
+        return aggregate;
     }
 
     /** The condition every row meets. */
@@ -132,7 +147,7 @@ public final class Condition<E> {
         out.add("not (");
         out.addAll(parts);
         out.add(")");
-        return new Condition<>(out, params, false);
+        return new Condition<>(out, params, false, aggregate);
     }
 
     /** Every condition in {@code conditions}; {@link #always()} when there are none. */
@@ -160,7 +175,7 @@ public final class Condition<E> {
         all.add(")");
         List<Object> values = new ArrayList<>(params);
         values.addAll(other.params);
-        return new Condition<>(all, values, false);
+        return new Condition<>(all, values, false, aggregate != null ? aggregate : other.aggregate);
     }
 
     @Override
