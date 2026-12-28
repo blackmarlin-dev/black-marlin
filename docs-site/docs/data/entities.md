@@ -85,7 +85,9 @@ public record Order(
 Column types: `String`, `UUID`, numbers and their boxes, `boolean`, `BigDecimal`, `Instant`,
 `OffsetDateTime`, `LocalDate`, `LocalDateTime`, `LocalTime`, `byte[]`, enums (stored by name as
 text, or [as codes](#enums-stored-as-codes)), and `List` of `String`, `UUID`, `Integer` or `Long`
-(Postgres arrays). Anything else fails the build and suggests `@Json`.
+(Postgres arrays). With [marlin-money](../techniques/money.md#storing-money), an
+`@InCurrency("NGN") Money` is a `numeric` column and a `Currency` its code. Anything else fails
+the build and suggests `@Json`.
 
 ### Column sizes and rules
 

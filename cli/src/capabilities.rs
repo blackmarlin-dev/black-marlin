@@ -201,8 +201,8 @@ const CAPABILITIES: &[Capability] = &[
                for a payment provider's kobo or cents. Amounts of two currencies don't mix, and anything that makes more decimals \
                than the currency has takes a RoundingMode; split(3) and allocate(70, 30) never lose a minor unit. In JSON the amount \
                is a string. In request bodies, @Positive, @MinMoney(\"0.01\"), @Currencies({\"NGN\", \"USD\"}) and \
-               @InCurrency(\"NGN\") check it. Storing Money in tables comes with ADR 0083's phase 2; until then keep a BigDecimal \
-               column and a currency column.",
+               @InCurrency(\"NGN\") check it. In a @Table record, @InCurrency(\"NGN\") Money is one numeric column and a Currency \
+               its code; field lists take total:money(NGN) and currency.",
     },
     Capability {
         name: "redis",

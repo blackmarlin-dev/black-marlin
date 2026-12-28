@@ -690,7 +690,7 @@ class SchemaCheckTest {
             .assertError("@Column(length = 12) on Order.total goes on a String, but it's BigDecimal.",
                 "use precision and scale for a BigDecimal.");
         compile(project, ORDER.replace("String customerEmail,", "@Column(precision = 10) String customerEmail,"))
-            .assertError("@Column precision and scale on Order.customerEmail go on a BigDecimal, but it's String.",
+            .assertError("@Column precision and scale on Order.customerEmail go on a BigDecimal or Money, but it's String.",
                 "use length for a String.");
         compile(project, ORDER.replace("String customerEmail,", "@Column(length = 0) String customerEmail,"))
             .assertError("@Column(length = 0) on Order.customerEmail can't hold any text. Use 1 or more.");

@@ -70,7 +70,10 @@ A field is `name:type`, then modifiers. The name becomes camelCase, so `created_
 | `string`, `string(80)` | `String`, with `@Size(max = 80)` in requests | `varchar(255)`, `varchar(80)` |
 | `text` | `String` | `text` |
 | `int`, `long`, `double` | `int`, `long`, `double`; `Integer` and so on with `?` | `integer`, `bigint`, `double precision` |
-| `decimal`, `money` | `BigDecimal` | `numeric(19, 4)` |
+| `decimal` | `BigDecimal` | `numeric(19, 4)` |
+| `money(NGN)` | `@InCurrency("NGN") Money` ([marlin-money](../techniques/money.md#storing-money)) | `numeric(19, 2)`, the currency's decimals |
+| `money` | `Money`, in requests, events and documents; a table needs a currency | — |
+| `currency` | `Currency` | `varchar(12)` |
 | `bool` | `boolean` | `boolean` |
 | `instant`, `date`, `time` | `Instant`, `LocalDate`, `LocalTime` | `timestamp with time zone`, `date`, `time` |
 | `duration` | `Duration`; not in tables or documents | — |
@@ -226,9 +229,10 @@ writes the controller test; `./gradlew test` runs it against Postgres in Docker.
 ```text
 error: amount: `decmal` isn't a short type, a Java type or a class in this
   app. Did you mean decimal? Short types: uuid, string, text, int, long,
-  double, decimal, money, bool, instant, date, time, duration, email, url,
-  json, bytes, list, set, map, enum, ref. `marlin g entity --types` lists
-  them; --allow-missing writes a class the app doesn't have yet.
+  double, decimal, money, currency, bool, instant, date, time, duration,
+  email, url, json, bytes, list, set, map, enum, ref. `marlin g entity
+  --types` lists them; --allow-missing writes a class the app doesn't have
+  yet.
 ```
 
 **A name that's a reserved word in SQL**, which a column can't be:

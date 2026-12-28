@@ -643,6 +643,7 @@ public final class MarlinApp {
             ConfigCheck.passed(config, container);
             return null;
         }
+        dev.blackmarlin.core.json.Json.bigDecimalsAsStrings(config.getBoolean("marlin.json.big-decimal-as-string", false));
         for (Feature feature : ServiceLoader.load(Feature.class)) {
             if (training) {
                 AotTraining.install(feature, this);

@@ -285,6 +285,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final List<String> routeJson = new ArrayList<>();
     /** Cache tags (ADR 0043): those GET routes read, and the first route that changes each. */
     private final Set<String> readTags = new HashSet<>();
+    /** Request body records already checked for double money, so a record in several routes warns once. */
+    private final Set<String> floatWarned = new HashSet<>();
     private final Map<String, Element> changedTags = new LinkedHashMap<>();
     private final Map<String, String> schemaJson = new TreeMap<>();
     // Enum constants by enum, and public methods by provider class: for `marlin g test` and OpenAPI.
@@ -2196,6 +2198,10 @@ public final class MarlinProcessor extends AbstractProcessor {
                     } else if (body != null) {
                         expr = ctxVar + ".body(" + literal + ")";
                         bodyType = erasureOrPrimitive(type);
+                        if (processingEnv.getTypeUtils().asElement(type) instanceof TypeElement record
+                            && record.getKind() == ElementKind.RECORD && floatWarned.add(record.getQualifiedName().toString())) {
+                            MoneyTypes.warnFloats(processingEnv, record);
+                        }
                         collectSchema(type);
                         if (!constraints.isEmpty()) {
                             fail(parameter, "Put constraints on the fields of " + simple(bodyType) + ", not on the @Body parameter."

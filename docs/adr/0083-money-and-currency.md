@@ -1,6 +1,6 @@
 # 0083. Money and Currency in `marlin-money`, and column rules on `@Column`
 
-**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
+**Status:** Built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0033](0033-typescript-client.md), [0047](0047-mongodb-in-marlin-mongo.md), [0048](0048-one-database-of-each-kind.md)
 
 ## Context
 Fintech apps are a large share of what Marlin will be used for: payments, wallets, lending,
@@ -279,3 +279,32 @@ places, since these rules don't need storage. Differences from the decision abov
 - **`marlin g entity --from-table`** reads `character varying(n)` as `string(n)`.
 - **Not built:** `updatable = false` has no schema check, as planned. A `columnDefinition`'s
   default, constraints and collation aren't compared; only its type is.
+
+## Phase 3 as built (2026-12-28)
+Storage, in a smaller form than section 7, chosen so nothing built now has to be rewritten when
+the rest arrives:
+
+- **`@InCurrency("NGN") Money` is one `numeric` column**, as section 7 decides, read and written
+  through `MoneyColumns` in marlin-money, so marlin-data doesn't depend on marlin-money. A draft
+  writes `numeric(19, s)` with the ISO currency's decimals; the schema check fails a `numeric(p,s)`
+  with fewer decimals than the currency, and `@Column(scale = ...)` below them.
+- **A `Currency` component is a text column** holding the code (`varchar(12)` in drafts and field
+  lists).
+- **Money without `@InCurrency` in a table fails the build**, naming two fixes: `@InCurrency`, or
+  `BigDecimal totalAmount` and `Currency totalCurrency`. Those two components use the columns
+  `total_amount` and `total_currency`, the ones section 7's two-column Money will use, so moving
+  to it later needs no migration.
+- **Finders and `@Query`** take Money in the component's currency and throw `CurrencyMismatch`
+  for another; a `@Query` Money parameter needs `@InCurrency` or `.amount()`.
+- **MongoDB** stores an `@InCurrency` amount as a bare `Decimal128` and other Money as
+  `{amount, currency}`, which the validator requires. Greater and less than on Money without
+  `@InCurrency` fail the build.
+- **The floating-point warning** (section 8) covers `@Table` and `@Document` records and request
+  bodies, once per record.
+- **`marlin.json.big-decimal-as-string`** writes every plain `BigDecimal` as a string; OpenAPI
+  says `string` with `format: decimal`, and the TypeScript client `string`. Reading accepts both.
+- **Field lists**: `money(NGN)` is `@InCurrency("NGN") Money`; a bare `money` is `Money` in
+  requests, events and documents, and an error in a table; `currency` is `Currency`. They need
+  marlin-money in the build, and say to run `marlin add money` when it's missing.
+- **After launch:** a Money component as two columns without `@InCurrency`, and finders that sum
+  Money (`Map<Currency, Money>`). Both add to what's here; neither changes it.

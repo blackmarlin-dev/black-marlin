@@ -464,6 +464,7 @@ final class RepositoryGenerator {
                 + " orders or sales.orders.");
             return null;
         }
+        MoneyTypes.warnFloats(env, type);
         List<Prop> props = new ArrayList<>();
         boolean ok = true;
         Set<String> columns = new HashSet<>();
@@ -616,6 +617,25 @@ final class RepositoryGenerator {
 
     /** How a type is read and written, or null after reporting that it isn't supported. */
     private Codec codec(TypeMirror type, boolean json, String where, Element element, BiConsumer<Element, String> fail) {
+        return codec(type, json, where, element, element, fail);
+    }
+
+    /** Like the other, with {@code annotated} the component that may carry {@code @InCurrency}. */
+    private Codec codec(TypeMirror type, boolean json, String where, Element element, Element annotated,
+                        BiConsumer<Element, String> fail) {
+        if (!json && MoneyTypes.isMoney(type)) {
+            String code = MoneyTypes.inCurrency(annotated);
+            if (code == null) {
+                fail.accept(element, MoneyTypes.needsCurrency(where, annotated.getSimpleName().toString()));
+                return null;
+            }
+            if (!MoneyTypes.validCode(code)) {
+                fail.accept(element, "@InCurrency(" + q(code) + ") on " + where + " isn't a currency code. Write it in"
+                    + " capitals, such as \"NGN\".");
+                return null;
+            }
+            return moneyCodec(code);
+        }
         if (json) {
             if (type instanceof DeclaredType declared && declared.getTypeArguments().isEmpty()) {
                 return new Codec("dev.blackmarlin.data.Columns.json(row, %c, " + type + ".class)",
@@ -636,6 +656,13 @@ final class RepositoryGenerator {
                 + " or mark it @Json to store it as jsonb.");
         }
         return codec;
+    }
+
+    /** An {@code @InCurrency} Money component: its amount in one numeric column. */
+    private static Codec moneyCodec(String code) {
+        String c = q(code);
+        return new Codec(MoneyTypes.COLUMNS + ".money(row.getBigDecimal(%c), " + c + ")",
+            MoneyTypes.COLUMNS + ".amount(%v, " + c + ")", "numeric", MoneyTypes.COLUMNS + ".amounts(%v, " + c + ")");
     }
 
     private Codec plainCodec(TypeMirror type) {
@@ -693,6 +720,8 @@ final class RepositoryGenerator {
                 "dev.blackmarlin.data.Sql.array(\"" + sqlType + "\", %v)", null);
         }
         return switch (name) {
+            case MoneyTypes.CURRENCY -> new Codec(MoneyTypes.COLUMNS + ".currency(row.getString(%c))",
+                MoneyTypes.COLUMNS + ".code(%v)", "text", MoneyTypes.COLUMNS + ".codes(%v)");
             case "java.lang.String" -> new Codec("row.getString(%c)", "%v", "text");
             case "java.util.UUID" -> new Codec("row.getObject(%c, java.util.UUID.class)", "%v", "uuid");
             case "java.lang.Integer" -> new Codec("dev.blackmarlin.data.Columns.integer(row, %c)", "%v", "integer");
@@ -2519,6 +2548,12 @@ final class RepositoryGenerator {
                 if (stored.isPresent() && !storedEnums.ensure(stored.get(), p, fail)) {
                     return false;
                 }
+                if ((MoneyTypes.isMoney(p.asType()) || MoneyTypes.isMoney(storedType)) && MoneyTypes.inCurrency(p) == null) {
+                    fail.accept(p, "@Query on " + name + " binds Money " + n + ", but a column holds an amount in one"
+                        + " currency. Add @InCurrency(\"NGN\") (with your currency) to the parameter, or pass "
+                        + n + ".amount() as a BigDecimal.");
+                    return false;
+                }
                 args.add(bindParam(p));
                 described.add(new SchemaCheck.Param(n, sentType(p.asType()), !p.asType().getKind().isPrimitive()));
             }
@@ -2689,7 +2724,8 @@ final class RepositoryGenerator {
                             + " their columns. Return " + e.simple() + " from the query, or a result shape that starts with it.");
                         return null;
                     }
-                    Codec codec = codec(c.asType(), has(c, D + "Json"), record.getSimpleName() + "." + c.getSimpleName(), m, fail);
+                    Codec codec = codec(c.asType(), has(c, D + "Json"), record.getSimpleName() + "." + c.getSimpleName(), m, c,
+                        fail);
                     if (codec == null) {
                         return null;
                     }
@@ -2756,7 +2792,8 @@ final class RepositoryGenerator {
                 case "java.lang.Double" -> "double precision";
                 case "java.lang.Float" -> "real";
                 case "java.lang.Boolean" -> "boolean";
-                case "java.math.BigDecimal" -> "numeric";
+                case "java.math.BigDecimal", MoneyTypes.MONEY -> "numeric";
+                case MoneyTypes.CURRENCY -> "character varying";
                 case "java.util.UUID" -> "uuid";
                 case "java.time.Instant", "java.time.OffsetDateTime" -> "timestamp with time zone";
                 case "java.time.LocalDate" -> "date";
@@ -2769,6 +2806,12 @@ final class RepositoryGenerator {
         private String bindParam(VariableElement p) {
             TypeMirror type = p.asType();
             TypeMirror item = collectionItem(type);
+            String money = MoneyTypes.inCurrency(p);
+            if (money != null && MoneyTypes.isMoney(item == null ? type : item)) {
+                Codec codec = moneyCodec(money);
+                return item == null ? codec.write(p.getSimpleName().toString())
+                    : "dev.blackmarlin.data.Sql.array(\"numeric\", " + codec.list(p.getSimpleName().toString()) + ")";
+            }
             if (item != null) {
                 Codec codec = plainCodec(item);
                 if (codec != null && codec.sqlType() != null) {
@@ -2778,6 +2821,9 @@ final class RepositoryGenerator {
             Optional<StoredEnums.Info> stored = StoredEnums.info(env, type);
             if (stored.isPresent()) {
                 return stored.get().mapping() + ".code(" + p.getSimpleName() + ")";
+            }
+            if (MoneyTypes.isCurrency(type)) {
+                return MoneyTypes.COLUMNS + ".code(" + p.getSimpleName() + ")";
             }
             return p.getSimpleName().toString();
         }
@@ -2943,9 +2989,8 @@ final class RepositoryGenerator {
                     .append(type).append(sums == null ? "" : ", " + sums[0] + ", " + sums[1]).append("> ").append(p.name())
                     .append(" =\n        new dev.blackmarlin.data.").append(kind).append("<>(").append(q(p.name()))
                     .append(", ").append(q(p.column())).append(", ").append(q(p.codec().sqlType())).append(", ")
-                    .append(getter).append(", ").append(parser(p.type()));
-                StoredEnums.info(env, p.type()).ifPresent(info -> s.append(", ").append(info.mapping()).append("::code"));
-                s.append(",\n            ").append(reader(p.type())).append(");\n");
+                    .append(getter).append(", ").append(parser(p)).append(binder(p));
+                s.append(",\n            ").append(reader(p)).append(");\n");
             }
             names.add(p.name());
         }
@@ -3010,9 +3055,8 @@ final class RepositoryGenerator {
                     .append(e.qualified()).append(", ").append(value).append(sums == null ? "" : ", " + sums[0] + ", " + sums[1])
                     .append("> ").append(p.name()).append(" =\n            ").append(sums == null ? "property(" : "number(")
                     .append(q(p.name())).append(", ").append(q(p.column())).append(", ").append(q(p.codec().sqlType()))
-                    .append(", ").append(parser(p.type()));
-                StoredEnums.info(env, p.type()).ifPresent(info -> s.append(", ").append(info.mapping()).append("::code"));
-                s.append(",\n                ").append(reader(p.type())).append(");\n");
+                    .append(", ").append(parser(p)).append(binder(p));
+                s.append(",\n                ").append(reader(p)).append(");\n");
             }
         }
         String tenant = t.tenant() == null ? "null" : "s -> " + switch (t.tenant().type().toString()) {
@@ -3039,6 +3083,27 @@ final class RepositoryGenerator {
         };
     }
 
+    /** Reads a property's value back from {@code Property.text}, for keyset cursors. */
+    private String parser(Prop p) {
+        return MoneyTypes.isMoney(p.type())
+            ? "s -> " + MoneyTypes.COLUMNS + ".parse(s, " + q(MoneyTypes.inCurrency(p.element())) + ")" : parser(p.type());
+    }
+
+    /** {@code , binder} when a property sends something other than its value: a code, or an amount. */
+    private String binder(Prop p) {
+        if (MoneyTypes.isMoney(p.type())) {
+            return ", v -> " + MoneyTypes.COLUMNS + ".amount(v, " + q(MoneyTypes.inCurrency(p.element())) + ")";
+        }
+        if (MoneyTypes.isCurrency(p.type())) {
+            return ", " + MoneyTypes.COLUMNS + "::code";
+        }
+        return StoredEnums.info(env, p.type()).map(info -> ", " + info.mapping() + "::code").orElse("");
+    }
+
+    private String reader(Prop p) {
+        return MoneyTypes.isMoney(p.type()) ? "(row, c) -> " + p.codec().read("c") : reader(p.type());
+    }
+
     /** A {@code Property.Reader} for a column, reading SQL null as null: {@code (row, c) -> ...}. */
     private String reader(TypeMirror type) {
         TypeMirror boxed = boxed(type);
@@ -3060,6 +3125,7 @@ final class RepositoryGenerator {
         }
         return switch (boxed(type).toString()) {
             case "java.util.UUID" -> "java.util.UUID::fromString";
+            case MoneyTypes.CURRENCY -> "dev.blackmarlin.money.Currency::of";
             case "java.lang.Integer" -> "Integer::valueOf";
             case "java.lang.Long" -> "Long::valueOf";
             case "java.lang.Short" -> "Short::valueOf";

@@ -176,4 +176,22 @@ class JsonTest {
         assertTrue(message.startsWith("Cannot write dev.blackmarlin.core.json.JsonTest$Broken as JSON"), message);
         assertTrue(message.contains("Return a record, map, list or simple value"), message);
     }
+
+    record Price(java.math.BigDecimal amount) {
+    }
+
+    @Test
+    void bigDecimalsAreNumbersUnlessTheAppAsksForStrings() {
+        Price price = new Price(new java.math.BigDecimal("1250.50"));
+        assertEquals("{\"amount\":1250.50}", Json.write(price));
+        try {
+            Json.bigDecimalsAsStrings(true);
+            assertEquals("{\"amount\":\"1250.50\"}", Json.write(price));
+            assertEquals("{\"amount\":\"1250.50\"}", Json.writeOutgoing(price));
+            assertEquals(price, Json.read("{\"amount\":\"1250.50\"}", Price.class));
+            assertEquals(price, Json.read("{\"amount\":1250.50}", Price.class));
+        } finally {
+            Json.bigDecimalsAsStrings(false);
+        }
+    }
 }

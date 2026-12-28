@@ -3,6 +3,7 @@ description = "marlin-mongo on a real MongoDB replica set: generated codecs, rep
 dependencies {
     testAnnotationProcessor(project(":framework:marlin-processor"))
     testImplementation(project(":framework:marlin-mongo"))
+    testImplementation(project(":framework:marlin-money"))
     testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(project(":framework:marlin-testing"))

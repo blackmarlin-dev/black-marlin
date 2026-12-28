@@ -91,10 +91,10 @@ record ColumnRules(String name, boolean nullable, boolean unique, int length, in
         Map<String, Object> explicit = new java.util.HashMap<>();
         mirror.getElementValues().forEach((k, val) -> explicit.put(k.getSimpleName().toString(), val.getValue()));
         ColumnRules r = of(env, component);
-        String shown = type.toString().replace("java.lang.", "").replace("java.math.", "");
+        String shown = type.toString().replace("java.lang.", "").replace("java.math.", "").replace("dev.blackmarlin.money.", "");
         String erased = env.getTypeUtils().erasure(type).toString();
         boolean text = erased.equals("java.lang.String");
-        boolean decimal = erased.equals("java.math.BigDecimal");
+        boolean decimal = erased.equals("java.math.BigDecimal") || erased.equals(MoneyTypes.MONEY);
         if (explicit.containsKey("value") && explicit.containsKey("name")) {
             fail.accept(component, "@Column on " + where + " sets both value and name, which are the same thing. Keep one:"
                 + " @Column(name = \"" + r.name() + "\").");
@@ -111,7 +111,7 @@ record ColumnRules(String name, boolean nullable, boolean unique, int length, in
             return false;
         }
         if ((explicit.containsKey("precision") || explicit.containsKey("scale")) && !decimal) {
-            fail.accept(component, "@Column precision and scale on " + where + " go on a BigDecimal, but it's " + shown
+            fail.accept(component, "@Column precision and scale on " + where + " go on a BigDecimal or Money, but it's " + shown
                 + ". Remove them" + (text ? ", and use length for a String." : "."));
             return false;
         }
@@ -128,6 +128,13 @@ record ColumnRules(String name, boolean nullable, boolean unique, int length, in
             || r.scale() > r.precision())) {
             fail.accept(component, "@Column(precision = " + r.precision() + ", scale = " + r.scale() + ") on " + where
                 + " isn't a numeric Postgres can make. Use a precision of 1 to 1000 and a scale from 0 to the precision.");
+            return false;
+        }
+        String code = MoneyTypes.isMoney(type) ? MoneyTypes.inCurrency(component) : null;
+        int iso = code == null ? -1 : MoneyTypes.isoScale(code);
+        if (explicit.containsKey("precision") && iso > r.scale()) {
+            fail.accept(component, "@Column(precision = " + r.precision() + ", scale = " + r.scale() + ") on " + where
+                + " drops decimals " + code + " has: it has " + iso + ". Use scale = " + iso + " or more.");
             return false;
         }
         if (r.nullable() && type.getKind().isPrimitive()) {
