@@ -48,9 +48,26 @@ TypeORM's syntax.
   single quotes, numbers and Postgres functions such as `lower(...)` are left as they are.
 
 A string can't hold `;`, a comment, `?` or `$1`, or a name in double quotes, so a value can't
-change the SQL. The strings are read when the query runs, when every parameter is known. A
-mistake, such as a misspelt property or a missing parameter, fails then, and the message names
-the fix.
+change the SQL.
+
+The build checks the strings. Each must be a constant: a literal, or a `static final` string.
+For a chain written in one expression from `createQueryBuilder`, the build also checks:
+
+- each alias and property exists, and each relation a join names;
+- each `:name` has a value, each value is used, and the value has the property's type;
+- the terminal can return what the builder picks, such as `getMany()` after a `select` of values;
+- the record `getMany(...)` reads into has a component for each value or `...AndSelect`.
+
+A builder held in a variable, as in conditional queries, has its strings checked one call at a
+time, and the rest when it runs, with the same messages:
+
+```java
+var query = orders.createQueryBuilder("order");
+if (status != null) {
+    query.andWhere("order.status = :status", Map.of("status", status));
+}
+return query.getMany();
+```
 
 ## Conditions
 
@@ -233,49 +250,68 @@ From Spring Data, the typed [`select()`](queries.md#typed-queries) is the closer
 
 ## When it fails
 
+These fail the build:
+
 **A misspelt property**:
 
 ```text
-IllegalArgumentException: where("order.stauts = :s"): order.stauts isn't a
+OrderSearch.java:9: error: where("order.stauts = :s"): order.stauts isn't a
   property of Order. Did you mean order.status?
 ```
 
 **A parameter without a value**:
 
 ```text
-IllegalArgumentException: where("order.status = :status") uses :status, but it
-  has no value. Pass Map.of("status", ...) or setParameter("status", ...).
+OrderSearch.java:10: error: where("order.status = :status") uses :status, but
+  it has no value. Pass Map.of("status", ...) or setParameter("status", ...).
 ```
 
-**SQL in a string**:
+**A string built at runtime**:
 
 ```text
-IllegalArgumentException: where("order.reference = 'A'; drop table orders")
-  can't hold ; or a comment: it's one expression, with values in parameters.
+OrderSearch.java:11: error: orderBy() takes a constant string, so the build
+  can check it and no value can change the SQL. To sort by a request's field,
+  use the typed select().orderBy(Sort).
+```
+
+**A value of the wrong type**:
+
+```text
+OrderSearch.java:12: error: where("order.id = :id") gives :id a String, but
+  order.id holds UUID. Pass a UUID.
 ```
 
 **Joined rows with nowhere to go**:
 
 ```text
-IllegalStateException: leftJoinAndSelect loads book.chapters, but getMany()
-  returns Book, which has nowhere to put them. Name a record:
-  getMany(BookWithChapters.class), with a chapters component; or use leftJoin
-  to filter without loading.
+OrderSearch.java:13: error: leftJoinAndSelect loads book.chapters, but
+  getMany() returns Book, which has nowhere to put them. Name a record:
+  getMany(BookWithChapters.class), with a component named chapters; or use
+  leftJoin to filter without loading.
 ```
 
 **A selected property that isn't grouped**:
 
 ```text
-IllegalStateException: addSelect("order.reference") reads order.reference,
-  which isn't grouped or aggregated. Add addGroupBy("order.reference"), or
-  aggregate it, as in MAX(order.reference).
+OrderSearch.java:14: error: addSelect("order.reference") reads
+  order.reference, which isn't grouped or aggregated. Add
+  addGroupBy("order.reference"), or aggregate it, as in MAX(order.reference).
 ```
 
 **An update without a condition**:
 
 ```text
-IllegalStateException: update() without where(...) would change every Order.
-  Add a condition; to change every row, use the repository's update()...all().
+OrderSearch.java:16: error: update() without where(...) would change every
+  Order. Add a condition; to change every row, use the repository's
+  update()...all().
+```
+
+What the build can't see, such as a parameter set in another method, fails with the same
+message when the query runs, as do builds without the check (an IDE's own compiler, for one):
+
+```text
+IllegalArgumentException: where("order.reference = 'A'; drop table orders")
+  can't hold ; or a comment: it's one expression, with values in parameters.
 ```
 
 ## Related pages

@@ -210,3 +210,24 @@ it.
   either: the condition goes in `where` for an inner join.
 - Tests on Postgres in `tests/data` (`QueryBuilderTest`, and the tenant filter in `TenancyTest`);
   page "Query builder (TypeORM syntax)".
+
+## Phase 3 as built, so far (2026-12-28)
+- The build checks of section 3, in `BuilderChecks`, which `QueryChecks` runs: every string a
+  builder method takes is a constant (a literal, a `static final` string, or a sum of them), and
+  reads as the runtime reads it. A chain written in one expression from `createQueryBuilder` is
+  checked against the generated metamodel: aliases, properties and relations (with the closest
+  name); each `:name` has a value in a `Map.of(...)` or `setParameter`, each value is used, and
+  its type fits the property it's compared with (numbers compare across types); `:...names`
+  takes a collection; what each terminal can return; the record `getMany(...)` reads into, with a
+  component per selected value, or per `...AndSelect` join and the other way round; and updates
+  and deletes have a `where`, set properties `update()` doesn't keep, and soft-delete only
+  entities with `@DeletedAt`. A builder held in a variable has its strings checked per call.
+- The build and the runtime share `QueryTokens`: the tokenizer, the walk over its tokens, and
+  every message both give. marlin-processor can't depend on marlin-data, so it carries a copy;
+  `QueryTokensCopyTest` fails when the copies differ in more than the package line.
+- A column inside an aggregate, as in `count(user.id) > :n`, isn't what a value is compared with,
+  so `:n` is bound as given and isn't type-checked against `user.id`.
+- Not built yet: `marlin db sync` checking each chain against Postgres. It needs the plugin to
+  write a chain's SQL at build time, which means the table and column names and most of
+  `Select`'s rendering, then a pass through the CLI and `db/schema.json` as `@Query` has.
+

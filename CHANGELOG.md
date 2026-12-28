@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **createQueryBuilder mistakes fail the build (ADR 0086, phase 3):** the javac plugin checks
+  each builder chain written in one expression: constant strings, aliases, properties and
+  relations, parameters and their types, what the terminal returns, the record it reads into,
+  and updates without a `where`. The build and the runtime read the strings with one tokenizer
+  and give the same messages.
+
 - **A query builder with TypeORM's syntax (ADR 0086, phase 2):** every repository has
   `createQueryBuilder("order")`, with TypeORM's `where`, `andWhere`, `orWhere` and `Brackets`,
   `:name` and `:...names` parameters, `innerJoin`, `leftJoin` and their `...AndSelect` forms,
