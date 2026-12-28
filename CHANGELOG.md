@@ -5,6 +5,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Gateway routes from your apps (ADR 0066):** `marlin g app edge --features gateway
+  --routes-to all` (or `marlin add gateway --routes-to orders,catalog`) writes the gateway's
+  routes from the other apps' paths, methods and access, as config you can edit. Running it
+  again adds new routes and lists changed ones without touching yours. Gateway paths take
+  `{id}` and `*` segments, and a gateway refuses postgres, mongo and accounts.
 - **marlin-client on the same HTTP/1.1 client (ADR 0018):** `Http` and `@HttpClient` calls to
   `http://` addresses that go direct now run on the calling virtual thread, through the client
   marlin-gateway uses, instead of `java.net.http`'s hand-offs. Redirects, refused headers,

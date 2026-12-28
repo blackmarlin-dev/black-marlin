@@ -53,6 +53,7 @@ project other than the nearest folder upwards with a `marlin.yml`.
 | `marlin remove <capability>...` | Take a capability out again; `marlin remove <kind> <name>` [removes generated code](#removing-generated-code) |
 | `marlin add docker` / `kubernetes` / `github-actions` / `gitlab-ci` | Deployment files from the services the app uses ([deployment](../deployment/overview.md)); at a workspace's root, files for every app |
 | `marlin add deployment` | Makes the pipeline deploy: `develop` to dev, `staging` to staging, `main` to prod after approval; `--flow trunk` deploys main to staging and `v*` tags to prod ([deployments](../deployment/pipelines.md#deployments)) |
+| `marlin add gateway --routes-to all` | In a workspace: a [gateway](../microservices/gateway.md#routes-from-your-apps) with routes written from the other apps' paths and access; `--routes-to orders,billing` for some |
 | `marlin add publish` | In a workspace library: Maven publishing ([publish a library](../fundamentals/workspaces.md#publish-a-library)) |
 | `marlin scaffold --from <contract>` | Controllers, records, data resources and service stubs from an OpenAPI contract ([OpenAPI](../apis/openapi.md#scaffold-the-backend)) |
 | `marlin package <new.package>` | [Rename the base package](#renaming-the-base-package) |

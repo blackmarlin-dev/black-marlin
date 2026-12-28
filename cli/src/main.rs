@@ -16,6 +16,7 @@ mod deploy;
 mod deployment;
 mod doctor;
 mod fields;
+mod gateway_routes;
 mod generate;
 mod identity;
 mod java;
@@ -118,6 +119,10 @@ enum Command {
         /// For deployment: the branch prod follows (default main).
         #[arg(long, value_name = "BRANCH")]
         prod_branch: Option<String>,
+        /// For gateway, in a workspace: write its routes from these apps' routes and access, `all`
+        /// or `orders,payment`. Run it again after adding apps or endpoints to add their routes.
+        #[arg(long, value_name = "all|APPS")]
+        routes_to: Option<String>,
     },
 
     /// Remove capabilities added with `marlin add` (`marlin remove redis cache`), or code written by
@@ -588,7 +593,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             let project = project::Project::find(dir.as_deref())?;
             generate::run(&project, &args).map(Some)
         }
-        Command::Add { capabilities: names, dry_run, force, flow, dev_branch, staging_branch, prod_branch } => {
+        Command::Add { capabilities: names, dry_run, force, flow, dev_branch, staging_branch, prod_branch, routes_to } => {
+            if routes_to.is_some() && !names.iter().flat_map(|n| n.split(',')).any(|n| n.trim() == "gateway") {
+                anyhow::bail!("--routes-to is for `marlin add gateway --routes-to all` (or some apps, such as orders,payment).");
+            }
             let options = deployment::Options { flow, dev_branch, staging_branch, prod_branch };
             if options.given() {
                 if !names.iter().any(|n| n.trim() == "deployment") {
@@ -600,6 +608,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             // --project orders,payment: the same capabilities in each project named.
             let cwd = std::env::current_dir()?;
             if let Some(dirs) = dir.as_deref().map(|d| workspace::listed(d, &cwd)).transpose()?.flatten() {
+                if routes_to.is_some() {
+                    anyhow::bail!("--routes-to writes one gateway's routes: run it in the gateway's folder, or with --project apps/<gateway>.");
+                }
                 let names = capability_names(&names, check)?;
                 return each_project(&dirs, &cwd, "add", &names, |project| add_to_project(project, &names, force, dry_run)).map(Some);
             }
@@ -623,7 +634,17 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             }
             let project = project::Project::find(dir.as_deref())?;
             let names = deployment_last(capability_names(&names, check)?);
-            add_to_project(&project, &names, force, dry_run).map(Some)
+            let Some(selection) = routes_to else {
+                return add_to_project(&project, &names, force, dry_run).map(Some);
+            };
+            // Checked first, so a wrong app name changes nothing.
+            gateway_routes::check(&project, &selection)?;
+            let added = add_to_project(&project, &names, force, dry_run)?;
+            let routes = gateway_routes::write(&project, &selection, dry_run)?;
+            let json = serde_json::json!({ "added": added.json, "routes": routes.json });
+            Ok(Some(output::Output::new(json, format!("{}
+
+{}", added.text.trim_end(), routes.text))))
         }
         Command::Remove { capabilities: names, dry_run, path, force, yes, no_check } => {
             let code_only = "--path, --force, --yes and --no-check are for removing code, such as `marlin remove co OrdersController --force`; \
@@ -971,6 +992,7 @@ fn deployment_last(mut names: Vec<String>) -> Vec<String> {
 
 /// `marlin add` in one app or library.
 fn add_to_project(project: &project::Project, names: &[String], force: bool, dry_run: bool) -> anyhow::Result<Output> {
+    capabilities::gateway_keeps_no_state_together(names)?;
     each_capability(names, "add", "added", |name| {
         if deploy::is_target(name) {
             deploy::add(project, name, force, dry_run)

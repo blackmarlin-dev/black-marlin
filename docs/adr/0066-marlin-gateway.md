@@ -210,6 +210,35 @@ Phase 1 was built before launch (2026-12-28); the rest follow it.
   - `Http1Test` covers it against an upstream that answers with exact bytes, and `tests/fuzz`
     gains `Http1ResponsesFuzzTest.responses`, in CI and the nightly run.
 - **Left for later phases:** HTTP/2 upstreams, `Forwarded` and `traceparent`, load balancing by
-  least in flight, health-based rotation, retries, the circuit breaker, routes from the
-  workspace, live route reload, metrics per route, and joining the hostile-input suite in
-  `tests/engines`.
+  least in flight, health-based rotation, retries, the circuit breaker, live route reload,
+  metrics per route, and joining the hostile-input suite in `tests/engines`. Routes from the
+  workspace came next; see below.
+
+## Phase 2, part 1 as built: routes from the workspace (2026-12-29)
+
+GW2 is built in the CLI, as editable config rather than the `routes: from-workspace` setting
+the decision sketched. A route the gateway reads at startup from other apps' builds would change
+when they do, without review; written routes show up in a diff and can be changed by hand.
+
+- `marlin g app edge --features gateway --routes-to all|a,b`, or `marlin add gateway
+  --routes-to ...` for a gateway that exists, reads the chosen apps' `marlin-metadata.json`
+  (compiling an app whose metadata is missing or stale) and writes their routes into the
+  gateway's `application.yml`, between `# marlin:gateway-routes:start` and `:end`.
+- The apps' endpoints go into one tree of path segments. A subtree with one app and one access
+  becomes one `/**` route; elsewhere there is a route for each path and access, with its methods.
+  `to` is the app's service name, and paths aren't rewritten.
+- Access is what the gateway can check: `@Public`, `@Authenticated`, `@Roles` matching any one,
+  `@Permission` matching any one. Anything else (`match = ALL`, a rule class) becomes
+  `authenticated`, with a comment naming what the app still checks.
+- A path and method two apps share is left out and listed; so are `/health`, `/_marlin` and,
+  under `all`, other gateways.
+- Running it again adds what's new and never changes a route already there. It lists routes the
+  apps now describe differently, and routes with a `# from <app>` comment it no longer writes.
+- To take the apps' paths as they are, gateway paths gained segments with any value: `{name}` or
+  `*`, as in `/books/{id}/reviews`. At the first segment where two paths differ, fixed text wins.
+- A gateway keeps no data of its own: `marlin add`, `marlin new` and `marlin g app` refuse
+  postgres, mongo and accounts with a gateway, before writing anything, and name the two apps to
+  make instead.
+- **Still to come in phase 2:** `marlin routes --project edge`, the gateway's routes in
+  `marlin security diff`, load balancing and health, rate limits, retries and the circuit
+  breaker.
