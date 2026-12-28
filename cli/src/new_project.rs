@@ -130,6 +130,12 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         bail!("--auth-default makes routes need a signed-in caller, which needs sign-in. Add security to --features, \
                such as `--features security --auth-default`.");
     }
+    // Before anything is written, so a refused mix leaves no half-made app.
+    let mut asked = args.features.clone();
+    if args.db != "none" {
+        asked.push("postgres".into());
+    }
+    capabilities::gateway_keeps_no_state_together(&asked)?;
     let (prefix, placeholder) = crate::defaults::package_prefix();
     let placeholder = placeholder && args.package.is_none();
     let package = args.package.clone().unwrap_or_else(|| format!("{prefix}.{}", names::package_segment(&name)));

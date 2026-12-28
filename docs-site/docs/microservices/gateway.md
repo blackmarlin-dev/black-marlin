@@ -52,7 +52,7 @@ Each route under `marlin.gateway.routes.<name>` has these settings:
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
-| `path` | `/api/orders/**` for everything under a path, or an exact path such as `/status` | required |
+| `path` | An exact path such as `/status`, `/api/orders/**` for everything under a path, and `{id}` or `*` for a segment with any value, as in `/books/{id}/reviews` | required |
 | `methods` | The methods it takes, such as `[GET, POST]` | every method |
 | `to` | A URL, or a service name looked up as [service discovery](service-discovery.md) does | required |
 | `strip-prefix` | How many leading path segments to drop before sending | `0` |
@@ -60,8 +60,10 @@ Each route under `marlin.gateway.routes.<name>` has these settings:
 | `timeout` | How long the service has to start answering, and the longest pause in a streamed answer | `30s` |
 | `forward-authorization` | Whether the caller's `Authorization` header goes to the service | `true` |
 
-The most specific route wins: a longer path before a shorter one, and an exact path before
-`/**`. Two routes with the same path and methods stop the app, since one would never be used.
+The most specific route wins. Where two paths first differ, fixed text beats `{id}` or `*`, so
+`/books/mine` wins over `/books/{id}`. Then a longer path beats a shorter one, and an exact path
+beats `/**`. Two routes with the same path and methods stop the app, since one would never be
+used.
 
 A gateway route takes its paths before the app's own routes. `/health` and `/_marlin` always stay
 with the app.
@@ -84,6 +86,70 @@ marlin:
 
 Requests are spread over the instances. An instance that refuses connections is left out for
 `marlin.discovery.eject-for` (30 seconds by default).
+
+## Routes from your apps
+
+In a [workspace](../fundamentals/workspaces.md), the CLI can write the routes for you from the apps'
+controllers. It reads each app's paths, methods and access, so the gateway checks what the app
+checks:
+
+```bash
+marlin g app edge --features gateway,security --routes-to all
+```
+
+For a gateway you already have, run `marlin add gateway --routes-to all` in its folder.
+`--routes-to orders,catalog` takes only those apps. With a catalog app that has public reads and
+an editor-only `POST /books`, and an orders app whose routes all need a signed-in caller, it
+prints:
+
+```
+Added 6 gateway routes to src/main/resources/application.yml:
+  catalog-books-get         /books (GET) -> catalog, public
+  catalog-books-post        /books (POST) -> catalog, role EDITOR
+  catalog-books-id-get      /books/{id} (GET) -> catalog, public
+  catalog-books-id-delete   /books/{id} (DELETE) -> catalog, signed in
+  catalog-books-id-reviews  /books/{id}/reviews (GET) -> catalog, public
+  orders                    /orders/** -> orders, signed in
+```
+
+The routes are plain config, and you can change them like any other:
+
+```yaml
+# marlin:gateway-routes:start
+routes:
+  # from catalog: POST /books, role EDITOR
+  catalog-books-post:
+    path: /books
+    methods: [POST]
+    to: catalog
+    access:
+      roles: [EDITOR]
+  # from orders: GET /orders, signed in
+  orders:
+    path: /orders/**
+    to: orders
+    access: authenticated
+# marlin:gateway-routes:end
+```
+
+- Where every path under a prefix belongs to one app with one kind of access, that's one `/**`
+  route. Elsewhere there is a route for each path, with its methods.
+- `to` is the app's service name, and paths go to the app as they are. `marlin dev` at the
+  workspace's root tells the gateway where each app runs.
+- Access the gateway can't check, such as `@Roles(match = ALL)` or a rule class, becomes
+  `authenticated`, and the comment says what the app still checks.
+- A path and method that two apps both have, such as the `GET /hello` each new app starts with,
+  is left out and listed, since the gateway can't tell which app a call is for.
+- `/health` and `/_marlin` are left out, and so are other gateways, unless you name them.
+
+Run it again after the apps change. It adds what's new and leaves your routes as they are. It
+lists the routes the apps now describe differently, and the ones they no longer describe, for you
+to change or remove.
+
+A gateway keeps no data of its own, since every call passes through it and any instance should be
+able to take any call. So `marlin add` refuses postgres, mongo and accounts in a gateway, and a
+gateway in an app that has them. Put the data in the app that owns it, such as
+`marlin g app identity --features postgres,security,accounts`, and send its paths there.
 
 ## Access
 
@@ -262,6 +328,21 @@ The instance is then left out for `marlin.discovery.eject-for`, and requests go 
 
 A service that doesn't start answering within the route's `timeout` is answered 504, and the log
 names the timeout setting. A body over `marlin.gateway.max-body-size` is answered 413.
+
+A path segment that mixes text with a wildcard, such as `/books/id{id}`, stops the app:
+
+```
+marlin.gateway.routes.x.path is /books/id{id}, and its segment id{id} mixes
+  text with a wildcard. A segment is text, {name} or * for any one value, and
+  /** at the end takes the rest.
+```
+
+`marlin add gateway --routes-to` names an app the workspace doesn't have:
+
+```
+the workspace has no app billing. Its apps are catalog, orders; use
+  --routes-to all for every one.
+```
 
 An answer that isn't valid HTTP/1.1 is answered 502, and nothing of it reaches the caller. That
 includes an answer with both `Content-Length` and `Transfer-Encoding`, whose end a gateway and a

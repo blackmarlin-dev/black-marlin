@@ -314,6 +314,42 @@ class GatewayTest {
         assertEquals(URI.create("http://h:1/base/x?y=1"), GatewayRoute.target(URI.create("http://h:1/base/"), "/x", "y=1"));
     }
 
+    @Test
+    void segmentsCanTakeAnyValueAndFixedOnesWin() {
+        List<GatewayRoute> routes = GatewayRoute.fromConfig(routes("one", "/books/{id}", "mine", "/books/mine",
+            "reviews", "/books/*/reviews/**", "rest", "/books/**"));
+        java.util.function.Function<String, String> route = path -> routes.stream()
+            .filter(r -> r.matches(dev.blackmarlin.core.http.HttpMethod.GET, path)).findFirst().map(GatewayRoute::name)
+            .orElse("none");
+        assertEquals("mine", route.apply("/books/mine"));
+        assertEquals("one", route.apply("/books/7"));
+        assertEquals("one", route.apply("/books/7/"));
+        assertEquals("reviews", route.apply("/books/7/reviews"));
+        assertEquals("reviews", route.apply("/books/7/reviews/3"));
+        assertEquals("rest", route.apply("/books/7/pages"));
+        assertEquals("rest", route.apply("/books"));
+        assertEquals("none", route.apply("/authors/7"));
+
+        var e = assertThrows(ConfigException.class, () -> GatewayRoute.fromConfig(routes("x", "/books/id{id}")));
+        assertTrue(e.getMessage().contains("mixes text with a wildcard"), e.getMessage());
+
+        var both = assertThrows(ConfigException.class,
+            () -> GatewayRoute.fromConfig(routes("a", "/books/{id}", "b", "/books/*")));
+        assertTrue(both.getMessage().contains("so one would never be used"), both.getMessage());
+    }
+
+    /** Config with a public route to http://a:1 for each name and path given. */
+    private static dev.blackmarlin.core.config.Config routes(String... namesAndPaths) {
+        List<String> args = new java.util.ArrayList<>();
+        for (int i = 0; i < namesAndPaths.length; i += 2) {
+            String p = "--marlin.gateway.routes." + namesAndPaths[i] + ".";
+            args.add(p + "path=" + namesAndPaths[i + 1]);
+            args.add(p + "access=public");
+            args.add(p + "to=http://a:1");
+        }
+        return dev.blackmarlin.core.config.Config.load(args.toArray(String[]::new));
+    }
+
     private static int port(TestApp app) {
         return URI.create(app.url()).getPort();
     }

@@ -595,6 +595,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     let build_file = project.root.join("build.gradle.kts");
     let build = std::fs::read_to_string(&build_file).context("cannot read build.gradle.kts")?;
+    gateway_keeps_no_state(name, &build)?;
     if name == "access" && !build.contains("// marlin:postgres") {
         bail!("access keeps roles and permissions in the database. Run `marlin add postgres` first, then `marlin add access`.");
     }
@@ -917,6 +918,57 @@ fn dev_config(name: &str) -> &'static str {
         "openapi" => "marlin:\n  openapi:\n    # /openapi.json, and Swagger UI at /docs. On in this profile; off in others unless set to true.\n    enabled: true\n    ui: true\n",
         _ => "",
     }
+}
+
+/// What a gateway refuses: every call passes through it, so it keeps no data of its own and any
+/// instance can take any call (ADR 0066).
+const GATEWAY_REFUSES: [&str; 3] = ["postgres", "mongo", "accounts"];
+
+/// The same rule for capabilities asked for together, checked before any of them is added: a new
+/// app's `--features` and `--db`, or `marlin add gateway postgres`.
+pub fn gateway_keeps_no_state_together(names: &[String]) -> Result<()> {
+    if !names.iter().any(|n| n.trim() == "gateway") {
+        return Ok(());
+    }
+    let Some(found) = names.iter().map(|n| n.trim()).find(|n| GATEWAY_REFUSES.contains(n)) else { return Ok(()) };
+    let owner = if found == "accounts" {
+        "marlin g app identity --features postgres,security,accounts".to_string()
+    } else {
+        format!("marlin g app orders --features {found}")
+    };
+    bail!(
+        "A gateway should keep no data of its own, so {found} can't go with it: every call passes through the gateway, \
+         and any instance should be able to take any call. Make them two apps in a workspace: `{owner}` for the data, \
+         and `marlin g app edge --features gateway,security --routes-to all` for the gateway."
+    );
+}
+
+fn gateway_keeps_no_state(name: &str, build: &str) -> Result<()> {
+    if GATEWAY_REFUSES.contains(&name) && build.contains("// marlin:gateway") {
+        if name == "accounts" {
+            bail!(
+                "This app is a gateway, and accounts keeps users, passwords and sign-ins in a database. A gateway every call \
+                 passes through should keep no data of its own, so any instance can take any call. Put accounts in an app of \
+                 its own, at the workspace's root: `marlin g app identity --features postgres,security,accounts`, then \
+                 `marlin add gateway --routes-to all` here writes its routes."
+            );
+        }
+        bail!(
+            "This app is a gateway, which should keep no data of its own: every call passes through it, and any instance \
+             should be able to take any call. Put the data in the app that owns it, and send its paths there with \
+             `marlin add gateway --routes-to <app>`."
+        );
+    }
+    if name == "gateway" {
+        if let Some(found) = GATEWAY_REFUSES.iter().find(|n| build.contains(&format!("// marlin:{n}"))) {
+            bail!(
+                "This app has {found}, so it keeps data of its own, and a gateway every call passes through shouldn't. Make \
+                 the gateway an app of its own, at the workspace's root: `marlin g app edge --features gateway,security \
+                 --routes-to all`."
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn merge_yaml(text: &str, block: &str, name: &str) -> String {
@@ -2503,6 +2555,28 @@ mod tests {
         assert!(!project.root.join(format!("{main}/audit/AuditModule.java")).exists());
         assert!(project.resources().join("db/migration/V1__marlin_audit_log.sql").exists(), "a table that may hold data stays");
         std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn a_gateway_keeps_no_data_of_its_own() {
+        let project = app_in("gateway-nodata", Some("layer"), "");
+        super::add(&project, "gateway", false).unwrap();
+        for name in ["postgres", "mongo", "accounts"] {
+            let error = super::add(&project, name, false).err().expect("refused").to_string();
+            assert!(error.contains("This app is a gateway"), "{name}: {error}");
+        }
+        let error = super::add(&project, "accounts", false).err().expect("refused").to_string();
+        assert!(error.contains("marlin g app identity --features postgres,security,accounts"), "{error}");
+        let with_db = app_in("gateway-db", Some("layer"), "");
+        super::add(&with_db, "postgres", false).unwrap();
+        let error = super::add(&with_db, "gateway", false).err().expect("refused").to_string();
+        assert!(error.contains("This app has postgres") && error.contains("marlin g app edge --features gateway,security"), "{error}");
+        let asked = |names: &[&str]| super::gateway_keeps_no_state_together(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert!(asked(&["gateway", "security", "consul"]).is_ok() && asked(&["postgres", "accounts"]).is_ok());
+        let error = asked(&["gateway", "accounts"]).err().expect("refused").to_string();
+        assert!(error.contains("so accounts can't go with it") && error.contains("marlin g app identity --features"), "{error}");
+        let error = asked(&["mongo", " gateway"]).err().expect("refused").to_string();
+        assert!(error.contains("`marlin g app orders --features mongo`"), "{error}");
     }
 
     #[test]

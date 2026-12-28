@@ -34,6 +34,11 @@ pub struct ProjectOptions {
     #[arg(long, value_delimiter = ',')]
     pub features: Vec<String>,
 
+    /// For an app with `--features gateway`: write its routes from these apps' routes and access,
+    /// `all` or `orders,payment`.
+    #[arg(long, value_name = "all|APPS")]
+    pub routes_to: Option<String>,
+
     /// For library: the apps that use it, such as `--into orders,payment` (or apps/orders), or
     /// `--into all` for every app. Each depends on the library and its AppModule imports its module.
     #[arg(long, value_delimiter = ',', num_args = 1.., value_name = "APPS")]
@@ -72,8 +77,8 @@ pub fn generate(start: &Path, args: &crate::generate::GenerateArgs) -> Result<Ou
         }
         generate_app(&root, &args.name, &args.workspace, args.dry_run)
     } else {
-        if args.workspace.server.is_some() || !args.workspace.features.is_empty() {
-            bail!("--server and --features are for apps; a library takes the capabilities it needs with `marlin add` in its folder.");
+        if args.workspace.server.is_some() || !args.workspace.features.is_empty() || args.workspace.routes_to.is_some() {
+            bail!("--server, --features and --routes-to are for apps; a library takes the capabilities it needs with `marlin add` in its folder.");
         }
         generate_library(&root, &args.name, &args.workspace, args.dry_run)
     }
@@ -81,7 +86,13 @@ pub fn generate(start: &Path, args: &crate::generate::GenerateArgs) -> Result<Ou
 
 /// Whether any option only `marlin g app` and `marlin g library` take was given.
 pub fn options_given(options: &ProjectOptions) -> bool {
-    options.package.is_some() || options.arch.is_some() || options.server.is_some() || !options.features.is_empty() || !options.into.is_empty() || options.publish
+    options.package.is_some()
+        || options.arch.is_some()
+        || options.server.is_some()
+        || !options.features.is_empty()
+        || !options.into.is_empty()
+        || options.publish
+        || options.routes_to.is_some()
 }
 
 /// The projects `--project apps/a,apps/b` names, relative to the current folder or the workspace
@@ -357,13 +368,31 @@ pub fn generate_app(root: &Path, name: &str, options: &ProjectOptions, dry_run: 
         let rel = format!("apps/{}", names::kebab(name));
         return Ok(Output::new(json!({ "app": rel, "dryRun": true }), format!("Would create the app {rel}\n")));
     }
+    // --routes-to: checked before the app exists, so a wrong app name changes nothing.
+    if let Some(selection) = &options.routes_to {
+        if !options.features.iter().any(|f| f.trim() == "gateway") {
+            bail!("--routes-to is for a gateway: `marlin g app {name} --features gateway --routes-to {selection}`.");
+        }
+        crate::gateway_routes::check_in(root, &folder, &names::kebab(name), selection)?;
+    }
     let created = create_app(root, name, options)?;
     let rel = format!("apps/{}", file_name(&folder));
-    let text = format!(
+    let mut text = format!(
         "{}\nNext:\n  marlin dev --project {rel}      # or cd {rel} && marlin dev\n  marlin g library <name> --into {rel}\n",
         created.text
     );
-    Ok(Output::new(json!({ "app": rel, "result": created.json }), text))
+    let mut json = json!({ "app": rel, "result": created.json });
+    if let Some(selection) = &options.routes_to {
+        let gateway = Project::load(&folder)?;
+        let routes = crate::gateway_routes::write(&gateway, selection, false).map_err(|e| {
+            anyhow::anyhow!(
+                "Created {rel}, but not its routes: {e}\nFix that, then write them with `cd {rel} && marlin add gateway --routes-to {selection}`."
+            )
+        })?;
+        text = format!("{}\n\n{}\n", text.trim_end(), routes.text.trim_end());
+        json["routes"] = routes.json;
+    }
+    Ok(Output::new(json, text))
 }
 
 fn create_app(root: &Path, name: &str, options: &ProjectOptions) -> Result<Output> {

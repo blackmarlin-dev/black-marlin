@@ -37,7 +37,7 @@ marlin g app payments                      # apps/payments, package com.acme.pay
 marlin g app search --features postgres,security --arch hexagonal
 ```
 
-`marlin g app` takes `--package`, `--arch`, `--server` and `--features`, as `marlin new` does. Each new app gets the next free port after the ones the other apps use, so they run side by side. A workspace app has no Gradle wrapper, settings or git repository of its own; it uses the workspace's. Like an app from `marlin new`, it starts with a Dockerfile; see [Docker images](#docker-images-and-kubernetes).
+`marlin g app` takes `--package`, `--arch`, `--server` and `--features`, as `marlin new` does. For a gateway, `--routes-to all` (or `--routes-to orders,billing`) also writes its routes from the other apps' controllers; see [routes from your apps](../microservices/gateway.md#routes-from-your-apps). Each new app gets the next free port after the ones the other apps use, so they run side by side. A workspace app has no Gradle wrapper, settings or git repository of its own; it uses the workspace's. Like an app from `marlin new`, it starts with a Dockerfile; see [Docker images](#docker-images-and-kubernetes).
 
 ## Add a library
 

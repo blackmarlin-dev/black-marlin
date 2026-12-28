@@ -20,8 +20,8 @@ import java.util.TreeSet;
  * them, and where they go.
  *
  * @param name         its name in config
- * @param pattern      the path as configured, such as {@code /api/orders/**}
- * @param prefix       the path before {@code /**}, or the whole path when it has none
+ * @param pattern      the path as configured, such as {@code /api/orders/**} or {@code /orders/{id}}
+ * @param segments     the path's segments before any {@code /**}; {@link #ANY} for one that takes any value
  * @param rest         whether the path ends in {@code /**}, matching everything under it
  * @param methods      the methods it takes; empty for all
  * @param upstream     where requests go
@@ -30,23 +30,66 @@ import java.util.TreeSet;
  * @param timeout      how long the upstream has to answer
  * @param forwardAuthorization whether the caller's Authorization header goes upstream
  */
-record GatewayRoute(String name, String pattern, String prefix, boolean rest, Set<HttpMethod> methods, Instances upstream,
-                    int stripPrefix, AccessRule access, Duration timeout, boolean forwardAuthorization) {
+record GatewayRoute(String name, String pattern, List<String> segments, boolean rest, Set<HttpMethod> methods,
+                    Instances upstream, int stripPrefix, AccessRule access, Duration timeout, boolean forwardAuthorization) {
 
     static final String PREFIX = "marlin.gateway.routes.";
+    /** A segment written {@code {name}} or {@code *}: any one value. */
+    static final String ANY = "\u0000any";
 
     /** Whether it takes this request. */
     boolean matches(HttpMethod method, String path) {
         if (!methods.isEmpty() && !methods.contains(method)) {
             return false;
         }
-        if (!rest) {
-            return path.equals(prefix) || path.equals(prefix + "/");
+        int at = 1;   // past the leading /
+        for (String segment : segments) {
+            while (at < path.length() && path.charAt(at) == '/') {
+                at++;
+            }
+            if (at >= path.length()) {
+                return false;
+            }
+            int end = path.indexOf('/', at);
+            if (end < 0) {
+                end = path.length();
+            }
+            boolean fixed = !ANY.equals(segment);
+            if (fixed && (end - at != segment.length() || !path.regionMatches(at, segment, 0, segment.length()))) {
+                return false;
+            }
+            at = end;
         }
-        return prefix.isEmpty() || path.equals(prefix) || path.startsWith(prefix + "/");
+        if (rest) {
+            return true;
+        }
+        while (at < path.length() && path.charAt(at) == '/') {
+            at++;
+        }
+        return at >= path.length();
     }
 
-    /** The routes in config, most specific first: longer paths, then exact paths before {@code /**}. */
+    /**
+     * Which of two routes is tried first: at the first segment where they differ, a fixed one
+     * before one that takes any value; then a longer path before a shorter one, and an exact path
+     * before {@code /**}.
+     */
+    static final Comparator<GatewayRoute> MOST_SPECIFIC_FIRST = (a, b) -> {
+        int shared = Math.min(a.segments.size(), b.segments.size());
+        for (int i = 0; i < shared; i++) {
+            boolean anyA = ANY.equals(a.segments.get(i));
+            boolean anyB = ANY.equals(b.segments.get(i));
+            if (anyA != anyB) {
+                return anyA ? 1 : -1;
+            }
+        }
+        if (a.segments.size() != b.segments.size()) {
+            return b.segments.size() - a.segments.size();
+        }
+        return Boolean.compare(a.rest, b.rest);
+    };
+
+    /** The routes in config, most specific first ({@link #MOST_SPECIFIC_FIRST}). */
     static List<GatewayRoute> fromConfig(Config config) {
         Set<String> names = new TreeSet<>();
         for (String key : config.keys()) {
@@ -60,14 +103,14 @@ record GatewayRoute(String name, String pattern, String prefix, boolean rest, Se
         for (String name : names) {
             routes.add(of(config, name));
         }
-        routes.sort(Comparator.comparingInt((GatewayRoute r) -> -r.prefix().length()).thenComparing(GatewayRoute::rest));
+        routes.sort(MOST_SPECIFIC_FIRST);
         for (int i = 0; i < routes.size(); i++) {
             for (int j = i + 1; j < routes.size(); j++) {
                 GatewayRoute a = routes.get(i);
                 GatewayRoute b = routes.get(j);
                 boolean sameMethods = a.methods().isEmpty() || b.methods().isEmpty()
                     || a.methods().stream().anyMatch(b.methods()::contains);
-                if (a.prefix().equals(b.prefix()) && a.rest() == b.rest() && sameMethods) {
+                if (a.segments().equals(b.segments()) && a.rest() == b.rest() && sameMethods) {
                     throw new ConfigException("Gateway routes " + a.name() + " and " + b.name() + " both take " + a.pattern()
                         + ", so one would never be used. Give one other methods or another path, or remove it.");
                 }
@@ -85,13 +128,21 @@ record GatewayRoute(String name, String pattern, String prefix, boolean rest, Se
             throw new ConfigException(p + "path is " + path + ". Start it with /, as in /" + path + ".");
         }
         boolean rest = path.equals("/**") || path.endsWith("/**");
-        String prefix = rest ? path.substring(0, path.length() - 3) : path;
-        if (prefix.contains("*")) {
-            throw new ConfigException(p + "path is " + path + ", but * only works as /** at the end. Write it as "
-                + prefix.substring(0, prefix.indexOf('*')).replaceAll("/+$", "") + "/**.");
-        }
-        if (prefix.length() > 1 && prefix.endsWith("/")) {
-            prefix = prefix.substring(0, prefix.length() - 1);
+        String fixed = rest ? path.substring(0, path.length() - 3) : path;
+        List<String> segments = new ArrayList<>();
+        for (String segment : fixed.split("/")) {
+            if (segment.isEmpty()) {
+                continue;
+            }
+            if (segment.equals("*") || (segment.length() > 2 && segment.startsWith("{") && segment.endsWith("}")
+                && segment.indexOf('{', 1) < 0)) {
+                segments.add(ANY);
+            } else if (segment.contains("*") || segment.contains("{") || segment.contains("}")) {
+                throw new ConfigException(p + "path is " + path + ", and its segment " + segment + " mixes text with a"
+                    + " wildcard. A segment is text, {name} or * for any one value, and /** at the end takes the rest.");
+            } else {
+                segments.add(segment);
+            }
         }
         Set<HttpMethod> methods = EnumSet.noneOf(HttpMethod.class);
         for (String m : config.getList(p + "methods")) {
@@ -114,7 +165,7 @@ record GatewayRoute(String name, String pattern, String prefix, boolean rest, Se
             throw new ConfigException(p + "strip-prefix is " + strip + ". Use 0 to keep the path, or how many leading segments"
                 + " to drop.");
         }
-        return new GatewayRoute(name, path, prefix.equals("/") && rest ? "" : prefix, rest, methods, upstream, strip,
+        return new GatewayRoute(name, path, List.copyOf(segments), rest, methods, upstream, strip,
             access(config, name, p), config.getDuration(p + "timeout", Duration.ofSeconds(30)),
             config.getBoolean(p + "forward-authorization", true));
     }
