@@ -103,8 +103,15 @@ marlin:
 
 ### GW8. Seeing and running it
 - Metrics per route and upstream: requests, latency, status classes, retries, open circuits.
-  Plus access logs, and a Gateway section in the Dev UI showing routes, upstream health and live
-  requests.
+  Plus access logs, and a Gateway section in the Dev UI (after launch, decided 2026-12-29):
+  - routes with their path, methods, target and access, the app each was written from, and the
+    paths left out because two apps share them;
+  - a route tester: a path and method in, the route that wins and why out;
+  - an access tester: a test user's roles or permissions, and whether the gateway lets the call
+    through and which rule decides;
+  - upstream instances: address, ejected or not and until when, idle connections;
+  - live requests: route, instance, status, latency, and whether another instance was tried;
+  - a rejected route change, with the error, while the running routes stay.
 - Routes reload live (ADR 0024): a bad change is refused as a whole and the running routes stay.
 - Graceful drain like the apps (ADR 0011). The generated compose file and Kubernetes manifests
   expose only the gateway; the apps stay private.
