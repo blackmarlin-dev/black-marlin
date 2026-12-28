@@ -8,14 +8,10 @@ import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.http.Middleware;
 import dev.blackmarlin.core.http.TrustedProxies;
 import dev.blackmarlin.core.spi.Feature;
+import java.io.IOException;
 import java.io.InputStream;
-import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpConnectTimeoutException;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,7 +22,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 
 /**
  * Makes the app a gateway (ADR 0066): requests matching a route under
@@ -62,12 +57,12 @@ public final class GatewayFeature implements Feature {
                 + " app sends nothing upstream. Add routes, or remove marlin-gateway.");
             return;
         }
-        HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(app.config().getDuration("marlin.gateway.connect-timeout", Duration.ofSeconds(5)))
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .version(HttpClient.Version.HTTP_1_1)
-            .executor(Executors.newVirtualThreadPerTaskExecutor())
-            .build();
+        // Blocking on the caller's virtual thread: the JDK's HttpClient handed each request to its selector thread
+        // and back, and most of a proxied request's CPU went on those hand-offs.
+        UpstreamClient http = new UpstreamClient(
+            app.config().getDuration("marlin.gateway.connect-timeout", Duration.ofSeconds(5)),
+            app.config().getDuration("marlin.gateway.idle-timeout", Duration.ofSeconds(4)),
+            app.config().getInt("marlin.gateway.max-idle-connections", 256));
         long maxBody = app.config().getSize(MAX_BODY_SIZE, DEFAULT_MAX_BODY);
         proxies = TrustedProxies.fromConfig(app.config());
         Map<GatewayRoute, Middleware> checks = new IdentityHashMap<>();
@@ -106,7 +101,7 @@ public final class GatewayFeature implements Feature {
         return null;
     }
 
-    private void proxy(MarlinApp app, HttpClient http, GatewayRoute route, Context ctx, long maxBody) throws Exception {
+    private void proxy(MarlinApp app, UpstreamClient http, GatewayRoute route, Context ctx, long maxBody) throws Exception {
         GatewayExchange exchange = new GatewayExchange(route.name(), ctx, GatewayRoute.strip(ctx.rawPath(), route.stripPrefix()));
         Set<String> listed = connectionTokens(ctx);
         for (String name : ctx.headerNames()) {
@@ -191,30 +186,31 @@ public final class GatewayFeature implements Feature {
         return names;
     }
 
-    private static void send(HttpClient http, GatewayRoute route, GatewayExchange exchange, long maxBody) throws Exception {
+    private static void send(UpstreamClient http, GatewayRoute route, GatewayExchange exchange, long maxBody) throws Exception {
         Context ctx = exchange.context();
         URI instance = route.upstream().pick(List.of());
-        URI target = GatewayRoute.target(instance, exchange.path(), ctx.rawQuery());
-        HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(route.timeout())
-            .method(ctx.method().name(), body(ctx, exchange, maxBody));
-        for (Map.Entry<String, List<String>> header : exchange.headers().entrySet()) {
-            for (String value : header.getValue()) {
-                request.header(header.getKey(), value);
-            }
-        }
-        HttpResponse<InputStream> response;
+        // The path and query go as the caller encoded them: re-encoding could change what the service reads.
+        URI uri = GatewayRoute.target(instance, exchange.path(), ctx.rawQuery());
+        String target = uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+        long length = ctx.header("Content-Length").map(GatewayFeature::number).orElse(-1L);
+        boolean decoded = encoded(ctx);
+        InputStream body = body(ctx, exchange, maxBody, length, decoded);
+        UpstreamClient.Response response;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
-        } catch (HttpConnectTimeoutException | ConnectException e) {
+            // A body the app decompressed goes chunked, since its length isn't known.
+            response = http.send(new UpstreamClient.Request(ctx.method().name(), instance, target, exchange.headers(), body,
+                decoded ? -1 : length, route.timeout()));
+        } catch (UpstreamClient.ConnectFailed e) {
             route.upstream().eject(instance);
-            throw unreachable(route, instance, e instanceof ConnectException ? "nothing accepted the connection"
-                : "the connection wasn't accepted within marlin.gateway.connect-timeout");
-        } catch (HttpTimeoutException e) {
+            throw unreachable(route, instance, e.getMessage());
+        } catch (SocketTimeoutException e) {
             LOG.log(System.Logger.Level.WARNING, route.upstream().service() + " at " + instance + " didn't answer within "
                 + words(route.timeout()) + ". Raise " + GatewayRoute.PREFIX + route.name() + ".timeout, or find out why it's"
                 + " slow.");
             throw new HttpStatusException(504, route.upstream().service() + " didn't answer in time.");
-        } catch (java.io.IOException e) {
+        } catch (UpstreamClient.InvalidResponse e) {
+            throw unreachable(route, instance, "its answer isn't valid HTTP/1.1: " + e.getMessage());
+        } catch (IOException e) {
             for (Throwable cause = e; cause != null; cause = cause.getCause()) {
                 if (cause instanceof HttpStatusException refused) {
                     throw refused;   // reading the caller's body failed, such as one over max-body-size: their fault, not the upstream's
@@ -222,56 +218,72 @@ public final class GatewayFeature implements Feature {
             }
             throw unreachable(route, instance, "the connection failed: " + reason(e));
         }
-        respond(ctx, response);
+        try {
+            respond(ctx, response);
+        } catch (Exception | Error e) {
+            response.close();   // the answer never reached the caller: its connection can't be reused
+            throw e;
+        }
     }
 
-    /** The request body, streamed: none for a request without one. */
-    private static HttpRequest.BodyPublisher body(Context ctx, GatewayExchange exchange, long maxBody) {
-        long length = ctx.header("Content-Length").map(GatewayFeature::number).orElse(-1L);
+    /** The caller's body, streamed, or null for a request without one. */
+    private static InputStream body(Context ctx, GatewayExchange exchange, long maxBody, long length, boolean decoded) {
         boolean chunked = ctx.header("Transfer-Encoding").isPresent();
         if (length <= 0 && !chunked) {
-            return HttpRequest.BodyPublishers.noBody();
+            return null;
         }
-        // Read on this thread, once: the client asks for the stream again only to retry, which it doesn't for a body.
-        InputStream in = ctx.bodyStream(maxBody, MAX_BODY_SIZE);
-        HttpRequest.BodyPublisher stream = HttpRequest.BodyPublishers.ofInputStream(() -> in);
-        boolean encoded = ctx.header("Content-Encoding").filter(e -> !e.isBlank() && !e.equalsIgnoreCase("identity")).isPresent();
-        if (encoded) {
+        if (decoded) {
             // The app's body stream is the decompressed body (marlin.server.compression.requests), so it goes as it is.
             exchange.removeHeader("Content-Encoding");
-            return stream;
         }
-        return length > 0 ? HttpRequest.BodyPublishers.fromPublisher(stream, length) : stream;
+        return ctx.bodyStream(maxBody, MAX_BODY_SIZE);
     }
 
-    private static void respond(Context ctx, HttpResponse<InputStream> response) throws Exception {
-        int status = response.statusCode();
+    /** Whether the caller's body is compressed, which the app's body stream undoes. */
+    private static boolean encoded(Context ctx) {
+        return ctx.header("Content-Encoding").filter(e -> !e.isBlank() && !e.equalsIgnoreCase("identity")).isPresent();
+    }
+
+    private static void respond(Context ctx, UpstreamClient.Response response) throws Exception {
+        int status = response.status();
         ctx.status(status);
-        Map<String, List<String>> headers = response.headers().map();
-        Set<String> listed = tokens(response.headers().allValues("Connection"));
+        Set<String> listed = new java.util.HashSet<>();
+        for (UpstreamClient.Header header : response.headers()) {
+            if (header.name().equalsIgnoreCase("connection")) {
+                listed.addAll(tokens(List.of(header.value())));
+            }
+        }
+        // Repeated headers fold into one, as RFC 9110 allows for every header but Set-Cookie.
+        Map<String, String> folded = new java.util.LinkedHashMap<>();
+        Map<String, String> names = new java.util.HashMap<>();
         String contentType = null;
-        for (Map.Entry<String, List<String>> header : headers.entrySet()) {
-            String key = header.getKey().toLowerCase(Locale.ROOT);
-            if (key.equals(":status") || NOT_FORWARDED.contains(key) || listed.contains(key)) {
+        for (UpstreamClient.Header header : response.headers()) {
+            String key = header.name().toLowerCase(Locale.ROOT);
+            if (NOT_FORWARDED.contains(key) || listed.contains(key)) {
                 continue;
             }
             if (key.equals("content-type")) {
-                contentType = header.getValue().getFirst();
+                if (contentType == null) {
+                    contentType = header.value();
+                }
             } else if (key.equals("set-cookie")) {
-                header.getValue().forEach(ctx::setCookieHeader);
+                ctx.setCookieHeader(header.value());
             } else {
-                // Repeated headers fold into one, as RFC 9110 allows for every header but Set-Cookie.
-                ctx.header(header.getKey(), String.join(", ", header.getValue()));
+                names.putIfAbsent(key, header.name());
+                folded.merge(key, header.value(), (a, b) -> a + ", " + b);
             }
         }
+        for (Map.Entry<String, String> header : folded.entrySet()) {
+            ctx.header(names.get(header.getKey()), header.getValue());
+        }
+        String type = contentType == null ? "application/octet-stream" : contentType;
         InputStream in = response.body();
-        if (ctx.method() == HttpMethod.HEAD || status == 204 || status == 304 || status < 200) {
+        if (ctx.method() == HttpMethod.HEAD || status == 204 || status == 304) {
             in.close();
-            ctx.bytes(new byte[0], contentType == null ? "application/octet-stream" : contentType);
+            ctx.bytes(new byte[0], type);
             return;
         }
-        long length = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
-        ctx.download(Download.stream(contentType == null ? "application/octet-stream" : contentType, length, out -> {
+        ctx.download(Download.stream(type, response.length(), out -> {
             try (in) {
                 in.transferTo(out);
             }
@@ -295,7 +307,7 @@ public final class GatewayFeature implements Feature {
         return new HttpStatusException(502, "The gateway couldn't reach " + route.upstream().service() + ".");
     }
 
-    private static String reason(Exception e) {
+    private static String reason(Throwable e) {
         String message = e.getMessage();
         return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
     }

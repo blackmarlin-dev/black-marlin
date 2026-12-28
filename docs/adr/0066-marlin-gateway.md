@@ -155,8 +155,9 @@ Phase 1 was built before launch (2026-12-28); the rest follow it.
   `access` is `public`, `authenticated`, `{ roles: [...] }` or `{ permissions: [...] }`. It is
   checked with `app.access(rule)`, so JWT and API keys work as they do for routes, through
   marlin-security's authenticators (GW4's JWT and API keys).
-- **Proxying:** the JDK `HttpClient` over HTTP/1.1, pooled by the client, with redirects not
-  followed and `marlin.gateway.connect-timeout` (5s).
+- **Proxying:** over HTTP/1.1, with redirects not followed and `marlin.gateway.connect-timeout`
+  (5s). The client is the gateway's own (`UpstreamClient`, below); it was first the JDK
+  `HttpClient`.
   - Both bodies stream: the request body is read through `ctx.bodyStream` up to
     `marlin.gateway.max-body-size` (100MB), and the response goes back through
     `Download.stream`.
@@ -185,6 +186,28 @@ Phase 1 was built before launch (2026-12-28); the rest follow it.
   guard. `--smoke` checks that every answer is the same both ways, and CI runs it. Spring Cloud
   Gateway, Envoy, JWT and rate-limit runs come later. No performance statement until results
   are committed.
+- **Gateway's own client (2026-12-29):** a profile of the gateway under load (ADR 0088's suite)
+  showed most of its CPU going to the JDK `HttpClient` handing each request to its selector
+  thread and back, not to proxying. Helidon's WebClient blocks on the caller's thread, but it
+  keeps the query in a map, so parameters change order, and with `skipUriEncoding` it writes the
+  decoded query, so `%20` ends the request line. A gateway has to pass the request target on as
+  sent, so `UpstreamClient` was written instead:
+  - It blocks on the caller's virtual thread and writes the request target and headers as given.
+    A path or header a filter set that could split the request (a space, CR or LF) is refused.
+  - Connections are pooled per instance, newest first: `marlin.gateway.max-idle-connections`
+    (256) idle ones, closed after `marlin.gateway.idle-timeout` (4s, under Node.js's 5s).
+    A connection with bytes left after an answer isn't reused.
+  - A reused connection that fails before any answer is retried once on a new connection, only
+    for a GET, HEAD or OPTIONS request without a body or one with an `Idempotency-Key` (GW3).
+    Phase 2's retries on statuses and the retry budget are still to come.
+  - Answers are read strictly (RFC 9112): CRLF line ends, no folded headers, no control
+    characters, one `Content-Length`, and never both it and `Transfer-Encoding`. Interim 1xx
+    answers are skipped; 101 is refused until WebSockets (GW6). An answer that breaks a rule is a
+    502, logged with the rule.
+  - The route's `timeout` now also bounds each pause while the answer streams, as NGINX's
+    `proxy_read_timeout` does. Before, it covered only the wait for the headers.
+  - `UpstreamClientTest` covers it against an upstream that answers with exact bytes, and
+    `tests/fuzz` gains `UpstreamResponsesFuzzTest.responses`, in CI and the nightly run.
 - **Left for later phases:** HTTP/2 upstreams, `Forwarded` and `traceparent`, load balancing by
   least in flight, health-based rotation, retries, the circuit breaker, routes from the
   workspace, live route reload, metrics per route, and joining the hostile-input suite in
