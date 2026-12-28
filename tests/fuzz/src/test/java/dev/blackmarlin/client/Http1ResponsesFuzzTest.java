@@ -1,4 +1,4 @@
-package dev.blackmarlin.gateway;
+package dev.blackmarlin.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,12 +10,12 @@ import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Fuzzes how the gateway reads an upstream's answer (ADR 0066). An answer is either refused with
+ * Fuzzes how Http and the gateway read an answer over HTTP/1.1 (ADR 0066). An answer is either refused with
  * an {@link IOException} or read; a body is never longer than what was sent, and once it has been
  * read, the connection is either given back or closed, exactly once. Any other exception, a hang
  * or an OutOfMemoryError is a finding.
  */
-class UpstreamResponsesFuzzTest {
+class Http1ResponsesFuzzTest {
 
     @FuzzTest(maxDuration = "30s")
     void responses(FuzzedDataProvider data) {
@@ -23,10 +23,10 @@ class UpstreamResponsesFuzzTest {
         byte[] bytes = data.consumeRemainingAsBytes();
         AtomicInteger reused = new AtomicInteger();
         AtomicInteger discarded = new AtomicInteger();
-        UpstreamClient.Buffered in = new UpstreamClient.Buffered(new ByteArrayInputStream(bytes), 512);
-        UpstreamClient.Response response;
+        Http1.Buffered in = new Http1.Buffered(null, new ByteArrayInputStream(bytes), 512);
+        Http1.Response response;
         try {
-            response = UpstreamClient.read(in, method, reused::incrementAndGet, discarded::incrementAndGet);
+            response = Http1.read(in, method, reused::incrementAndGet, discarded::incrementAndGet);
         } catch (IOException refused) {
             return;
         }

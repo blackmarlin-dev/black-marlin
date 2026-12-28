@@ -1,4 +1,4 @@
-package dev.blackmarlin.gateway;
+package dev.blackmarlin.client;
 
 import java.io.BufferedOutputStream;
 import java.io.Closeable;
@@ -12,6 +12,8 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -26,38 +28,54 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * The gateway's HTTP/1.1 client: blocking, on the caller's virtual thread, with a pool of
- * connections per upstream instance.
+ * Black Marlin's HTTP/1.1 client underneath {@link Http} (for {@code http://} calls) and
+ * marlin-gateway: blocking, on the caller's virtual thread, with a pool of connections per
+ * instance. It isn't an API for apps, and it may change: call services with {@link Http} or an
+ * {@link HttpClient} interface.
  *
- * <p>The request target goes upstream exactly as given, so a query keeps its order and its
+ * <p>The JDK's {@code java.net.http.HttpClient} hands each request to its selector thread and
+ * back; on virtual threads, those hand-offs cost more CPU than the call itself (ADR 0066).
+ *
+ * <p>The request target goes out exactly as given, so a query keeps its order and its
  * encoding. Responses are read strictly (RFC 9112): a response whose framing is ambiguous, such as
  * one with both {@code Content-Length} and {@code Transfer-Encoding}, is refused rather than
  * guessed at, since a gateway that guesses differently from the service can be made to mix up
  * two responses.
  */
-final class UpstreamClient {
+public final class Http1 {
 
     /** The connection couldn't be made: nothing listening, a host that doesn't resolve, or no answer in time. */
-    static final class ConnectFailed extends IOException {
+    public static final class ConnectFailed extends IOException {
         ConnectFailed(String message, Throwable cause) {
             super(message, cause);
         }
     }
 
     /** The upstream's answer isn't valid HTTP/1.1, or is too large to read. */
-    static final class InvalidResponse extends IOException {
+    public static final class InvalidResponse extends IOException {
         InvalidResponse(String message) {
             super(message);
         }
     }
 
-    /** A request: the method, the target (path and query, as sent), headers and an optional body. */
-    record Request(String method, URI instance, String target, Map<String, List<String>> headers, InputStream body,
-                   long length, Duration timeout) {
+    /**
+     * A request: the method, the instance ({@code http://host:port} or {@code https://...}), the
+     * target (path and query, as sent), headers, and an optional body of {@code length} bytes, or
+     * -1 to send it chunked. {@code timeout} bounds each wait for the answer's bytes;
+     * {@code deadline}, a {@link System#nanoTime()} or 0 for none, bounds the whole call.
+     */
+    public record Request(String method, URI instance, String target, Map<String, List<String>> headers, InputStream body,
+                          long length, Duration timeout, long deadline) {
+
+        /** A request with no deadline for the whole call. */
+        public Request(String method, URI instance, String target, Map<String, List<String>> headers, InputStream body,
+                       long length, Duration timeout) {
+            this(method, instance, target, headers, body, length, timeout, 0);
+        }
     }
 
     /** One header as the upstream sent it. */
-    record Header(String name, String value) {
+    public record Header(String name, String value) {
     }
 
     static final int MAX_LINE = 8 * 1024;
@@ -69,21 +87,37 @@ final class UpstreamClient {
     private final Duration idleTimeout;
     private final int maxIdle;
     private final Map<String, Pool> pools = new ConcurrentHashMap<>();
+    private volatile boolean closed;
 
-    UpstreamClient(Duration connectTimeout, Duration idleTimeout, int maxIdle) {
+    public Http1(Duration connectTimeout, Duration idleTimeout, int maxIdle) {
         this.connectTimeout = connectTimeout;
         this.idleTimeout = idleTimeout;
         this.maxIdle = maxIdle;
+    }
+
+    /** Closes the idle connections. Calls in flight finish, and their connections close after them. */
+    public void close() {
+        closed = true;
+        for (Pool pool : pools.values()) {
+            for (Connection c; (c = pool.take(Duration.ofDays(365))) != null; ) {
+                c.close();
+            }
+        }
     }
 
     /**
      * Sends the request and reads the response's head. The caller reads the body and closes the
      * response; a body read to its end gives the connection back to the pool.
      */
-    Response send(Request request) throws IOException {
+    public Response send(Request request) throws IOException {
         byte[] head = head(request);
         Pool pool = pools.computeIfAbsent(key(request.instance()), k -> new Pool());
         Connection reused = pool.take(idleTimeout);
+        // A request that isn't sent twice goes only on a connection the other side hasn't closed.
+        while (reused != null && !safeToRepeat(request) && !reused.open()) {
+            reused.close();
+            reused = pool.take(idleTimeout);
+        }
         if (reused != null) {
             try {
                 return exchange(pool, reused, head, request);
@@ -117,6 +151,7 @@ final class UpstreamClient {
         boolean answered = false;
         try {
             connection.socket.setSoTimeout(timeoutMillis(request.timeout()));
+            connection.in.limits(timeoutMillis(request.timeout()), request.deadline());
             OutputStream out = connection.out;
             out.write(head);
             if (request.body() != null) {
@@ -127,8 +162,13 @@ final class UpstreamClient {
                 }
             }
             out.flush();
-            Response response = read(connection.in, request.method(), () -> pool.give(connection, maxIdle, idleTimeout),
-                connection::close);
+            Response response = read(connection.in, request.method(), () -> {
+                if (closed) {
+                    connection.close();
+                } else {
+                    pool.give(connection, maxIdle, idleTimeout);
+                }
+            }, connection::close);
             answered = true;
             return response;
         } catch (IOException e) {
@@ -163,7 +203,8 @@ final class UpstreamClient {
         boolean tls = scheme.equals("https");
         int port = instance.getPort() != -1 ? instance.getPort() : tls ? 443 : 80;
         String host = instance.getHost();
-        Socket socket = new Socket();
+        // Through a channel, so that an idle connection can be checked without blocking (Connection.open).
+        Socket socket = SocketChannel.open().socket();
         try {
             socket.setTcpNoDelay(true);
             socket.connect(new InetSocketAddress(host, port), timeoutMillis(connectTimeout));
@@ -198,7 +239,12 @@ final class UpstreamClient {
 
     private static String key(URI instance) {
         return (instance.getScheme() == null ? "http" : instance.getScheme().toLowerCase(Locale.ROOT)) + "://"
-            + instance.getRawAuthority();
+            + authority(instance);
+    }
+
+    /** Host and port, without any user info: what the Host header carries. */
+    private static String authority(URI instance) {
+        return instance.getPort() == -1 ? instance.getHost() : instance.getHost() + ":" + instance.getPort();
     }
 
     // ---- the request
@@ -213,24 +259,24 @@ final class UpstreamClient {
         for (int i = 0; i < target.length(); i++) {
             char c = target.charAt(i);
             if (c <= ' ' || c >= 0x7f) {
-                throw new IllegalArgumentException("The path sent upstream has a character a request line can't carry ("
-                    + (int) c + "). A gateway filter that sets the path must percent-encode it.");
+                throw new IllegalArgumentException("The path " + printable(target) + " has a character a request line can't"
+                    + " carry (" + (int) c + "). Percent-encode it, as Http's {placeholders} and .query(...) do.");
             }
         }
         head.append(request.method()).append(' ').append(target.isEmpty() ? "/" : target).append(" HTTP/1.1\r\n");
-        head.append("Host: ").append(request.instance().getRawAuthority()).append("\r\n");
+        head.append("Host: ").append(authority(request.instance())).append("\r\n");
         for (Map.Entry<String, List<String>> header : request.headers().entrySet()) {
             String name = header.getKey();
             if (!isToken(name)) {
-                throw new IllegalArgumentException("The header name \"" + name + "\" isn't valid. A gateway filter must use"
-                    + " letters, digits and - in header names.");
+                throw new IllegalArgumentException("The header name \"" + printable(name) + "\" isn't valid. Use letters,"
+                    + " digits and - in header names.");
             }
             for (String value : header.getValue()) {
                 for (int i = 0; i < value.length(); i++) {
                     char c = value.charAt(i);
                     if (c == '\r' || c == '\n' || c == 0 || c > 0xff) {
                         throw new IllegalArgumentException("The header " + name + " has a line break or a character outside"
-                            + " Latin-1. A gateway filter must not put line breaks in header values.");
+                            + " Latin-1 in its value. Remove it, or percent-encode the value.");
                     }
                 }
                 head.append(name).append(": ").append(value).append("\r\n");
@@ -387,21 +433,42 @@ final class UpstreamClient {
      * {@link java.io.BufferedInputStream} takes on every call, and that finds lines in its buffer.
      */
     static final class Buffered extends InputStream {
+        private final Socket socket;
         private final InputStream in;
         private final byte[] buffer;
         private int position;
         private int limit;
+        private long deadline;
+        private int readMillis;
 
-        Buffered(InputStream in, int size) {
+        /** {@code socket} is the one {@code in} reads, for the deadline; null for none. */
+        Buffered(Socket socket, InputStream in, int size) {
+            this.socket = socket;
             this.in = in;
             this.buffer = new byte[size];
+        }
+
+        /**
+         * How long one read may wait (0 for ever), and a {@link System#nanoTime()} that every read
+         * must finish by, or 0.
+         */
+        void limits(int readMillis, long deadline) {
+            this.readMillis = readMillis;
+            this.deadline = deadline;
+        }
+
+        void unbounded() throws IOException {
+            limits(0, 0);
+            if (socket != null) {
+                socket.setSoTimeout(0);
+            }
         }
 
         private boolean fill() throws IOException {
             if (position < limit) {
                 return true;
             }
-            int n = in.read(buffer, 0, buffer.length);
+            int n = read0(buffer, 0, buffer.length);
             if (n <= 0) {
                 return false;
             }
@@ -431,9 +498,22 @@ final class UpstreamClient {
                 return n;
             }
             if (len >= buffer.length) {
-                return in.read(b, off, len);   // a large read skips the buffer
+                return read0(b, off, len);   // a large read skips the buffer
             }
             return fill() ? read(b, off, len) : -1;
+        }
+
+        /** Reads from the socket, waiting no longer than the deadline allows. */
+        private int read0(byte[] b, int off, int len) throws IOException {
+            if (deadline != 0 && socket != null) {
+                long left = deadline - System.nanoTime();
+                if (left <= 0) {
+                    throw new SocketTimeoutException("the call took longer than its timeout");
+                }
+                long millis = Math.max(1, left / 1_000_000);
+                socket.setSoTimeout((int) (readMillis == 0 ? Math.min(millis, Integer.MAX_VALUE) : Math.min(millis, readMillis)));
+            }
+            return in.read(b, off, len);
         }
 
         String line() throws IOException {
@@ -540,7 +620,18 @@ final class UpstreamClient {
     }
 
     /** A response: its status, its headers as sent, and its body, which the caller closes. */
-    record Response(int status, List<Header> headers, long length, InputStream body) implements Closeable {
+    public record Response(int status, List<Header> headers, long length, InputStream body) implements Closeable {
+
+        /**
+         * Lets the body be read without the request's timeout or deadline, for a download whose
+         * timeout covered only the wait for it to begin.
+         */
+        public void withoutTimeout() throws IOException {
+            if (body instanceof Body b && b.in instanceof Buffered buffered) {
+                buffered.unbounded();
+            }
+        }
+
         @Override
         public void close() throws IOException {
             body.close();
@@ -678,17 +769,17 @@ final class UpstreamClient {
 
     private static final class Connection {
         final Socket socket;
-        final InputStream in;
+        final Buffered in;
         final OutputStream out;
         final boolean reused;
         long idleSince;
 
         Connection(Socket socket, boolean reused) throws IOException {
-            this(socket, new Buffered(socket.getInputStream(), BUFFER),
+            this(socket, new Buffered(socket, socket.getInputStream(), BUFFER),
                 new BufferedOutputStream(socket.getOutputStream(), BUFFER), reused);
         }
 
-        private Connection(Socket socket, InputStream in, OutputStream out, boolean reused) {
+        private Connection(Socket socket, Buffered in, OutputStream out, boolean reused) {
             this.socket = socket;
             this.in = in;
             this.out = out;
@@ -697,6 +788,28 @@ final class UpstreamClient {
 
         Connection reuse() {
             return new Connection(socket, in, out, true);
+        }
+
+        /**
+         * Whether the other side still has the connection open, read without blocking: an idle
+         * connection has nothing to read, one the service closed reads its end. TLS connections
+         * aren't checked, since a peek would read into the TLS records.
+         */
+        boolean open() {
+            SocketChannel channel = socket.getChannel();
+            if (channel == null) {
+                return true;
+            }
+            try {
+                channel.configureBlocking(false);
+                try {
+                    return channel.read(ByteBuffer.allocate(1)) == 0;   // -1: closed; a byte: an answer nobody asked for
+                } finally {
+                    channel.configureBlocking(true);
+                }
+            } catch (IOException e) {
+                return false;
+            }
         }
 
         void close() {
@@ -727,7 +840,7 @@ final class UpstreamClient {
         }
 
         void give(Connection connection, int maxIdle, Duration idleTimeout) {
-            if (connection.in instanceof Buffered buffered && buffered.buffered() > 0) {
+            if (connection.in.buffered() > 0) {
                 // More bytes than the answer said it had: they'd be read as the start of the next answer.
                 connection.close();
                 return;

@@ -1,8 +1,8 @@
 name: Fuzz nightly
 
-# The request parsers (ADR 0044) and the gateway's reader of upstream answers (ADR 0066), fuzzed for
-# longer than CI's 30 seconds each. A finding fails the run and its input is kept as an artifact:
-# add it under tests/fuzz/src/test/resources with the fix.
+# The request parsers (ADR 0044) and the HTTP/1.1 reader of answers under marlin-client and
+# marlin-gateway (ADR 0066), fuzzed for longer than CI's 30 seconds each. A finding fails the run
+# and its input is kept as an artifact: add it under tests/fuzz/src/test/resources with the fix.
 on:
   schedule:
     - cron: "17 2 * * *"
