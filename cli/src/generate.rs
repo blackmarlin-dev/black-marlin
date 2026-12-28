@@ -27,6 +27,7 @@ use crate::project::Project;
 use crate::templates::{self as t, fill};
 
 mod fieldedit;
+mod mapper;
 mod records;
 pub use fieldedit::remove as remove_fields;
 use records::{check_flags as check_record_flags, plan_record, types, wants_record};
@@ -36,7 +37,8 @@ pub struct GenerateArgs {
     /// module (m, mo), controller (co, c), service (s), repository (repo), guard (gu), interceptor (itc),
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
     /// Mongo migration (mongo-migration), resource (res),
-    /// client (cl), event (ev), consumer (cons), grpc, grpc-client, config (a @Config record), or test:
+    /// client (cl), event (ev), consumer (cons), grpc, grpc-client, config (a @Config record),
+    /// mapper (`marlin g mapper order --from Order --to OrderView`), or test:
     /// `marlin g test c|s|res <Class>`.
     /// builder or with: put @Builder or @With on a record that exists (`marlin g builder Order --with`).
     /// In a workspace: app or library (lib), a project in apps/ or libs/.
@@ -138,6 +140,14 @@ pub struct GenerateArgs {
     #[arg(long)]
     pub types: bool,
 
+    /// For a mapper: the record it maps from, such as Order. Default: the name, as a class.
+    #[arg(long, value_name = "RECORD")]
+    pub from: Option<String>,
+
+    /// For a mapper: the record it maps to, such as OrderView.
+    #[arg(long, value_name = "RECORD")]
+    pub to: Option<String>,
+
     /// For an entity: read its components from this table in db/schema.json, for a database that
     /// already exists (`marlin db sync` writes the snapshot).
     #[arg(long, value_name = "TABLE")]
@@ -171,6 +181,7 @@ pub enum Kind {
     GrpcClient,
     Seed,
     Config,
+    Mapper,
 }
 
 impl Kind {
@@ -198,10 +209,11 @@ impl Kind {
             "grpc-client" => Kind::GrpcClient,
             "seed" | "seeder" => Kind::Seed,
             "config" | "cfg" => Kind::Config,
+            "mapper" | "map" => Kind::Mapper,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co, c), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed, config or test."
+                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed, config, mapper or test."
             ),
         })
     }
@@ -223,6 +235,7 @@ impl Kind {
             Kind::GrpcClient => "GrpcClientModule",
             Kind::Seed => "Seeder",
             Kind::Config => "Config",
+            Kind::Mapper => "Mapper",
             _ => "",
         }
     }
@@ -254,11 +267,13 @@ impl Kind {
             Kind::Grpc => Role::Controller,
             Kind::GrpcClient => Role::Client,
             Kind::Seed => Role::Service,
+            // Written beside the record it maps from, whatever the layout.
+            Kind::Mapper => Role::Service,
         }
     }
 }
 
-struct Registration {
+pub(super) struct Registration {
     module_file: PathBuf,
     key: &'static str,
     class_simple: String,
@@ -266,7 +281,7 @@ struct Registration {
 }
 
 #[derive(Default)]
-struct Plan {
+pub(super) struct Plan {
     files: Vec<(PathBuf, String)>,
     /// Existing files to update, such as application.yml.
     edits: Vec<(PathBuf, String)>,
@@ -460,6 +475,9 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
 fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     let mut plan = Plan::default();
     let base_pkg = project.base_package.clone();
+    if kind == Kind::Mapper {
+        return mapper::plan(project, args, plan);
+    }
 
     if kind == Kind::Migration {
         let dir = project.resources().join("db/migration");
@@ -596,7 +614,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Client => t::CLIENT,
         Kind::Seed => t::SEEDER,
         Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient
-        | Kind::Config => unreachable!(),
+        | Kind::Config | Kind::Mapper => unreachable!(),
     };
     let secured = has_security(project);
     // With marlin-data, entities are @Table records and repositories @Repository interfaces, as
@@ -1550,7 +1568,7 @@ fn has_module(dir: &Path) -> bool {
     })
 }
 
-fn nearest_module(project: &Project, start: &Path) -> Option<PathBuf> {
+pub(super) fn nearest_module(project: &Project, start: &Path) -> Option<PathBuf> {
     let base = project.base_dir();
     let mut dir = Some(start.to_path_buf());
     while let Some(d) = dir {
@@ -2391,6 +2409,41 @@ mod tests {
 
     fn args(name: &str, path: Option<&str>) -> GenerateArgs {
         GenerateArgs { name: name.into(), path: path.map(Into::into), dry_run: true, force: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_mapper_maps_two_records_both_ways_in_their_module() {
+        let p = project_in("layer", "-mapper");
+        let orders = p.java_main().join("com/acme/shop/orders");
+        std::fs::create_dir_all(orders.join("entity")).unwrap();
+        std::fs::create_dir_all(orders.join("dto")).unwrap();
+        std::fs::write(orders.join("OrdersModule.java"), "package com.acme.shop.orders;\n\n@Module\npublic final class OrdersModule {}\n").unwrap();
+        std::fs::write(orders.join("entity/Order.java"),
+            "package com.acme.shop.orders.entity;\n\n@Table(\"orders\")\npublic record Order(@Id UUID id, String customerEmail,\n        @Default(\"0\") BigDecimal total, @Version long version) {\n}\n").unwrap();
+        std::fs::write(orders.join("dto/OrderView.java"),
+            "package com.acme.shop.orders.dto;\n\npublic record OrderView(UUID id, String customerEmail, BigDecimal total) {\n}\n").unwrap();
+        let mut a = args("order", None);
+        a.from = Some("Order".into());
+        a.to = Some("OrderView".into());
+        let planned = super::plan(&p, Kind::Mapper, &a).unwrap();
+        let mapper = file(&planned, &p, "orders/OrderMapper.java");
+        assert!(mapper.starts_with("package com.acme.shop.orders;\n\nimport com.acme.shop.orders.dto.OrderView;\n\
+            import com.acme.shop.orders.entity.Order;\nimport dev.blackmarlin.annotations.Mapper;\nimport dev.blackmarlin.annotations.Mapping;\n"), "{mapper}");
+        assert!(mapper.contains("@Mapper\npublic interface OrderMapper {\n\n    OrderView toOrderView(Order order);\n\n"), "{mapper}");
+        assert!(mapper.contains("    // Not in OrderView, so left empty: map it with from = \"...\", or remove this method.\n\
+            \x20   @Mapping(target = \"version\", ignore = true)\n    Order toOrder(OrderView orderView);\n}\n"), "{mapper}");
+        assert!(mapper.lines().all(|l| l.len() <= 100), "{mapper}");
+        let test = planned.files.iter().find(|(path, _)| path.ends_with("orders/OrderMapperTest.java")).map(|(_, c)| c.as_str()).unwrap();
+        assert!(test.contains("private final OrderMapper mapper = new OrderMapper_Impl();") && test.contains("assertNull(mapper.toOrder(null));"), "{test}");
+        assert_eq!((planned.registrations[0].key, planned.registrations[0].class_simple.as_str()), ("providers", "OrderMapper"));
+
+        let mut missing = args("order", None);
+        missing.from = Some("Order".into());
+        assert!(super::plan(&p, Kind::Mapper, &missing).err().unwrap().to_string().contains("--to OrderView"));
+        missing.to = Some("Receipt".into());
+        assert!(super::plan(&p, Kind::Mapper, &missing).err().unwrap().to_string().contains("no record named Receipt"));
+        missing.to = Some("Order".into());
+        assert!(super::plan(&p, Kind::Mapper, &missing).err().unwrap().to_string().contains("--from and --to are both Order"));
     }
 
     #[test]

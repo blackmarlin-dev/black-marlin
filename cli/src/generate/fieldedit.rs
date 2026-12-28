@@ -47,15 +47,15 @@ fn shape(text: &str, at: usize, record: &str) -> Shape {
 }
 
 /// The component list's parentheses, and each component's span inside them, in `text`.
-struct Components {
+pub(super) struct Components {
     open: usize,
     close: usize,
     /// Start and end of each component, without the commas.
     spans: Vec<(usize, usize)>,
-    names: Vec<String>,
+    pub(super) names: Vec<String>,
 }
 
-fn components(text: &str, at: usize) -> Result<Components> {
+pub(super) fn components(text: &str, at: usize) -> Result<Components> {
     let code = blank_comments_and_strings(text);
     let bytes = code.as_bytes();
     let mut i = at + "record ".len();

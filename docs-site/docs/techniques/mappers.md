@@ -35,7 +35,24 @@ public record BookmarkView(UUID id, String url, String title,
 }
 ```
 
-Write the mapper as an interface with `@Mapper`:
+`marlin g mapper` writes a mapper for two records that exist, both ways, with a test:
+
+```bash
+marlin g mapper bookmark --from Bookmark --to BookmarkView
+```
+
+```text
+Created src/main/java/com/example/shelf/bookmarks/BookmarkMapper.java
+Created src/test/java/com/example/shelf/bookmarks/BookmarkMapperTest.java
+Registered BookmarkMapper in
+  src/main/java/com/example/shelf/bookmarks/BookmarksModule.java (providers)
+Note: components that only one of Bookmark and BookmarkView has are ignored; map
+  them with @Mapping(target, from) where they come from elsewhere
+```
+
+It marks what the view doesn't have, `ownerEmail` and `savedAt`, with `ignore = true` in the
+method back to `Bookmark`, so it builds; fill them or remove that method. Or write the mapper
+yourself, as an interface with `@Mapper`:
 
 ```java
 package com.example.shelf.bookmarks;
@@ -135,7 +152,18 @@ A component of the target is filled, in order, by:
 
 1. a parameter of the same name, such as `ownerEmail` and `savedAt` above;
 2. a component of the same name on one of the record parameters, such as `request.url()`;
-3. a `@Mapping` for it, which comes before both.
+3. a `@Mapping` for it, which comes before both;
+4. a `@Default("...")` on the target's component, when nothing above fills it.
+
+```java
+public record BookmarkCard(String url,
+        @Default("PRIVATE") Visibility visibility) {
+}
+```
+
+`@Default` is the one builders read (see
+[builders and withers](../fundamentals/builders-and-withers.md)), and takes the values
+`constant` takes.
 
 If two record parameters both have the component, the build asks you to choose with
 `@Mapping(target = "title", from = "request.title")`.
@@ -187,8 +215,9 @@ The processor converts these by itself:
 | A `String` | An enum, by constant name |
 | `Optional<T>` | `T`, null when empty |
 | `T` | `Optional<T>` |
-| A record | Another record, through a method of the mapper that maps them |
+| A record | Another record, through a method of the mapper, or of a mapper in `uses` |
 | A `List` or `Set` | A `List` or `Set`, each element converted as above |
+| A `Map` | A `Map`, each key and value converted as above |
 
 Anything else fails the build and names both types, so you can add a `using` method. An enum
 constant without a match on the other side fails the build too, rather than throwing at run
@@ -208,6 +237,19 @@ public interface OrderMapper {
 
 `toView(Order)` calls `toView(Address)` for the order's address, and a method that returns
 `List<OrderView>` calls `toView(Order)` for each one.
+
+A method another mapper has already is found through `uses`, rather than written twice:
+
+```java
+@Mapper(uses = AddressMapper.class)
+public interface OrderMapper {
+
+    OrderView toView(Order order);
+}
+```
+
+The generated class keeps its own `AddressMapper_Impl`. Mappers that use each other in a
+cycle fail the build, since each would build the other forever.
 
 ## Updates
 
@@ -276,6 +318,8 @@ In a `@MarlinTest`, inject `BookmarkMapper` like any provider.
 | MapStruct `@Mapper(componentModel = "spring")` | `@Mapper`, listed in `providers` |
 | MapStruct `@Mapping(target, source)` | `@Mapping(target, from)` |
 | MapStruct `@Mapping(..., qualifiedByName)` | `@Mapping(..., using)` |
+| MapStruct `@Mapping(..., defaultValue)` | `@Default` on the target's component |
+| MapStruct `@Mapper(uses = ...)` | `@Mapper(uses = ...)` |
 | MapStruct `@MappingTarget` | An update method, `update(existing, patch)` |
 | MapStruct `unmappedTargetPolicy = ERROR` | Always on |
 | `modelMapper.map(order, OrderDto.class)` | `mapper.toDto(order)`, checked when you build |
@@ -294,7 +338,7 @@ message lists the ways to fill it:
 BookmarkMapper.toView: nothing fills BookmarkView.ownerName. Add a parameter
   named ownerName, or a component of that name to Bookmark, or @Mapping(target
   = "ownerName", from = "..."), with constant = or ignore = true instead of
-  from.
+  from. Or give the component @Default("...").
 ```
 
 A type the processor can't convert names both types, here a `long savedAt` in the view:
@@ -313,7 +357,8 @@ The build also stops for:
 - a `constant` that isn't a value of the component's type;
 - a `using` method that doesn't exist or doesn't take the value;
 - an enum constant missing on the other side;
-- a `@Mapper` that is a class, or listed in `controllers`.
+- a `@Mapper` that is a class, or listed in `controllers`;
+- a mapper in `uses` that isn't a `@Mapper` interface, or mappers that use each other.
 
 ## Related pages
 

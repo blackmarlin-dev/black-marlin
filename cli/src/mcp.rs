@@ -129,6 +129,8 @@ fn tools() -> Value {
               "nested": { "type": "boolean", "description": "Write the record's enums inside it." },
               "allowMissing": { "type": "boolean", "description": "Allow field types the app doesn't have yet." },
               "fromTable": { "type": "string", "description": "For entity: read its components from this table in db/schema.json." },
+              "from": { "type": "string", "description": "For mapper: the record it maps from, such as Order." },
+              "to": { "type": "string", "description": "For mapper: the record it maps to, such as OrderView." },
               "project": project },
             "required": ["kind", "name"] } },
         { "name": "marlin_remove_code", "description": "Remove code that marlin g wrote: the class and its test, its entries in every @Module list, a client's settings, or with kind resource (res) or module (m) the whole feature package and its parent's import. Kinds are marlin_generate's, except migrations, which are never removed; builder and with take @Builder or @With off the record named; field takes the components in fields off the record named, with a DROP COLUMN migration for a @Table record. When code that stays still uses the class, nothing is removed and the lines are listed (stillUses): change that code first. Files in a package that marlin g didn't write are only deleted with yes. Compiles the app afterwards (compiles). Use dryRun first.",
@@ -228,6 +230,8 @@ fn call(name: &str, args: &Value, default_dir: Option<&PathBuf>) -> Result<Outpu
                 allow_missing: args["allowMissing"].as_bool().unwrap_or(false),
                 types: false,
                 from_table: args["fromTable"].as_str().map(str::to_string),
+                from: args["from"].as_str().map(str::to_string),
+                to: args["to"].as_str().map(str::to_string),
                 workspace: Default::default(),
             })
         }

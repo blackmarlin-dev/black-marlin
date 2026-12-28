@@ -1,6 +1,6 @@
 # 0091. Record mappers generated at build time
 
-**Status:** In progress: phase 1 of 2 built · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0067](0067-builders-and-withers-for-records.md), [0070](0070-records-from-a-field-list.md), [0083](0083-money-and-currency.md)
+**Status:** Built · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0067](0067-builders-and-withers-for-records.md), [0070](0070-records-from-a-field-list.md), [0083](0083-money-and-currency.md)
 
 ## Context
 Apps copy between records all day: an entity to the DTO a route returns, a request to an
@@ -111,3 +111,24 @@ a test. `marlin g dto --from Order` (ADR 0070) can add the mapper too.
   methods; every component filled; an ambiguous component; `@Mapping` targets, duplicates and
   ways; paths; conversions, enum constants and nested methods; constants; `using` methods; patch
   components; `unread = ERROR`; `controllers`.
+
+## Phase 2 as built (2026-12-29)
+
+- `@Mapper(uses = AddressMapper.class)`: a record conversion the mapper has no method for is
+  looked up in the mappers it uses, each a `@Mapper` interface. The generated class keeps one
+  `new AddressMapper_Impl()` in a field, so wiring stays `new OrderMapper_Impl()`. Mappers that
+  use each other, directly or through others, fail the build, since each would build the other
+  forever.
+- `Map<K, V>` to `Map<K2, V2>` through a helper method that converts each key and value and keeps
+  their order (a `LinkedHashMap`).
+- `@Default` is the annotation builders and config records already read, not a new one. On a
+  target's component it fills the component when nothing else does, with the values `constant`
+  takes; a value of the wrong type fails the build naming the `@Default`.
+- `marlin g mapper order --from Order --to OrderView` (alias `map`) writes the interface in the
+  module of the `--from` record, both ways. A component only one record has is
+  `ignore = true` in the method that would need it, with a comment, so the interface builds as
+  written. It registers the mapper in the module's `providers` and writes a test that maps
+  null; the build already checks the components. The e2e generates one for an entity and its
+  request.
+- `marlin g dto --from` writing the mapper too (MP5) wasn't built: `marlin g mapper` after
+  `marlin g dto` does the same in two steps.

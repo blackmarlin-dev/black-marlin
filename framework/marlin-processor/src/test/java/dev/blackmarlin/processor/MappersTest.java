@@ -136,7 +136,7 @@ class MappersTest {
         compile("@Mapper public interface OrderMapper { OrderDto toDto(Order order); }")
             .assertError("OrderMapper.toDto: nothing fills OrderDto.customerName. Add a parameter named customerName, or a"
                 + " component of that name to Order, or @Mapping(target = \"customerName\", from = \"...\"), with constant ="
-                + " or ignore = true instead of from.");
+                + " or ignore = true instead of from. Or give the component @Default(\"...\").");
     }
 
     @Test
@@ -208,6 +208,88 @@ class MappersTest {
         compile("@Mapper(unread = Mapper.Unread.ERROR) public interface OrderMapper { record S(String sku) {}\n S toS(Line line); }")
             .assertError("OrderMapper.toS doesn't read Line.quantity, and OrderMapper is @Mapper(unread = ERROR).");
         compile("@Mapper public interface OrderMapper { record S(String sku) {}\n S toS(Line line); }").assertSucceeded();
+    }
+
+    @Test
+    void usesCallsAnotherMappersMethods() throws Exception {
+        Compilation c = compile("""
+            @Mapper(uses = AddressMapper.class)
+            public interface OrderMapper {
+                record CustomerView(String name, AddressDto address) {}
+                CustomerView toView(Customer customer);
+            }
+            """, "AddressMapper", "@Mapper public interface AddressMapper { AddressDto toDto(Address address); }",
+            "Check", """
+            public final class Check {
+                public static String run() {
+                    return new OrderMapper_Impl().toView(new Customer("Ada", new Address("Lagos"))).toString();
+                }
+            }
+            """);
+        c.assertSucceeded();
+        assertEquals("CustomerView[name=Ada, address=AddressDto[city=Lagos]]", c.load("shop.Check").getMethod("run").invoke(null));
+        String impl = c.generatedSource("shop.OrderMapper_Impl");
+        assertTrue(impl.contains("    private final shop.AddressMapper addressMapper = new shop.AddressMapper_Impl();\n"), impl);
+        assertTrue(impl.contains("addressMapper.toDto(customer.address())"), impl);
+    }
+
+    @Test
+    void usesNamesMappersWithoutACycle() {
+        compile("@Mapper(uses = Status.class) public interface OrderMapper {}")
+            .assertError("OrderMapper uses Status, which isn't a @Mapper interface. Put @Mapper on it, or write the conversion"
+                + " as a default method in OrderMapper.");
+        compile("@Mapper(uses = AddressMapper.class) public interface OrderMapper {}",
+            "AddressMapper", "@Mapper(uses = OrderMapper.class) public interface AddressMapper {}")
+            .assertError("Mappers use each other in a cycle: OrderMapper uses AddressMapper uses OrderMapper, so each would"
+                + " build the other forever.");
+    }
+
+    @Test
+    void mapsConvertTheirKeysAndValues() throws Exception {
+        Compilation c = compile("""
+            @Mapper
+            public interface OrderMapper {
+                record Stock(Map<Status, Line> bySku) {}
+                record StockView(Map<String, LineDto> bySku) {}
+                StockView toView(Stock stock);
+                LineDto toDto(Line line);
+            }
+            """, "Check", """
+            public final class Check {
+                public static String run() {
+                    var stock = new OrderMapper.Stock(new LinkedHashMap<>(Map.of(Status.PAID, new Line("A-1", 2))));
+                    return new OrderMapper_Impl().toView(stock).toString();
+                }
+            }
+            """);
+        c.assertSucceeded();
+        assertEquals("StockView[bySku={PAID=LineDto[sku=A-1, quantity=2]}]", c.load("shop.Check").getMethod("run").invoke(null));
+        assertTrue(c.generatedSource("shop.OrderMapper_Impl").contains("value.forEach((key, entry) -> out.put(name(key),"
+            + " toDto(entry)));"));
+    }
+
+    @Test
+    void aDefaultFillsAComponentNothingElseDoes() throws Exception {
+        Compilation c = compile("""
+            @Mapper
+            public interface OrderMapper {
+                record Card(String sku, @Default("1") int quantity, @Default("OPEN") Status status) {}
+                record Code(String sku) {}
+                Card toCard(Code code);
+            }
+            """, "Check", """
+            public final class Check {
+                public static String run() {
+                    return new OrderMapper_Impl().toCard(new OrderMapper.Code("A-1")).toString();
+                }
+            }
+            """);
+        c.assertSucceeded();
+        assertEquals("Card[sku=A-1, quantity=1, status=OPEN]", c.load("shop.Check").getMethod("run").invoke(null));
+        compile("@Mapper public interface OrderMapper { record Card(@Default(\"lots\") int quantity) {}\n Card toCard(Line line); }")
+            .assertSucceeded();
+        compile("@Mapper public interface OrderMapper { record Card(@Default(\"lots\") int count) {}\n Card toCard(Line line); }")
+            .assertError("OrderMapper.toCard: @Default(\"lots\") on count isn't a int. Write it as one, such as @Default(\"1\").");
     }
 
     @Test

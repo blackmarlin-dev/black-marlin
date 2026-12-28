@@ -528,6 +528,15 @@ grep -q '@NotBlank @Size(max = 40) String reference' "$(find fields-api/src/main
   && grep -q '@Default("10s") Duration timeout' "$(find fields-api/src/main/java -name PaymentsConfig.java)" \
   && grep -q 'NGN,' "$(find fields-api/src/main/java -name CurrencyCode.java)" \
   || { echo "error: marlin g didn't write the records from their fields" >&2; exit 1; }
+
+step "marlin g mapper (ADR 0091): a @Mapper for an entity and its request, both ways, built, wired and tested"
+(cd fields-api \
+  && "$marlin" g mapper transaction --from Transaction --to CreateTransactionRequest --force >/dev/null \
+  && ./gradlew --quiet build)
+grep -q 'tests="1" skipped="0" failures="0" errors="0"' fields-api/build/test-results/test/*TransactionMapperTest.xml \
+  || { echo "error: the mapper marlin g mapper wrote didn't build and pass its test" >&2; exit 1; }
+grep -rq 'new [a-z.]*TransactionMapper_Impl()' fields-api/build/generated \
+  || { echo "error: the module doesn't wire TransactionMapper_Impl" >&2; exit 1; }
 # The build compares each @Table record with the tables the migrations make.
 (cd fields-api && "$marlin" db sync >/dev/null && ./gradlew --quiet compileJava) \
   || { echo "error: the migrations marlin g wrote from the fields don't match the records" >&2; exit 1; }
