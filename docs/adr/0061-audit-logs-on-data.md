@@ -61,7 +61,8 @@ hand, and miss bulk updates and failed attempts.
   `@Audited` on a `package-info.java` (every table in that package and below) and
   `@Audited(level = ...)`. A record's own `@Audited` wins, and `@NotAudited` on a record leaves
   it out. `@NotAudited` on a component of a table that isn't audited fails the build, as does
-  `@Audited` with `@NotAudited`.
+  `@Audited` with `@NotAudited`. ADR 0090 brought the settings back beside the annotations:
+  `marlin.audit.tables`, `level` and `levels`, chosen at startup.
 - **One statement.** Each write is a CTE (`with marlin_changed as (<write> returning ...)`)
   followed by the `insert into marlin_audit_log ... select ... from marlin_changed`, so the entry
   and the change are atomic with or without a transaction. Who and which request are the last

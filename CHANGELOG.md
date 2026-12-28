@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Auditing in config (ADR 0090):** `marlin.audit.tables` (a list, or `all`), `level` and
+  `levels` audit tables per environment beside `@Audited`. Config adds tables and raises levels,
+  never lowers them, and is chosen once at startup, so a write costs what it does with
+  `@Audited`. `marlin.audit.enabled: false` turns auditing off outside prod only.
 - **Record mappers (ADR 0091, phase 1):** a `@Mapper` interface becomes a generated class with a
   constructor call per method, from an entity to a view, a request to an entity, or a patch onto
   a row. Components match by name; `@Mapping` adds paths, constants, methods and `ignore`. A

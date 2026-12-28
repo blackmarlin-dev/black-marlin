@@ -48,7 +48,7 @@ final class RepositoryGenerator {
     private static final Pattern FULL_STATEMENT = Pattern.compile("(?is)^\\s*(select|with|insert|update|delete)\\b.*");
 
     /** What the wiring needs to create the implementation. */
-    record Result(String implName, boolean tenants) {
+    record Result(String implName, boolean tenants, Audit audit) {
     }
 
     /** How one Java type is read from and written to a column. */
@@ -137,6 +137,31 @@ final class RepositoryGenerator {
     private final DataCatalog catalog = new DataCatalog();
     /** Per audited entity, the SQL of its writes and their audit entries (ADR 0061). */
     private final Map<String, AuditSql> audits = new HashMap<>();
+    /**
+     * Per entity config can audit (ADR 0090): its {@code @Audited} level, or null, and the SQL of
+     * each level. Only in apps with marlin-audit whose snapshot, if any, has the audit log.
+     */
+    private final Map<String, Levels> configurable = new HashMap<>();
+    /** The tables of {@code @NotAudited} records in those apps, which config can't audit. */
+    private final Set<String> notAudited = new HashSet<>();
+    /** marlin-audit's entry point: on the classpath when the app ran {@code marlin add audit}. */
+    static final String AUDIT_LOG = "dev.blackmarlin.audit.AuditLog";
+    /** Chooses each repository's audit level at startup (ADR 0090). */
+    static final String AUDITS = "dev.blackmarlin.data.Audits";
+
+    /** The SQL of a configurable entity's basic and advanced audited writes, and its @Audited level or null. */
+    private record Levels(String coded, AuditSql basic, AuditSql advanced) {
+    }
+
+    /**
+     * What the wiring needs to let config audit a repository (ADR 0090). For a {@code @NotAudited}
+     * record only {@code table} and {@code record} are set.
+     *
+     * @param coded the record's @Audited level (BASIC or ADVANCED), or null
+     * @param plain the class that writes no entries; basic and advanced likewise
+     */
+    record Audit(String table, String record, String coded, String plain, String basic, String advanced) {
+    }
     /** Every repository's entity in this compilation, by name: candidates for relation paths. */
     private final Map<String, TypeElement> roundEntities = new LinkedHashMap<>();
 
@@ -263,7 +288,55 @@ final class RepositoryGenerator {
         }
 
         String impl = name(repo);
-        Writer w = new Writer(entity, impl, repo, softRepo);
+        Writer w = new Writer(entity, impl, repo, softRepo, audits.get(entity.qualified()), null);
+        if (!fill(w, repo, fail)) {
+            return Optional.empty();
+        }
+        List<Writer.Path> paths = w.paths(repo, fail);
+        w.select(paths);
+        catalog.repository(w.describe(simple, softRepo));
+        if (env.getElementUtils().getTypeElement(impl) == null) {
+            write(repo, entityType, impl, w.render(repo));
+        }
+        String meta = metaName(entityType);
+        if (metamodels.add(meta) && env.getElementUtils().getTypeElement(meta) == null) {
+            write(entityType, entityType, meta, metamodel(entity, meta, paths));
+        }
+        Audit audit = null;
+        Levels levels = configurable.get(entity.qualified());
+        if (levels != null) {
+            // The same repository at the other levels, for Audits to choose from at startup (ADR 0090).
+            String base = impl.substring(0, impl.length() - "_Impl".length());
+            Map<String, String> classes = new LinkedHashMap<>();
+            for (String level : java.util.Arrays.asList(null, "BASIC", "ADVANCED")) {
+                String name = java.util.Objects.equals(level, levels.coded()) ? impl
+                    : base + (level == null ? "_Unaudited" : level.equals("BASIC") ? "_BasicAudit" : "_AdvancedAudit") + "_Impl";
+                classes.put(String.valueOf(level), name);
+                if (name.equals(impl)) {
+                    continue;
+                }
+                AuditSql sql = level == null ? null : level.equals("BASIC") ? levels.basic() : levels.advanced();
+                String note = level == null ? "It writes no audit entries" : "It writes " + level.toLowerCase(Locale.ROOT)
+                    + " audit entries";
+                Writer variant = new Writer(entity, name, repo, softRepo, sql, note + ", for when marlin.audit says so (ADR 0090).");
+                if (!fill(variant, repo, fail)) {
+                    return Optional.empty();
+                }
+                variant.select(variant.paths(repo, fail));
+                if (env.getElementUtils().getTypeElement(name) == null) {
+                    write(repo, entityType, name, variant.render(repo));
+                }
+            }
+            audit = new Audit(entity.table(), entity.simple(), levels.coded(), classes.get("null"), classes.get("BASIC"),
+                classes.get("ADVANCED"));
+        } else if (notAudited.contains(entity.qualified())) {
+            audit = new Audit(entity.table(), entity.simple(), null, null, null, null);
+        }
+        return Optional.of(new Result(impl, w.usesTenants(), audit));
+    }
+
+    /** Writes the repository's methods into {@code w}; false after reporting a mistake. */
+    private boolean fill(Writer w, TypeElement repo, BiConsumer<Element, String> fail) {
         boolean ok = true;
         for (Element member : env.getElementUtils().getAllMembers(repo)) {
             if (member.getKind() != ElementKind.METHOD) {
@@ -295,21 +368,7 @@ final class RepositoryGenerator {
             }
             w.end(method, kind);
         }
-        ok &= w.intoShapes(fail);
-        if (!ok) {
-            return Optional.empty();
-        }
-        List<Writer.Path> paths = w.paths(repo, fail);
-        w.select(paths);
-        catalog.repository(w.describe(simple, softRepo));
-        if (env.getElementUtils().getTypeElement(impl) == null) {
-            write(repo, entityType, impl, w.render(repo));
-        }
-        String meta = metaName(entityType);
-        if (metamodels.add(meta) && env.getElementUtils().getTypeElement(meta) == null) {
-            write(entityType, entityType, meta, metamodel(entity, meta, paths));
-        }
-        return Optional.of(new Result(impl, w.usesTenants()));
+        return ok & w.intoShapes(fail);
     }
 
     /** The entity, checked against the schema once; null after reporting why it can't be used. */
@@ -361,13 +420,21 @@ final class RepositoryGenerator {
         if (audited == null && !excluded) {
             audited = packageAudited(type);
         }
+        // Config can audit any table in an app with marlin-audit, so an @NotAudited column means something there.
+        boolean byConfig = env.getElementUtils().getTypeElement(AUDIT_LOG) != null
+            && !Boolean.FALSE.equals(schema.hasTable(AuditSql.LOG));
         if (audited == null || excluded) {
             for (Prop p : entity.props()) {
-                if (has(p.element(), D + "NotAudited")) {
+                if (has(p.element(), D + "NotAudited") && (excluded || !byConfig)) {
                     fail.accept(p.element(), simple + "." + p.name() + " is @NotAudited, but " + simple + " isn't audited,"
                         + " so it does nothing. Put @Audited on " + simple + ", or remove @NotAudited.");
                     return false;
                 }
+            }
+            if (byConfig && excluded) {
+                notAudited.add(entity.qualified());
+            } else if (byConfig) {
+                configurable.put(entity.qualified(), new Levels(null, auditSql(entity, false), auditSql(entity, true)));
             }
             return true;
         }
@@ -379,14 +446,23 @@ final class RepositoryGenerator {
         }
         Object level = value(audited, "level");
         boolean advanced = level != null && level.toString().endsWith("ADVANCED");
+        audits.put(entity.qualified(), auditSql(entity, advanced));
+        if (byConfig) {
+            configurable.put(entity.qualified(), new Levels(advanced ? "ADVANCED" : "BASIC", auditSql(entity, false),
+                auditSql(entity, true)));
+        }
+        return true;
+    }
+
+    /** The SQL of the entity's audited writes at one level. */
+    private AuditSql auditSql(Entity entity, boolean advanced) {
         List<AuditSql.Column> columns = entity.props().stream()
             .filter(p -> !p.id() && !p.version() && !p.updatedAt() && !p.updatedBy() && !p.tenant() && !p.deletedAt())
             .map(p -> new AuditSql.Column(p.name(), p.column(), p.encrypted() || has(p.element(), D + "NotAudited"),
                 p.encrypted() ? p.index() : p.column()))
             .toList();
-        audits.put(entity.qualified(), new AuditSql(entity.table(), entity.id().column(),
-            entity.tenant() == null ? null : entity.tenant().column(), advanced, columns));
-        return true;
+        return new AuditSql(entity.table(), entity.id().column(), entity.tenant() == null ? null : entity.tenant().column(),
+            advanced, columns);
     }
 
     /** The {@code @Audited} on the package-info of the type's package or the nearest one above it, or null. */
@@ -818,8 +894,13 @@ final class RepositoryGenerator {
         private final Set<String> resolving = new HashSet<>();
         /** Whether the repository extends SoftDeleteRepository, so it has restoreById and purgeById. */
         private final boolean softRepo;
-        /** The SQL of audited writes, when the entity is @Audited (ADR 0061); otherwise null. */
+        /** The SQL of audited writes, when the entity is @Audited (ADR 0061) or this class audits for config; otherwise null. */
         private final AuditSql audit;
+        /**
+         * For a class written at another audit level than the record's (ADR 0090), what it does;
+         * null for the repository's own class. A variant's queries were checked and recorded already.
+         */
+        private final String variant;
         /** Whether a related entity is tenant-scoped, so the class needs Tenants even if its own entity isn't. */
         private boolean relatedTenants;
         private final Map<String, String> constants = new LinkedHashMap<>();
@@ -839,9 +920,10 @@ final class RepositoryGenerator {
         /** The relations those shapes follow, for the metamodel's paths. */
         private final List<Relation> shapeRelations = new ArrayList<>();
 
-        Writer(Entity e, String impl, TypeElement repo, boolean softRepo) {
+        Writer(Entity e, String impl, TypeElement repo, boolean softRepo, AuditSql audit, String variant) {
             this.e = e;
-            this.audit = audits.get(e.qualified());
+            this.audit = audit;
+            this.variant = variant;
             this.softRepo = softRepo;
             this.repo = repo;
             this.repoName = repo.getQualifiedName().toString();
@@ -2711,7 +2793,7 @@ final class RepositoryGenerator {
             }
             String guard = tenant() && across && !usesTenant
                 ? "        if (tenants.scope() != null) {\n            throw new dev.blackmarlin.data.DataException(" + q(
-                implSimple.replace("_Impl", "") + "." + name + " works on every tenant: call it inside"
+                repo.getSimpleName() + "." + name + " works on every tenant: call it inside"
                     + " tenants.acrossTenants(reason, () -> ...).") + ", null);\n        }\n"
                 : "";
             String sqlConst = constant(constName, parsed.sql());
@@ -2801,6 +2883,9 @@ final class RepositoryGenerator {
             String method = MarlinProcessor.simple(repoName) + "." + m.getSimpleName();
             SchemaCheck.Query query = new SchemaCheck.Query(repoName + "#" + m.getSimpleName() + "(" + String.join(",", types)
                 + ")", method, dollars(sql), params, expected);
+            if (variant != null) {
+                return true;
+            }
             queries.add(query);
             return schema.checkQuery(m, query, fail);
         }
@@ -2983,6 +3068,9 @@ final class RepositoryGenerator {
             if (soft()) {
                 s.append(" * Reads skip rows whose ").append(e.deletedAt().column())
                     .append(" is set, and deletes set it instead of removing the row.\n");
+            }
+            if (variant != null) {
+                s.append(" * ").append(variant).append("\n");
             }
             s.append(" * Don't edit this file: change ").append(repo.getSimpleName()).append(" or ").append(e.simple())
                 .append(" and rebuild.\n");

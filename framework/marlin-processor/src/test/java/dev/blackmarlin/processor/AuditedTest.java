@@ -147,6 +147,72 @@ class AuditedTest {
         compile(PAYMENT, plain, null, schema(true)).assertSucceeded();
     }
 
+    /** Stands in for marlin-audit on the classpath, which is how an app that ran `marlin add audit` looks. */
+    private static final String AUDIT_LOG = "package dev.blackmarlin.audit;\n\npublic final class AuditLog {\n}\n";
+
+    private static Compilation compileWithAudit(String payment, List<String> options) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.AppModule", IMPORTS + MODULE);
+        sources.put("shop.Payment", IMPORTS + payment);
+        sources.put("shop.Payments", IMPORTS + PAYMENTS);
+        sources.put("dev.blackmarlin.audit.AuditLog", AUDIT_LOG);
+        return Compilation.compile(sources, options);
+    }
+
+    @Test
+    void withMarlinAuditEveryLevelIsWrittenForConfigToChoose() {
+        String plain = PAYMENT.replace("@Audited(level = Audited.Level.ADVANCED)\n", "");
+        Compilation c = compileWithAudit(plain, List.of());
+        c.assertSucceeded();
+        assertFalse(c.generatedSource("shop.Payments_Impl").contains("marlin_audit_log"), "the record's own level: none");
+        String basic = c.generatedSource("shop.Payments_BasicAudit_Impl");
+        assertTrue(basic.contains("marlin_changed.id::text, 'update', null from marlin_changed"), basic);
+        assertTrue(basic.contains(" * It writes basic audit entries, for when marlin.audit says so (ADR 0090)."), basic);
+        assertTrue(c.generatedSource("shop.Payments_AdvancedAudit_Impl").contains("jsonb_build_object"));
+        assertFalse(c.hasClass("shop.Payments_Unaudited_Impl"), "the record's own class is the unaudited one");
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains("dev.blackmarlin.data.Audits.of(c).<shop.Payments>repository(\"payments\", null,\n"
+            + "                () -> new shop.Payments_Impl("), wiring);
+    }
+
+    @Test
+    void anAuditedRecordKeepsItsLevelAsItsOwnClass() {
+        Compilation c = compileWithAudit(PAYMENT, List.of());
+        c.assertSucceeded();
+        assertTrue(c.generatedSource("shop.Payments_Impl").contains("jsonb_build_object"));
+        assertFalse(c.generatedSource("shop.Payments_Unaudited_Impl").contains("marlin_audit_log"));
+        assertTrue(c.hasClass("shop.Payments_BasicAudit_Impl"));
+        assertFalse(c.hasClass("shop.Payments_AdvancedAudit_Impl"));
+        assertTrue(c.generatedSource("shop.AppModule_Wiring").contains(
+            "repository(\"payments\", dev.blackmarlin.data.Audited.Level.ADVANCED,"));
+    }
+
+    @Test
+    void aNotAuditedRecordIsOneClassThatConfigCantAudit() {
+        String excluded = "@NotAudited\n" + PAYMENT.replace("@Audited(level = Audited.Level.ADVANCED)\n", "")
+            .replace("@NotAudited String", "String");
+        Compilation c = compileWithAudit(excluded, List.of());
+        c.assertSucceeded();
+        assertFalse(c.hasClass("shop.Payments_BasicAudit_Impl"));
+        assertTrue(c.generatedSource("shop.AppModule_Wiring").contains(
+            "dev.blackmarlin.data.Audits.of(c).notAudited(\"payments\", \"Payment\", new shop.Payments_Impl("));
+    }
+
+    @Test
+    void withoutTheAuditLogInTheSnapshotRepositoriesStayAsTheyAre() throws Exception {
+        String plain = "@Repository\npublic interface Payments extends CrudRepository<Payment, UUID> {\n}";
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("shop.AppModule", IMPORTS + MODULE);
+        sources.put("shop.Payment", IMPORTS + PAYMENT.replace("@Audited(level = Audited.Level.ADVANCED)\n", "")
+            .replace("@NotAudited String", "String"));
+        sources.put("shop.Payments", IMPORTS + plain);
+        sources.put("dev.blackmarlin.audit.AuditLog", AUDIT_LOG);
+        Compilation c = Compilation.compile(sources, schema(false));
+        c.assertSucceeded();
+        assertFalse(c.hasClass("shop.Payments_BasicAudit_Impl"));
+        assertFalse(c.generatedSource("shop.AppModule_Wiring").contains("Audits"));
+    }
+
     private static String column(String name, String type) {
         return """
             {"name": "%s", "type": "%s", "enum": false, "nullable": true, "default": null, "identity": false,\

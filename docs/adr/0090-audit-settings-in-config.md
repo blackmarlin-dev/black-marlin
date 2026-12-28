@@ -1,6 +1,6 @@
 # 0090. Auditing turned on in config, beside @Audited
 
-**Status:** Proposed, before launch · **Date:** 2026-12-29 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md), [0061](0061-audit-logs-on-data.md)
+**Status:** Built · **Date:** 2026-12-29 · **Builds on:** [0024](0024-typed-config-live-values-and-secrets.md), [0061](0061-audit-logs-on-data.md)
 
 ## Context
 ADR 0061 planned `marlin.audit.enabled` and `marlin.audit.level`. Phase 1 made them annotations
@@ -59,3 +59,28 @@ fails, nobody would notice.
 - The schema check for audited tables moves partly to startup, for tables only config names.
 - The Dev UI's audit section (ADR 0061, phase 2) shows which tables are audited and why: the
   annotation, or config.
+
+## As built (2026-12-29)
+
+- Variants are written in apps with marlin-audit on the classpath (`marlin add audit` adds it)
+  whose `db/schema.json`, if there is one, has `marlin_audit_log`. That's a class check rather
+  than a schema-only one, so an app without a snapshot, such as the framework's own Postgres
+  tests, gets them too.
+- Each level is a class of its own, not three SQL strings in one: the repository's own class
+  (`Orders_Impl`) is at its `@Audited` level, and `Orders_Unaudited_Impl`,
+  `Orders_BasicAudit_Impl` and `Orders_AdvancedAudit_Impl` are the others. Each reads like the
+  repository did before, and a write has no branch on the level.
+- The wiring builds the repository through `Audits.of(c).<Orders>repository("orders", level,
+  () -> new Orders_Impl(db), ...)`, which picks one supplier at startup. A `@NotAudited` record
+  stays one class, registered with `Audits.notAudited` so config naming it stops the app.
+- `marlin.audit.levels.<table>` alone audits the table at that level. `tables: all` skips
+  `@NotAudited` records.
+- marlin-data's `DataFeature` checks the settings at startup, once the modules are wired,
+  against the tables in the app's data catalog, then logs `Audited tables: payments (advanced,
+  @Audited), orders (basic, marlin.audit.tables).` `marlin config check` runs the same check.
+- Not live: `Audits` doesn't watch `marlin.audit`, so a reload that changes it is reported as
+  needing a restart, as every unwatched key is.
+- With marlin-audit, `@NotAudited` on a column of a record without `@Audited` is no longer a
+  build error, since config can audit the record.
+- Not built: the Dev UI's view of which tables are audited and why (ADR 0061, phase 2).
+  `Audits.tables()` holds it for that.
