@@ -14,9 +14,13 @@ import java.util.function.Function;
  * }</pre>
  *
  * <p>A null value is a mistake rather than "match nulls": use {@link #isNull()}.
+ *
+ * <p>A {@link Relation}'s properties, such as {@code Order_.customer.country}, are properties of
+ * {@code E} too: they name a column of the joined table.
  */
 public class Property<E, T> {
 
+    private final Relation<E, ?> via;
     private final String name;
     private final String column;
     private final String sqlType;
@@ -45,12 +49,35 @@ public class Property<E, T> {
      */
     public Property(String name, String column, String sqlType, Function<E, T> getter, Function<String, T> parser,
                     Function<? super T, ?> binder) {
+        this.via = null;
         this.name = name;
         this.column = column;
         this.sqlType = sqlType;
         this.getter = getter;
         this.parser = parser;
         this.binder = binder;
+    }
+
+    /** A joined table's property, which has no getter: {@code via} names the relation. */
+    Property(Relation<E, ?> via, String name, String column, String sqlType, Function<String, T> parser,
+             Function<? super T, ?> binder) {
+        this.via = via;
+        this.name = name;
+        this.column = column;
+        this.sqlType = sqlType;
+        this.getter = null;
+        this.parser = parser;
+        this.binder = binder;
+    }
+
+    /** The relation whose table holds the column, or {@code null} for the entity's own. */
+    public Relation<E, ?> via() {
+        return via;
+    }
+
+    /** The column as a condition names it, so a query with joins can qualify it. */
+    Condition.Col col() {
+        return new Condition.Col(via, column, name);
     }
 
     public String name() {
@@ -67,6 +94,9 @@ public class Property<E, T> {
 
     /** This property's value in {@code row}. */
     public T get(E row) {
+        if (getter == null) {
+            throw new IllegalStateException(this + " is a joined table's column, so a row doesn't hold it.");
+        }
         return getter.apply(row);
     }
 
@@ -115,16 +145,16 @@ public class Property<E, T> {
     }
 
     public Condition<E> between(T low, T high) {
-        return new Condition<>(column + " between ? and ?", List.of(required(bind(low)), required(bind(high))));
+        return Condition.of(List.of(col(), " between ? and ?"), List.of(required(bind(low)), required(bind(high))));
     }
 
     /** One of {@code values}; none matches no rows. */
     public Condition<E> in(Collection<? extends T> values) {
-        return new Condition<>(column + " = any(?)", List.of(Sql.array(sqlType, bound(values))));
+        return Condition.of(List.of(col(), " = any(?)"), List.of(Sql.array(sqlType, bound(values))));
     }
 
     public Condition<E> notIn(Collection<? extends T> values) {
-        return new Condition<>("not (" + column + " = any(?))", List.of(Sql.array(sqlType, bound(values))));
+        return Condition.of(List.of("not (", col(), " = any(?))"), List.of(Sql.array(sqlType, bound(values))));
     }
 
     private List<Object> bound(Collection<? extends T> values) {
@@ -133,11 +163,11 @@ public class Property<E, T> {
     }
 
     public Condition<E> isNull() {
-        return new Condition<>(column + " is null", List.of());
+        return Condition.of(List.of(col(), " is null"), List.of());
     }
 
     public Condition<E> isNotNull() {
-        return new Condition<>(column + " is not null", List.of());
+        return Condition.of(List.of(col(), " is not null"), List.of());
     }
 
     public Ordering<E> asc() {
@@ -149,15 +179,16 @@ public class Property<E, T> {
     }
 
     protected Condition<E> compare(String operator, Object value) {
-        return new Condition<>(column + " " + operator + " ?", List.of(required(value)));
+        return Condition.of(List.of(col(), " " + operator + " ?"), List.of(required(value)));
     }
 
     private Object required(Object value) {
         return Objects.requireNonNull(value, () -> "Can't compare " + name + " with null: use " + name + ".isNull() or isNotNull().");
     }
 
+    /** {@code status}, or {@code Order_.customer.country} for a joined table's. */
     @Override
     public String toString() {
-        return name;
+        return via == null ? name : via + "." + name;
     }
 }

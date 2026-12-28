@@ -1,6 +1,6 @@
 # 0085. The typed query builder: joins, projections, aggregates, locks, updates and subqueries
 
-**Status:** Proposed, before launch · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0048](0048-one-database-of-each-kind.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-27 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0048](0048-one-database-of-each-kind.md)
 
 ## Context
 `select()` (ADR 0014, A2) builds a query on one entity from the generated `Order_` properties,
@@ -40,21 +40,37 @@ property, every value is a bound parameter, the tenant and soft-delete filters a
 query that compiles names only columns that exist.
 
 ### 1. Joins through the generated relations
-The processor already knows each foreign key a result shape uses (ADR 0014, C1). It now writes a
-property for each relation into the metamodel: `Order_.customer` (to one), `Customer_.orders`
-(to many).
+The metamodel gets a path for each relation of the entity: `Order_.customer` (to one),
+`Customer_.orders` (to many). A path holds the related table's properties, typed to the query's
+root, so a condition on a joined table is a condition on the root like any other:
 
 ```java
 List<Order> nigerian = orders.select()
     .join(Order_.customer)
-    .where(Customer_.country.eq("NG").and(Order_.status.eq(Status.PAID)))
+    .where(Order_.customer.country.eq("NG").and(Order_.status.eq(Status.PAID)))
     .list();
 ```
 
-- `join` is an inner join, `leftJoin` a left join. A condition on a joined table's property
-  needs that join, or it fails the build: "Customer_.country needs .join(Order_.customer) or
-  .leftJoin(...) on this select."
-- Joining a to-many relation can repeat the root row; `list()` returns each root row once.
+- `where` takes only conditions on the root, so a table the query doesn't start from can't be
+  named by mistake, and two relations to the same table are two paths:
+  `Order_.billingAddress.city` and `Order_.shippingAddress.city`.
+- `join` is an inner join, `leftJoin` a left join. A path used without its join fails when the
+  query runs, naming the join to add: "Order_.customer.country needs .join(Order_.customer) or
+  .leftJoin(Order_.customer) on this select." (The processor reads declarations, not method
+  bodies, so this can't be a build error until ADR 0086 brings the Tree API.)
+- A relation's path is found where the processor already looks: the entity's result shapes in
+  its own repository (`@Via`, named by the component, so `Book_.author` and `Book_.editor`), the
+  foreign keys in `db/schema.json` (named by the column without `_id`, and by the other table for
+  the reverse), and without a snapshot a component such as `customerId` when the app has a
+  `Customer` entity. Two
+  candidates for one name, or a name a component already has, give no path; the shape or
+  `@Query` still works.
+- A to-one join follows a foreign key to the related row's id, and never repeats a root row. Any
+  other join can, so `list()` filters through it with `id in (select ...)` and returns each root
+  row once; ordering by such a path is refused, since one root row has many values.
+- The joined table's tenant and soft-delete filters go into the join's `on`, so a left join keeps
+  the root rows and never shows another tenant's or a deleted row.
+- `count`, `exists`, `page` and `delete` filter through the joins the same way.
 - Loading the related rows uses the result shapes that exist (ADR 0014):
   `orders.select().where(...).into(OrderDetails.class).list()` runs the same queries as
   `orders.details(rows)`: one per relation, never one per row.
@@ -130,8 +146,10 @@ A subquery is a `select` of one property, so `in` checks its type against the ou
 `exists` and `notExists` take a to-many relation and a condition on it.
 
 ### 7. `distinct`, and what stays the same
-`distinct()` on any select. Paging (`page`, `slice`), `orderBy(Sort)` from a request, query
-budgets (ADR 0014, E1) and the Dev UI's query timeline work on every new form.
+`distinct()` on a projection (section 2): an entity's rows are unique by their id, and a join
+already returns each root row once. Paging (`page`, `slice`), `orderBy(Sort)` from a request,
+query budgets (ADR 0014, E1) and the Dev UI's query timeline work on every new form; `slice`
+orders by the root's own columns.
 
 ### 8. SQL dialects
 Rendering goes through one internal query model, so MySQL and Oracle (ADR 0048) render the same
@@ -146,15 +164,17 @@ tables and the generated SQL in a snapshot. Each new build check gets a failing-
 ## Plan
 Before launch, in three phases with their own commits:
 1. **The query model and joins:** the internal model that `select()` renders through, relation
-   properties in the metamodel, `join`, `leftJoin`, `into(Shape.class)`, `distinct`.
+   paths in the metamodel, `join`, `leftJoin`, `into(Shape.class)`.
 2. **Projections and aggregates:** `select(Record.class)`, `columns`, aggregates, `groupBy`,
-   `having`, `aggregate(...)`, with their build checks.
+   `having`, `aggregate(...)`, `distinct`, with their build checks.
 3. **Locks, updates and subqueries:** `forUpdate` and the rest, `update().set()`, `in(select)`,
    `exists`.
 
 `marlin-metadata.json` doesn't change: the builder is a Java API, not routes or config.
 
 ## Not doing
+- Paths more than one relation deep (`Order_.customer.address.city`) and paths through a join
+  table: they stay result shapes or `@Query`.
 - An ORM's lazy loading or dirty checking (ADR 0014): a query runs when it ends with `list()` or
   another terminal method, and returns plain records.
 - Window functions, `with` (CTEs), `union` and recursive queries in the builder: they stay in
@@ -164,6 +184,19 @@ Before launch, in three phases with their own commits:
 ## Consequences
 - Most dynamic queries no longer need SQL, and keep compile-time checks when they grow a join, a
   projection or a total.
-- The metamodel grows by one property per relation, and the processor by checks for projections
+- The metamodel grows by one path per relation, and the processor by checks for projections
   and aggregates.
 - One query model now renders all of marlin-data's builders, so a second dialect is one renderer.
+
+## Phase 1 as built (2026-12-28)
+- Conditions keep their columns as references until a `Select` renders them, so a query with
+  joins qualifies every column and one without them writes the same SQL as before.
+- Paths, `join`, `leftJoin` and `into(Shape.class)` as in section 1, with the syntax changed from
+  the first draft (`Customer_.country`) to paths (`Order_.customer.country`): the first draft
+  didn't type-check, since conditions on two entities are two types, and couldn't tell two joins
+  to one table apart.
+- `distinct` moved to phase 2, with projections.
+- `tests/data` runs every form on Postgres, with the SQL of a to-one and a to-many join checked
+  as text; `RelationPathsTest` checks where paths come from and that a condition on another
+  entity doesn't compile.
+

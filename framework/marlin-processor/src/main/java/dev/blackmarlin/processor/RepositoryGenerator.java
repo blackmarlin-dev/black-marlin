@@ -134,6 +134,8 @@ final class RepositoryGenerator {
     private final List<SchemaCheck.Query> queries = new ArrayList<>();
     /** The entities and repositories, for the Dev UI's Data section. */
     private final DataCatalog catalog = new DataCatalog();
+    /** Every repository's entity in this compilation, by name: candidates for relation paths. */
+    private final Map<String, TypeElement> roundEntities = new LinkedHashMap<>();
 
     RepositoryGenerator(ProcessingEnvironment env) {
         this.env = env;
@@ -162,6 +164,26 @@ final class RepositoryGenerator {
 
     static boolean applies(TypeElement type) {
         return has(type, REPOSITORY);
+    }
+
+    /**
+     * Notes the entities of this round's repositories before any is generated, so each entity's
+     * metamodel can have a path to the others it relates to.
+     */
+    void round(java.util.Collection<? extends Element> repositories) {
+        for (Element element : repositories) {
+            if (!(element instanceof TypeElement repo)) {
+                continue;
+            }
+            for (TypeMirror parent : repo.getInterfaces()) {
+                if (parent instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty()
+                    && (((TypeElement) declared.asElement()).getQualifiedName().contentEquals(CRUD)
+                        || ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(SOFT))
+                    && env.getTypeUtils().asElement(declared.getTypeArguments().getFirst()) instanceof TypeElement entity) {
+                    roundEntities.putIfAbsent(entity.getQualifiedName().toString(), entity);
+                }
+            }
+        }
     }
 
     /** The implementation's name: {@code Outer.Inner} becomes {@code Outer_Inner_Impl}. */
@@ -270,16 +292,19 @@ final class RepositoryGenerator {
             }
             w.end(method, kind);
         }
+        ok &= w.intoShapes(fail);
         if (!ok) {
             return Optional.empty();
         }
+        List<Writer.Path> paths = w.paths(repo, fail);
+        w.select(paths);
         catalog.repository(w.describe(simple, softRepo));
         if (env.getElementUtils().getTypeElement(impl) == null) {
             write(repo, entityType, impl, w.render(repo));
         }
         String meta = metaName(entityType);
         if (metamodels.add(meta) && env.getElementUtils().getTypeElement(meta) == null) {
-            write(entityType, entityType, meta, metamodel(entity, meta));
+            write(entityType, entityType, meta, metamodel(entity, meta, paths));
         }
         return Optional.of(new Result(impl, w.usesTenants()));
     }
@@ -709,6 +734,10 @@ final class RepositoryGenerator {
         private final Map<String, Set<String>> uses = new LinkedHashMap<>();
         private final List<DataCatalog.Method> described = new ArrayList<>();
         private static final String BUILT_IN = "#crud";
+        /** The loaders of shapes built around this entity, by shape: what select().into(...) can load. */
+        private final Map<String, String> shapeLoaders = new LinkedHashMap<>();
+        /** The relations those shapes follow, for the metamodel's paths. */
+        private final List<Relation> shapeRelations = new ArrayList<>();
 
         Writer(Entity e, String impl, TypeElement repo, boolean softRepo) {
             this.e = e;
@@ -720,6 +749,147 @@ final class RepositoryGenerator {
                 .map(p -> new Column(p.column(), p.codec())).toList()));
             crud();
             owners.clear();
+        }
+
+        /**
+         * Loaders for the records in the repository built around its entity that no method
+         * returns, so select().into(...) can load them too. False after reporting a shape that
+         * doesn't work.
+         */
+        boolean intoShapes(BiConsumer<Element, String> fail) {
+            boolean ok = true;
+            for (Element member : repo.getEnclosedElements()) {
+                if (member.getKind() == ElementKind.RECORD && member instanceof TypeElement shape
+                    && !shape.getRecordComponents().isEmpty()
+                    && shape.getRecordComponents().getFirst().asType().toString().equals(e.qualified())
+                    && !shapeLoaders.containsKey(shape.getQualifiedName().toString())) {
+                    owners.clear();
+                    owners.push("#into");
+                    ok &= loader(shape, e, fail) != null;
+                }
+            }
+            owners.clear();
+            return ok;
+        }
+
+        /**
+         * The entity's relations, for paths in its metamodel: those its result shapes follow, then
+         * the snapshot's foreign keys, or without a snapshot a component such as customerId when
+         * the compilation has a Customer entity. A name two relations want, or a component has,
+         * gets no path.
+         */
+        List<Path> paths(TypeElement repo, BiConsumer<Element, String> fail) {
+            Map<String, Path> out = new LinkedHashMap<>();
+            Set<String> blocked = new java.util.HashSet<>();
+            for (Prop p : e.props()) {
+                blocked.add(p.name());
+            }
+            List<Path> found = new ArrayList<>();
+            for (Relation r : shapeRelations) {
+                if (r.joinTable() == null) {
+                    boolean single = !r.many() && r.targetKey().column().equals(r.target().id().column());
+                    found.add(new Path(r.name(), r.target(), r.rootKey(), r.targetKey(), single));
+                }
+            }
+            add(out, blocked, found);
+            List<Entity> others = new ArrayList<>();
+            for (TypeElement type : roundEntities.values()) {
+                Entity other = type.getQualifiedName().contentEquals(e.qualified()) ? e : checkedEntity(type, repo, fail);
+                if (other != null) {
+                    others.add(other);
+                }
+            }
+            found = new ArrayList<>();
+            boolean snapshot = schema.links(e.table(), e.table()) != null;
+            for (Entity other : others) {
+                if (snapshot) {
+                    for (SchemaCheck.Link l : schema.links(e.table(), other.table())) {
+                        Optional<Prop> key = e.byColumn(l.column());
+                        if (key.isPresent() && l.references().equalsIgnoreCase(other.id().column())
+                            && l.column().toLowerCase(Locale.ROOT).endsWith("_id")) {
+                            String column = l.column().toLowerCase(Locale.ROOT);
+                            found.add(new Path(lowerCamel(column.substring(0, column.length() - 3)), other, key.get(),
+                                other.id(), true));
+                        }
+                    }
+                    List<SchemaCheck.Link> back = schema.links(other.table(), e.table()).stream()
+                        .filter(l -> l.references().equalsIgnoreCase(e.id().column())).toList();
+                    if (back.size() == 1 && other.byColumn(back.getFirst().column()).isPresent() && other != e) {
+                        found.add(new Path(lowerCamel(bare(other.table())), other, e.id(),
+                            other.byColumn(back.getFirst().column()).get(), false));
+                    }
+                } else {
+                    for (Prop p : e.props()) {
+                        if (!p.id() && p.name().endsWith("Id") && p.name().length() > 2
+                            && other.simple().equals(Character.toUpperCase(p.name().charAt(0))
+                                + p.name().substring(1, p.name().length() - 2))
+                            && env.getTypeUtils().isSameType(boxed(p.type()), boxed(other.id().type()))) {
+                            found.add(new Path(p.name().substring(0, p.name().length() - 2), other, p, other.id(), true));
+                        }
+                    }
+                    if (other != e) {
+                        Optional<Prop> back = other.prop(decapitalize(e.simple()) + "Id");
+                        if (back.isPresent() && env.getTypeUtils().isSameType(boxed(back.get().type()), boxed(e.id().type()))) {
+                            found.add(new Path(lowerCamel(bare(other.table())), other, e.id(), back.get(), false));
+                        }
+                    }
+                }
+            }
+            add(out, blocked, found);
+            List<Path> paths = List.copyOf(out.values());
+            if (paths.stream().anyMatch(path -> path.target().tenant() != null)) {
+                relatedTenants = true;
+            }
+            return paths;
+        }
+
+        /** Adds what one source found; a name it finds twice for different relations gets no path. */
+        private static void add(Map<String, Path> out, Set<String> blocked, List<Path> found) {
+            Map<String, Path> mine = new LinkedHashMap<>();
+            Set<String> twice = new java.util.HashSet<>();
+            for (Path path : found) {
+                Path prior = mine.putIfAbsent(path.name(), path);
+                if (prior != null && !prior.same(path)) {
+                    twice.add(path.name());
+                }
+            }
+            for (Path path : mine.values()) {
+                if (!twice.contains(path.name()) && !blocked.contains(path.name()) && !out.containsKey(path.name())) {
+                    out.put(path.name(), path);
+                }
+            }
+            blocked.addAll(twice);
+        }
+
+        /** select(), with the tenant for joined tables and the shapes into(...) loads. */
+        void select(List<Path> paths) {
+            String t = entityType();
+            String tenant = tenant()
+                ? "() -> {\n"
+                    + "            String tenant = tenants.scope();\n"
+                    + "            return tenant == null ? null : tenant(tenant);\n"
+                    + "        }"
+                : "null";
+            String scope = usesTenants() ? "tenants::scope" : "null";
+            String shapes = shapeLoaders.isEmpty() ? "null" : "this::shape";
+            String args = scope.equals("null") && shapes.equals("null") ? tenant : tenant + ", " + scope + ", " + shapes;
+            methods.add(method("dev.blackmarlin.data.Select<" + t + "> select()",
+                "        return new dev.blackmarlin.data.Select<>(db, TABLE, " + args + ");\n"));
+            if (!shapeLoaders.isEmpty()) {
+                StringBuilder body = new StringBuilder();
+                List<String> names = new ArrayList<>();
+                shapeLoaders.forEach((shape, loader) -> {
+                    body.append("        if (shape == ").append(shape).append(".class) {\n")
+                        .append("            return ").append(loader).append("(rows);\n")
+                        .append("        }\n");
+                    names.add(MarlinProcessor.simple(shape));
+                });
+                body.append("        throw new IllegalArgumentException(shape.getSimpleName() + \" isn't a result shape of ")
+                    .append(MarlinProcessor.simple(repoName)).append(". Load one of: ").append(String.join(", ", names))
+                    .append(", or declare the record in ").append(MarlinProcessor.simple(repoName)).append(".\");\n");
+                methods.add("    /** The rows as the result shape select().into(...) names. */\n"
+                    + "    private java.util.List<?> shape(Class<?> shape, java.util.List<" + t + "> rows) {\n" + body + "    }\n");
+            }
         }
 
         /** The statements written from here on belong to {@code method}. */
@@ -933,12 +1103,6 @@ final class RepositoryGenerator {
             insert();
             update();
             upsert();
-            methods.add(method("dev.blackmarlin.data.Select<" + t + "> select()", tenant()
-                ? "        return new dev.blackmarlin.data.Select<>(db, TABLE, () -> {\n"
-                    + "            String tenant = tenants.scope();\n"
-                    + "            return tenant == null ? null : tenant(tenant);\n"
-                    + "        });\n"
-                : "        return new dev.blackmarlin.data.Select<>(db, TABLE, null);\n"));
             constants.put("SORTABLE_MARKER", sortable);
         }
 
@@ -1347,6 +1511,18 @@ final class RepositoryGenerator {
         // -------------------------------------------------------------- result shapes
 
         /**
+         * A relation path in the metamodel: rows of {@code target} whose {@code targetKey} equals
+         * the root's {@code rootKey}. {@code single} when it follows a foreign key to the target's id.
+         */
+        private record Path(String name, Entity target, Prop rootKey, Prop targetKey, boolean single) {
+
+            boolean same(Path other) {
+                return target.table().equals(other.target.table()) && rootKey.column().equals(other.rootKey.column())
+                    && targetKey.column().equals(other.targetKey.column());
+            }
+        }
+
+        /**
          * One relation of a result shape: the rows of {@code target} whose {@code targetKey} is a root's
          * {@code rootKey}, or, through {@code joinTable}, the rows whose id its {@code joinTo} holds where
          * its {@code joinFrom} holds the root's id.
@@ -1459,6 +1635,10 @@ final class RepositoryGenerator {
                 }
                 loaders.put(key, name);
                 methods.add(unresolved ? unresolvedLoader(name, shape, root) : writeLoader(name, shape, root, relations));
+                if (root == e) {
+                    shapeLoaders.put(key, name);
+                    shapeRelations.addAll(relations);
+                }
                 return name;
             } finally {
                 resolving.remove(key);
@@ -2656,7 +2836,7 @@ final class RepositoryGenerator {
         return e.props().stream().filter(p -> p.codec().sqlType() != null).toList();
     }
 
-    private String metamodel(Entity e, String meta) {
+    private String metamodel(Entity e, String meta, List<Writer.Path> paths) {
         String pkg = env.getElementUtils().getPackageOf(e.type()).getQualifiedName().toString();
         String simple = MarlinProcessor.simple(meta);
         StringBuilder s = new StringBuilder();
@@ -2704,11 +2884,65 @@ final class RepositoryGenerator {
                     + " dev.blackmarlin.data.Encryption.Field(" + q(p.column()) + ", " + (p.index() == null ? "null" : q(p.index()))
                     + ")").toList())).append("));\n");
         }
+        for (Writer.Path path : paths) {
+            s.append(relationPath(e, simple, path));
+        }
         s.append("\n    /** Every property above, for sorting by name. */\n");
         s.append("    public static final java.util.List<dev.blackmarlin.data.Property<").append(e.qualified())
             .append(", ?>> PROPERTIES = java.util.List.of(").append(String.join(", ", names)).append(");\n\n");
         s.append("    private ").append(simple).append("() {\n    }\n}\n");
         return s.toString();
+    }
+
+    /** A relation's path: a field, and a class holding the related table's properties. */
+    private String relationPath(Entity e, String meta, Writer.Path path) {
+        Entity t = path.target();
+        String type = Character.toUpperCase(path.name().charAt(0)) + path.name().substring(1) + "Path";
+        String on = (path.single() ? e.table() + "." + path.rootKey().column() + " references " + t.table() + "."
+            + path.targetKey().column() : t.table() + "." + path.targetKey().column() + " references " + e.table() + "."
+            + path.rootKey().column());
+        StringBuilder s = new StringBuilder();
+        s.append("\n    /**\n     * ").append(path.single() ? "The " : "Each of the ").append(t.simple()).append(path.single() ? "" : " rows")
+            .append(" through ").append(on).append(". Join it with\n     * {@code .join(").append(meta).append('.')
+            .append(path.name()).append(")}").append(path.single() ? "" : "; a join through it returns each "
+                + e.simple() + " once").append(".\n     */\n");
+        s.append("    public static final ").append(type).append(' ').append(path.name()).append(" = new ").append(type)
+            .append("();\n\n");
+        s.append("    /** The columns of {@link ").append(t.qualified()).append("} through ").append(meta).append('.')
+            .append(path.name()).append(". */\n");
+        s.append("    public static final class ").append(type).append(" extends dev.blackmarlin.data.Relation<")
+            .append(e.qualified()).append(", ").append(t.qualified()).append("> {\n\n");
+        for (Prop p : queryable(t)) {
+            String value = boxed(p.type()).toString();
+            if (value.equals("java.lang.String")) {
+                s.append("        public final dev.blackmarlin.data.TextProperty<").append(e.qualified()).append("> ")
+                    .append(p.name()).append(" =\n            text(").append(q(p.name())).append(", ").append(q(p.column()))
+                    .append(", ").append(q(p.codec().sqlType())).append(");\n");
+            } else {
+                s.append("        public final dev.blackmarlin.data.Property<").append(e.qualified()).append(", ").append(value)
+                    .append("> ").append(p.name()).append(" =\n            property(").append(q(p.name())).append(", ")
+                    .append(q(p.column())).append(", ").append(q(p.codec().sqlType())).append(", ").append(parser(p.type()));
+                StoredEnums.info(env, p.type()).ifPresent(info -> s.append(", ").append(info.mapping()).append("::code"));
+                s.append(");\n");
+            }
+        }
+        String tenant = t.tenant() == null ? "null" : "s -> " + switch (t.tenant().type().toString()) {
+            case "java.util.UUID" -> "java.util.UUID.fromString(s)";
+            case "java.lang.Long" -> "Long.valueOf(s)";
+            default -> "s";
+        };
+        s.append("\n        private ").append(type).append("() {\n            super(").append(q(meta)).append(", ")
+            .append(q(path.name())).append(", ").append(q(t.table())).append(", ").append(q(path.rootKey().column()))
+            .append(", ").append(q(path.targetKey().column())).append(", ").append(path.single()).append(",\n                ")
+            .append(t.tenant() == null ? "null" : q(t.tenant().column())).append(", ").append(tenant).append(", ")
+            .append(t.deletedAt() == null ? "null" : q(t.deletedAt().column())).append(");\n        }\n    }\n");
+        return s.toString();
+    }
+
+    /** {@code sales.order_items} as {@code order_items}. */
+    private static String bare(String table) {
+        int dot = table.lastIndexOf('.');
+        return (dot < 0 ? table : table.substring(dot + 1)).toLowerCase(Locale.ROOT);
     }
 
     /** Reads a value back from {@code Property.text}, for keyset cursors. */

@@ -157,6 +157,7 @@ BookmarkPair.java:5: error: BookmarkPair.related needs a foreign key from bookma
 
 ## Related pages
 
+- [Joins](queries.md#joins): filter and order by related rows in `select()`
 - [Entities](entities.md): the records a shape is made of
 - [Queries](queries.md): the methods that return shapes, and query budgets
 - [Schema checks](schema-checks.md#drafting-migrations): drafting the foreign keys shapes need
