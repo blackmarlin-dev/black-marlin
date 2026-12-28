@@ -61,6 +61,25 @@ public final class Update<E> {
         return add(property, null);
     }
 
+    /** {@code set} for a value whose type is only known when it runs, from {@link WriteQueryBuilder#set}'s map. */
+    @SuppressWarnings("unchecked")
+    Update<E> setAny(Property<E, ?> property, Object value) {
+        Object bound;
+        try {
+            bound = ((Property<E, Object>) property).bind(value);
+        } catch (ClassCastException e) {
+            throw new IllegalArgumentException("A " + value.getClass().getSimpleName() + " can't be stored in " + property
+                + ". Pass a value of its component's type.");
+        }
+        return add(property, bound);
+    }
+
+    /** Includes soft-deleted rows, for {@code restore()}. */
+    Update<E> withDeleted() {
+        select.withDeleted();
+        return this;
+    }
+
     private Update<E> add(Property<E, ?> property, Object value) {
         if (property.via() != null) {
             throw new IllegalArgumentException("set(" + property + ", ...) changes another table. Update "

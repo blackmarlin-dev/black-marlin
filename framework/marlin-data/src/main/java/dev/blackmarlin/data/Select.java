@@ -268,7 +268,8 @@ public final class Select<E> {
         return lockWait(" nowait", "noWait()");
     }
 
-    private Select<E> lock(String clause, String method) {
+    /** Takes a lock; {@code method} names the call that asked for it, for messages. */
+    Select<E> lock(String clause, String method) {
         if (lock != null) {
             throw new IllegalStateException(method + " after " + lockMethod + ": a select takes one lock. Keep one.");
         }
@@ -277,7 +278,7 @@ public final class Select<E> {
         return this;
     }
 
-    private Select<E> lockWait(String clause, String method) {
+    Select<E> lockWait(String clause, String method) {
         if (lock == null) {
             throw new IllegalStateException(method + " goes after forUpdate(), forNoKeyUpdate() or forShare().");
         }
@@ -286,11 +287,16 @@ public final class Select<E> {
     }
 
     /** {@code for update [of table] [skip locked]}, or nothing; fails outside a transaction. */
-    private String lockSql() {
+    String lockSql() {
+        return lockSql(true);
+    }
+
+    /** As above; without {@code check}, as {@code getSql()} shows it, also outside a transaction. */
+    String lockSql(boolean check) {
         if (lock == null) {
             return "";
         }
-        if (!db.inTransaction()) {
+        if (check && !db.inTransaction()) {
             throw new IllegalStateException(lockMethod + " locks rows until the transaction ends, but this select runs"
                 + " outside one, so the lock would end with the statement. Run it in a @Transactional method or in"
                 + " db.inTransaction(...).");
@@ -309,6 +315,11 @@ public final class Select<E> {
 
     public List<E> list() {
         List<Object> params = new ArrayList<>();
+        return db.query(listSql(params, true), model.mapper(), params.toArray());
+    }
+
+    /** The SQL {@link #list} runs, adding its values to {@code params}; {@code check} as {@link #lockSql(boolean)}. */
+    String listSql(List<Object> params, boolean check) {
         String sql = "select " + columns() + " from " + model.table() + filtered(where, params) + orderSql(keys());
         if (limit != null) {
             sql += " limit ?";
@@ -318,7 +329,7 @@ public final class Select<E> {
             sql += " offset ?";
             params.add(offset);
         }
-        return db.query(sql + lockSql(), model.mapper(), params.toArray());
+        return sql + lockSql(check);
     }
 
     /** The first row in order. */
@@ -329,6 +340,11 @@ public final class Select<E> {
 
     public long count() {
         unlocked("count()");
+        return countRows();
+    }
+
+    /** The matching rows' count, whatever the lock, limit and offset: the total beside a locked page. */
+    long total() {
         return countRows();
     }
 

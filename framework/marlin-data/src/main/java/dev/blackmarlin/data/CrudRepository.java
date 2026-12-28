@@ -78,6 +78,16 @@ public interface CrudRepository<T, ID> {
     }
 
     /**
+     * A query builder with TypeORM's syntax, for teams that know it; {@code alias} names this
+     * entity in its strings:
+     * {@code createQueryBuilder("order").where("order.status = :status", Map.of("status", PAID)).getMany()}.
+     * The strings are read into the same query as {@link #select()}'s.
+     */
+    default QueryBuilder<T> createQueryBuilder(String alias) {
+        return new QueryBuilder<>(this, alias);
+    }
+
+    /**
      * Changes columns of the rows a condition picks, in one statement:
      * {@code update().set(Order_.status, SHIPPED).where(Order_.status.eq(PAID)).execute()}.
      */

@@ -122,6 +122,7 @@ answers 400. The `DatabaseModule` here is what `marlin add postgres` writes.
 | `@nestjs/throttler` | `@RateLimit` | |
 | `@nestjs/swagger` | OpenAPI from the routes, Swagger UI at `/docs` | No decorators to add |
 | TypeORM or Prisma | `marlin-data`: `@Table` records, repositories, Flyway | |
+| TypeORM's `createQueryBuilder("user")` | The same, on every repository | [Query builder (TypeORM syntax)](../data/query-builder.md) |
 | Mongoose | `marlin-mongo`: `@Document` records | |
 | Microservices: Kafka, gRPC | `@Consumer` with `marlin add kafka`; `marlin add grpc` | |
 | `nest new`, `nest g resource` | `marlin new`, `marlin g res` | |

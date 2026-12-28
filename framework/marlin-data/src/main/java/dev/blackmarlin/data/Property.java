@@ -141,6 +141,11 @@ public non-sealed class Property<E, T> extends Expression<E, T> {
         return getter.apply(row);
     }
 
+    /** The column labelled {@code label} in {@code row}: as the generated reader reads it, or as JDBC gives it. */
+    Object read(ResultSet row, String label) throws SQLException {
+        return reader == null ? row.getObject(label) : reader.read(row, label);
+    }
+
     /** The value whose text {@link #text} wrote. */
     public T parse(String text) {
         return parser.apply(text);

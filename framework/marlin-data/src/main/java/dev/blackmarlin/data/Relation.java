@@ -1,5 +1,7 @@
 package dev.blackmarlin.data;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Function;
 
 /**
@@ -33,6 +35,8 @@ public class Relation<E, T> {
     private final String tenantColumn;
     private final Function<String, Object> tenant;
     private final String deletedColumn;
+    /** The related table's properties, as the subclass's fields create them, for {@link QueryBuilder}'s names. */
+    private final List<Property<E, ?>> properties = new ArrayList<>();
 
     /**
      * Called by the generated metamodel.
@@ -63,25 +67,35 @@ public class Relation<E, T> {
     /** A property of the related table, as a property of {@code E}; {@code reader} reads its column. */
     protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser,
                                                 Property.Reader<V> reader) {
-        return new Property<>(this, propertyName, column, sqlType, parser, Function.identity(), reader);
+        return add(new Property<>(this, propertyName, column, sqlType, parser, Function.identity(), reader));
     }
 
     /** A property of the related table whose values are sent through {@code binder}, such as a stored enum. */
     protected final <V> Property<E, V> property(String propertyName, String column, String sqlType, Function<String, V> parser,
                                                 Function<? super V, ?> binder, Property.Reader<V> reader) {
-        return new Property<>(this, propertyName, column, sqlType, parser, binder, reader);
+        return add(new Property<>(this, propertyName, column, sqlType, parser, binder, reader));
     }
 
     /** A number column of the related table, with {@code sum()} and {@code avg()}. */
     protected final <V extends Number, S, A> NumberProperty<E, V, S, A> number(String propertyName, String column,
                                                                                String sqlType, Function<String, V> parser,
                                                                                Property.Reader<V> reader) {
-        return new NumberProperty<>(this, propertyName, column, sqlType, parser, reader);
+        return add(new NumberProperty<>(this, propertyName, column, sqlType, parser, reader));
     }
 
     /** A text column of the related table. */
     protected final TextProperty<E> text(String propertyName, String column, String sqlType) {
-        return new TextProperty<>(this, propertyName, column, sqlType);
+        return add(new TextProperty<>(this, propertyName, column, sqlType));
+    }
+
+    private <P extends Property<E, ?>> P add(P property) {
+        properties.add(property);
+        return property;
+    }
+
+    /** The related table's properties, in the order the metamodel declares them. */
+    List<Property<E, ?>> properties() {
+        return properties;
     }
 
     /**
