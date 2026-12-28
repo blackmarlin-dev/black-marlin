@@ -18,10 +18,12 @@ Planned: native images, JWT-authenticated routes, and Micronaut.
   startup, memory, throughput and latency with oha; `--smoke` checks the harness without load.
   Results are written to `engines/results/` with the machine and settings.
 
-- `gateway/`: what a marlin-gateway adds (ADR 0066). The engines app is called directly, then
-  through a gateway on the same machine, for plain text, JSON, a POST and a 10 ms wait.
-  `gateway/run.sh` measures throughput and latency both ways with oha; `--smoke` checks that each
-  answer is the same through the gateway, as CI does. Spring Cloud Gateway and Envoy come later.
+- `gateway/`: what a gateway adds (ADR 0066, ADR 0088). The engines app is called directly, then
+  through each gateway on the same machine, one at a time: marlin-gateway, and Spring Cloud
+  Gateway 2026.0 on WebFlux (Netty) and on Web MVC (Tomcat, virtual threads), each with one
+  route to the app. Plain text, JSON, a POST and a 10 ms wait. `gateway/run.sh` measures
+  throughput, latency and requests per CPU-second with oha, waiting for full CPU speed before each
+  gateway; `--smoke` checks that each gateway answers what the app answers, as CI does.
 
 - `data/`: marlin-data against hand-written SQL on `Db` and Spring Data JPA 4.2 on Hibernate 7.4
   (HikariCP), on the same Postgres in Docker, measured with JMH: find by id, the 50 newest rows,

@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Comparison suites (ADR 0088, phase 1):** `benchmarks/gateway/run.sh` now runs Spring Cloud
+  Gateway on WebFlux and on Web MVC beside marlin-gateway, one at a time in front of the same
+  app, and checks that each answers what the app answers.
 - **Trace context on every hop (ADR 0076, phase 1):** each request continues a valid W3C
   `traceparent` or starts a trace, and every hop the app makes carries it on: marlin-client
   calls, the gateway, Kafka events (through the outbox too), gRPC calls, queue jobs and

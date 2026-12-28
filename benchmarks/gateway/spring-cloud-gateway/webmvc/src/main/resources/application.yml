@@ -1,0 +1,23 @@
+# Spring Cloud Gateway on Web MVC (Tomcat), on virtual threads as Spring Boot recommends for
+# blocking apps: one route sending every path to the upstream.
+server:
+  port: ${PORT:18483}
+  address: 127.0.0.1
+spring:
+  main:
+    banner-mode: off
+  threads:
+    virtual:
+      enabled: true
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          routes:
+            - id: all
+              uri: ${UPSTREAM:http://127.0.0.1:18481}
+              predicates:
+                - Path=/**
+logging:
+  level:
+    root: warn
