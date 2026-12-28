@@ -62,6 +62,7 @@ module.exports = {
       'data/schema-checks',
       'data/seeding',
       'data/encrypted-columns',
+      'data/audit-logs',
       'data/mongodb',
       'data/redis',
       'data/caching',

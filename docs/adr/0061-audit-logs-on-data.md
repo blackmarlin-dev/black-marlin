@@ -1,6 +1,6 @@
 # 0061. Audit logs on data
 
-**Status:** Proposed, after launch · **Date:** 2026-12-24 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0025](0025-encrypted-columns-and-masked-values.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-24 · **Builds on:** [0014](0014-compile-time-data-layer.md), [0025](0025-encrypted-columns-and-masked-values.md)
 
 ## Context
 Regulated apps must answer "who changed this, when, and what was it before?" Marlin has
@@ -43,3 +43,51 @@ hand, and miss bulk updates and failed attempts.
 - Writes to audited tables cost an extra row each, and with `advanced`, the before-values read in
   the same round trip. Apps that don't turn auditing on pay nothing.
 - It is the first ADR to build after launch.
+
+## Phases
+
+1. **Recording and reading** (built): `@Audited` and `@NotAudited`, basic and advanced entries
+   written in the same statement as every generated write, `AuditLog`, `marlin add audit` and
+   the schema check.
+2. **Failures and upkeep:** failed attempts recorded after their transaction rolls back,
+   `marlin.audit.retention`, and a row's history in the Dev UI.
+3. **Tamper evidence and MongoDB:** `marlin.audit.chain` with `AuditLog.verify()`, and documents
+   through the same API.
+
+## Phase 1 as built (2026-12-28)
+
+- **Switches are annotations, not configuration.** The processor writes each table's SQL, and
+  it doesn't read `application.yml`, so `marlin.audit.enabled` and `marlin.audit.level` became
+  `@Audited` on a `package-info.java` (every table in that package and below) and
+  `@Audited(level = ...)`. A record's own `@Audited` wins, and `@NotAudited` on a record leaves
+  it out. `@NotAudited` on a component of a table that isn't audited fails the build, as does
+  `@Audited` with `@NotAudited`.
+- **One statement.** Each write is a CTE (`with marlin_changed as (<write> returning ...)`)
+  followed by the `insert into marlin_audit_log ... select ... from marlin_changed`, so the entry
+  and the change are atomic with or without a transaction. Who and which request are the last
+  two parameters (`Repositories.audited`), so the write keeps its parameters in order.
+- **Before-values.** An advanced update moves its condition into a locking subquery in the
+  UPDATE's `FROM` (`select to_jsonb(row) ... for update`), which keeps the parameter order and
+  reads the row it changes. An advanced `upsert` locks the row first, in a transaction, then
+  reads it in the statement, and says whether it inserted or updated (`xmax = 0`).
+- **Per-row entries instead of statement entries.** Derived deletes, `@Query` writes whose SQL
+  starts with `insert into`, `update` or `delete from` the entity's table, and the query
+  builder's `update()` and `select().delete()` write an entry per row they change, from
+  `returning *`. The builders' entries have no values. SQL for other tables, and SQL run with
+  `Db`, isn't recorded.
+- **Changes** are keyed by component: `{"status": {"before": "open", "after": "paid"}}`, only
+  the changed columns on update. Id, version, `@UpdatedAt`, `@UpdatedBy`, tenant and
+  `@DeletedAt` columns aren't listed. `@Encrypt` columns are encrypted afresh on every write, so
+  one without a blind index is listed as "changed" whenever written; a searchable one is
+  compared through its blind index.
+- **Actions:** insert, update, delete (soft deletes too) and restore. `tenant` is the row's
+  `@TenantId` column; `actor` is null outside requests and on `@Public` routes, as for
+  `@CreatedBy`.
+- **The table** has the columns phases 2 and 3 need (`outcome`, `parameters`, `row_count`,
+  `hash`), so their migrations won't change it.
+- **marlin-audit** holds `AuditLog`, `AuditEntry` and the migration; the annotations and the
+  runtime helper are in marlin-data, which generated repositories already use. `AuditLog`
+  follows `Tenants` as repositories do: a tenant's request reads only its entries.
+- Tests: `AuditedTest` in the processor (generated SQL and each build error) and in
+  `tests/data` (every write on Postgres, tenants, the request id, the query builders and soft
+  deletes).

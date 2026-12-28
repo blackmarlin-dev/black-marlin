@@ -3,6 +3,7 @@ description = "marlin-data on a real Postgres: generated repositories, paging, l
 dependencies {
     testAnnotationProcessor(project(":framework:marlin-processor"))
     testImplementation(project(":framework:marlin-data"))
+    testImplementation(project(":framework:marlin-audit"))
     testImplementation(project(":framework:marlin-style-modules"))
     testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(project(":framework:marlin-dev"))

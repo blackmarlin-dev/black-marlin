@@ -5,6 +5,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Audit logs on data (ADR 0061, phase 1):** `marlin add audit` adds marlin-audit and the
+  `marlin_audit_log` table. `@Audited` on a `@Table` record, or on a `package-info.java` for
+  every table under it, records each change in the same statement as the change: who, when, the
+  tenant, the request id, the row and the action. `level = ADVANCED` adds the values before and
+  after; `@Encrypt` and `@NotAudited` columns are recorded as "changed". Repository writes,
+  derived deletes, `@Query` writes to the table and the query builder's writes are all
+  recorded. `AuditLog` reads a row's history, a caller's changes, a time range or a request.
+  New page: Data → Audit logs.
 - **Money in tables and documents (ADR 0083, phase 3):** an `@InCurrency("NGN") Money`
   component is a `numeric` column (a `Decimal128` in MongoDB), checked against the currency's
   decimals, and a `Currency` component is its code. Finders take Money and refuse another

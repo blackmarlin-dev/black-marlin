@@ -439,10 +439,11 @@ public final class Select<E> {
         if (model.deletedColumn() != null) {
             withDeleted = false;
             String rows = rows(params);
-            return db.update("update " + model.table() + " set " + model.deletedColumn() + " = now()" + rows, params.toArray());
+            return model.change(db, "update " + model.table() + " set " + model.deletedColumn() + " = now()" + rows, params,
+                "delete");
         }
         String rows = rows(params);
-        return db.update("delete from " + model.table() + rows, params.toArray());
+        return model.change(db, "delete from " + model.table() + rows, params, "delete");
     }
 
     /**
@@ -462,7 +463,7 @@ public final class Select<E> {
         }
         List<Object> params = new ArrayList<>();
         String rows = rows(params);
-        return db.update("delete from " + model.table() + rows, params.toArray());
+        return model.change(db, "delete from " + model.table() + rows, params, "delete");
     }
 
     /** The where clause of an update or delete: straight, or through {@code id in (...)} with joins. */

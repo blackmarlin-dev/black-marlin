@@ -155,6 +155,6 @@ public final class Update<E> {
             assignments.add(audit.version() + " = " + audit.version() + " + 1");
         }
         String sql = "update " + model.table() + " set " + String.join(", ", assignments) + select.rows(params);
-        return select.db().update(sql, params.toArray());
+        return model.change(select.db(), sql, params, "update");
     }
 }

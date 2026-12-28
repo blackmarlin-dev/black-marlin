@@ -7,13 +7,14 @@ import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Tenants;
 
 @Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Chapters.class, Memos.class, Customers.class,
-    Tickets.class, TagSeeder.class},
-    controllers = {NotesController.class, BooksController.class, MemosController.class, CustomersController.class})
+    Tickets.class, TagSeeder.class, Payments.class, Drafts.class},
+    controllers = {NotesController.class, BooksController.class, MemosController.class, CustomersController.class,
+        PaymentsController.class})
 public final class DataTestModule {
 
     private static final String SCHEMA = """
         drop table if exists orders, events, notes, chapters, covers, book_notes, book_reviews, book_tags, tags, books, authors, memos, customers,
-            tickets;
+            tickets, payments, drafts, marlin_audit_log;
         create table orders (
             id uuid primary key,
             reference text not null constraint orders_reference_key unique,
@@ -88,18 +89,41 @@ public final class DataTestModule {
             state text not null check (state in ('O', 'W', 'C')),
             priority smallint not null check (priority in (1, 2, 3)));
         create index customers_tax_id_index on customers (tax_id_index);
+        create table payments (
+            id uuid primary key,
+            tenant_id text not null,
+            status text not null,
+            amount numeric(12, 2) not null,
+            card bytea,
+            note text,
+            version bigint not null default 0);
+        create table drafts (
+            id uuid primary key,
+            body text not null,
+            deleted_at timestamptz);
         """;
 
     /** A Db on the test Postgres, with fresh tables. */
     @Provides
     static Db db(Config config) {
         Db db = Db.builder().fromConfig(config, "db").build();
-        for (String statement : SCHEMA.split(";")) {
+        String auditLog;
+        try (java.io.InputStream in = DataTestModule.class.getResourceAsStream("/dev/blackmarlin/audit/marlin_audit_log.sql")) {
+            auditLog = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replaceAll("(?m)^\\s*--.*$", "");
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        for (String statement : (SCHEMA + auditLog).split(";")) {
             if (!statement.isBlank()) {
                 db.update(statement);
             }
         }
         return db;
+    }
+
+    @Provides
+    static dev.blackmarlin.audit.AuditLog auditLog(Db db, Tenants tenants) {
+        return new dev.blackmarlin.audit.AuditLog(db, tenants);
     }
 
     @Provides

@@ -205,6 +205,20 @@ const CAPABILITIES: &[Capability] = &[
                its code; field lists take total:money(NGN) and currency.",
     },
     Capability {
+        name: "audit",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-audit\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Put @Audited on a @Table record, or on a package-info.java for every table under it, and each insert, update \
+               and delete writes an entry to marlin_audit_log in the same statement: who, when, the tenant, the request id, \
+               the row and the action. @Audited(level = Audited.Level.ADVANCED) adds each column's value before and after; \
+               @Encrypt and @NotAudited columns are recorded as \"changed\". audit/AuditModule provides AuditLog: \
+               auditLog.ofRow(\"payments\", id, PageRequest.of(0, 20)) reads a row's history.",
+    },
+    Capability {
         name: "redis",
         plugins: &[],
         dependencies: &[
@@ -586,6 +600,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "network" && !build.contains("// marlin:postgres") {
         bail!("network keeps its sightings in the database. Run `marlin add postgres` first, then `marlin add network`.");
     }
+    if name == "audit" && !build.contains("// marlin:postgres") {
+        bail!("audit logs are kept in the database, beside the tables they record. Run `marlin add postgres` first, then `marlin add audit`.");
+    }
     if name == "flags" && !build.contains("// marlin:postgres") {
         bail!("flags that change at runtime are kept in the database. Run `marlin add postgres` first, then `marlin add flags`.");
     }
@@ -779,6 +796,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "flags" {
         writes.extend(flags_files(project)?);
+    }
+    if name == "audit" {
+        writes.extend(audit_files(project)?);
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -1344,6 +1364,30 @@ fn flags_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     Ok(writes)
 }
 
+fn audit_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    migration_once(project, "marlin_audit_log", crate::templates::AUDIT_MIGRATION, &mut writes);
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let values = [("basePkg", project.base_package.as_str())];
+    let module_fqn = match existing_class(project, "AuditModule") {
+        Some(existing) => class_fqn(&existing, "AuditModule"),
+        None => {
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let source = crate::templates::fill(crate::templates::AUDIT_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            writes.push((base.join("audit/AuditModule.java"), source));
+            format!("{}.audit.AuditModule", project.base_package)
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "AuditModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
 
 fn oauth2_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let mut writes = Vec::new();
@@ -2052,6 +2096,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "network" => &["marlin_network"],
         "webhooks" => &["marlin_webhooks"],
         "flags" => &["marlin_flags"],
+        "audit" => &["marlin_audit_log"],
         "queue" => &["marlin_queue"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
@@ -2405,6 +2450,29 @@ mod tests {
             assert!(!read(&project, "build.gradle.kts").contains("marlin-webhooks"));
             std::fs::remove_dir_all(&project.root).unwrap();
         }
+    }
+
+    #[test]
+    fn audit_needs_a_database_and_writes_its_table_and_module() {
+        let project = app_in("audit-early", Some("layer"), "");
+        let Err(error) = super::add(&project, "audit", false) else { panic!("audit needs postgres") };
+        assert!(error.to_string().contains("Run `marlin add postgres` first, then `marlin add audit`."), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        let project = app_in("audit-layer", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        super::add(&project, "audit", false).unwrap();
+        let main = "src/main/java/com/acme/shop";
+        let module = read(&project, &format!("{main}/audit/AuditModule.java"));
+        assert!(module.contains("import com.acme.shop.database.DatabaseModule;") && module.contains("return new AuditLog(db);"), "{module}");
+        assert_eq!(module, crate::generate::sort_imports(&module), "a new file's imports are in order");
+        assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.audit.AuditModule;"));
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-audit\") // marlin:audit"));
+        let migration = read(&project, "src/main/resources/db/migration/V1__marlin_audit_log.sql");
+        assert!(migration.contains("create table marlin_audit_log"), "{migration}");
+        super::remove(&project, "audit", false).unwrap();
+        assert!(!project.root.join(format!("{main}/audit/AuditModule.java")).exists());
+        assert!(project.resources().join("db/migration/V1__marlin_audit_log.sql").exists(), "a table that may hold data stays");
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
