@@ -1,6 +1,6 @@
 # 0088. Comparison suites: gateway, data, query builders and HTTP clients
 
-**Status:** In progress: phase 3 of 4 built · **Date:** 2026-12-29 · **Builds on:** [0046](0046-performance-programme.md), [0018](0018-http-client-generated-on-java-net-http.md), [0066](0066-marlin-gateway.md), [0085](0085-typed-query-builder.md), [0086](0086-typeorm-style-query-builder.md)
+**Status:** Built · **Date:** 2026-12-29 · **Builds on:** [0046](0046-performance-programme.md), [0018](0018-http-client-generated-on-java-net-http.md), [0066](0066-marlin-gateway.md), [0085](0085-typed-query-builder.md), [0086](0086-typeorm-style-query-builder.md)
 
 ## Context
 `benchmarks/` already compares some of Marlin with other stacks:
@@ -99,3 +99,24 @@ once, in a `@Provides` method, so requests don't branch on it.
   since relations come from the round's repository entities, so the Marlin app declares
   `Customers`.
 - CI runs both suites with `--smoke`.
+
+**Phase 4 (2026-12-29).** `--suite clients` starts the `engines` app as the upstream on the
+port after the apps', and each entry once:
+- `marlin:http` and `marlin:interface`;
+- `spring-boot:rest-client`, `spring-boot:http-interface` and `spring-boot:rest-template`;
+- `quarkus`;
+- `nestjs:http-service`, `nestjs:axios` and `nestjs:undici`.
+
+Each app picks its client once at startup (a `@Provides` or `@Bean` method, or a Nest factory
+provider), so requests don't branch on it. The checks compare each route's answer with the
+upstream's.
+
+Found on the way:
+- Spring Boot's `RestClient` runs on the JDK HttpClient here, as marlin-client does, since no other
+  HTTP library is on the classpath.
+- `RestTemplate` and `RestTemplateBuilder` are deprecated for removal in Spring Framework 7 and
+  Spring Boot 4.2.
+- marlin-client sends the request id and trace context on every call (ADR 0076), and the
+  others don't. The README says so beside the results.
+
+All four suites run on a laptop for checking. The numbers to publish wait for documented hardware.

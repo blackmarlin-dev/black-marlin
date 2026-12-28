@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":framework:marlin-style-modules"))
     implementation(project(":framework:marlin-server-helidon"))
     implementation(project(":framework:marlin-data"))
+    implementation(project(":framework:marlin-client"))
     implementation(project(":framework:marlin-logging"))
     annotationProcessor(project(":framework:marlin-processor"))
     runtimeOnly(libs.postgresql)

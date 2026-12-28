@@ -56,6 +56,7 @@ jobs:
       # Each app built, started and checked against the same answers (ADR 0088); no load, no numbers.
       - run: benchmarks/frameworks/run.sh --suite data --smoke
       - run: benchmarks/frameworks/run.sh --suite queries --smoke --skip-build
+      - run: benchmarks/frameworks/run.sh --suite clients --smoke --skip-build
 
   fuzz:
     name: Fuzz the request parsers (30 s each)
