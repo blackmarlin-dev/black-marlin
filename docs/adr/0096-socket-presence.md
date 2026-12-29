@@ -1,6 +1,6 @@
 # 0096. Presence: who is in a room, and what they're doing
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0069](0069-websockets.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0069](0069-websockets.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0063](0063-firebase.md)
 
 ## Context
 ADR 0069 phase 1 gives sockets rooms and `sockets.user(subject)`, so one-to-one and group chat
@@ -71,6 +71,9 @@ Members of a room receive these messages without the app writing a handler:
   across every instance.
 - `sockets.online(subject)` says whether an account has any connection to a `@Presence`
   socket, and `sockets.status(subject)` gives its status.
+- An app with its own sockets and no chat battery pushes to people who aren't connected the
+  same way the battery does: `if (!sockets.online(id)) push.send(...)`, with `Push` from
+  Firebase (ADR 0063).
 - For "last seen", the app writes the time in `@OnClose`, or in a listener for a
   `PresenceLeft` app event (ADR 0089) that Marlin emits when a member leaves for good.
 
