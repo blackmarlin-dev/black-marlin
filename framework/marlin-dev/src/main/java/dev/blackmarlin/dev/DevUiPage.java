@@ -10,10 +10,10 @@ final class DevUiPage {
      * The page. Java caps one string constant at 64 KB, so it's written in parts and joined
      * once, when the class loads.
      */
-    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, DevUiSql.STYLE, DevUiDocuments.STYLE, DevUiLocks.STYLE, DevUiAppEvents.STYLE, DevUiClients.STYLE,
-        DevUiBatteries.STYLE, Parts.HEAD_END, Parts.PAGE, DevUiData.MARKUP, DevUiSql.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, DevUiAppEvents.MARKUP, DevUiClients.MARKUP,
+    static final String HTML = String.join("", Parts.HEAD, DevUiData.STYLE, DevUiSql.STYLE, DevUiDocuments.STYLE, DevUiLocks.STYLE, DevUiAppEvents.STYLE, DevUiSockets.STYLE, DevUiClients.STYLE,
+        DevUiBatteries.STYLE, Parts.HEAD_END, Parts.PAGE, DevUiData.MARKUP, DevUiSql.MARKUP, DevUiDocuments.MARKUP, DevUiLocks.MARKUP, DevUiAppEvents.MARKUP, DevUiSockets.MARKUP, DevUiClients.MARKUP,
         DevUiBatteries.MARKUP, Parts.SCRIPTS, Parts.SECTIONS, DevUiData.SCRIPT, DevUiSql.SCRIPT, DevUiSql.SCRIPT_GRID,
-        DevUiSql.SCRIPT_TABLES, DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, DevUiAppEvents.SCRIPT, DevUiClients.SCRIPT,
+        DevUiSql.SCRIPT_TABLES, DevUiDocuments.SCRIPT, DevUiLocks.SCRIPT, DevUiAppEvents.SCRIPT, DevUiSockets.SCRIPT, DevUiClients.SCRIPT,
         DevUiBatteries.SCRIPT, Parts.END);
 
     /**
@@ -1108,7 +1108,7 @@ final class DevUiPage {
 
         /** The overview, logs, caches, health and modules sections, and the section links. */
         static final String SECTIONS = """
-                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["sql-section", "SQL"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["webhooks-section", "Webhooks"], ["flags-section", "Flags"], ["app-events-section", "App events"], ["events", "Events"], ["mail", "Mail"],
+                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["sql-section", "SQL"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["webhooks-section", "Webhooks"], ["flags-section", "Flags"], ["app-events-section", "App events"], ["events", "Events"], ["sockets-section", "WebSockets"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
                 // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
                 const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);
