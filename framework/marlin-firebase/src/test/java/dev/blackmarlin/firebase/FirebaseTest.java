@@ -217,6 +217,7 @@ class FirebaseTest {
             String token = FIREBASE.idToken("uid-ada");
             bearer(app, token).get("/me");
             bearer(app, FakeFirebase.project("demo-shop", "1").idToken("uid-eve")).get("/me");
+            app.client().post("/orders", Map.of());
             TestResponse status = app.client().get("/_marlin/api/firebase");
             assertEquals(200, status.status(), status.body());
             Map<?, ?> body = (Map<?, ?>) status.json();
@@ -224,10 +225,11 @@ class FirebaseTest {
             assertEquals(true, body.get("signIn"));
             assertEquals(true, body.get("appCheck"));
             List<?> checks = (List<?>) body.get("checks");
-            assertEquals(2, checks.size(), checks.toString());
+            assertEquals(3, checks.size(), checks.toString());
             assertFalse(status.body().contains(token.substring(token.lastIndexOf('.') + 1)), "no token in the Dev UI");
-            assertEquals(false, ((Map<?, ?>) checks.getFirst()).get("ok"));
-            assertEquals("uid-ada", ((Map<?, ?>) checks.get(1)).get("who"));
+            assertEquals("app-check", ((Map<?, ?>) checks.getFirst()).get("kind"), "a missing App Check token too");
+            assertEquals(false, ((Map<?, ?>) checks.get(1)).get("ok"));
+            assertEquals("uid-ada", ((Map<?, ?>) checks.get(2)).get("who"));
         }
     }
 

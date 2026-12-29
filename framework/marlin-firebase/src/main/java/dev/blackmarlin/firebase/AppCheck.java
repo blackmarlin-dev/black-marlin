@@ -81,9 +81,8 @@ public final class AppCheck implements Guard {
      * @throws HttpStatusException 401 when the token is missing or invalid
      */
     Map<String, Object> verify(Context ctx) {
-        String token = token(ctx);
         try {
-            Map<String, Object> claims = tokens.verify(token);
+            Map<String, Object> claims = tokens.verify(token(ctx));
             ctx.attribute(ATTRIBUTE, claims.get("sub").toString());
             activity.ok("app-check", claims.get("sub").toString());
             return claims;
