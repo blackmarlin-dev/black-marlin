@@ -1,6 +1,6 @@
 # 0089. In-process events between modules
 
-**Status:** In progress: phase 1 of 2 built · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0076](0076-trace-context.md)
+**Status:** Built · **Date:** 2026-12-29 · **Builds on:** [0009](0009-transactional-through-generated-subclasses.md), [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0036](0036-kafka-events-and-outbox.md), [0076](0076-trace-context.md)
 
 ## Context
 Inside one app, modules often have to react to each other. When an order is placed, the mail module
@@ -115,3 +115,22 @@ The docs put this first, so in-process events aren't mistaken for messaging.
 - Processor checks, each with a failing-build test in `AppEventListenersTest`: public and not
   static, returns void, one parameter, a class without type arguments, not `Object`, not on a
   controller; an unlisted provider is a warning.
+
+## Phase 2 as built (2026-12-29)
+
+- The processor writes `appEvents` to `marlin-metadata.json`: each event type with its wired
+  listeners (`source`, `when`, `async`, `order`). `cli/src/metadata.rs` reads it, and
+  `marlin explain <module>` lists what the module's providers listen to, in the order they run.
+  The OpenAPI and AsyncAPI builders are unchanged: these events never leave the process, so
+  they aren't part of any API.
+- The Dev UI's section is **App events**, beside the Kafka **Events** section. marlin-events'
+  `EventsFeature` serves `/_marlin/api/app-events` when the Dev UI is on, and only then does
+  `AppEvents` keep anything: the last 50 emits (type, `toString()` up to 300 characters, how
+  many listeners, trace id), emits counted by class, and the failures of async and after-commit
+  listeners. Outside the Dev UI an emit keeps nothing.
+- The cycle message names the listeners that go round, from the last one that took an event of
+  the same class: "Ping → Listeners#pong, then Ping again". The depth now counts nested
+  listener runs on the thread rather than nested emits, which is the same for a cycle.
+- Tests: `AppEventsTest` for the message, the section's data with a failing async listener, and
+  nothing kept without the Dev UI; `AppEventListenersTest` for the metadata; a CLI test for
+  reading it. The section was checked in a browser in light, dark and at 390 px wide.

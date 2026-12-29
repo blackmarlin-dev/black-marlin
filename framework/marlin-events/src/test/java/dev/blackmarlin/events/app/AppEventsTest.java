@@ -11,6 +11,7 @@ import dev.blackmarlin.events.ListenerException;
 import dev.blackmarlin.testing.TestApp;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
@@ -82,9 +83,61 @@ class AppEventsTest {
     void aCycleStopsAndSaysSo() throws Exception {
         try (TestApp app = TestApp.start(AppModule.class)) {
             var e = assertThrows(IllegalStateException.class, () -> app.get(AppEvents.class).emit(new Ping(0)));
-            assertTrue(e.getMessage().startsWith("Ping was emitted 16 events deep: a listener emits an event whose listeners"
-                + " emit it again. Break the cycle"), e.getMessage());
+            assertEquals("Ping was emitted 16 events deep: a listener emits an event whose listeners emit it again:"
+                + " Ping → Listeners#pong, then Ping again. Break the cycle, such as by emitting a different event, or by"
+                + " checking whether the work is done already.", e.getMessage());
         }
+    }
+
+    @Test
+    void theDevUiSeesEachTypeItsListenersTheRecentEmitsAndTheFailures() throws Exception {
+        try (TestApp app = TestApp.builder(AppModule.class).property("marlin.dev.enabled", "true").start()) {
+            Listeners listeners = app.get(Listeners.class);
+            AppEvents events = app.get(AppEvents.class);
+            events.emit(new OrderEvent.Placed("7"));
+            assertTrue(listeners.asyncRan.await(5, TimeUnit.SECONDS));
+            events.emit(new OrderEvent.Cancelled("8", "late"));
+            Map<?, ?> body = (Map<?, ?>) waitFor(() -> app.client().get("/_marlin/api/app-events").json(),
+                b -> !((List<?>) ((Map<?, ?>) b).get("failures")).isEmpty());
+            assertEquals(50L, body.get("kept"));
+            List<?> types = (List<?>) body.get("types");
+            assertEquals(List.of("Cancelled", "OrderEvent", "Ping", "Placed"),
+                types.stream().map(t -> ((Map<?, ?>) t).get("name")).toList());
+            Map<?, ?> placed = (Map<?, ?>) types.get(3);
+            assertEquals(1, ((Number) placed.get("emitted")).intValue());
+            Map<?, ?> stats = ((List<?>) placed.get("listeners")).stream().map(l -> (Map<?, ?>) l)
+                .filter(l -> l.get("source").equals("Listeners#stats")).findFirst().orElseThrow();
+            assertEquals(true, stats.get("async"));
+            assertEquals(1, ((Number) stats.get("failures")).intValue());
+            assertEquals(2, ((Number) ((Map<?, ?>) types.get(1)).get("emitted")).intValue(), "the family counts both");
+            List<?> recent = (List<?>) body.get("recent");
+            assertEquals(List.of("Cancelled", "Placed"), recent.stream().map(r -> ((Map<?, ?>) r).get("name")).toList(),
+                "newest first");
+            assertEquals("Placed[id=7]", ((Map<?, ?>) recent.get(1)).get("event"));
+            Map<?, ?> failure = (Map<?, ?>) ((List<?>) body.get("failures")).getFirst();
+            assertEquals("Listeners#stats", failure.get("source"));
+            assertEquals("async", failure.get("how"));
+            assertEquals("IllegalStateException: stats are down", failure.get("error"));
+        }
+    }
+
+    @Test
+    void withoutTheDevUiNothingIsKept() throws Exception {
+        try (TestApp app = TestApp.start(AppModule.class)) {
+            app.get(AppEvents.class).emit(new OrderEvent.Cancelled("8", "late"));
+            assertEquals(List.of(), app.get(AppEvents.class).describe().get("recent"));
+            assertEquals(404, app.client().get("/_marlin/api/app-events").status());
+        }
+    }
+
+    private static Object waitFor(java.util.function.Supplier<Object> read, java.util.function.Predicate<Object> done)
+        throws InterruptedException {
+        Object value = read.get();
+        for (int i = 0; i < 50 && !done.test(value); i++) {
+            Thread.sleep(100);
+            value = read.get();
+        }
+        return value;
     }
 
     @Test

@@ -368,6 +368,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<Element, AppEventListeners.Method> listenerMethods = new HashMap<>();
     private final Map<String, Element> seenListenerOwners = new LinkedHashMap<>();
     private final Set<String> wiredListenerOwners = new HashSet<>();
+    /** The wired {@code @OnEvent} listeners for {@code appEvents} in the metadata, by event type, then by source. */
+    private final Map<String, Map<String, String>> appEventJson = new java.util.TreeMap<>();
     private final Map<String, String> workerQueues = new HashMap<>();
     /** Modules whose routes fall back to their root module's @Authenticated (ADR 0034): the root and what it imports. */
     private final Set<String> defaultModules = new HashSet<>();
@@ -1722,6 +1724,9 @@ public final class MarlinProcessor extends AbstractProcessor {
                     }
                     wiredListenerOwners.add(qualified(listener.method().getEnclosingElement()));
                     jobCode.add(AppEventListeners.line(containerVar, node.var(), type, listener));
+                    String source = type.getQualifiedName() + "#" + listener.method().getSimpleName();
+                    appEventJson.computeIfAbsent(listener.type(), t -> new java.util.TreeMap<>()).put(source,
+                        AppEventListeners.json(source, listener));
                 }
                 for (LeaderMethods.Method leader : leadersOf(type)) {
                     if (controller) {
@@ -3731,6 +3736,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"services\": " + jsonObject(serviceJson) + ",\n"
                     + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "],\n"
                     + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "],\n"
+                    + "  \"appEvents\": [" + String.join(",", appEventJson.entrySet().stream().map(e -> "{\"type\":" + q(e.getKey())
+                        + ",\"listeners\":[" + String.join(",", e.getValue().values()) + "]}").toList()) + "],\n"
                     + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "], \"clients\": ["
                     + String.join(",", grpcClientsJson.values()) + "]}";
             writeResource("META-INF/marlin/marlin-metadata.json",

@@ -50,6 +50,19 @@ class AppEventListenersTest {
     }
 
     @Test
+    void theMetadataListsEachEventsListeners() {
+        Compilation c = receipts("""
+            @OnEvent public void log(OrderPlaced event) {}
+            @OnEvent(when = OnEvent.When.AFTER_COMMIT, async = true, order = -1) public void send(OrderPlaced placed) {}
+            """);
+        c.assertSucceeded();
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"appEvents\": [{\"type\":\"shop.OrderPlaced\",\"listeners\":["
+            + "{\"source\":\"shop.Receipts#log\",\"when\":\"NOW\",\"async\":false,\"order\":0},"
+            + "{\"source\":\"shop.Receipts#send\",\"when\":\"AFTER_COMMIT\",\"async\":true,\"order\":-1}]}]"), metadata);
+    }
+
+    @Test
     void providersInjectAppEvents() {
         Compilation c = compile("OrderPlaced", "public record OrderPlaced(String id) {}",
             "Orders", "public class Orders {\npublic Orders(AppEvents events) {}\n}",
