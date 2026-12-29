@@ -78,6 +78,8 @@ way, and the CLI should be the reason developers stay in a Marlin project.
    - email, through marlin-mail;
    - SMS, through the existing `CodeSender`;
    - push, through FCM (ADR 0063's marlin-firebase) and an APNs adapter.
+
+   ADR 0101 designs it in full.
 6. **Firebase (ADR 0063, marlin-firebase):** `marlin add firebase` for Firebase ID tokens as the
    app's sign-in, App Check on routes, and push through Firebase Cloud Messaging, on Firebase's
    REST APIs without the Admin SDK.

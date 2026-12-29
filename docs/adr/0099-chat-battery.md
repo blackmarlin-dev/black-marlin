@@ -1,6 +1,6 @@
 # 0099. A chat battery: conversations, history, delivered and read
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
 
 ## Context
 Sockets (ADR 0069) carry messages while both sides are connected, and presence (ADR 0096) says
@@ -75,22 +75,21 @@ their devices have received and shown. They only go up.
   with a new cursor. Clients don't need to remember each conversation.
 - History pages by `seq` (`?before=120&limit=50`), with keyset queries on
   `(conversation_id, seq)`.
-- **Push when offline**, through Firebase Cloud Messaging (ADR 0063), which reaches Android, iOS
-  (through APNs) and browsers:
-  - A member with no presence (ADR 0096) is pushed after `marlin.chat.push-delay` (3s by
-    default), and only if the message is still unread then, so reading it on another device
-    doesn't buzz the phone.
-  - Each conversation uses its own collapse key, so ten messages show as one notification that
-    updates, not ten. The badge is the account's total unread count.
+- **Push when offline** goes through the notifications battery (ADR 0101), which sends it with
+  Firebase Cloud Messaging (ADR 0063) to Android, iOS and browsers. Chat decides when a message
+  deserves a notification; notifications owns preferences, quiet hours and delivery:
+  - Each message to a member with no presence (ADR 0096) is a `chat.message` notification
+    (`chat.mention` for mentions), sent after `marlin.chat.push-delay` (3s by default) unless
+    it has been read by then, so reading it on another device doesn't buzz the phone.
+  - The notification's key is the conversation, so ten messages show as one notification that
+    updates. Reading the conversation anywhere withdraws it from the other devices, and the
+    badge is the account's unread count.
+  - Muting a conversation mutes its key. Quiet hours, and whether mentions break through a mute,
+    are the account's notification settings.
   - The data carries the conversation id and `seq`, so a tap opens the conversation at that
     message.
-  - When the member reads the conversation anywhere, a silent data message clears its
-    notification on their other devices.
-  - Muted conversations, and quiet hours an account sets, aren't pushed; mentions can break
-    through a mute when the account allows it.
   - A `ChatPushFormatter` provider in the app decides the text, such as "Ada: see you at 6", or
     only "New message" for privacy. Encrypted conversations (ADR 0100) always send no text.
-  - Sends go through the queue, so a slow or failing FCM never holds up a message.
 
 ### CH6. What a message can be
 - Text up to `marlin.chat.max-length` (4,000 characters by default), with mentions (`@` an
@@ -147,8 +146,8 @@ their devices have received and shown. They only go up.
 1. CH1 to CH5 and CH7: direct and group conversations, ordered and deduplicated messages, sent,
    delivered and read, unread counts, sync, history, typing and presence, and the TypeScript
    client.
-2. CH6's replies, reactions, edits, deletes, mentions and attachments, push notifications and
-   muting.
+2. CH6's replies, reactions, edits, deletes, mentions and attachments, and push and muting
+   through ADR 0101.
 3. CH8 and CH9: blocking, reports in the admin screen, filters, retention, search, pins and
    threads.
 
@@ -161,4 +160,4 @@ their devices have received and shown. They only go up.
 - Delivered depends on the client reporting it. A client that doesn't call `chat.delivered`
   leaves messages at sent; the TypeScript client does it for the app.
 - The battery waits on ADR 0069 phase 2 and ADR 0096 for the TypeScript socket client and
-  presence.
+  presence, and on ADR 0101 phase 2 for push.
