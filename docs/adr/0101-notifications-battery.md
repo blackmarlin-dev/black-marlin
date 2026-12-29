@@ -1,6 +1,6 @@
 # 0101. Notifications: one `notify`, every channel, the user's own settings
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md)
+**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
 
 ## Context
 ADR 0060 lists notifications as a battery in one paragraph: `notify(account, notification)`
@@ -202,6 +202,39 @@ Channels don't all report everything, and the records say what's known, not more
   provider: `notifications.sent(OrderShipped.class)`. Each adapter is tested against a recorded
   copy of its provider's API, and callbacks with the provider's signatures.
 
+### N8. In the TypeScript client
+`marlin ts-client` (ADR 0033) gives frontends the battery's routes, typed like any others, and
+these on top:
+```ts
+const inbox = api.notifications.inbox.subscribe({
+  onChange({ items, unread }) {
+    setBadge(unread);
+    render(items);
+  },
+});
+
+await api.notifications.read(id);          // or readAll(), or withdrawn by key
+await api.notifications.enableWebPush();   // asks the browser, then registers
+```
+- **Notification types are typed.** Each `@Notification` record becomes a TypeScript type keyed
+  by its type, so `item.type === "order.shipped"` narrows `item.data` to its fields.
+- **The live inbox** runs on the server-sent events the client already streams (ADR 0064), and
+  reconnects and resumes like any stream. `unread` is the same count the push badge uses.
+- **Preferences** are typed from the build: every type with its channels, frequencies and
+  whether it can be turned off, for a settings screen that never lists a type the app doesn't
+  have.
+- **Web push:** `enableWebPush()` asks the browser's permission, subscribes with the app's VAPID
+  key, and registers the subscription. The client ships a service worker,
+  `marlin-notifications-sw.js`, that shows each push, collapses by key, clears withdrawn ones,
+  opens the notification's link on a tap, and reports delivered and opened to
+  `POST /notifications/{id}/events`. Apps with a service worker of their own import its handler
+  instead.
+- **Firebase push:** `registerPushToken(token)` (ADR 0063) for the token, and
+  `api.notifications.report(id, "delivered" | "opened")` for apps that handle pushes
+  themselves. The docs give the Android (Kotlin) and iOS (Swift) snippets that report the same.
+- **Contacts:** typed calls to add and verify an email, phone or WhatsApp number with a code,
+  record consent, and link Telegram, for the screen where users choose where to be reached.
+
 ## How it fits with the other batteries
 - **Firebase (ADR 0063)** delivers to devices and keeps tokens. It knows nothing about
   preferences.
@@ -225,13 +258,15 @@ Channels don't all report everything, and the records say what's known, not more
 
 ## Phases
 1. N1 to N3: notification records, in-app with live updates, push through Firebase, email over
-   SMTP, and preferences (channels, quiet hours, snooze and mutes), with `TestNotifications`.
+   SMTP, and preferences (channels, quiet hours, snooze and mutes), with `TestNotifications`,
+   and N8's inbox, preferences, typed notifications and Firebase receipts.
 2. N4, N6 and N5's digests: collapse, withdraw, delays, badges, frequency and digests, caps,
    tracking every status with push and in-app receipts, retries, bounces and rate limits. This
    is what the chat battery needs.
 3. The other channels in N2: contacts and consent, SMS providers, WhatsApp, Telegram, web push,
    APNs, email providers' APIs, Slack, Teams, Discord, webhooks and custom channels, with
-   fallbacks and provider callbacks feeding N6.
+   fallbacks and provider callbacks feeding N6, and N8's web push service worker and contact
+   calls.
 4. N5's escalation and N7: the Dev UI section, metrics and dashboards, email open and click
    tracking.
 
