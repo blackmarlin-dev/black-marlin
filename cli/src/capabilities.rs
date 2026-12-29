@@ -206,6 +206,21 @@ const CAPABILITIES: &[Capability] = &[
                api.sockets.chat.",
     },
     Capability {
+        name: "firebase",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-firebase\")"],
+        build_block: "",
+        config: "marlin:\n  firebase:\n    # The Firebase project, from the Firebase console's project settings.\n    project-id: ${FIREBASE_PROJECT_ID:}\n    # The project number, for App Check.\n    project-number: ${FIREBASE_PROJECT_NUMBER:}\n    # A service account key's JSON, or the path to its file, for what calls Google, such as\n    # limited-use App Check tokens. Empty on Google Cloud, which has its own.\n    credentials: ${FIREBASE_CREDENTIALS:}\n    # Set by `firebase emulators:start`: the Auth emulator's unsigned tokens are accepted, in\n    # the dev and test profiles only.\n    auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}\n    auth:\n      # Also sign in with this session cookie, for server-rendered pages. Firebase Hosting\n      # passes only __session to the backend.\n      # session-cookie: __session\n      # The custom claims with roles and permissions; a dotted name reads a nested claim.\n      roles-claim: roles\n      permissions-claim: permissions\n",
+        test_config: "marlin:\n  firebase:\n    project-id: demo-test\n    project-number: \"1\"\n",
+        env: "# From the Firebase console's project settings.\nFIREBASE_PROJECT_ID=\nFIREBASE_PROJECT_NUMBER=\n# A service account key's JSON or file path (Service accounts, Generate new private key). Keep it out of git.\nFIREBASE_CREDENTIALS=\n",
+        note: "firebase/FirebaseModule provides FirebaseAuthenticator: callers sign in with the ID token from the Firebase \
+               client SDK's getIdToken(), sent as Authorization: Bearer, checked against Google's keys with no credentials. \
+               FirebaseUser.of(principal) reads the uid, email and sign-in provider, and custom claims give roles. Put \
+               @UseGuards(AppCheck.class) on routes only the genuine app may call (the X-Firebase-AppCheck header), and \
+               @UseGuards(LimitedUseAppCheck.class) where a token works once. Set FIREBASE_PROJECT_ID and \
+               FIREBASE_PROJECT_NUMBER in .env. Tests sign in with FakeFirebase, which never calls Google.",
+    },
+    Capability {
         name: "money",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-money\")"],
@@ -878,6 +893,10 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "audit" {
         writes.extend(audit_files(project)?);
+    }
+    if name == "firebase" {
+        writes.extend(module_file(project, "firebase/FirebaseModule.java", crate::templates::FIREBASE_MODULE, "FirebaseModule",
+            "firebase")?);
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -2698,6 +2717,29 @@ mod tests {
                 || project.resources().join("db/migration").join(m).exists()), "the migration stays");
             std::fs::remove_dir_all(&project.root).unwrap();
         }
+    }
+
+    #[test]
+    fn firebase_writes_its_module_config_and_env_and_remove_takes_them_out() {
+        let project = app_in("firebase-app", Some("layer"), "");
+        super::add(&project, "firebase", false).unwrap();
+        let main = "src/main/java/com/acme/shop";
+        let module = read(&project, &format!("{main}/firebase/FirebaseModule.java"));
+        assert!(module.contains("FirebaseAuthenticator.builder().fromConfig(config).build()"), "{module}");
+        assert_eq!(module, crate::generate::sort_imports(&module), "a new file's imports are in order");
+        assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.firebase.FirebaseModule;"));
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-firebase\") // marlin:firebase"));
+        let yml = read(&project, "src/main/resources/application.yml");
+        assert!(yml.contains("project-id: ${FIREBASE_PROJECT_ID:}") && yml.contains("auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}"), "{yml}");
+        assert!(read(&project, "src/main/resources/application-test.yml").contains("project-id: demo-test"));
+        let env = read(&project, ".env.example");
+        assert!(env.contains("FIREBASE_CREDENTIALS=\n"), "{env}");
+        super::remove(&project, "firebase", false).unwrap();
+        assert!(!project.root.join(format!("{main}/firebase/FirebaseModule.java")).exists());
+        assert!(!read(&project, &format!("{main}/AppModule.java")).contains("FirebaseModule"));
+        assert!(!read(&project, ".env.example").contains("FIREBASE"));
+        assert!(!read(&project, "src/main/resources/application.yml").contains("firebase"));
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]

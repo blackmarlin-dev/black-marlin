@@ -90,6 +90,7 @@ templates! {
     CHAT_TEST => "chat/ChatControllerTest.java",
     FLAGS_MODULE => "flags/FlagsModule.java",
     AUDIT_MODULE => "audit/AuditModule.java",
+    FIREBASE_MODULE => "firebase/FirebaseModule.java",
     FLAGS_CONTROLLER => "flags/FlagsController.java",
     FLAGS_TEST => "flags/FlagsControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
