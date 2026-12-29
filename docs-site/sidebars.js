@@ -76,6 +76,7 @@ module.exports = {
       'security/second-factors',
       'security/one-time-codes',
       'security/social-sign-in',
+      'security/firebase',
       'security/devices-and-networks',
       'security/cors-and-headers',
       'security/hashing-and-encryption',

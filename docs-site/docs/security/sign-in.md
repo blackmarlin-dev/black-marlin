@@ -220,4 +220,5 @@ send an X-Api-Key header.
 - [Authorization](access-rules.md): what a signed-in caller may call
 - [Accounts and sessions](accounts.md): tokens and sessions for users in your own database
 - [OAuth2 and OIDC sign-in](social-sign-in.md): users signing in with Google or GitHub
+- [Firebase Auth and App Check](firebase.md): callers signing in with Firebase ID tokens
 - [Secrets](../overview/configuration.md#secrets): keeping `auth.jwt-secret` out of git
