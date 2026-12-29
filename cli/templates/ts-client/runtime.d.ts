@@ -400,6 +400,53 @@ export interface Socket<In, Out, Status extends string = string> {
     close(code?: number, reason?: string): void;
     readonly presence: SocketPresence<Status>;
 }
+/** Options for `api.chat.live()`. */
+export interface ChatLiveOptions {
+    /** Where an earlier session's sync ended, as `onCursor` gave it; without it, the first sync gets every conversation. */
+    cursor?: string;
+    /** Runs with each new cursor, such as to keep it in localStorage for the next session. */
+    onCursor?: (cursor: string) => void;
+    /** Tells the server this device has each message as it arrives, which moves the sender's tick. Default true. */
+    deliver?: boolean;
+    /** Runs when a sync fails; it's tried again on the next reconnect or sync(). Default: console.error. */
+    onError?: (error: unknown) => void;
+    /** Options for the socket underneath. */
+    socket?: SocketOptions;
+}
+/** What chatLive reads of a sync answer. */
+interface ChatSyncShape {
+    conversations: {
+        id: string;
+        lastSeq: number;
+        deliveredUpTo: number;
+        left: boolean;
+    }[];
+    messages: {
+        conversationId: string;
+        seq: number;
+    }[];
+    cursor: string;
+    more: boolean;
+}
+/** The chat socket, with delivered receipts, joining new conversations and catching up after a reconnect done for you. */
+export interface ChatLive<S, Sync> {
+    /** The socket: `on("message.new", ...)`, `send("send", ...)`, `presence`. */
+    readonly socket: S;
+    /** Runs `handler` with each page of a sync: on connecting, after each reconnect, and from `sync()`. */
+    onSync(handler: (sync: Sync) => void): () => void;
+    /** Catches up now, page by page; resolves once every page is in. */
+    sync(): Promise<void>;
+    /** The account has read the conversation up to `seq`: call it while the conversation is on screen. */
+    read(conversationId: string, seq: number): void;
+    /** Where the last sync ended. */
+    readonly cursor: string | undefined;
+    /** Closes the socket. */
+    close(): void;
+}
+/** Called by the generated `api.chat.live()` with the chat socket and the sync call. */
+export declare function chatLive<S extends Socket<any, any, any>, Sync extends ChatSyncShape>(socket: S, syncCall: (args: {
+    since?: string;
+}) => PromiseLike<Sync>, options?: ChatLiveOptions): ChatLive<S, Sync>;
 /** Where tokens are kept: localStorage, sessionStorage, AsyncStorage, or memory (the default). */
 export interface TokenStore {
     getItem(key: string): string | null | Promise<string | null>;
@@ -491,3 +538,4 @@ export type Check = {
 export declare function check(out: Record<string, string>, field: string, value: unknown, checks: Check[]): void;
 /** Joins a path and a field the way the server names nested fields: `items[0].name`. */
 export declare function at(path: string, field: string | number): string;
+export {};

@@ -194,14 +194,15 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-chat\")"],
         build_block: "",
-        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n",
+        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n    # How long after sending a sender can edit a message, or delete it for everyone.\n    edit-window: 15m\n    attachments:\n      # The largest file a message can carry. Files go to the app's storage, under chat/.\n      max-size: 25MB\n      # The types of file messages can carry.\n      types: image/*, video/*, audio/*, application/pdf, text/plain\n",
         test_config: "",
         env: "",
         note: "chat/ChatModule provides Chat. ChatSocket at /chat takes send, delivered, read, typing and join messages and \
                sends message.sent, message.new, the ticks (message.delivered and message.read) and chat.typing, with presence \
                in each conversation's room. ChatController under /chat serves conversations, members, history, receipts and \
                GET /chat/sync, which catches up a client that was offline. Groups have one owner, any number of admins and \
-               members. Decide in ChatController who may talk to whom. `marlin ts-client` types both: api.chat and \
+               members. Messages can reply, mention, carry files, be edited and deleted, and get reactions. Decide in \
+               ChatController who may talk to whom. `marlin ts-client` types both: api.chat and \
                api.sockets.chat.",
     },
     Capability {
@@ -682,6 +683,9 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "chat" && !build.contains("// marlin:websockets") {
         bail!("chat sends messages live over a WebSocket. Run `marlin add websockets` first, then `marlin add chat`.");
+    }
+    if name == "chat" && !build.contains("// marlin:storage") {
+        bail!("chat keeps the files sent in messages in storage. Run `marlin add storage` first, then `marlin add chat`.");
     }
     if name == "mfa" && !build.contains("// marlin:accounts") {
         bail!("second factors protect marlin-accounts sign-in. Run `marlin add accounts` first, then `marlin add mfa`.");
@@ -1510,9 +1514,13 @@ fn chat_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
             let (dir, pkg) = placed(project, "chat", Role::Controller);
             let module_pkg = format!("{}.chat", project.base_package);
             let (db_module, db_import) = database_module(project, &mut writes);
+            let storage_fqn = existing_class(project, "StorageModule")
+                .map(|existing| class_fqn(&existing, "StorageModule"))
+                .unwrap_or_else(|| format!("{}.storage.StorageModule", project.base_package));
             let mut source = crate::templates::fill(crate::templates::CHAT_MODULE, &values)
                 .replace("{{dbModuleImport}}\n", &db_import)
                 .replace("{{dbModule}}", &db_module);
+            source = crate::generate::add_import(&source, &storage_fqn);
             if pkg != module_pkg {
                 source = crate::generate::add_import(&source, &format!("{pkg}.ChatController"));
                 source = crate::generate::add_import(&source, &format!("{pkg}.ChatSocket"));
@@ -2639,7 +2647,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_needs_a_database_security_and_websockets_then_follows_the_layout() {
+    fn chat_needs_a_database_security_websockets_and_storage_then_follows_the_layout() {
         let project = app_in("chat-early", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
         let Err(error) = super::add(&project, "chat", false) else { panic!("chat needs security") };
         assert!(error.to_string().contains("Run `marlin add security` first"), "{error}");
@@ -2649,11 +2657,18 @@ mod tests {
         let Err(error) = super::add(&project, "chat", false) else { panic!("chat needs websockets") };
         assert!(error.to_string().contains("Run `marlin add websockets` first"), "{error}");
         std::fs::remove_dir_all(&project.root).unwrap();
+        let project = app_in("chat-no-storage", Some("layer"),
+            "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+        super::add(&project, "websockets", false).unwrap();
+        let Err(error) = super::add(&project, "chat", false) else { panic!("chat needs storage") };
+        assert!(error.to_string().contains("Run `marlin add storage` first, then `marlin add chat`."), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
 
         for (arch, folder) in [("layer", "/controller"), ("feature", "")] {
             let project = app_in(&format!("chat-{arch}"), Some(arch),
                 "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
             super::add(&project, "websockets", false).unwrap();
+            super::add(&project, "storage", false).unwrap();
             let out = super::add(&project, "chat", false).unwrap();
             let main = "src/main/java/com/acme/shop";
             let pkg = format!("com.acme.shop.chat{}", folder.replace('/', "."));
@@ -2664,7 +2679,8 @@ mod tests {
             assert!(project.root.join(format!("src/test/java/com/acme/shop/chat{folder}/ChatControllerTest.java")).exists());
             let module = read(&project, &format!("{main}/chat/ChatModule.java"));
             assert!(module.contains("import com.acme.shop.database.DatabaseModule;")
-                && module.contains("@Module(imports = {DatabaseModule.class}, controllers = {ChatSocket.class, ChatController.class}"),
+                && module.contains("import com.acme.shop.storage.StorageModule;")
+                && module.contains("@Module(imports = {DatabaseModule.class, StorageModule.class}, controllers = {ChatSocket.class, ChatController.class}"),
                 "{module}");
             assert_eq!(module.contains(&format!("import {pkg}.ChatSocket;")), !folder.is_empty(), "{module}");
             assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.chat.ChatModule;"));
