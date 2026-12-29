@@ -43,7 +43,7 @@ class ClientContractTest {
             assertEquals("shop", contract.get("app"));
             List<Map<String, Object>> routes = (List<Map<String, Object>>) contract.get("routes");
             assertTrue(routes.stream().anyMatch(r -> "/orders/{id}".equals(r.get("path"))), routes.toString());
-            assertEquals(List.of("marlin", "app", "fingerprint", "routes", "schemas", "enums", "unions"),
+            assertEquals(List.of("marlin", "app", "fingerprint", "routes", "sockets", "schemas", "enums", "unions"),
                 contract.keySet().stream().filter(k -> !k.equals("version")).toList());
             assertFalse(ok.body().contains("\"config\""), "config keys stay out of the contract");
             assertEquals(contract.get("fingerprint"), ok.header("Marlin-Api").orElseThrow());

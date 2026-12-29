@@ -17,6 +17,12 @@ const api = createClient({
   },
 });
 
+// A socket's state, read without the narrowing an earlier assert left: close() and
+// events change it.
+function stateOf(socket: { readonly state: string }): string {
+  return socket.state;
+}
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -191,13 +197,13 @@ async function sockets() {
     });
     lobby.send("say", { text: " " });
   });
-  assert(invalid.status === 400 && invalid.replyTo === "say" && lobby.state === "open", `socket error: ${JSON.stringify(invalid)}`);
+  assert(invalid.status === 400 && invalid.replyTo === "say" && stateOf(lobby) === "open", `socket error: ${JSON.stringify(invalid)}`);
   let closedWith = 0;
   lobby.onClose((code) => {
     closedWith = code;
   });
   lobby.close();
-  assert(lobby.state === "closed" && closedWith === 1000, `socket close: ${lobby.state} ${closedWith}`);
+  assert(stateOf(lobby) === "closed" && closedWith === 1000, `socket close: ${lobby.state} ${closedWith}`);
   let threw = false;
   try {
     api.sockets.lobby({} as { room: string });
@@ -253,11 +259,11 @@ async function sockets() {
   assert(threw, "an unknown status");
   // A dropped connection reconnects; what's sent meanwhile waits for it.
   first.onclose?.({ code: 1006, reason: "" });
-  assert(room.state === "reconnecting", `socket state: ${room.state}`);
+  assert(stateOf(room) === "reconnecting", `socket state: ${room.state}`);
   room.send("hello", { n: 1 });
   for (let i = 0; i < 100 && opened.length < 2; i++) await next();
   await next();
-  assert(opened.length === 2 && room.state === "open" && opened[1].sent.join() === '{"type":"hello","data":{"n":1}}',
+  assert(opened.length === 2 && stateOf(room) === "open" && opened[1].sent.join() === '{"type":"hello","data":{"n":1}}',
     `socket reconnect: ${opened.length} ${room.state} ${opened[1]?.sent.join()}`);
   // A close reconnecting won't fix stops it.
   let stopped = 0;
@@ -266,7 +272,7 @@ async function sockets() {
   });
   opened[1].onclose?.({ code: 1008, reason: "Over 50 messages a second" });
   await next();
-  assert(room.state === "closed" && stopped === 1008 && opened.length === 2, `socket stop: ${room.state} ${stopped}`);
+  assert(stateOf(room) === "closed" && stopped === 1008 && opened.length === 2, `socket stop: ${room.state} ${stopped}`);
 }
 
 main().catch((e) => {
