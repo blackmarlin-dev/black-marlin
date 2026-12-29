@@ -63,6 +63,8 @@ final class Connection implements SocketSession {
     private final Map<String, List<String>> query;
     private final WsSession ws;
     private final ArrayBlockingQueue<Out> outbox;
+    /** Released once the close frame is written, or the connection has ended without one. */
+    private final java.util.concurrent.CountDownLatch closeSent = new java.util.concurrent.CountDownLatch(1);
     private final Set<String> rooms = ConcurrentHashMap.newKeySet();
     private final Map<String, Object> attributes = new ConcurrentHashMap<>();
     private final AtomicBoolean closing = new AtomicBoolean();
@@ -525,7 +527,11 @@ final class Connection implements SocketSession {
                     case Binary(byte[] bytes) -> ws.send(BufferData.create(bytes), true);
                     case Ping() -> ws.ping(BufferData.empty());
                     case Close(int code, String reason) -> {
-                        ws.close(code, reason);
+                        try {
+                            ws.close(code, reason);
+                        } finally {
+                            closeSent.countDown();
+                        }
                         return;
                     }
                 }
@@ -575,6 +581,8 @@ final class Connection implements SocketSession {
                     ws.close(code, reason);
                 } catch (RuntimeException ignored) {
                     // Already gone.
+                } finally {
+                    closeSent.countDown();
                 }
             });
             try {
@@ -585,6 +593,21 @@ final class Connection implements SocketSession {
                 Thread.currentThread().interrupt();
             }
         });
+    }
+
+    /**
+     * Waits until the close frame has been written, or the connection has ended, so a shutdown
+     * doesn't stop the server before clients are told why.
+     *
+     * @return whether it happened within {@code nanos}
+     */
+    boolean awaitCloseSent(long nanos) {
+        try {
+            return closeSent.await(Math.max(0, nanos), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /** Ends the connection without a close handshake, such as for a client that's gone. */
@@ -607,6 +630,7 @@ final class Connection implements SocketSession {
         if (!finished.compareAndSet(false, true)) {
             return;
         }
+        closeSent.countDown();
         CloseReason reason = closedWith != null ? closedWith : fromClient;
         runtime.sockets().closed(this);
         outbox.clear();

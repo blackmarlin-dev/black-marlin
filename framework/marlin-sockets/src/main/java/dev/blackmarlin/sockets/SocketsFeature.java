@@ -80,8 +80,14 @@ public final class SocketsFeature implements Feature {
         }, 1, 1, TimeUnit.SECONDS));
         // As shutdown starts, so clients reconnect to another instance while this one drains.
         app.onShutdown("sockets", () -> {
-            for (Connection connection : runtime.sockets().connections()) {
+            List<Connection> open = List.copyOf(runtime.sockets().connections());
+            for (Connection connection : open) {
                 connection.close(CloseReason.GOING_AWAY, "Server shutting down");
+            }
+            // The server stops next; give the writers a moment to send the close frames first.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            for (Connection connection : open) {
+                connection.awaitCloseSent(deadline - System.nanoTime());
             }
             ticker.shutdownNow();
         });
