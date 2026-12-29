@@ -8,6 +8,13 @@ marlin:
   chat:
     # Small pages, so a test can page through a sync.
     sync-page: 3
+    # Low enough that a test can reach it.
+    rate: 20
+    # Tests purge by calling chat.purge(), after moving the clock.
+    retention: 30d
+    purge-every: 0s
+    # Every test user has a tenant, so each test runs with tenants kept apart.
+    tenant-claim: tenant
     attachments:
       # Small, so a test can go over it.
       max-size: 2KB
@@ -16,3 +23,7 @@ marlin:
     files:
       type: memory
       signing-key: test-only-signing-key-not-for-production-0123
+  # For the test of messages kept encrypted.
+  encryption:
+    keys:
+      k1: dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTAxMjM0NTY=

@@ -6,12 +6,16 @@ import dev.blackmarlin.chat.ChatStore.MemberRow;
 import dev.blackmarlin.chat.ChatStore.MemberView;
 import dev.blackmarlin.chat.Conversation.Kind;
 import dev.blackmarlin.chat.Conversation.Role;
+import dev.blackmarlin.core.Lifecycle;
+import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.core.http.Download;
 import dev.blackmarlin.core.http.HttpStatusException;
+import dev.blackmarlin.core.http.RequestScope;
 import dev.blackmarlin.core.http.Upload;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Ids;
+import dev.blackmarlin.events.AppEvents;
 import dev.blackmarlin.sockets.SocketSession;
 import dev.blackmarlin.sockets.Sockets;
 import dev.blackmarlin.storage.PresignedUpload;
@@ -22,7 +26,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +35,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Conversations and their messages (ADR 0099). Messages are ordered by a sequence number per
@@ -44,9 +51,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * member's other connections, {@code message.delivered} and {@code message.read} to senders,
  * {@code message.edited}, {@code message.deleted} and {@code message.reaction} to members,
  * {@code message.hidden} to an account's own connections, {@code conversation.new},
- * {@code conversation.read}, {@code conversation.left} and {@code chat.typing}.
+ * {@code conversation.read}, {@code conversation.left}, {@code message.pinned}, {@code thread.read}
+ * and {@code chat.typing}.
+ *
+ * <p>Each step is also a {@link ChatEvent} on the app's events, when the builder has them, so the
+ * app can count, notify or moderate. With {@code marlin.chat.retention} set, messages older than it
+ * are deleted every {@code marlin.chat.purge-every}.
  */
-public final class Chat {
+public final class Chat implements Lifecycle {
 
     /** The presence room of a conversation: {@code chat:<id>}. */
     public static final String ROOM = "chat:";
@@ -58,6 +70,14 @@ public final class Chat {
     private static final long TYPING_EVERY_MS = 3_000;
     private static final int MAX_ATTACHMENTS = 10;
     private static final int MAX_EMOJIS = 20;
+    private static final int MAX_PINS = 10;
+    private static final int SEARCH_PAGE = 20;
+    private static final int SEARCH_MAX = 50;
+    private static final int REPORTS_MAX = 200;
+    private static final int PURGE_BATCH = 1_000;
+    private static final Duration UNSENT_KEPT = Duration.ofHours(24);
+    /** Who's calling from the chat socket, where there's no request to read the caller from. */
+    private static final ScopedValue<Principal> CALLER = ScopedValue.newInstance();
     private static final Duration UPLOAD_LINK_TTL = Duration.ofMinutes(15);
     private static final Set<String> SHOWN_INLINE = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
 
@@ -72,11 +92,19 @@ public final class Chat {
     private final Storage storage;
     private final long maxAttachmentSize;
     private final List<String> attachmentTypes;
+    private final int rate;
+    private final Duration retention;
+    private final Duration purgeEvery;
+    private final List<MessageFilter> filters;
+    private final AppEvents events;
+    private final String tenantClaim;
+    private final boolean encrypt;
     private final Map<String, Long> typedAt = new ConcurrentHashMap<>();
+    private volatile ScheduledExecutorService purger;
 
     private Chat(Builder builder) {
         this.db = builder.db;
-        this.store = new ChatStore(builder.db);
+        this.store = new ChatStore(builder.db, builder.encrypt);
         this.sockets = builder.sockets;
         this.clock = builder.clock;
         this.maxLength = builder.maxLength;
@@ -86,6 +114,13 @@ public final class Chat {
         this.storage = builder.storage;
         this.maxAttachmentSize = builder.maxAttachmentSize;
         this.attachmentTypes = builder.attachmentTypes;
+        this.rate = builder.rate;
+        this.retention = builder.retention;
+        this.purgeEvery = builder.purgeEvery;
+        this.filters = List.copyOf(builder.filters);
+        this.events = builder.events;
+        this.tenantClaim = builder.tenantClaim;
+        this.encrypt = builder.encrypt;
         sockets.onOffline(account -> {
             try {
                 store.lastSeen(account, clock.instant());
@@ -108,19 +143,23 @@ public final class Chat {
         if (other.equals(me)) {
             throw HttpStatusException.badRequest("A direct conversation needs another account: with is your own.");
         }
-        String key = me.compareTo(other) < 0 ? me + "\n" + other : other + "\n" + me;
+        String tenant = tenant();
+        String pair = me.compareTo(other) < 0 ? me + "\n" + other : other + "\n" + me;
+        String key = tenant == null ? pair : tenant + "\n" + pair;
         UUID id = db.inTransaction(tx -> {
             Optional<UUID> existing = store.direct(key);
             if (existing.isPresent()) {
                 return existing.get();
             }
+            unblocked(me, other);
             UUID created = Ids.uuidV7();
             Instant now = clock.instant();
-            if (!store.insertDirect(created, key, me, now)) {
+            if (!store.insertDirect(created, key, me, tenant, now)) {
                 return store.direct(key).orElseThrow();
             }
             store.join(created, me, Role.MEMBER, 1, now);
             store.join(created, other, Role.MEMBER, 1, now);
+            emit(new ChatEvent.ConversationCreated(created, Kind.DIRECT, me, List.of(me, other)));
             db.afterCommit(() -> conversationNew(created, List.of(me, other)));
             return created;
         });
@@ -140,15 +179,17 @@ public final class Chat {
                 + members.size() + ". Raise marlin.chat.max-members if the app needs bigger groups.");
         }
         UUID id = Ids.uuidV7();
+        String tenant = tenant();
         db.inTransaction(tx -> {
             Instant now = clock.instant();
-            store.insertConversation(id, Kind.GROUP, title, null, owner, now);
+            store.insertConversation(id, Kind.GROUP, title, owner, tenant, now);
             long seq = store.nextSeq(id, now);
             store.insert(ChatMessage.of(Ids.uuidV7(), id, seq, owner, null, Type.CREATED, title, null, now));
             for (String member : members) {
                 store.join(id, member, member.equals(owner) ? Role.OWNER : Role.MEMBER, seq, now);
             }
             store.moveTo(id, owner, seq, seq);
+            emit(new ChatEvent.ConversationCreated(id, Kind.GROUP, owner, List.copyOf(members)));
             db.afterCommit(() -> conversationNew(id, List.copyOf(members)));
             return null;
         });
@@ -157,7 +198,7 @@ public final class Chat {
 
     /** The conversations the account is in, latest activity first. */
     public List<Conversation> conversations(String account) {
-        return withFiles(store.summaries(account));
+        return withFiles(store.summaries(account, tenant()));
     }
 
     /** One conversation the account is in. */
@@ -202,7 +243,7 @@ public final class Chat {
                 throw new HttpStatusException(403, "Only the group's owner adds an admin. Add " + newcomer
                     + " as a member.");
             }
-            if (store.member(id, newcomer).filter(MemberRow::active).isPresent()) {
+            if (store.member(id, newcomer, null).filter(MemberRow::active).isPresent()) {
                 throw HttpStatusException.conflict(newcomer + " is already a member of this group.");
             }
             int count = store.accounts(id).size();
@@ -213,6 +254,7 @@ public final class Chat {
             Instant now = clock.instant();
             long seq = note(id, account, Type.ADDED, null, newcomer, now);
             store.join(id, newcomer, role, seq, now);
+            emit(new ChatEvent.MemberJoined(id, newcomer, account));
             db.afterCommit(() -> conversationNew(id, List.of(newcomer)));
             return null;
         });
@@ -233,7 +275,7 @@ public final class Chat {
                 return null;
             }
             MemberRow me = manager(id, account, "remove members");
-            MemberRow them = store.member(id, target).filter(MemberRow::active)
+            MemberRow them = store.member(id, target, null).filter(MemberRow::active)
                 .orElseThrow(() -> HttpStatusException.notFound(target + " isn't a member of this group."));
             if (them.role() == Role.OWNER) {
                 throw new HttpStatusException(403, "The owner can't be removed. They can leave, or hand the group to"
@@ -245,6 +287,7 @@ public final class Chat {
             Instant now = clock.instant();
             note(id, account, Type.REMOVED, null, target, now);
             store.leave(id, target, now);
+            emit(new ChatEvent.MemberLeft(id, target, account));
             db.afterCommit(() -> sockets.user(target).send("conversation.left", new ConversationLeft(id)));
             return null;
         });
@@ -269,7 +312,7 @@ public final class Chat {
                 throw HttpStatusException.badRequest("You're the owner. To step down, make another member the owner:"
                     + " you then become an admin.");
             }
-            MemberRow them = store.member(id, target).filter(MemberRow::active)
+            MemberRow them = store.member(id, target, null).filter(MemberRow::active)
                 .orElseThrow(() -> HttpStatusException.notFound(target + " isn't a member of this group."));
             if (them.role() == change.role()) {
                 return null;
@@ -293,7 +336,7 @@ public final class Chat {
      */
     public ChatMessage send(String account, UUID conversationId, NewMessage message) {
         return send(account, conversationId, message.clientId(), message.text(), message.replyTo(), message.mentions(),
-            message.attachments(), null);
+            message.attachments(), message.thread(), null);
     }
 
     /**
@@ -302,12 +345,12 @@ public final class Chat {
      * clientId} gets {@code message.sent} again, and nobody gets the message twice.
      */
     public ChatMessage send(SocketSession session, SendMessage message) {
-        return send(session.user().subject(), message.conversationId(), message.clientId(), message.text(),
-            message.replyTo(), message.mentions(), message.attachments(), session);
+        return as(session, () -> send(session.user().subject(), message.conversationId(), message.clientId(),
+            message.text(), message.replyTo(), message.mentions(), message.attachments(), message.thread(), session));
     }
 
     private ChatMessage send(String account, UUID conversationId, String clientId, String text, UUID replyTo,
-                             List<String> mentions, List<UUID> attachments, SocketSession session) {
+                             List<String> mentions, List<UUID> attachments, UUID thread, SocketSession session) {
         UUID id = conversationId(conversationId);
         String client = required(clientId, "clientId", "your own id for the message, such as a UUID, so a retry isn't"
             + " sent twice");
@@ -320,9 +363,7 @@ public final class Chat {
             throw HttpStatusException.badRequest("text is missing: send the message's text, files in attachments, or"
                 + " both.");
         }
-        if (hasText) {
-            checkLength(text);
-        }
+        String body = hasText ? filtered(account, id, text, mentions) : null;
         if (files.size() > MAX_ATTACHMENTS) {
             throw HttpStatusException.badRequest("A message has at most " + MAX_ATTACHMENTS + " files, and this one has "
                 + files.size() + ". Send the rest in another message.");
@@ -338,6 +379,24 @@ public final class Chat {
                 }
                 return again;
             }
+            Instant now = clock.instant();
+            if (me.kind() == Kind.DIRECT) {
+                for (String other : store.accounts(id)) {
+                    if (!other.equals(account)) {
+                        unblocked(account, other);
+                    }
+                }
+            }
+            if (rate > 0) {
+                int sent = store.sentSince(account, now.minus(Duration.ofMinutes(1)));
+                if (sent >= rate) {
+                    throw new HttpStatusException(429, "You've sent " + sent + " messages in the last minute, the most"
+                        + " marlin.chat.rate allows. Wait a moment, then send again.");
+                }
+            }
+            if (thread != null) {
+                threadRoot(me, thread);
+            }
             Quote quote = replyTo == null ? null : quote(id, me, replyTo);
             List<String> named = mentions(id, account, mentions);
             List<Attachment> sent = new ArrayList<>();
@@ -346,15 +405,21 @@ public final class Chat {
                 long size = row.uploaded() ? row.attachment().size() : uploadedSize(row);
                 sent.add(new Attachment(file, id, row.attachment().name(), row.attachment().contentType(), size));
             }
-            Instant now = clock.instant();
             long seq = store.nextSeq(id, now);
-            ChatMessage stored = new ChatMessage(Ids.uuidV7(), id, seq, account, client, Type.TEXT, hasText ? text : null,
-                null, quote, named, List.copyOf(sent), List.of(), now, null, null);
+            ChatMessage stored = new ChatMessage(Ids.uuidV7(), id, seq, account, client, Type.TEXT, body, null, quote,
+                thread, null, false, named, List.copyOf(sent), List.of(), now, null, null);
             store.insert(stored);
             for (Attachment file : sent) {
                 store.attach(file.id(), stored.id(), file.size());
             }
-            store.moveTo(id, account, seq, seq);
+            if (thread == null) {
+                store.moveTo(id, account, seq, seq);
+            } else {
+                // Replying reads the thread, not the conversation around it.
+                store.replied(thread, now);
+                store.readThread(id, thread, account, seq);
+            }
+            emit(new ChatEvent.MessageSent(id, stored));
             db.afterCommit(() -> {
                 Sockets.Room members = sockets.users(store.accounts(id));
                 if (session != null) {
@@ -372,13 +437,24 @@ public final class Chat {
      * latest when null), oldest first. A member sees messages from when they joined.
      */
     public List<ChatMessage> history(String account, UUID id, Long before, Integer limit) {
+        return history(account, id, before, limit, null);
+    }
+
+    /**
+     * Like {@link #history(String, UUID, Long, Integer)}, for the main conversation without
+     * replies in threads, or with {@code thread} for the replies to that message.
+     */
+    public List<ChatMessage> history(String account, UUID id, Long before, Integer limit, UUID thread) {
         MemberRow me = member(id, account);
         int size = limit == null ? HISTORY_PAGE : limit;
         if (size < 1 || size > HISTORY_MAX) {
             throw HttpStatusException.badRequest("limit is " + size + "; ask for 1 to " + HISTORY_MAX + " messages.");
         }
+        if (thread != null) {
+            threadRoot(me, thread);
+        }
         return withExtras(account, store.history(account, id, me.visibleFrom(),
-            before == null ? me.lastSeq() + 1 : before, size));
+            before == null ? me.lastSeq() + 1 : before, size, thread));
     }
 
     /**
@@ -392,7 +468,7 @@ public final class Chat {
             throw HttpStatusException.badRequest("text is missing: send the message's new text. To remove a message,"
                 + " delete it.");
         }
-        checkLength(text);
+        String body = filtered(account, id, text, edit.mentions());
         db.inTransaction(tx -> {
             MemberRow me = member(id, account);
             store.lockMessage(messageId);
@@ -413,12 +489,13 @@ public final class Chat {
                     message.createdAt(), now)) + " ago.");
             }
             List<String> named = mentions(id, account, edit.mentions());
-            if (text.equals(message.text()) && named.equals(message.mentions())) {
+            if (body.equals(message.text()) && named.equals(message.mentions())) {
                 return null;
             }
             store.keepVersion(messageId, message.text(), now);
-            store.edit(messageId, text, named, now);
-            MessageEdited edited = new MessageEdited(id, messageId, message.seq(), text, named, now);
+            store.edit(messageId, body, named, now);
+            MessageEdited edited = new MessageEdited(id, messageId, message.seq(), body, named, now);
+            emit(new ChatEvent.MessageEdited(id, edited));
             db.afterCommit(() -> sockets.users(store.accounts(id)).send("message.edited", edited));
             return null;
         });
@@ -451,15 +528,27 @@ public final class Chat {
                         + " /chat/conversations/" + id + "/messages/" + messageId + "/hide."
                     : "Only the sender, or the group's owner and admins, delete a message for everyone.");
             }
-            store.keepVersion(messageId, message.text(), now);
-            store.delete(messageId, now);
-            List<String> files = store.detach(messageId);
-            MessageDeleted deleted = new MessageDeleted(id, messageId, message.seq(), account, now);
-            db.afterCommit(() -> {
-                sockets.users(store.accounts(id)).send("message.deleted", deleted);
-                files.forEach(this::deleteFile);
-            });
+            deleteForEveryone(id, message, account, now);
             return null;
+        });
+    }
+
+    /** Deletes a message the caller locked: its text goes, its seq stays, and its files after the commit. */
+    private void deleteForEveryone(UUID id, ChatMessage message, String by, Instant now) {
+        UUID messageId = message.id();
+        store.keepVersion(messageId, message.text(), now);
+        boolean wasPinned = store.unpin(id, messageId);
+        store.delete(messageId, now);
+        List<String> files = store.detach(messageId);
+        MessageDeleted deleted = new MessageDeleted(id, messageId, message.seq(), by, now);
+        emit(new ChatEvent.MessageDeleted(id, deleted));
+        db.afterCommit(() -> {
+            Sockets.Room members = sockets.users(store.accounts(id));
+            if (wasPinned) {
+                members.send("message.pinned", new PinChanged(id, messageId, false, by));
+            }
+            members.send("message.deleted", deleted);
+            files.forEach(this::deleteFile);
         });
     }
 
@@ -509,6 +598,7 @@ public final class Chat {
         store.touch(message.id());
         ReactionChanged changed = new ReactionChanged(id, message.id(), message.seq(), account, emoji, added,
             store.reactions(message.id(), emoji));
+        emit(new ChatEvent.Reacted(id, changed));
         db.afterCommit(() -> sockets.users(store.accounts(id)).send("message.reaction", changed));
     }
 
@@ -589,6 +679,14 @@ public final class Chat {
         moved(account, upTo, false);
     }
 
+    /** {@link #delivered(String, UpTo)} from the chat socket. */
+    public void delivered(SocketSession session, UpTo upTo) {
+        as(session, () -> {
+            moved(session.user().subject(), upTo, false);
+            return null;
+        });
+    }
+
     /**
      * The account has read the conversation up to {@code upTo.seq()}, which also delivers it. Its
      * other connections get {@code conversation.read}, and senders whose messages every other member
@@ -598,10 +696,24 @@ public final class Chat {
         moved(account, upTo, true);
     }
 
+    /** {@link #read(String, UpTo)} from the chat socket. */
+    public void read(SocketSession session, UpTo upTo) {
+        as(session, () -> {
+            moved(session.user().subject(), upTo, true);
+            return null;
+        });
+    }
+
     private void moved(String account, UpTo upTo, boolean read) {
         UUID id = conversationId(upTo.conversationId());
         if (upTo.seq() < 0) {
             throw HttpStatusException.badRequest("seq is " + upTo.seq() + "; send the highest seq received or read.");
+        }
+        if (upTo.thread() != null) {
+            if (read) {
+                readThread(account, id, upTo.thread(), upTo.seq());
+            }
+            return;
         }
         db.inTransaction(tx -> {
             store.lockMember(id, account);
@@ -619,10 +731,28 @@ public final class Chat {
                 if (store.showsReads(account)) {
                     receipts(id, account, "read_up_to", me.readUpTo(), readTo, true, "message.read", sends);
                 }
-                long unread = Math.max(0, me.lastSeq() - readTo);
+                long unread = store.unread(id, readTo);
                 sends.add(() -> sockets.user(account).send("conversation.read", new ConversationRead(id, readTo, unread)));
+                emit(new ChatEvent.MessageRead(id, account, readTo, null));
+            }
+            if (delivered > me.deliveredUpTo()) {
+                emit(new ChatEvent.MessageDelivered(id, account, delivered));
             }
             db.afterCommit(() -> sends.forEach(Runnable::run));
+            return null;
+        });
+    }
+
+    /** Moves the account's read number for a thread; its own connections get {@code thread.read}. */
+    private void readThread(String account, UUID id, UUID thread, long seq) {
+        db.inTransaction(tx -> {
+            MemberRow me = member(id, account);
+            threadRoot(me, thread);
+            long upTo = Math.min(seq, me.lastSeq());
+            if (store.readThread(id, thread, account, upTo)) {
+                emit(new ChatEvent.MessageRead(id, account, upTo, thread));
+                db.afterCommit(() -> sockets.user(account).send("thread.read", new ThreadRead(id, thread, upTo)));
+            }
             return null;
         });
     }
@@ -674,24 +804,26 @@ public final class Chat {
     public ChatSync sync(String account, String cursor) {
         if (cursor == null || cursor.isBlank()) {
             String horizon = store.horizon();
-            return new ChatSync(withFiles(store.summaries(account)), List.of(), List.of(),
+            return new ChatSync(withFiles(store.summaries(account, tenant())), List.of(), List.of(),
                 new Cursor(horizon, null, null).encode(), false);
         }
         Cursor from = Cursor.decode(cursor);
+        String tenant = tenant();
         String horizon;
         List<Conversation> conversations;
         List<UUID> hidden;
         if (from.after() == null) {
             // Taken before reading, so the next sync starts where this one can't have missed anything.
             horizon = store.horizon();
-            conversations = withFiles(store.changedSummaries(account, from.since()));
-            hidden = store.hiddenSince(account, from.since());
+            conversations = withFiles(store.changedSummaries(account, from.since(), tenant));
+            hidden = store.hiddenSince(account, from.since(), tenant);
         } else {
             horizon = from.horizon();
             conversations = List.of();
             hidden = List.of();
         }
-        List<ChatStore.Changed> rows = store.changedMessages(account, from.since(), from.after(), syncPage + 1);
+        List<ChatStore.Changed> rows = store.changedMessages(account, from.since(), from.after(), syncPage + 1,
+            tenant);
         boolean more = rows.size() > syncPage;
         List<ChatStore.Changed> page = more ? rows.subList(0, syncPage) : rows;
         Cursor next;
@@ -704,6 +836,321 @@ public final class Chat {
         }
         return new ChatSync(conversations, withExtras(account, page.stream().map(ChatStore.Changed::message).toList()),
             hidden, next.encode(), more);
+    }
+
+    // Search
+
+    /**
+     * Up to {@code limit} messages (20 by default, at most 50) with {@code query}'s words, newest
+     * first, from the account's conversations or one of them. Quoted phrases, {@code or} and
+     * {@code -word} work as in a web search. Off when messages are kept encrypted.
+     */
+    public List<ChatMessage> search(String account, String query, UUID conversationId, Integer limit) {
+        if (encrypt) {
+            throw HttpStatusException.badRequest("Search is off: messages are kept encrypted (marlin.chat.encrypt), so"
+                + " the database can't read them. Search the messages on the device instead.");
+        }
+        String words = required(query, "q", "the words to search for");
+        if (words.length() > 200) {
+            throw HttpStatusException.badRequest("q is " + words.length() + " characters; the most is 200.");
+        }
+        int size = limit == null ? SEARCH_PAGE : limit;
+        if (size < 1 || size > SEARCH_MAX) {
+            throw HttpStatusException.badRequest("limit is " + size + "; ask for 1 to " + SEARCH_MAX + " messages.");
+        }
+        if (conversationId != null) {
+            member(conversationId, account);
+        }
+        return withExtras(account, store.search(account, words, conversationId, size, tenant()));
+    }
+
+    // Pins
+
+    /**
+     * Pins a message to the top of the conversation: a group's owner and admins can, and both
+     * members of a direct conversation. Members get {@code message.pinned} and a note.
+     */
+    public void pin(String account, UUID id, UUID messageId) {
+        db.inTransaction(tx -> {
+            locked(id);
+            MemberRow me = pinner(id, account);
+            ChatMessage message = visible(me, messageId);
+            if (message.type() != Type.TEXT || message.deletedAt() != null) {
+                throw HttpStatusException.badRequest("Only messages members sent, and not deleted ones, can be pinned.");
+            }
+            if (store.pinnedOf(List.of(messageId)).contains(messageId)) {
+                return null;
+            }
+            int pins = store.pinCount(id);
+            if (pins >= MAX_PINS) {
+                throw HttpStatusException.conflict("The conversation has " + pins + " pinned messages, the most. Unpin"
+                    + " one first: DELETE /chat/conversations/" + id + "/messages/<messageId>/pin.");
+            }
+            Instant now = clock.instant();
+            store.pin(id, messageId, account, now);
+            store.touch(messageId);
+            long seq = store.nextSeq(id, now);
+            ChatMessage note = new ChatMessage(Ids.uuidV7(), id, seq, account, null, Type.PINNED, null, null,
+                quote(id, me, messageId), null, null, false, List.of(), List.of(), List.of(), now, null, null);
+            store.insert(note);
+            pinChanged(new PinChanged(id, messageId, true, account), note);
+            return null;
+        });
+    }
+
+    /** Unpins a message; whoever can pin can unpin. Members get {@code message.pinned}. */
+    public void unpin(String account, UUID id, UUID messageId) {
+        db.inTransaction(tx -> {
+            locked(id);
+            MemberRow me = pinner(id, account);
+            visible(me, messageId);
+            if (store.unpin(id, messageId)) {
+                store.touch(messageId);
+                pinChanged(new PinChanged(id, messageId, false, account), null);
+            }
+            return null;
+        });
+    }
+
+    /** The conversation's pinned messages, latest pinned first. */
+    public List<Pin> pins(String account, UUID id) {
+        MemberRow me = member(id, account);
+        List<ChatStore.PinRow> rows = store.pins(id);
+        List<ChatMessage> messages = withExtras(account, rows.stream().map(row -> store.message(id, row.messageId())
+            .orElseThrow()).toList());
+        List<Pin> pins = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            if (messages.get(i).seq() >= me.visibleFrom()) {
+                pins.add(new Pin(messages.get(i), rows.get(i).pinnedBy(), rows.get(i).pinnedAt()));
+            }
+        }
+        return pins;
+    }
+
+    private void pinChanged(PinChanged changed, ChatMessage note) {
+        emit(new ChatEvent.Pinned(changed.conversationId(), changed));
+        db.afterCommit(() -> {
+            Sockets.Room members = sockets.users(store.accounts(changed.conversationId()));
+            if (note != null) {
+                members.send("message.new", note);
+            }
+            members.send("message.pinned", changed);
+        });
+    }
+
+    private MemberRow pinner(UUID id, String account) {
+        MemberRow me = member(id, account);
+        if (me.kind() == Kind.GROUP && me.role() == Role.MEMBER) {
+            throw new HttpStatusException(403, "Only the group's owner and admins pin messages.");
+        }
+        return me;
+    }
+
+    // Blocks
+
+    /**
+     * Blocks an account: neither can start a direct conversation with the other or send in the one
+     * they have, and typing isn't passed on. Groups they share aren't affected.
+     */
+    public Block block(String account, NewBlock block) {
+        String blocked = required(block.account(), "account", "the account to block");
+        if (blocked.equals(account)) {
+            throw HttpStatusException.badRequest("You can't block your own account.");
+        }
+        db.inTransaction(tx -> store.block(account, blocked, clock.instant()));
+        return store.blocked(account).stream().filter(b -> b.account().equals(blocked)).findFirst().orElseThrow();
+    }
+
+    /** Unblocks an account. */
+    public void unblock(String account, String blocked) {
+        String target = required(blocked, "account", "the account to unblock");
+        db.inTransaction(tx -> store.unblock(account, target));
+    }
+
+    /** The accounts the account blocked, latest first. */
+    public List<Block> blocks(String account) {
+        return store.blocked(account);
+    }
+
+    /** Refuses a direct message either way between two accounts when one blocked the other. */
+    private void unblocked(String me, String them) {
+        if (store.blocks(me, them)) {
+            throw new HttpStatusException(403, "You've blocked " + them + ". Unblock them to send: DELETE /chat/blocks/"
+                + them + ".");
+        }
+        if (store.blocks(them, me)) {
+            throw new HttpStatusException(403, them + " doesn't take messages from you.");
+        }
+    }
+
+    // Reports
+
+    /**
+     * Reports a message to the app's moderators, keeping its text as it is now. Reporting a message
+     * again returns the first report.
+     */
+    public Report report(String account, UUID id, UUID messageId, NewReport report) {
+        String reason = report == null || report.reason() == null || report.reason().isBlank() ? null
+            : report.reason().strip();
+        if (reason != null && reason.length() > 500) {
+            throw HttpStatusException.badRequest("reason is " + reason.length() + " characters; the most is 500.");
+        }
+        return db.inTransaction(tx -> {
+            MemberRow me = member(id, account);
+            ChatMessage message = visible(me, messageId);
+            if (message.type() != Type.TEXT) {
+                throw HttpStatusException.badRequest("Notes about the conversation can't be reported.");
+            }
+            if (message.sender().equals(account)) {
+                throw HttpStatusException.badRequest("That's your own message: delete it instead of reporting it.");
+            }
+            Optional<Report> earlier = store.report(messageId, account);
+            if (earlier.isPresent()) {
+                return earlier.get();
+            }
+            Report made = new Report(Ids.uuidV7(), id, messageId, account, reason, message.sender(), message.text(),
+                clock.instant(), null, null, null);
+            if (!store.report(made)) {
+                return store.report(messageId, account).orElseThrow();
+            }
+            emit(new ChatEvent.Reported(id, made));
+            return made;
+        });
+    }
+
+    /**
+     * Reports for moderators, oldest first: open ones, or with {@code open} false every one. Each
+     * has the message as it is now and its earlier texts. The caller must be a moderator; the
+     * controller {@code marlin add chat} writes allows the {@code admin} role.
+     */
+    public List<ReportView> reports(Boolean open, Integer limit) {
+        int size = limit == null ? REPORTS_MAX : limit;
+        if (size < 1 || size > REPORTS_MAX) {
+            throw HttpStatusException.badRequest("limit is " + size + "; ask for 1 to " + REPORTS_MAX + " reports.");
+        }
+        return store.reports(open == null || open, size, tenant()).stream().map(this::view).toList();
+    }
+
+    /**
+     * Closes a report with what the moderator did, and with {@code deleteMessage} deletes the
+     * message for everyone, at any time.
+     */
+    public ReportView resolve(String moderator, UUID reportId, ResolveReport resolve) {
+        String resolution = required(resolve.resolution(), "resolution", "what was done, such as \"warned the"
+            + " sender\"");
+        String tenant = tenant();
+        Report resolved = db.inTransaction(tx -> {
+            Report report = store.reportById(reportId, tenant)
+                .orElseThrow(() -> HttpStatusException.notFound("There's no report " + reportId + "."));
+            if (report.resolvedAt() != null) {
+                throw HttpStatusException.conflict("Report " + reportId + " was resolved by " + report.resolvedBy()
+                    + ": " + report.resolution());
+            }
+            Instant now = clock.instant();
+            if (resolve.deleteMessage()) {
+                store.lockMessage(report.messageId());
+                store.message(report.conversationId(), report.messageId()).filter(m -> m.deletedAt() == null)
+                    .ifPresent(m -> deleteForEveryone(report.conversationId(), m, moderator, now));
+            }
+            store.resolve(reportId, moderator, resolution, now);
+            return store.reportById(reportId, tenant).orElseThrow();
+        });
+        return view(resolved);
+    }
+
+    private ReportView view(Report report) {
+        ChatMessage message = store.message(report.conversationId(), report.messageId())
+            .map(m -> withExtras(report.reporter(), List.of(m)).getFirst()).orElse(null);
+        return new ReportView(report, message, store.versions(report.messageId()));
+    }
+
+    // Keeping and forgetting
+
+    /**
+     * Deletes messages older than {@code marlin.chat.retention}, with their files, and files
+     * uploaded a day ago and never sent. It runs every {@code marlin.chat.purge-every} on its own,
+     * on one instance at a time; call it to run it now.
+     *
+     * @return how many messages it deleted
+     */
+    public int purge() {
+        Instant now = clock.instant();
+        int total = 0;
+        while (true) {
+            int[] deleted = {0};
+            List<String> keys = db.inTransaction(tx -> {
+                if (!store.purgeLock()) {
+                    return null;
+                }
+                List<String> gone = new ArrayList<>(store.purgeUnsent(now.minus(UNSENT_KEPT)));
+                if (retention != null) {
+                    gone.addAll(store.purgeMessages(now.minus(retention), PURGE_BATCH, deleted));
+                }
+                return gone;
+            });
+            if (keys == null) {
+                return total;
+            }
+            if (storage != null) {
+                keys.forEach(this::deleteFile);
+            }
+            total += deleted[0];
+            if (deleted[0] < PURGE_BATCH) {
+                return total;
+            }
+        }
+    }
+
+    /**
+     * Removes an account from the chat, such as when it's deleted: the text of its messages and
+     * their earlier versions (each message stays as a deleted placeholder, so the others'
+     * conversations keep their order), its reactions, blocks, settings and files. It leaves its
+     * groups, handing over any it owns, and its direct conversations.
+     */
+    public void forget(String account) {
+        String who = required(account, "account", "the account to forget");
+        List<String> files = db.inTransaction(tx -> {
+            Instant now = clock.instant();
+            for (MemberRow row : store.memberships(who)) {
+                store.lock(row.conversationId());
+                if (row.kind() == Kind.GROUP) {
+                    leave(row);
+                } else {
+                    store.leave(row.conversationId(), who, now);
+                }
+            }
+            return store.forget(who, now);
+        });
+        if (storage != null) {
+            files.forEach(this::deleteFile);
+        }
+    }
+
+    /** Starts purging every {@code marlin.chat.purge-every}, unless it's 0. */
+    @Override
+    public void onStart() {
+        if (purgeEvery.isZero()) {
+            return;
+        }
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual()
+            .name("marlin-chat-purge").factory());
+        long every = purgeEvery.toMillis();
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                purge();
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "Couldn't purge old chat messages: " + e.getMessage());
+            }
+        }, every, every, TimeUnit.MILLISECONDS);
+        purger = scheduler;
+    }
+
+    @Override
+    public void onStop() {
+        ScheduledExecutorService scheduler = purger;
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+        }
     }
 
     // Settings
@@ -728,15 +1175,18 @@ public final class Chat {
      * gets who's online in each. Call it from the socket's {@code @OnOpen}.
      */
     public void opened(SocketSession session) {
-        for (UUID id : store.ids(session.user().subject(), ROOMS_ON_OPEN)) {
-            session.join(ROOM + id);
-        }
+        as(session, () -> {
+            for (UUID id : store.ids(session.user().subject(), ROOMS_ON_OPEN, tenant())) {
+                session.join(ROOM + id);
+            }
+            return null;
+        });
     }
 
     /** Joins the connection to one conversation's presence room, such as after {@code conversation.new}. */
     public void join(SocketSession session, InConversation conversation) {
         UUID id = conversationId(conversation.conversationId());
-        member(id, session.user().subject());
+        as(session, () -> member(id, session.user().subject()));
         session.join(ROOM + id);
     }
 
@@ -753,9 +1203,13 @@ public final class Chat {
         if (last != null && now - last < TYPING_EVERY_MS) {
             return;
         }
-        member(id, account);
+        MemberRow me = as(session, () -> member(id, account));
         typedAt.put(key, now);
         List<String> others = store.accounts(id).stream().filter(a -> !a.equals(account)).toList();
+        if (me.kind() == Kind.DIRECT && others.stream().anyMatch(other -> store.blocks(account, other)
+            || store.blocks(other, account))) {
+            return;
+        }
         if (!others.isEmpty()) {
             sockets.users(others).send("chat.typing", new TypingNotice(id, account));
         }
@@ -768,6 +1222,74 @@ public final class Chat {
     }
 
     // Helpers
+
+    /**
+     * The caller's tenant, from its {@code marlin.chat.tenant-claim} claim; null without one set, or
+     * when the app calls outside a request, which sees every tenant.
+     */
+    private String tenant() {
+        if (tenantClaim == null) {
+            return null;
+        }
+        Principal caller = CALLER.isBound() ? CALLER.get()
+            : RequestScope.find().flatMap(Principal::current).orElse(null);
+        if (caller == null) {
+            return null;
+        }
+        Object tenant = caller.claims().get(tenantClaim);
+        if (tenant == null || String.valueOf(tenant).isBlank()) {
+            throw new HttpStatusException(403, "Your sign-in has no '" + tenantClaim + "' claim, and the chat keeps each"
+                + " tenant's conversations apart (marlin.chat.tenant-claim). Sign in with a token that names the"
+                + " tenant.");
+        }
+        return String.valueOf(tenant);
+    }
+
+    /** Runs socket work as the connection's caller, so {@link #tenant} finds it. */
+    private <T> T as(SocketSession session, java.util.function.Supplier<T> work) {
+        return ScopedValue.where(CALLER, session.user()).call(work::get);
+    }
+
+    private void emit(ChatEvent event) {
+        if (events != null) {
+            events.emit(event);
+        }
+    }
+
+    /** The text the filters leave, checked for length. */
+    private String filtered(String account, UUID id, String text, List<String> mentions) {
+        String current = text;
+        List<String> named = mentions == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(mentions));
+        for (MessageFilter filter : filters) {
+            switch (filter.check(new MessageFilter.Draft(account, id, current, named))) {
+                case MessageFilter.Accept accept -> {
+                }
+                case MessageFilter.Replace replace -> current = replace.text();
+                case MessageFilter.Reject reject -> throw HttpStatusException.badRequest(reject.reason());
+            }
+        }
+        if (current.isBlank()) {
+            throw HttpStatusException.badRequest("Nothing is left of the text once the app's message filters ran."
+                + " Change the text and send it again.");
+        }
+        checkLength(current);
+        return current;
+    }
+
+    /** The first message of a thread: visible, sent by a member, not deleted and not itself a reply. */
+    private ChatMessage threadRoot(MemberRow me, UUID thread) {
+        ChatMessage root = store.message(me.conversationId(), thread).filter(m -> m.seq() >= me.visibleFrom())
+            .orElseThrow(() -> HttpStatusException.notFound("There's no message " + thread + " in this conversation to"
+                + " reply to in a thread."));
+        if (root.thread() != null) {
+            throw HttpStatusException.badRequest("Message " + thread + " is a reply in a thread. Send replies to the"
+                + " thread's first message: thread " + root.thread() + ".");
+        }
+        if (root.type() != Type.TEXT) {
+            throw HttpStatusException.badRequest("Notes about the conversation can't have threads.");
+        }
+        return root;
+    }
 
     private Conversation summary(String account, UUID id) {
         return withFiles(List.of(store.summary(account, id).orElseThrow())).getFirst();
@@ -793,8 +1315,13 @@ public final class Chat {
         }
         Map<UUID, List<Attachment>> files = store.attachmentsOf(ids);
         Map<UUID, List<Reaction>> reactions = store.reactionsOf(ids, reader);
+        Set<UUID> pinned = store.pinnedOf(ids);
+        List<UUID> roots = messages.stream().filter(m -> m.replies() != null).map(ChatMessage::id).toList();
+        Map<UUID, Long> unread = roots.isEmpty() ? Map.of() : store.threadUnread(roots, reader);
         return messages.stream().map(m -> m.withExtras(files.getOrDefault(m.id(), List.of()),
-            reactions.getOrDefault(m.id(), List.of()))).toList();
+            reactions.getOrDefault(m.id(), List.of())).withThread(m.replies() == null ? null
+            : new ThreadInfo(m.replies().replies(), m.replies().lastReplyAt(), unread.getOrDefault(m.id(), 0L)),
+            pinned.contains(m.id()))).toList();
     }
 
     private ChatMessage message(String account, UUID id, UUID messageId) {
@@ -953,7 +1480,12 @@ public final class Chat {
     }
 
     private void leave(UUID id, String account) {
-        MemberRow me = group(id, account);
+        leave(group(id, account));
+    }
+
+    private void leave(MemberRow me) {
+        UUID id = me.conversationId();
+        String account = me.account();
         Instant now = clock.instant();
         note(id, account, Type.LEFT, null, account, now);
         store.leave(id, account, now);
@@ -963,6 +1495,7 @@ public final class Chat {
                 note(id, account, Type.ROLE, Role.OWNER.name(), next, now);
             });
         }
+        emit(new ChatEvent.MemberLeft(id, account, account));
         db.afterCommit(() -> sockets.user(account).send("conversation.left", new ConversationLeft(id)));
     }
 
@@ -989,7 +1522,8 @@ public final class Chat {
 
     /** The caller's membership, or the same 404 as for a conversation that doesn't exist. */
     private MemberRow member(UUID id, String account) {
-        return store.member(conversationId(id), account).filter(MemberRow::active).orElseThrow(() -> notFound(id));
+        return store.member(conversationId(id), account, tenant()).filter(MemberRow::active)
+            .orElseThrow(() -> notFound(id));
     }
 
     private MemberRow group(UUID id, String account) {
@@ -1061,6 +1595,13 @@ public final class Chat {
         private Storage storage;
         private long maxAttachmentSize = 25L << 20;
         private List<String> attachmentTypes = List.of("image/*", "video/*", "audio/*", "application/pdf", "text/plain");
+        private int rate = 60;
+        private Duration retention;
+        private Duration purgeEvery = Duration.ofHours(1);
+        private final List<MessageFilter> filters = new ArrayList<>();
+        private AppEvents events;
+        private String tenantClaim;
+        private boolean encrypt;
 
         private Builder(Db db, Sockets sockets) {
             this.db = Objects.requireNonNull(db);
@@ -1124,6 +1665,66 @@ public final class Chat {
             return this;
         }
 
+        /** The most messages an account may send a minute: 60 by default; 0 for no limit. */
+        public Builder rate(int perMinute) {
+            if (perMinute < 0) {
+                throw new IllegalArgumentException("marlin.chat.rate is " + perMinute + ". Use 0 for no limit, or a"
+                    + " number of messages a minute such as 60.");
+            }
+            this.rate = perMinute;
+            return this;
+        }
+
+        /** How long messages are kept, such as 365d; null, the default, keeps them all. */
+        public Builder retention(Duration retention) {
+            if (retention != null && (retention.isNegative() || retention.isZero())) {
+                throw new IllegalArgumentException("marlin.chat.retention is " + retention + ". Use a time such as"
+                    + " 365d, or leave it out to keep messages.");
+            }
+            this.retention = retention;
+            return this;
+        }
+
+        /** How often old messages and unsent files are deleted: hourly by default; 0s to only purge on call. */
+        public Builder purgeEvery(Duration every) {
+            if (every.isNegative()) {
+                throw new IllegalArgumentException("marlin.chat.purge-every is " + every + ". Use a time such as 1h, or"
+                    + " 0s to purge only when the app calls chat.purge().");
+            }
+            this.purgeEvery = every;
+            return this;
+        }
+
+        /** Checks each message before it's stored or edited, in the order added: to mask words, or refuse. */
+        public Builder filter(MessageFilter filter) {
+            this.filters.add(Objects.requireNonNull(filter));
+            return this;
+        }
+
+        /** The app's events, to get a {@link ChatEvent} for each step. */
+        public Builder events(AppEvents events) {
+            this.events = Objects.requireNonNull(events);
+            return this;
+        }
+
+        /**
+         * The caller's claim that names its tenant, such as {@code tenant}: each tenant then sees only
+         * its own conversations. Off by default.
+         */
+        public Builder tenantClaim(String claim) {
+            this.tenantClaim = claim == null || claim.isBlank() ? null : claim.strip();
+            return this;
+        }
+
+        /**
+         * Keeps the text of messages encrypted in the database, with the keys of the Db's encryption.
+         * Search is off then, since the database can't read the text.
+         */
+        public Builder encrypt(boolean encrypt) {
+            this.encrypt = encrypt;
+            return this;
+        }
+
         /** The clock messages are stamped with; for tests. */
         public Builder clock(Clock clock) {
             this.clock = Objects.requireNonNull(clock);
@@ -1132,7 +1733,8 @@ public final class Chat {
 
         /**
          * Reads {@code marlin.chat.max-length}, {@code max-members}, {@code sync-page}, {@code
-         * edit-window}, {@code attachments.max-size} and {@code attachments.types}.
+         * edit-window}, {@code attachments.max-size}, {@code attachments.types}, {@code rate},
+         * {@code retention}, {@code purge-every}, {@code tenant-claim} and {@code encrypt}.
          */
         public Builder fromConfig(Config config) {
             maxLength(config.getInt("marlin.chat.max-length", maxLength));
@@ -1144,6 +1746,11 @@ public final class Chat {
             if (!types.isEmpty()) {
                 attachmentTypes(types);
             }
+            rate(config.getInt("marlin.chat.rate", rate));
+            retention(config.getDuration("marlin.chat.retention", retention));
+            purgeEvery(config.getDuration("marlin.chat.purge-every", purgeEvery));
+            tenantClaim(config.getString("marlin.chat.tenant-claim", tenantClaim));
+            encrypt(config.getBoolean("marlin.chat.encrypt", encrypt));
             return this;
         }
 

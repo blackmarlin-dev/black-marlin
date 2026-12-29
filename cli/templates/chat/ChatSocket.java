@@ -11,9 +11,11 @@ import dev.blackmarlin.chat.MessageDeleted;
 import dev.blackmarlin.chat.MessageEdited;
 import dev.blackmarlin.chat.MessageHidden;
 import dev.blackmarlin.chat.MessageSent;
+import dev.blackmarlin.chat.PinChanged;
 import dev.blackmarlin.chat.ReactionChanged;
 import dev.blackmarlin.chat.ReceiptMoved;
 import dev.blackmarlin.chat.SendMessage;
+import dev.blackmarlin.chat.ThreadRead;
 import dev.blackmarlin.chat.TypingNotice;
 import dev.blackmarlin.chat.UpTo;
 import dev.blackmarlin.sockets.OnClose;
@@ -42,6 +44,8 @@ import dev.blackmarlin.sockets.SocketSession;
 @Sends(type = "message.deleted", data = MessageDeleted.class)
 @Sends(type = "message.hidden", data = MessageHidden.class)
 @Sends(type = "message.reaction", data = ReactionChanged.class)
+@Sends(type = "message.pinned", data = PinChanged.class)
+@Sends(type = "thread.read", data = ThreadRead.class)
 @Sends(type = "chat.typing", data = TypingNotice.class)
 @Socket("/chat")
 public class ChatSocket {
@@ -66,13 +70,13 @@ public class ChatSocket {
     /** This device has the conversation up to seq: send it on receipt, and after a sync. */
     @OnMessage("delivered")
     public void delivered(SocketSession session, UpTo upTo) {
-        chat.delivered(session.user().subject(), upTo);
+        chat.delivered(session, upTo);
     }
 
-    /** The conversation is on screen up to seq. */
+    /** The conversation, or with thread a thread, is on screen up to seq. */
     @OnMessage("read")
     public void read(SocketSession session, UpTo upTo) {
-        chat.read(session.user().subject(), upTo);
+        chat.read(session, upTo);
     }
 
     /** Send while the user types; the others hear it at most every 3 seconds. */
