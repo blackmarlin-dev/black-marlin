@@ -289,6 +289,17 @@ export declare class Client {
      * with it, and reconnects when the connection drops, sending Last-Event-ID.
      */
     events(route: RouteDef, args: Record<string, unknown> | undefined, handlers: EventHandlers, options?: EventOptions): EventSubscription;
+    private readonly live;
+    /**
+     * Opens a WebSocket (ADR 0069) with typed messages both ways. It reconnects when the
+     * connection drops, getting a fresh ticket from POST /_marlin/socket-ticket each time when the
+     * client signs in, since a browser can't send headers with a WebSocket.
+     */
+    socket(def: SocketDef, args?: Record<string, unknown>, options?: SocketOptions): Socket<any, any, string>;
+    /** A socket's address, ws: or wss:, with its query values and a ticket. */
+    socketUrl(def: SocketDef, args?: Record<string, unknown>, ticket?: string): string;
+    /** A single-use ticket for the signed-in caller, or undefined when nobody is signed in. */
+    socketTicket(): Promise<string | undefined>;
     /**
      * The signed-in user changed: a cache forgets what it held, which was the last user's. The
      * generated tokens() and session() call it on signing in and out.
@@ -301,6 +312,93 @@ export declare class Client {
     href(route: RouteDef, args?: Record<string, unknown>, query?: Record<string, string>): string;
     private url;
     private send;
+}
+/** A socket as the generated table describes it. */
+export interface SocketDef {
+    path: string;
+    /** The query values its @OnOpen reads: true when required. */
+    query: Record<string, boolean>;
+    /** A @Presence socket's statuses (empty for any); absent without presence. */
+    presence?: readonly string[];
+}
+export type SocketState = "connecting" | "open" | "reconnecting" | "closed";
+export interface SocketOptions {
+    /** Connect again when the connection drops. Default true. */
+    reconnect?: boolean;
+    /** Closes the socket when aborted, as close() does. */
+    signal?: AbortSignal;
+    /** The WebSocket class to use where there's no global one. */
+    WebSocket?: typeof WebSocket;
+}
+/** Sent when a message failed, such as invalid data; the connection stays open. */
+export interface SocketError {
+    replyTo: string | null;
+    status: number;
+    message: string;
+    errors?: {
+        field: string;
+        message: string;
+    }[];
+}
+/** What every socket can send. */
+export interface SocketMessages {
+    error: SocketError;
+}
+/** One account in a room of a @Presence socket. */
+export interface PresenceMember {
+    subject: string;
+    status: string;
+    since: string;
+}
+/** What a @Presence socket sends about its rooms. */
+export interface PresenceMessages {
+    "presence.state": {
+        room: string;
+        members: PresenceMember[];
+    };
+    "presence.joined": {
+        room: string;
+        subject: string;
+        status: string;
+        since: string;
+    };
+    "presence.left": {
+        room: string;
+        subject: string;
+    };
+    "presence.status": {
+        room: string;
+        subject: string;
+        status: string;
+    };
+}
+/** Who is in the socket's rooms, kept up to date from the presence messages. */
+export interface SocketPresence<Status extends string = string> {
+    /** A room's members, earliest first. Without a room: the only room's, or none. */
+    members(room?: string): PresenceMember[];
+    /** The rooms the socket has members for. */
+    rooms(): string[];
+    /** Runs `handler` when a room's members or their statuses change. */
+    onChange(handler: (room: string, members: PresenceMember[]) => void): () => void;
+    /** Sets the signed-in account's status, on every connection it has. */
+    setStatus(status: Status): void;
+}
+/** An open socket. Messages sent while it (re)connects wait and go once it's open. */
+export interface Socket<In, Out, Status extends string = string> {
+    readonly state: SocketState;
+    /** Sends `{"type": type, "data": data}`. */
+    send<K extends keyof Out & string>(type: K, ...data: undefined extends Out[K] ? [data?: Out[K]] : [data: Out[K]]): void;
+    /** Runs `handler` with each message of `type`; returns a function that stops it. */
+    on<K extends keyof In & string>(type: K, handler: (data: In[K]) => void): () => void;
+    /** Sends a frame as it is, for a socket with a protocol of its own. */
+    sendRaw(data: string | ArrayBuffer | Blob): void;
+    /** Runs `handler` with each frame that isn't a JSON envelope. */
+    onRaw(handler: (data: string | ArrayBuffer) => void): () => void;
+    onState(handler: (state: SocketState) => void): () => void;
+    /** The socket stopped for good: close(), a refusal, or a close reconnecting won't fix. */
+    onClose(handler: (code: number, reason: string) => void): () => void;
+    close(code?: number, reason?: string): void;
+    readonly presence: SocketPresence<Status>;
 }
 /** Where tokens are kept: localStorage, sessionStorage, AsyncStorage, or memory (the default). */
 export interface TokenStore {

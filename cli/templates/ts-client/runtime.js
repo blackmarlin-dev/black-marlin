@@ -225,12 +225,64 @@ export class Client {
             closed,
         };
     }
+    // Open sockets, so a change of user reconnects them as the new one.
+    live = new Set();
+    /**
+     * Opens a WebSocket (ADR 0069) with typed messages both ways. It reconnects when the
+     * connection drops, getting a fresh ticket from POST /_marlin/socket-ticket each time when the
+     * client signs in, since a browser can't send headers with a WebSocket.
+     */
+    socket(def, args, options = {}) {
+        this.socketUrl(def, args);
+        const socket = new LiveSocket(this, def, args, options, (s) => this.live.delete(s));
+        this.live.add(socket);
+        return socket;
+    }
+    /** A socket's address, ws: or wss:, with its query values and a ticket. */
+    socketUrl(def, args, ticket) {
+        const query = new URLSearchParams();
+        for (const [name, required] of Object.entries(def.query)) {
+            const value = args?.[name];
+            if (value === undefined || value === null || value === "") {
+                if (required)
+                    throw new TypeError(`WS ${def.path} needs ${name}.`);
+                continue;
+            }
+            query.append(name, String(value));
+        }
+        if (ticket)
+            query.set("ticket", ticket);
+        const where = globalThis.location?.href;
+        if (!/^https?:/i.test(this.base) && !where) {
+            throw new TypeError(`A socket needs an absolute baseUrl, such as "https://api.example.com", not "${this.base}".`);
+        }
+        const base = new URL(this.base || "/", where).href.replace(/\/+$/, "").replace(/^http/i, "ws");
+        const search = query.toString();
+        return base + def.path + (search ? `?${search}` : "");
+    }
+    /** A single-use ticket for the signed-in caller, or undefined when nobody is signed in. */
+    async socketTicket() {
+        if (!this.options.auth)
+            return undefined;
+        try {
+            const { data } = await this.exchange(TICKET, undefined, { retries: 1 });
+            return data.ticket;
+        }
+        catch (e) {
+            // Signed out: connect as nobody, which a @Public socket allows.
+            if (e instanceof ApiError && e.status === 401)
+                return undefined;
+            throw e;
+        }
+    }
     /**
      * The signed-in user changed: a cache forgets what it held, which was the last user's. The
      * generated tokens() and session() call it on signing in and out.
      */
     identityChanged() {
         this.tellCache(() => this.options.cache?.reset());
+        for (const socket of this.live)
+            socket.restart();
     }
     tellCache(tell) {
         try {
@@ -358,6 +410,261 @@ export class Client {
             }
             throw new ApiError(response.status, problem, response);
         }
+    }
+}
+const TICKET = { method: "POST", path: "/_marlin/socket-ticket", params: {}, returns: "json" };
+/** Closes that reconnecting won't fix: a normal close, bad data, a policy, or a refusal (4400s) other than an expired token. */
+function finalClose(code) {
+    return [1000, 1003, 1007, 1008, 1009, 1010].includes(code) || (code >= 4400 && code < 4500 && code !== 4401);
+}
+const MAX_WAITING = 1_000;
+class LiveSocket {
+    client;
+    def;
+    args;
+    options;
+    done;
+    state = "connecting";
+    ws = null;
+    stopped = false;
+    restarting = false;
+    failures = 0;
+    timer;
+    waiting = [];
+    handlers = new Map();
+    raw = new Set();
+    states = new Set();
+    closes = new Set();
+    changes = new Set();
+    rooms = new Map();
+    presence;
+    constructor(client, def, args, options, done) {
+        this.client = client;
+        this.def = def;
+        this.args = args;
+        this.options = options;
+        this.done = done;
+        const self = this;
+        this.presence = {
+            members(room) {
+                const name = room ?? self.onlyRoom();
+                return name === undefined ? [] : [...(self.rooms.get(name)?.values() ?? [])];
+            },
+            rooms: () => [...this.rooms.keys()],
+            onChange: (handler) => this.add(this.changes, handler),
+            setStatus: (status) => {
+                if (!this.def.presence)
+                    throw new TypeError(`WS ${this.def.path} doesn't track presence: put @Presence on the socket.`);
+                if (this.def.presence.length > 0 && !this.def.presence.includes(status)) {
+                    throw new TypeError(`A status on ${this.def.path} is one of ${this.def.presence.join(", ")}, not "${status}".`);
+                }
+                this.send("presence.status", { status });
+            },
+        };
+        if (options.signal?.aborted) {
+            this.stop(1000, "");
+            return;
+        }
+        options.signal?.addEventListener("abort", () => this.close(), { once: true });
+        void this.connect();
+    }
+    send(type, data) {
+        if (!type)
+            throw new TypeError("A message needs a type, such as send(\"say\", { text: \"hello\" }).");
+        this.sendRaw(JSON.stringify({ type, data: data ?? null }));
+    }
+    sendRaw(data) {
+        if (this.stopped)
+            throw new Error(`The socket to ${this.def.path} is closed; open a new one.`);
+        if (this.ws && this.state === "open") {
+            this.ws.send(data);
+            return;
+        }
+        if (this.waiting.length >= MAX_WAITING) {
+            throw new Error(`${MAX_WAITING} messages are waiting for ${this.def.path} to connect; wait for onState("open").`);
+        }
+        this.waiting.push(data);
+    }
+    on(type, handler) {
+        let set = this.handlers.get(type);
+        if (!set)
+            this.handlers.set(type, (set = new Set()));
+        return this.add(set, handler);
+    }
+    onRaw(handler) {
+        return this.add(this.raw, handler);
+    }
+    onState(handler) {
+        return this.add(this.states, handler);
+    }
+    onClose(handler) {
+        return this.add(this.closes, handler);
+    }
+    close(code = 1000, reason = "") {
+        if (this.stopped)
+            return;
+        const ws = this.ws;
+        this.stop(code, reason);
+        ws?.close(code, reason);
+    }
+    /** Connects again at once, such as after the user signed in or out. */
+    restart() {
+        if (this.stopped)
+            return;
+        if (this.ws) {
+            this.restarting = true;
+            this.ws.close(1000, "Signing in again");
+        }
+        else {
+            clearTimeout(this.timer);
+            this.failures = 0;
+            void this.connect();
+        }
+    }
+    add(set, handler) {
+        set.add(handler);
+        return () => set.delete(handler);
+    }
+    onlyRoom() {
+        if (this.rooms.size <= 1)
+            return this.rooms.keys().next().value;
+        throw new TypeError(`WS ${this.def.path} has several rooms (${[...this.rooms.keys()].join(", ")}): name one, such as members("${this.rooms.keys().next().value}").`);
+    }
+    setState(state) {
+        if (this.state === state)
+            return;
+        this.state = state;
+        this.each(this.states, (h) => h(state));
+    }
+    each(set, run) {
+        for (const handler of [...set]) {
+            try {
+                run(handler);
+            }
+            catch (e) {
+                // One handler's failure isn't the others'.
+                console.error(`A handler for WS ${this.def.path} failed`, e);
+            }
+        }
+    }
+    async connect() {
+        if (this.stopped)
+            return;
+        let opened = false;
+        try {
+            const ticket = await this.client.socketTicket();
+            if (this.stopped)
+                return;
+            const Impl = this.options.WebSocket ?? globalThis.WebSocket;
+            if (!Impl) {
+                this.stop(1006, "No WebSocket here");
+                throw new TypeError("There's no WebSocket here. Pass one: api.sockets.name(args, { WebSocket }).");
+            }
+            const ws = new Impl(this.client.socketUrl(this.def, this.args, ticket));
+            ws.binaryType = "arraybuffer";
+            this.ws = ws;
+            ws.onopen = () => {
+                opened = true;
+                this.failures = 0;
+                this.setState("open");
+                for (const data of this.waiting.splice(0))
+                    ws.send(data);
+            };
+            ws.onmessage = (event) => this.receive(event.data);
+            ws.onclose = (event) => {
+                if (this.ws === ws)
+                    this.ws = null;
+                this.dropped(event.code, event.reason, opened);
+            };
+        }
+        catch (e) {
+            if (this.stopped) {
+                if (e instanceof TypeError)
+                    throw e;
+                return;
+            }
+            // The ticket couldn't be had, such as with the server unreachable: try again.
+            this.dropped(1006, String(e), false);
+        }
+    }
+    dropped(code, reason, opened) {
+        if (this.stopped)
+            return;
+        if (this.restarting) {
+            this.restarting = false;
+            this.setState("connecting");
+            void this.connect();
+            return;
+        }
+        if (this.options.reconnect === false || (opened && finalClose(code)) || (!opened && code >= 4400 && code < 4500 && code !== 4401)) {
+            this.stop(code, reason);
+            return;
+        }
+        this.setState("reconnecting");
+        // An expired token reconnects at once with a fresh ticket; anything else backs off, up to 30s.
+        const wait = code === 4401 ? 0 : Math.min(500 * 2 ** this.failures++, 30_000) * (0.5 + Math.random() / 2);
+        this.timer = setTimeout(() => void this.connect(), wait);
+    }
+    stop(code, reason) {
+        if (this.stopped)
+            return;
+        this.stopped = true;
+        clearTimeout(this.timer);
+        this.waiting.length = 0;
+        this.done(this);
+        this.setState("closed");
+        this.each(this.closes, (h) => h(code, reason));
+    }
+    receive(data) {
+        let message;
+        if (typeof data === "string") {
+            try {
+                message = JSON.parse(data);
+            }
+            catch {
+                message = undefined;
+            }
+        }
+        if (!message || typeof message !== "object" || typeof message.type !== "string") {
+            this.each(this.raw, (h) => h(data));
+            return;
+        }
+        const { type, data: body } = message;
+        if (type.startsWith("presence."))
+            this.presenceChanged(type, body);
+        const set = this.handlers.get(type);
+        if (set)
+            this.each(set, (h) => h(body));
+    }
+    presenceChanged(type, data) {
+        if (!data || typeof data.room !== "string")
+            return;
+        const room = data.room;
+        let members = this.rooms.get(room);
+        if (type === "presence.state") {
+            members = new Map(data.members.map((m) => [m.subject, { subject: m.subject, status: m.status, since: m.since }]));
+            this.rooms.set(room, members);
+        }
+        else if (type === "presence.joined") {
+            if (!members)
+                this.rooms.set(room, (members = new Map()));
+            members.set(data.subject, { subject: data.subject, status: data.status, since: data.since });
+        }
+        else if (type === "presence.left") {
+            members?.delete(data.subject);
+        }
+        else if (type === "presence.status") {
+            const member = members?.get(data.subject);
+            if (member)
+                members.set(data.subject, { ...member, status: data.status });
+        }
+        else {
+            return;
+        }
+        if (members && members.size === 0 && type === "presence.left")
+            this.rooms.delete(room);
+        const now = [...(this.rooms.get(room)?.values() ?? [])];
+        this.each(this.changes, (h) => h(room, now));
     }
 }
 /** Keeps tokens in memory only: signed out when the page or app reloads. */

@@ -341,10 +341,13 @@ cd "$work"
 "$marlin" new tsshop >/dev/null
 cd tsshop
 "$marlin" g res orders >/dev/null
+# A socket too (ADR 0069), so the client's typed sockets run against the app.
+"$marlin" add websockets >/dev/null
 cp "$repo/scripts/e2e/ts-client/PaymentsController.java" "$repo/scripts/e2e/ts-client/StockController.java" \
-  src/main/java/com/example/tsshop/orders/controller/
+  "$repo/scripts/e2e/ts-client/LobbySocket.java" src/main/java/com/example/tsshop/orders/controller/
 module=src/main/java/com/example/tsshop/orders/OrdersModule.java
-sed -i.bak 's/    controllers = OrdersController.class,/    controllers = {OrdersController.class, PaymentsController.class, StockController.class},/; s/^import com.example.tsshop.orders.controller.OrdersController;/import com.example.tsshop.orders.controller.OrdersController;\
+sed -i.bak 's/    controllers = OrdersController.class,/    controllers = {OrdersController.class, PaymentsController.class, StockController.class, LobbySocket.class},/; s/^import com.example.tsshop.orders.controller.OrdersController;/import com.example.tsshop.orders.controller.LobbySocket;\
+import com.example.tsshop.orders.controller.OrdersController;\
 import com.example.tsshop.orders.controller.PaymentsController;\
 import com.example.tsshop.orders.controller.StockController;/' "$module" && rm -f "$module.bak"
 set +e
