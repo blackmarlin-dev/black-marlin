@@ -52,6 +52,15 @@ Add the components you need, then let `marlin g migration` draft the table from 
 [drafting migrations](schema-checks.md#drafting-migrations)). `marlin g res orders` writes the
 entity and the repository together with a service, a controller and a test.
 
+When you know the columns already, list them, and one command writes the record with its
+components, the `create table` migration and the repository
+([generating records from fields](../cli/records-from-fields.md)):
+
+```bash
+marlin g en order 'customerEmail:string(120)' total:decimal -p orders \
+  --migration --repo
+```
+
 ## Entities
 
 An entity is a record with `@Table`. Each component maps to a column in snake_case
@@ -497,3 +506,5 @@ Bookmark.java:19: error: @Index on Bookmark names titel, which Bookmark has no c
 - [Relations](relations.md): loading related rows with an entity
 - [Schema checks](schema-checks.md): the record checked against the table, and drafted migrations
 - [Encrypted columns](encrypted-columns.md): `@Encrypt` on a component
+- [Generating records from fields](../cli/records-from-fields.md): an entity, its migration and
+  its repository from a field list
