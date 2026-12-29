@@ -8,3 +8,11 @@ marlin:
   chat:
     # Small pages, so a test can page through a sync.
     sync-page: 3
+    attachments:
+      # Small, so a test can go over it.
+      max-size: 2KB
+      types: image/*, text/plain
+  storage:
+    files:
+      type: memory
+      signing-key: test-only-signing-key-not-for-production-0123

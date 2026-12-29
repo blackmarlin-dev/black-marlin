@@ -51,7 +51,13 @@ create table chat_messages (
     text             text,
     -- The account an ADDED, REMOVED, LEFT or ROLE message is about.
     about            varchar(200),
+    -- The message this one replies to, and the accounts it mentions.
+    reply_to         uuid,
+    mentions         text[],
     created_at       timestamp with time zone not null default now(),
+    edited_at        timestamp with time zone,
+    -- Deleted for everyone: the text is gone, and the row keeps its seq as a placeholder.
+    deleted_at       timestamp with time zone,
     changed_in       xid8 not null default pg_current_xact_id(),
     unique (conversation_id, seq)
 );
@@ -66,3 +72,50 @@ create table chat_accounts (
     show_read_receipts  boolean not null default true,
     last_seen_at        timestamp with time zone
 );
+
+-- Earlier texts of edited and deleted messages, kept for moderators, never shown to members.
+create table chat_message_versions (
+    message_id   uuid not null references chat_messages (id) on delete cascade,
+    version      int not null,
+    text         text,
+    replaced_at  timestamp with time zone not null,
+    primary key (message_id, version)
+);
+
+-- Messages an account deleted for itself only.
+create table chat_hidden (
+    message_id       uuid not null references chat_messages (id) on delete cascade,
+    account          varchar(200) not null,
+    conversation_id  uuid not null,
+    changed_in       xid8 not null default pg_current_xact_id(),
+    primary key (message_id, account)
+);
+
+create index chat_hidden_account on chat_hidden (account, changed_in);
+
+create table chat_reactions (
+    message_id  uuid not null references chat_messages (id) on delete cascade,
+    account     varchar(200) not null,
+    emoji       varchar(64) not null,
+    created_at  timestamp with time zone not null default now(),
+    primary key (message_id, account, emoji)
+);
+
+-- Files sent in messages. message_id stays null from the upload until the message is sent.
+create table chat_attachments (
+    id               uuid primary key,
+    conversation_id  uuid not null references chat_conversations (id),
+    uploader         varchar(200) not null,
+    message_id       uuid references chat_messages (id) on delete cascade,
+    name             varchar(255) not null,
+    content_type     varchar(200) not null,
+    size             bigint not null,
+    -- The file's key in the app's storage.
+    storage_key      varchar(500) not null,
+    -- false while a signed upload link is out and the file may not be there yet.
+    uploaded         boolean not null,
+    created_at       timestamp with time zone not null default now()
+);
+
+create index chat_attachments_message on chat_attachments (message_id);
+create index chat_attachments_unsent on chat_attachments (created_at) where message_id is null;

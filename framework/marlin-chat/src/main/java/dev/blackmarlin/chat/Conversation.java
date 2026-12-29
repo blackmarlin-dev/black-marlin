@@ -16,6 +16,7 @@ import java.util.UUID;
  * @param lastSeq the seq of its latest message
  * @param lastMessage its latest message this member can see; null when there's none
  * @param unread messages after the ones this member has read
+ * @param mentions unread messages that mention this member
  * @param deliveredUpTo the highest seq this member's devices have received
  * @param readUpTo the highest seq this member has read
  * @param othersDeliveredUpTo the highest seq every other member has received; null without others
@@ -27,9 +28,14 @@ import java.util.UUID;
  */
 public record Conversation(@NotNull UUID id, @NotNull Kind kind, String title, String with, int members, @NotNull Role role,
                            long lastSeq,
-                           ChatMessage lastMessage, long unread, long deliveredUpTo, long readUpTo,
+                           ChatMessage lastMessage, long unread, long mentions, long deliveredUpTo, long readUpTo,
                            Long othersDeliveredUpTo, Long othersReadUpTo, boolean left, @NotNull Instant createdAt,
                            Instant lastMessageAt) {
+
+    Conversation withLastMessage(ChatMessage message) {
+        return new Conversation(id, kind, title, with, members, role, lastSeq, message, unread, mentions, deliveredUpTo,
+            readUpTo, othersDeliveredUpTo, othersReadUpTo, left, createdAt, lastMessageAt);
+    }
 
     /** Two accounts, one conversation per pair; or a group with a title and roles. */
     public enum Kind {
