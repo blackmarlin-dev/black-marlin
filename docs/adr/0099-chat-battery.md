@@ -167,10 +167,10 @@ their devices have received and shown. They only go up.
   websockets, and writes the migration, `ChatModule`, `ChatSocket`, `ChatController` and
   `ChatControllerTest`. The library's tests render the socket and controller from the CLI's
   templates, so what apps get is what's tested.
-- Phase 1's migration has `chat_conversations`, `chat_members`, `chat_messages` and a
+- The migration has `chat_conversations`, `chat_members`, `chat_messages` and a
   `chat_accounts` table: an account's `show_read_receipts` and `last_seen_at` are kept once per
-  account, not in every `chat_members` row. `chat_reactions` and `chat_attachments` come with
-  phase 2, in a migration of their own.
+  account, not in every `chat_members` row. Phase 2's tables went into the same migration, since
+  no app had applied it yet.
 - Messages a client sends on the socket are `send`, `delivered`, `read`, `typing` and `join`,
   without the `chat.` prefix, since the socket is `/chat`. The server sends `message.sent`,
   `message.new`, `message.delivered`, `message.read`, `conversation.new`, `conversation.read`
@@ -196,7 +196,30 @@ their devices have received and shown. They only go up.
 - The library's request records carry `@NotBlank`, `@NotNull` and `@Size`, so the generated
   validation and the TypeScript client's types follow them. `Sockets.users(subjects)` sends to
   many accounts in one broadcast, and `TestUser.subject()` gives a test user's id.
-- The TypeScript client has no chat helper of its own yet: `marlin ts-client` types `api.chat`
-  and `api.sockets.chat` from the app's controller and socket, and the app sends `delivered`
-  and `read`. A helper that does it for the app comes with phase 2.
+- `marlin ts-client` types `api.chat` and `api.sockets.chat` from the app's controller and
+  socket. Phase 2 adds `api.chat.live()`, which sends `delivered` for the app.
 - Not in phase 1: a tenant column, and the app events of CH9, which come with phase 3.
+
+## As built (phase 2, messages, 2026-12-30)
+- CH6 without push: `replyTo` and `mentions` on a send; reactions (`chat_reactions`, at most 20
+  emoji per account per message), edits within `marlin.chat.edit-window`, deletes for everyone
+  and for one account (`chat_hidden`), and files (`chat_attachments`), up to 10 per message.
+- Earlier texts of edited and deleted messages go to `chat_message_versions`, which only
+  moderators read. Deleting for everyone removes the message's files from storage.
+- A reply carries a quote of the message as it is now (id, seq, sender, its first 200
+  characters, deleted or not), joined when read, so editing or deleting the quoted message shows
+  in every reply.
+- Mentions are a `text[]` on the message, and a member's unread mentions are counted over their
+  unread messages only, so no separate table is needed.
+- A reaction, edit or delete moves the message's `changed_in`, so the next sync sends it again;
+  messages hidden for one account come in the sync's `hidden` list.
+- `marlin add chat` now also needs `marlin add storage`. Files upload through the app (up to
+  100 MB, `marlin.chat.attachments.max-size` 25 MB by default) or straight to storage with a
+  signed link (`POST .../attachments/links`), checked with `stat` when the message is sent.
+  Images are served inline, other files as downloads, only to members who can see the message.
+- Edits, deletes, reactions and files go over HTTP; the socket tells members with
+  `message.edited`, `message.deleted`, `message.hidden` and `message.reaction`.
+- `api.chat.live()` in the TypeScript client opens the chat socket, sends `delivered` for new
+  and synced messages (one per conversation per tick), joins new conversations' rooms, and syncs
+  on connecting and after each reconnect, keeping the cursor.
+- Push and muting wait for ADR 0101.
