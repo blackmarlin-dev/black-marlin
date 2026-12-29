@@ -69,8 +69,8 @@ http-client, [kafka](../microservices/kafka.md), [grpc](../microservices/grpc.md
 [queue](../techniques/queues.md), [locks](../techniques/locks.md),
 [storage](../techniques/files.md#storage), [template and handlebars](../techniques/templates.md),
 [mail](../techniques/mail.md), [secrets](../overview/configuration.md#secrets),
-[ops](../techniques/ops.md), [openapi](../apis/openapi.md), [ai](../ai/agentic.md), dev-ui,
-native and format.
+[ops](../techniques/ops.md), [openapi](../apis/openapi.md), [ai](../ai/agentic.md),
+[websockets](../techniques/websockets.md), dev-ui, native and format.
 
 ### Run and build
 

@@ -36,7 +36,9 @@ changes within a major version.
   `.proto` files (checked at build time, with the same access rules as routes, on the Helidon
   engine's port, with the health service, reflection in dev, the Dev UI and `.proto` checks in
   `marlin contract check`) and gRPC clients by service name with deadlines that carry on, and service names (clients that call a service by name, resolved by config,
-  Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`).
+  Kubernetes DNS or Consul, with `marlin contract check` and `marlin services`), server-sent
+  events, and WebSockets on the Helidon engine (rooms across instances, tickets, origin checks
+  and limits).
 - **Config:** typed `@Config` records checked at build time and optionally scoped to a module,
   the `.env` and YAML files chosen in config, `Live` values reloaded while the
   app runs (checked as a whole, with history and rollback), secrets from mounted files, age-encrypted
@@ -172,7 +174,8 @@ ADR 0063), MySQL and Oracle (ADR 0048) and durable workflows (ADR 0055).
   are deferred.
 - The Express style: `app.get(...)` routes in one file, on the same core.
 - Agent tools generated from annotations.
-- WebSockets on the Helidon engine (server-sent events are built on both engines, ADR 0064).
+- WebSockets: the TypeScript client, `marlin-metadata.json`, the Dev UI, the gateway and a Java
+  client (ADR 0069 phases 2 and 3).
 - Live reload inside the JVM, and Dev Services (databases started for `marlin dev`).
 - Email: transports for providers' HTTP APIs, CSS inlining, and template previews with sample
   data.

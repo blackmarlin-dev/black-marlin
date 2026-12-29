@@ -128,7 +128,8 @@ from, such as a token claim. Every generated query then filters by it. See
 
 ### GraphQL, WebSockets?
 
-Server-sent events are built, on both engines. WebSockets are planned for the Helidon engine.
+[Server-sent events](../techniques/server-sent-events.md) are built, on both engines, and
+[WebSockets](../techniques/websockets.md) on the Helidon engine.
 GraphQL isn't on the roadmap yet. See the [roadmap](roadmap.md).
 
 ### Does it build native images?
