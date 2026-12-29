@@ -82,8 +82,8 @@ marlin ts-client --from https://staging.example.com --token-env CONTRACT_TOKEN \
   --out src/api.ts
 ```
 
-The app serves what the client is made from at `/_marlin/client.json`: the routes, records,
-enums and unions, without config keys, modules or access rules.
+The app serves what the client is made from at `/_marlin/client.json`: the routes, WebSockets,
+records, enums and unions, without config keys, modules or access rules.
 
 - In the `dev` profile it's on, with no token, so `--from http://localhost:6275` works against
   a backend developer's machine.

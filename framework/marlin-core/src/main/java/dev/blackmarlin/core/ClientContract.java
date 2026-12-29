@@ -22,8 +22,8 @@ import java.util.Optional;
 /**
  * {@code GET /_marlin/client.json}: what {@code marlin ts-client --from <url>} writes a client
  * from, so frontend developers need the running app, not the backend's code. It holds the routes,
- * records, enums and unions from the compiled metadata, and nothing else: no config keys, modules
- * or access rules.
+ * WebSockets, records, enums and unions from the compiled metadata, and nothing else: no config
+ * keys, modules or access rules.
  *
  * <p>On in the {@code dev} profile. Elsewhere it's off unless {@code marlin.client.contract.enabled}
  * is true, and then {@code marlin.client.contract.token} is required and asked for as a bearer
@@ -33,7 +33,7 @@ final class ClientContract {
     static final String PATH = "/_marlin/client.json";
     static final String HEADER = "Marlin-Api";
     private static final String METADATA = "META-INF/marlin/marlin-metadata.json";
-    private static final List<String> PARTS = List.of("routes", "schemas", "enums", "unions");
+    private static final List<String> PARTS = List.of("routes", "sockets", "schemas", "enums", "unions");
 
     private final Config config;
     private final ClassLoader loader;
@@ -90,7 +90,7 @@ final class ClientContract {
             List<Object> files = metadata(loader);
             fingerprint(files).ifPresent(f -> out.put("fingerprint", f));
             for (String part : PARTS) {
-                out.put(part, part.equals("routes") ? new ArrayList<>() : new LinkedHashMap<>());
+                out.put(part, part.equals("routes") || part.equals("sockets") ? new ArrayList<>() : new LinkedHashMap<>());
             }
             files.forEach(file -> merge(out, file));
             built = Json.write(out);
