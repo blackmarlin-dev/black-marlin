@@ -119,7 +119,7 @@ module.exports = {
     ]),
     section('CLI', [
       'cli/overview',
-      'cli/records-from-fields',
+      {type: 'doc', id: 'cli/records-from-fields', label: 'marlin g with fields'},
     ]),
     section('Deployment', [
       'deployment/overview',
