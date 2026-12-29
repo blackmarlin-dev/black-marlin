@@ -110,7 +110,8 @@ The Helidon engine serves sockets. The JDK engine has no WebSocket support, so a
 ## Phases
 1. WS1 to WS3, WS5 and WS6's TestClient: server sockets on Helidon with access, tickets, origin
    checks and limits.
-2. WS4 rooms across instances, the TypeScript client, metadata and the Dev UI section.
+2. WS4 rooms across instances, the TypeScript client, metadata and the Dev UI section, with
+   presence (ADR 0096).
 3. The gateway proxying sockets (with ADR 0066 phase 4), and `SocketClient`.
 
 ## Consequences
