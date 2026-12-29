@@ -859,45 +859,71 @@ pub fn graph(project: &Project, format: &str) -> Result<Output> {
     Ok(Output::new(json!({ "modules": modules, "stale": m.stale }), text))
 }
 
-/// `marlin graph` over several projects, such as a workspace's apps: each app's tree under its
-/// folder, or in Mermaid one subgraph per app. An app that hasn't been built yet says so.
+/// `marlin graph` over several projects, such as a workspace's apps: one tree with the workspace
+/// at its root, each folder of apps (`apps/`) under it and each app's modules under the app; in
+/// Mermaid one subgraph per app. An app that hasn't been built yet says so.
 pub fn graph_of(root: &Path, projects: &[PathBuf], format: &str) -> Result<Output> {
     if !matches!(format, "text" | "json" | "mermaid") {
         bail!("unknown format '{format}'. Use text, mermaid or json.");
     }
-    let mut text = if format == "mermaid" { String::from("graph LR\n") } else { String::new() };
+    let mut mermaid = String::from("graph LR\n");
     let mut apps = Vec::new();
+    // Each app as (its folder's parent, like "apps", its folder's name, its tree's lines).
+    let mut trees: Vec<(String, String, Option<Vec<Value>>, String)> = Vec::new();
     let mut stale = false;
     for dir in projects {
         let Ok(project) = Project::load(dir) else { continue };
-        let folder = dir.strip_prefix(root).unwrap_or(dir).display().to_string();
+        let relative = dir.strip_prefix(root).unwrap_or(dir);
+        let folder = relative.display().to_string();
+        let parent = relative.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let name = relative.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.clone());
         match load(&project) {
             Ok(m) => {
                 let modules = m.value["modules"].as_array().cloned().unwrap_or_default();
                 stale |= m.stale;
-                if format == "mermaid" {
-                    text.push_str(&mermaid_subgraph(&project.name, &modules));
-                } else {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(&module_tree(&format!("{folder}/"), &modules));
-                }
+                mermaid.push_str(&mermaid_subgraph(&project.name, &modules));
                 apps.push(json!({ "name": project.name, "path": folder, "modules": modules, "stale": m.stale }));
+                trees.push((parent, name, Some(modules), folder));
             }
             Err(_) => {
-                if format != "mermaid" {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(&format!("{folder}/\n└─ not built yet: run `marlin build --project {folder}`\n"));
-                }
                 apps.push(json!({ "name": project.name, "path": folder, "built": false }));
+                trees.push((parent, name, None, folder));
             }
         }
     }
-    if stale && format != "mermaid" {
-        text.push_str("\nNote: sources changed since the last build of some apps; rebuild them for current results.\n");
+    if format == "mermaid" {
+        return Ok(Output::new(json!({ "apps": apps }), mermaid));
+    }
+    let top = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string());
+    let mut text = format!("{top}/\n");
+    let mut parents: Vec<&str> = Vec::new();
+    for (parent, ..) in &trees {
+        if !parents.contains(&parent.as_str()) {
+            parents.push(parent);
+        }
+    }
+    for (p, parent) in parents.iter().enumerate() {
+        let last_parent = p + 1 == parents.len();
+        // Apps straight under the root hang from it; the others from their folder, such as apps/.
+        let prefix = if parent.is_empty() {
+            String::new()
+        } else {
+            text.push_str(&format!("{}{parent}/\n", if last_parent { "└─ " } else { "├─ " }));
+            (if last_parent { "   " } else { "│  " }).to_string()
+        };
+        let mine: Vec<_> = trees.iter().filter(|(p, ..)| p == parent).collect();
+        for (i, (_, name, modules, folder)) in mine.iter().enumerate() {
+            let last = i + 1 == mine.len() && (!parent.is_empty() || last_parent);
+            text.push_str(&format!("{prefix}{}{name}/\n", if last { "└─ " } else { "├─ " }));
+            let inner = format!("{prefix}{}", if last { "   " } else { "│  " });
+            match modules {
+                Some(modules) => tree_body(&mut text, modules, &inner),
+                None => text.push_str(&format!("{inner}└─ not built yet: run `marlin build --project {folder}`\n")),
+            }
+        }
+    }
+    if stale {
+        text.push_str("Note: sources changed since the last build of some apps; rebuild them for current results.\n");
     }
     Ok(Output::new(json!({ "apps": apps }), text))
 }
@@ -932,22 +958,57 @@ fn module_tree(header: &str, modules: &[Value]) -> String {
         roots.extend(modules.first());
     }
     let mut out = format!("{header}\n");
+    tree_body_from(&mut out, modules, roots, "", &by_name);
+    out
+}
+
+/// The modules' tree without a header, each line starting with `prefix`.
+fn tree_body(out: &mut String, modules: &[Value], prefix: &str) {
+    let name_of = |m: &Value| m["name"].as_str().unwrap_or_default().to_string();
+    let by_name: std::collections::HashMap<String, &Value> = modules.iter().map(|m| (name_of(m), m)).collect();
+    let imported: std::collections::HashSet<String> =
+        modules.iter().flat_map(|m| strings(&m["imports"])).map(|i| simple(&i).to_string()).collect();
+    let mut roots: Vec<&Value> = modules.iter().filter(|m| !imported.contains(&name_of(m))).collect();
+    if roots.is_empty() {
+        roots.extend(modules.first());
+    }
+    tree_body_from(out, modules, roots, prefix, &by_name);
+}
+
+fn tree_body_from(
+    out: &mut String,
+    modules: &[Value],
+    roots: Vec<&Value>,
+    prefix: &str,
+    by_name: &std::collections::HashMap<String, &Value>,
+) {
     if modules.is_empty() {
-        out.push_str("└─ no modules yet\n");
-        return out;
+        out.push_str(&format!("{prefix}└─ no modules yet\n"));
+        return;
     }
     let mut seen = std::collections::HashSet::new();
-    let count = roots.len();
-    for (i, root) in roots.into_iter().enumerate() {
-        tree_node(&mut out, root, "", i + 1 == count, &by_name, &mut seen);
+    // Modules only a cycle reaches have no root above them, so they're drawn after the roots.
+    let mut reach = std::collections::HashSet::new();
+    roots.iter().for_each(|r| reachable(r, by_name, &mut reach));
+    let rest: Vec<&Value> = modules.iter().filter(|m| !reach.contains(m["name"].as_str().unwrap_or_default())).collect();
+    let all: Vec<&Value> = roots.into_iter().chain(rest).collect();
+    let count = all.len();
+    for (i, module) in all.into_iter().enumerate() {
+        tree_node(out, module, prefix, i + 1 == count, by_name, &mut seen);
     }
-    // Modules only a cycle reaches, which have no root above them.
-    let rest: Vec<&Value> = modules.iter().filter(|m| !seen.contains(&name_of(m))).collect();
-    let count = rest.len();
-    for (i, module) in rest.into_iter().enumerate() {
-        tree_node(&mut out, module, "", i + 1 == count, &by_name, &mut seen);
+}
+
+/// The names of `module` and every module it imports, directly or not.
+fn reachable(module: &Value, by_name: &std::collections::HashMap<String, &Value>, into: &mut std::collections::HashSet<String>) {
+    let name = module["name"].as_str().unwrap_or_default().to_string();
+    if !into.insert(name) {
+        return;
     }
-    out
+    for import in strings(&module["imports"]) {
+        if let Some(child) = by_name.get(simple(&import)) {
+            reachable(child, by_name, into);
+        }
+    }
 }
 
 fn tree_node(
@@ -1199,8 +1260,9 @@ mod tests {
         }
         let projects = vec![root.join("apps/inventory"), root.join("apps/orders")];
         let text = super::graph_of(&root, &projects, "text").unwrap().text;
-        assert!(text.starts_with("apps/inventory/\n└─ AppModule\n   └─ providers    Stock\n\napps/orders/\n"), "{text}");
-        assert!(text.contains("└─ not built yet: run `marlin build --project apps/orders`"), "{text}");
+        let top = root.file_name().unwrap().to_string_lossy();
+        assert_eq!(text, format!("{top}/\n└─ apps/\n   ├─ inventory/\n   │  └─ AppModule\n   │     └─ providers    Stock\n   \
+            └─ orders/\n      └─ not built yet: run `marlin build --project apps/orders`\n"), "one trunk:\n{text}");
         let mermaid = super::graph_of(&root, &projects, "mermaid").unwrap().text;
         assert!(mermaid.contains("  subgraph inventory_app[\"inventory\"]\n    inventory_AppModule[\"AppModule\"]\n  end\n"), "{mermaid}");
         let _ = std::fs::remove_dir_all(&root);
