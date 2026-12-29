@@ -52,8 +52,11 @@ class PresenceTest {
             adaAgain.send("members", null);
             assertEquals(List.of("bob:online:1", "ada:online:2"), adaAgain.next("members").data());
             adaAgain.close();
-            bob.send("members", null);
-            assertEquals(List.of("bob:online:1", "ada:online:1"), bob.next("members").data());
+            // The close reaches the server on its own time: ask until it has.
+            eventually(() -> {
+                bob.send("members", null);
+                return List.of("bob:online:1", "ada:online:1").equals(bob.next("members").data());
+            });
 
             ada.close();
             assertEquals(Map.of("room", "topic:java", "subject", "ada"), bob.next("presence.left").data());
