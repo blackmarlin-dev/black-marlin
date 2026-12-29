@@ -374,6 +374,19 @@ const CAPABILITIES: &[Capability] = &[
                to HTTP; set marlin.grpc.port for a port of its own. Tests call rpcs with app.grpc(GreeterGrpc::newBlockingStub).",
     },
     Capability {
+        name: "websockets",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-sockets\")"],
+        build_block: "",
+        config: "",
+        test_config: "",
+        env: "",
+        note: "Write a @Socket(\"/chat\") class with an access rule and list it in a module's controllers: @OnOpen, \
+               @OnMessage(\"say\") for {\"type\": \"say\", \"data\": {...}} messages, and @OnClose. Inject Sockets to send \
+               to rooms, such as sockets.to(\"room:lobby\").send(\"said\", data). Browsers that sign in with a token connect \
+               with ?ticket= from POST /_marlin/socket-ticket. Tests connect with client.socket(\"/chat\").",
+    },
+    Capability {
         name: "storage",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-storage\")"],
@@ -524,7 +537,7 @@ const CAPABILITIES: &[Capability] = &[
     },
 ];
 
-const PLANNED: &[&str] = &["rabbitmq", "graphql", "multitenancy", "websocket", "grpc"];
+const PLANNED: &[&str] = &["rabbitmq", "graphql", "multitenancy"];
 
 thread_local! {
     /// Set while `marlin remove` asks what `add` would write for an app that has none of its files.
@@ -773,6 +786,10 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     // The build checks @Table records against db/schema.json, which doesn't know the new tables yet.
     if changed.iter().any(|c| c.contains("db/migration/")) && project.root.join("db/schema.json").exists() {
         text.push_str("db/schema.json doesn't have the new migrations yet: run `marlin db sync` and commit it, or the build stops and asks you to.\n");
+    }
+    if name == "websockets" && build.contains("marlin-server-jdk") {
+        text.push_str("marlin-sockets brings the Helidon engine, which serves WebSockets and now serves the app's HTTP routes too. \
+                       Remove marlin-server-jdk from build.gradle.kts, and marlin.server.engine: jdk from the configuration if it's set.\n");
     }
     if name == "grpc" && build.contains("marlin-server-jdk") {
         text.push_str("marlin-grpc brings the Helidon engine, which serves gRPC and now serves the app's HTTP routes too. Remove \
@@ -2594,6 +2611,15 @@ mod tests {
         assert!(error.contains("so accounts can't go with it") && error.contains("marlin g app identity --features"), "{error}");
         let error = asked(&["mongo", " gateway"]).err().expect("refused").to_string();
         assert!(error.contains("`marlin g app orders --features mongo`"), "{error}");
+    }
+
+    #[test]
+    fn websockets_add_the_module_and_say_how_to_write_a_socket() {
+        let project = app_in("websockets", Some("layer"), "");
+        let output = super::add(&project, "websockets", false).unwrap();
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-sockets\") // marlin:websockets"));
+        assert!(output.text.contains("@Socket"), "{}", output.text);
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]

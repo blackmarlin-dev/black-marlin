@@ -65,7 +65,9 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
     "dev.blackmarlin.grpc.GrpcService",
-    "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.annotations.ErrorStatus",
+    "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.sockets.Socket", "dev.blackmarlin.sockets.OnOpen",
+    "dev.blackmarlin.sockets.OnMessage", "dev.blackmarlin.sockets.OnClose", "dev.blackmarlin.sockets.OnText",
+    "dev.blackmarlin.sockets.OnBinary", "dev.blackmarlin.annotations.ErrorStatus",
     "dev.blackmarlin.annotations.NotRetryable"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
@@ -270,7 +272,9 @@ public final class MarlinProcessor extends AbstractProcessor {
         // Created on first use from the container, like the app's jobs; generated subclasses of @Cached classes take it.
         TransactionalSubclass.CACHES,
         // Created on first use from the container too; providers inject it to emit events (ADR 0089).
-        AppEventListeners.APP_EVENTS);
+        AppEventListeners.APP_EVENTS,
+        // Created on first use as well; sockets and providers inject it to send to rooms (ADR 0069).
+        SocketClasses.SOCKETS);
     private static final Map<String, String> HTTP_ANNOTATIONS = new LinkedHashMap<>();
 
     static {
@@ -971,6 +975,25 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+        TypeElement socketAnnotation = processingEnv.getElementUtils().getTypeElement(SocketClasses.SOCKET);
+        if (socketAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(socketAnnotation)) {
+                seenControllers.put(qualified(element), element);
+            }
+        }
+        for (String handler : SocketClasses.HANDLERS) {
+            TypeElement handlerAnnotation = processingEnv.getElementUtils().getTypeElement(handler);
+            if (handlerAnnotation == null) {
+                continue;
+            }
+            for (Element element : round.getElementsAnnotatedWith(handlerAnnotation)) {
+                if (!SocketClasses.isSocket(element.getEnclosingElement())) {
+                    error(element, "@" + simple(handler) + " on " + element.getEnclosingElement().getSimpleName() + "."
+                        + element.getSimpleName() + " only works in a @Socket class. Add @Socket(\"/path\") to "
+                        + element.getEnclosingElement().getSimpleName() + ", or remove @" + simple(handler) + ".");
+                }
+            }
+        }
         TypeElement grpcClientAnnotation = processingEnv.getElementUtils().getTypeElement(GrpcServices.CLIENT);
         if (grpcClientAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(grpcClientAnnotation)) {
@@ -1194,6 +1217,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING,
                         element.getSimpleName() + (GrpcServices.isService(element)
                             ? " is a @GrpcService but no @Module lists it in controllers, so its rpcs won't be served."
+                            : SocketClasses.isSocket(element)
+                            ? " is a @Socket but no @Module lists it in controllers, so clients can't connect to it."
                             : " is a @Controller but no @Module lists it in controllers, so its routes won't be served."),
                         RoundElements.current(processingEnv, element));
                 }
@@ -1562,7 +1587,12 @@ public final class MarlinProcessor extends AbstractProcessor {
             Map<String, Node> controllerNodes = new LinkedHashMap<>();
             for (TypeElement controller : controllers) {
                 boolean isGrpc = GrpcServices.isService(controller);
-                if (annotation(controller, A + "Controller") == null && !isGrpc) {
+                boolean isSocket = SocketClasses.isSocket(controller);
+                if (isSocket && (isGrpc || annotation(controller, A + "Controller") != null)) {
+                    fail(controller, controller.getSimpleName() + " is both a @Socket and a " + (isGrpc ? "@GrpcService" : "@Controller")
+                        + ". Serve sockets and " + (isGrpc ? "rpcs" : "HTTP routes") + " from separate classes that share a service.");
+                }
+                if (annotation(controller, A + "Controller") == null && !isGrpc && !isSocket) {
                     fail(module, controller.getSimpleName() + " is listed in controllers but has no @Controller annotation. Add"
                         + " @Controller(\"/path\") to it, or move it to providers.");
                 }
@@ -1667,6 +1697,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                 Node node = controllerNodes.get(controller.getQualifiedName().toString());
                 if (node != null && GrpcServices.isService(controller)) {
                     String code = grpcCode(controller, node, provided, external);
+                    if (code != null) {
+                        jobCode.add(code);
+                    }
+                } else if (node != null && SocketClasses.isSocket(controller)) {
+                    String code = socketCode(controller, node, provided, external);
                     if (code != null) {
                         jobCode.add(code);
                     }
@@ -2766,6 +2801,266 @@ public final class MarlinProcessor extends AbstractProcessor {
         }
 
         /**
+         * The wiring that registers a {@code @Socket} class with marlin-sockets (ADR 0069): its path,
+         * the access check and guards run when a client connects, and its message methods; null
+         * after reporting what's wrong.
+         */
+        private String socketCode(TypeElement controller, Node node, Map<String, Node> provided, Set<String> external) {
+            String simpleName = controller.getSimpleName().toString();
+            String path = string(annotation(controller, SocketClasses.SOCKET), "value");
+            boolean fine = true;
+            if (!path.startsWith("/") || path.contains("?") || path.contains("#")) {
+                fail(controller, "@Socket(" + q(path) + ") on " + simpleName + " isn't a path. Use one starting with /, such as"
+                    + " @Socket(\"/chat\"), and read values from the query with @Query on @OnOpen.");
+                return null;
+            }
+            if (path.contains("{")) {
+                fail(controller, "@Socket(" + q(path) + ") on " + simpleName + " has a path parameter, which sockets don't take."
+                    + " Use a fixed path and a query value instead, such as @Socket(\"/chat\") with @Query(\"room\") on @OnOpen.");
+                return null;
+            }
+            for (String unsupported : List.of("UseInterceptors", "SecondFactor")) {
+                if (annotation(controller, A + unsupported) != null) {
+                    fail(controller, "@" + unsupported + " on " + simpleName + " is for HTTP routes; sockets don't run it. "
+                        + SocketClasses.instead(unsupported));
+                    fine = false;
+                }
+            }
+            Access access = accessOn(controller);
+            if (access == INVALID) {
+                return null;
+            }
+            if (access == null && appDefault) {
+                access = Access.appDefault();
+            }
+            if (access == null) {
+                fail(controller, simpleName + " doesn't say who may connect, and sockets are denied by default. Add @Public,"
+                    + " @Authenticated, @Roles(...) or @Permission(...) to " + simpleName + ", or @Authenticated to the root"
+                    + " module to make signed-in callers the app's default.");
+                return null;
+            }
+            if (!access.rules().isEmpty()) {
+                fail(controller, "@Permission(rule = ...) on " + simpleName + " needs a request to read, which a socket doesn't"
+                    + " have. Use roles or permissions, or check the caller in a guard.");
+                return null;
+            }
+            Set<String> taken = new HashSet<>(usedVars);
+            taken.addAll(packageRoots);
+            taken.addAll(fieldNames);
+            String session = freeLocal("session", taken);
+            String data = freeLocal("data", taken);
+            String reason = freeLocal("reason", taken);
+            String text = freeLocal("text", taken);
+            String bytes = freeLocal("bytes", taken);
+            Validation v = validation();
+            String source = controller.getQualifiedName().toString();
+            StringBuilder code = new StringBuilder("        // WebSocket " + path + " -> " + simpleName + " (" + access.summary()
+                + (access.fromDefault() ? ", the app default" : "") + ")\n"
+                + "        dev.blackmarlin.sockets.SocketEndpoints.of(" + containerVar
+                + ").add(dev.blackmarlin.sockets.SocketEndpoint.at(" + q(path) + ", " + q(source) + ")");
+            if (!access.isPublic()) {
+                code.append("\n            .access(").append(appVar).append(".access(").append(access.ruleExpression()).append("))");
+            }
+            List<String> guardExprs = uses(controller, "UseGuards", GUARD, "Guard", provided, external);
+            if (!guardExprs.isEmpty()) {
+                code.append("\n            .guards(List.of(").append(String.join(", ", guardExprs)).append("))");
+            }
+            Map<String, ExecutableElement> once = new LinkedHashMap<>();
+            Map<String, ExecutableElement> types = new LinkedHashMap<>();
+            List<String> handlers = new ArrayList<>();
+            List<String> required = new ArrayList<>();
+            for (Element member : controller.getEnclosedElements()) {
+                if (!(member instanceof ExecutableElement method) || member.getKind() != ElementKind.METHOD) {
+                    continue;
+                }
+                List<String> kinds = SocketClasses.HANDLERS.stream().filter(k -> annotation(method, k) != null).toList();
+                String where = simpleName + "." + method.getSimpleName();
+                for (String used : List.of("UseGuards", "UseInterceptors", "Idempotent", "RateLimit", "QueryBudget",
+                    "SecondFactor")) {
+                    if (annotation(method, A + used) != null) {
+                        fail(method, "@" + used + " on " + where + " doesn't apply to socket methods. "
+                            + SocketClasses.instead(used));
+                        fine = false;
+                    }
+                }
+                if (kinds.isEmpty()) {
+                    continue;
+                }
+                if (kinds.size() > 1) {
+                    fail(method, where + " has " + kinds.stream().map(k -> "@" + simple(k)).collect(java.util.stream.Collectors.joining(" and "))
+                        + ". Keep one per method.");
+                    fine = false;
+                    continue;
+                }
+                String kind = kinds.getFirst();
+                String shown = "@" + simple(kind);
+                if (method.getModifiers().contains(Modifier.PRIVATE) || method.getModifiers().contains(Modifier.STATIC)) {
+                    fail(method, where + " is " + (method.getModifiers().contains(Modifier.STATIC) ? "static" : "private")
+                        + ", but " + shown + " methods are called on the socket. Make it an instance method that isn't private.");
+                    fine = false;
+                    continue;
+                }
+                String modulePackage = processingEnv.getElementUtils().getPackageOf(module).getQualifiedName().toString();
+                if (!method.getModifiers().contains(Modifier.PUBLIC)
+                    && !processingEnv.getElementUtils().getPackageOf(controller).getQualifiedName().toString().equals(modulePackage)) {
+                    fail(method, where + " isn't public, and " + module.getSimpleName() + "'s generated wiring calls it from"
+                        + " another package (" + modulePackage + "). Make it public.");
+                    fine = false;
+                    continue;
+                }
+                if (method.getReturnType().getKind() != TypeKind.VOID) {
+                    fail(method, where + " returns " + method.getReturnType() + ", but " + shown + " methods return nothing."
+                        + " Make it void, and answer with session.send(type, data).");
+                    fine = false;
+                    continue;
+                }
+                Access own = accessOn(method);
+                if (own == INVALID) {
+                    fine = false;
+                    continue;
+                }
+                if (own != null && !kind.equals(SocketClasses.ON_MESSAGE)) {
+                    fail(method, where + " has an access rule, but only @OnMessage methods take one: " + shown + " runs for"
+                        + " every connection. Put the rule on " + simpleName + ", which is checked when a client connects.");
+                    fine = false;
+                    continue;
+                }
+                if (own != null && (own.isPublic() || !own.rules().isEmpty())) {
+                    fail(method, own.isPublic()
+                        ? where + " is @Public, but its callers have already passed " + simpleName + "'s rule to connect."
+                            + " Remove @Public, or make the socket @Public and give the other messages their own rules."
+                        : "@Permission(rule = ...) on " + where + " isn't supported on sockets. Use roles or permissions, or"
+                            + " check the caller inside the method.");
+                    fine = false;
+                    continue;
+                }
+                String type = null;
+                if (kind.equals(SocketClasses.ON_MESSAGE)) {
+                    type = string(annotation(method, kind), "value");
+                    if (type.isBlank() || type.equals("error")) {
+                        fail(method, "@OnMessage(" + q(type) + ") on " + where + (type.isBlank() ? " has no type" : " uses"
+                            + " the type Marlin sends failures as") + ". Name the message type, such as @OnMessage(\"say\").");
+                        fine = false;
+                        continue;
+                    }
+                    ExecutableElement other = types.putIfAbsent(type, method);
+                    if (other != null) {
+                        fail(method, simpleName + " takes " + q(type) + " messages in both " + other.getSimpleName() + " and "
+                            + method.getSimpleName() + ". Keep one @OnMessage(" + q(type) + ").");
+                        fine = false;
+                        continue;
+                    }
+                } else {
+                    ExecutableElement other = once.putIfAbsent(kind, method);
+                    if (other != null) {
+                        fail(method, simpleName + " has two " + shown + " methods, " + other.getSimpleName() + " and "
+                            + method.getSimpleName() + ". Keep one.");
+                        fine = false;
+                        continue;
+                    }
+                }
+                List<String> args = new ArrayList<>();
+                String dataType = null;
+                String dataArg = null;
+                boolean paramsFine = true;
+                for (VariableElement parameter : method.getParameters()) {
+                    TypeMirror t = parameter.asType();
+                    String erased = erasureOrPrimitive(t);
+                    String name = parameter.getSimpleName().toString();
+                    AnnotationMirror query = annotation(parameter, A + "Query");
+                    AnnotationMirror header = annotation(parameter, A + "Header");
+                    if (erased.equals(SocketClasses.SESSION) && query == null && header == null) {
+                        args.add(session);
+                    } else if ((query != null || header != null) && kind.equals(SocketClasses.ON_OPEN)) {
+                        String bound = string(query != null ? query : header, "value");
+                        bound = bound.isEmpty() ? name : bound;
+                        boolean optional = erased.equals("java.util.Optional") && t instanceof DeclaredType declared
+                            && declared.getTypeArguments().size() == 1
+                            && declared.getTypeArguments().getFirst().toString().equals("java.lang.String");
+                        if (!optional && !erased.equals("java.lang.String")) {
+                            fail(parameter, where + " takes " + (query != null ? "@Query" : "@Header") + " " + simple(erased)
+                                + " " + name + ", but socket values are String (required) or Optional<String>. Take a String"
+                                + " and convert it in the method.");
+                            paramsFine = false;
+                            continue;
+                        }
+                        String read = session + "." + (query != null ? "query" : "header") + "(" + q(bound) + ")";
+                        args.add(optional ? read : read + ".orElseThrow()");
+                        if (!optional) {
+                            required.add((query != null ? "Query" : "Header") + ":" + bound);
+                        }
+                    } else if (query != null || header != null) {
+                        fail(parameter, where + " takes " + (query != null ? "@Query" : "@Header") + " " + name + ", but only"
+                            + " @OnOpen reads the request that opened the connection. Read it there, and keep it with"
+                            + " session.attribute(name, value).");
+                        paramsFine = false;
+                    } else if (kind.equals(SocketClasses.ON_MESSAGE) && dataType == null) {
+                        if (t.getKind().isPrimitive() || (t instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty())
+                            || t.getKind() == TypeKind.ARRAY) {
+                            fail(parameter, where + " takes " + t + " " + name + " as the message's data, which isn't supported."
+                                + " Use a record, for example `record " + capitalize(name) + "(...)`.");
+                            paramsFine = false;
+                            continue;
+                        }
+                        dataType = erased;
+                        String read = data;
+                        if (processingEnv.getTypeUtils().asElement(t) instanceof TypeElement record
+                            && record.getKind() == ElementKind.RECORD && v.needsValidator(record)
+                            && v.ensureValidator(record, parameter, this::fail)) {
+                            read = v.validatorName(record) + ".checked(" + data + ")";
+                        }
+                        dataArg = read;
+                        args.add(read);
+                    } else if (kind.equals(SocketClasses.ON_CLOSE) && erased.equals(SocketClasses.CLOSE_REASON)) {
+                        args.add(reason);
+                    } else if (kind.equals(SocketClasses.ON_TEXT) && erased.equals("java.lang.String")) {
+                        args.add(text);
+                    } else if (kind.equals(SocketClasses.ON_BINARY) && t.toString().equals("byte[]")) {
+                        args.add(bytes);
+                    } else {
+                        fail(parameter, where + " can't take " + simple(t.toString()) + " " + name + ". " + shown + " methods"
+                            + " take " + SocketClasses.takes(kind) + ".");
+                        paramsFine = false;
+                    }
+                }
+                if (!paramsFine) {
+                    fine = false;
+                    continue;
+                }
+                String invoke = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", args) + ")";
+                String handler = source + "#" + method.getSimpleName();
+                handlers.add(switch (simple(kind)) {
+                    case "OnOpen" -> "\n            .onOpen(" + session + " -> " + invoke + ")";
+                    case "OnMessage" -> "\n            .onMessage(" + q(type) + ", " + (dataType == null ? "null" : dataType + ".class")
+                        + ", " + (own == null ? "null" : appVar + ".access(" + own.ruleExpression() + ")") + ",\n                ("
+                        + session + ", " + data + ") -> " + invoke + ", " + q(handler) + ")";
+                    case "OnClose" -> "\n            .onClose((" + session + ", " + reason + ") -> " + invoke + ")";
+                    case "OnText" -> "\n            .onText((" + session + ", " + text + ") -> " + invoke + ")";
+                    default -> "\n            .onBinary((" + session + ", " + bytes + ") -> " + invoke + ")";
+                });
+            }
+            if (once.containsKey(SocketClasses.ON_TEXT) && !types.isEmpty()) {
+                fail(once.get(SocketClasses.ON_TEXT), simpleName + " has both @OnText and @OnMessage methods, but a text message"
+                    + " goes to one of them. Use @OnMessage for {\"type\": ..., \"data\": ...} envelopes, or @OnText for a"
+                    + " protocol of your own.");
+                fine = false;
+            }
+            if (!fine) {
+                return null;
+            }
+            List<String> queries = required.stream().filter(r -> r.startsWith("Query:")).map(r -> q(r.substring(6))).toList();
+            List<String> headers = required.stream().filter(r -> r.startsWith("Header:")).map(r -> q(r.substring(7))).toList();
+            if (!queries.isEmpty()) {
+                code.append("\n            .requireQuery(").append(String.join(", ", queries)).append(")");
+            }
+            if (!headers.isEmpty()) {
+                code.append("\n            .requireHeader(").append(String.join(", ", headers)).append(")");
+            }
+            handlers.forEach(code::append);
+            return code.append(");").toString();
+        }
+
+        /**
          * The route's access rule: the method's own annotations, or else the controller's. Null,
          * after reporting it, when neither says who may call the route or the annotations clash.
          */
@@ -3235,7 +3530,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                 Node local = provided.get(dep);
                 String value = local != null ? local.var()
                     : dep.equals(TransactionalSubclass.CACHES) || dep.equals(AppEventListeners.APP_EVENTS)
-                        || dep.equals(RepositoryGenerator.AUDITS)
+                        || dep.equals(RepositoryGenerator.AUDITS) || dep.equals(SocketClasses.SOCKETS)
                     ? dep + ".of(" + containerVar + ")" : containerVar + ".get(" + dep + ".class)";
                 TypeElement depType = local == null ? processingEnv.getElementUtils().getTypeElement(dep) : null;
                 if (depType != null && ConfigRecordGenerator.applies(depType)) {
