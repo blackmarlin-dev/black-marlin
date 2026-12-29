@@ -4,6 +4,8 @@ dependencies {
     api(project(":framework:marlin-core"))
     api(project(":framework:marlin-data"))
     api(project(":framework:marlin-sockets"))
+    // Files sent in messages.
+    api(project(":framework:marlin-storage"))
 
     // An app with a chat socket and controller, wired by the processor and started by the testing kit.
     testAnnotationProcessor(project(":framework:marlin-processor"))

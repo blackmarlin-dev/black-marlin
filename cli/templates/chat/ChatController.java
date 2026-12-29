@@ -4,6 +4,7 @@ import dev.blackmarlin.annotations.Authenticated;
 import dev.blackmarlin.annotations.Body;
 import dev.blackmarlin.annotations.Controller;
 import dev.blackmarlin.annotations.Delete;
+import dev.blackmarlin.annotations.Form;
 import dev.blackmarlin.annotations.Get;
 import dev.blackmarlin.annotations.Param;
 import dev.blackmarlin.annotations.Patch;
@@ -12,6 +13,9 @@ import dev.blackmarlin.annotations.Put;
 import dev.blackmarlin.annotations.Query;
 import dev.blackmarlin.annotations.Status;
 import dev.blackmarlin.chat.AddMember;
+import dev.blackmarlin.chat.Attachment;
+import dev.blackmarlin.chat.AttachmentForm;
+import dev.blackmarlin.chat.AttachmentUpload;
 import dev.blackmarlin.chat.ChangeRole;
 import dev.blackmarlin.chat.Chat;
 import dev.blackmarlin.chat.ChatMember;
@@ -19,13 +23,17 @@ import dev.blackmarlin.chat.ChatMessage;
 import dev.blackmarlin.chat.ChatSettings;
 import dev.blackmarlin.chat.ChatSync;
 import dev.blackmarlin.chat.Conversation;
+import dev.blackmarlin.chat.EditMessage;
+import dev.blackmarlin.chat.NewAttachment;
 import dev.blackmarlin.chat.NewDirect;
 import dev.blackmarlin.chat.NewGroup;
 import dev.blackmarlin.chat.NewMessage;
+import dev.blackmarlin.chat.NewReaction;
 import dev.blackmarlin.chat.Receipt;
 import dev.blackmarlin.chat.RenameConversation;
 import dev.blackmarlin.core.access.CurrentUser;
 import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.http.Download;
 import java.util.List;
 import java.util.UUID;
 
@@ -112,6 +120,62 @@ public class ChatController {
     @Status(201)
     public ChatMessage send(@CurrentUser Principal caller, @Param UUID id, @Body NewMessage message) {
         return chat.send(caller.subject(), id, message);
+    }
+
+    /** New text for a message the caller sent, within marlin.chat.edit-window. */
+    @Patch("/conversations/{id}/messages/{messageId}")
+    public ChatMessage edit(@CurrentUser Principal caller, @Param UUID id, @Param UUID messageId,
+                            @Body EditMessage edit) {
+        return chat.edit(caller.subject(), id, messageId, edit);
+    }
+
+    /** Deletes a message for everyone: its sender within the edit window, or a group's owner and admins. */
+    @Delete("/conversations/{id}/messages/{messageId}")
+    @Status(204)
+    public void delete(@CurrentUser Principal caller, @Param UUID id, @Param UUID messageId) {
+        chat.delete(caller.subject(), id, messageId);
+    }
+
+    /** Deletes a message for the caller only. */
+    @Post("/conversations/{id}/messages/{messageId}/hide")
+    @Status(204)
+    public void hide(@CurrentUser Principal caller, @Param UUID id, @Param UUID messageId) {
+        chat.hide(caller.subject(), id, messageId);
+    }
+
+    @Post("/conversations/{id}/messages/{messageId}/reactions")
+    @Status(204)
+    public void react(@CurrentUser Principal caller, @Param UUID id, @Param UUID messageId,
+                      @Body NewReaction reaction) {
+        chat.react(caller.subject(), id, messageId, reaction);
+    }
+
+    @Delete("/conversations/{id}/messages/{messageId}/reactions/{emoji}")
+    @Status(204)
+    public void unreact(@CurrentUser Principal caller, @Param UUID id, @Param UUID messageId,
+                        @Param String emoji) {
+        chat.unreact(caller.subject(), id, messageId, emoji);
+    }
+
+    /** Uploads a file through the app, to send in a message by its id. */
+    @Post("/conversations/{id}/attachments")
+    @Status(201)
+    public Attachment upload(@CurrentUser Principal caller, @Param UUID id, @Form AttachmentForm form) {
+        return chat.upload(caller.subject(), id, form.file());
+    }
+
+    /** A signed link to upload a file straight to storage, to send in a message by its id. */
+    @Post("/conversations/{id}/attachments/links")
+    @Status(201)
+    public AttachmentUpload uploadLink(@CurrentUser Principal caller, @Param UUID id,
+                                       @Body NewAttachment file) {
+        return chat.uploadLink(caller.subject(), id, file);
+    }
+
+    /** A file sent in the conversation; images show in the browser, other files download. */
+    @Get("/conversations/{id}/attachments/{attachmentId}")
+    public Download download(@CurrentUser Principal caller, @Param UUID id, @Param UUID attachmentId) {
+        return chat.download(caller.subject(), id, attachmentId);
     }
 
     /** Who of the other members has the message, and who has read it. */

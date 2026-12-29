@@ -7,7 +7,11 @@ import dev.blackmarlin.chat.Conversation;
 import dev.blackmarlin.chat.ConversationLeft;
 import dev.blackmarlin.chat.ConversationRead;
 import dev.blackmarlin.chat.InConversation;
+import dev.blackmarlin.chat.MessageDeleted;
+import dev.blackmarlin.chat.MessageEdited;
+import dev.blackmarlin.chat.MessageHidden;
 import dev.blackmarlin.chat.MessageSent;
+import dev.blackmarlin.chat.ReactionChanged;
 import dev.blackmarlin.chat.ReceiptMoved;
 import dev.blackmarlin.chat.SendMessage;
 import dev.blackmarlin.chat.TypingNotice;
@@ -34,6 +38,10 @@ import dev.blackmarlin.sockets.SocketSession;
 @Sends(type = "conversation.new", data = Conversation.class)
 @Sends(type = "conversation.read", data = ConversationRead.class)
 @Sends(type = "conversation.left", data = ConversationLeft.class)
+@Sends(type = "message.edited", data = MessageEdited.class)
+@Sends(type = "message.deleted", data = MessageDeleted.class)
+@Sends(type = "message.hidden", data = MessageHidden.class)
+@Sends(type = "message.reaction", data = ReactionChanged.class)
 @Sends(type = "chat.typing", data = TypingNotice.class)
 @Socket("/chat")
 public class ChatSocket {

@@ -5,11 +5,15 @@ import dev.blackmarlin.chat.Conversation.Kind;
 import dev.blackmarlin.chat.Conversation.Role;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Sql;
+import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,7 +35,15 @@ final class ChatStore {
     }
 
     private static final String MESSAGE = "m.id, m.conversation_id, m.seq, m.sender, m.client_id, m.type, m.text, m.about,"
-        + " m.created_at";
+        + " m.reply_to, m.mentions, m.created_at, m.edited_at, m.deleted_at,"
+        + " q.seq as q_seq, q.sender as q_sender, left(q.text, 200) as q_text, q.deleted_at as q_deleted";
+
+    // Messages with the one each replies to, for its quote.
+    private static final String MESSAGES = " from chat_messages m left join chat_messages q on q.id = m.reply_to";
+
+    // Leaves out messages the reader deleted for itself; takes the reader's account.
+    private static final String NOT_HIDDEN = " and not exists (select 1 from chat_hidden h where h.message_id = m.id"
+        + " and h.account = ?)";
 
     // A conversation as one member (me) sees it. The two mins say how far the other members are;
     // members who hide their reads don't count towards others_read.
@@ -46,8 +58,11 @@ final class ChatStore {
         + " (select min(x.read_up_to) from chat_members x left join chat_accounts a on a.account = x.account"
         + "   where x.conversation_id = c.id and x.account <> me.account and x.left_at is null"
         + "   and coalesce(a.show_read_receipts, true)) as others_read,"
+        + " (select count(*) from chat_messages x where x.conversation_id = c.id and x.seq > me.read_up_to"
+        + "   and x.deleted_at is null and x.mentions @> array[me.account::text]) as mention_count,"
         + " lm.id as lm_id, lm.seq as lm_seq, lm.sender as lm_sender, lm.client_id as lm_client_id, lm.type as lm_type,"
-        + " lm.text as lm_text, lm.about as lm_about, lm.created_at as lm_created_at"
+        + " lm.text as lm_text, lm.about as lm_about, lm.created_at as lm_created_at, lm.edited_at as lm_edited_at,"
+        + " lm.deleted_at as lm_deleted_at"
         + " from chat_members me"
         + " join chat_conversations c on c.id = me.conversation_id"
         + " left join chat_accounts mine on mine.account = me.account"
@@ -221,27 +236,29 @@ final class ChatStore {
     // Messages
 
     Optional<ChatMessage> byClientId(UUID conversationId, String sender, String clientId) {
-        return db.queryOne("select " + MESSAGE + " from chat_messages m where m.conversation_id = ? and m.sender = ?"
+        return db.queryOne("select " + MESSAGE + MESSAGES + " where m.conversation_id = ? and m.sender = ?"
             + " and m.client_id = ?", ChatStore::message, conversationId, sender, clientId);
     }
 
     Optional<ChatMessage> message(UUID conversationId, UUID id) {
-        return db.queryOne("select " + MESSAGE + " from chat_messages m where m.conversation_id = ? and m.id = ?",
+        return db.queryOne("select " + MESSAGE + MESSAGES + " where m.conversation_id = ? and m.id = ?",
             ChatStore::message, conversationId, id);
     }
 
     void insert(ChatMessage m) {
-        db.update("insert into chat_messages (id, conversation_id, seq, sender, client_id, type, text, about, created_at)"
-                + " values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        db.update("insert into chat_messages (id, conversation_id, seq, sender, client_id, type, text, about, reply_to,"
+                + " mentions, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             m.id(), m.conversationId(), m.seq(), m.sender(), Sql.typed(m.clientId(), "varchar"), m.type().name(),
-            Sql.typed(m.text(), "text"), Sql.typed(m.about(), "varchar"), m.createdAt());
+            Sql.typed(m.text(), "text"), Sql.typed(m.about(), "varchar"),
+            Sql.typed(m.replyTo() == null ? null : m.replyTo().id(), "uuid"), Sql.array("text", m.mentions()),
+            m.createdAt());
     }
 
-    /** Up to {@code limit} messages before {@code before}, from {@code from} on, newest last. */
-    List<ChatMessage> history(UUID conversationId, long from, long before, int limit) {
-        List<ChatMessage> newestFirst = db.query("select " + MESSAGE + " from chat_messages m where m.conversation_id = ?"
-                + " and m.seq >= ? and m.seq < ? order by m.seq desc fetch first " + limit + " rows only",
-            ChatStore::message, conversationId, from, before);
+    /** Up to {@code limit} messages before {@code before}, from {@code from} on, newest last, without hidden ones. */
+    List<ChatMessage> history(String reader, UUID conversationId, long from, long before, int limit) {
+        List<ChatMessage> newestFirst = db.query("select " + MESSAGE + MESSAGES + " where m.conversation_id = ?"
+                + " and m.seq >= ? and m.seq < ?" + NOT_HIDDEN + " order by m.seq desc fetch first " + limit + " rows only",
+            ChatStore::message, conversationId, from, before, reader);
         return newestFirst.reversed();
     }
 
@@ -251,13 +268,14 @@ final class ChatStore {
      */
     List<Changed> changedMessages(String account, String since, Cursor.Position after, int limit) {
         String page = after == null ? "" : " and (m.changed_in, m.conversation_id, m.seq) > (?::xid8, ?, ?)";
-        String sql = "select " + MESSAGE + ", m.changed_in::text as changed from chat_messages m"
+        String sql = "select " + MESSAGE + ", m.changed_in::text as changed" + MESSAGES
             + " join chat_members me on me.conversation_id = m.conversation_id and me.account = ?"
-            + " where me.left_at is null and m.seq >= me.visible_from and m.changed_in >= ?::xid8" + page
+            + " where me.left_at is null and m.seq >= me.visible_from and m.changed_in >= ?::xid8" + NOT_HIDDEN + page
             + " order by m.changed_in, m.conversation_id, m.seq fetch first " + limit + " rows only";
         return after == null
-            ? db.query(sql, ChatStore::changed, account, since)
-            : db.query(sql, ChatStore::changed, account, since, after.transaction(), after.conversationId(), after.seq());
+            ? db.query(sql, ChatStore::changed, account, since, account)
+            : db.query(sql, ChatStore::changed, account, since, account, after.transaction(), after.conversationId(),
+                after.seq());
     }
 
     /**
@@ -267,6 +285,122 @@ final class ChatStore {
     String horizon() {
         return db.queryOne("select pg_snapshot_xmin(pg_current_snapshot())::text as xmin", row -> row.getString("xmin"))
             .orElseThrow();
+    }
+
+    /** The messages the account hid in transaction {@code since} or later. */
+    List<UUID> hiddenSince(String account, String since) {
+        return db.query("select message_id from chat_hidden where account = ? and changed_in >= ?::xid8"
+            + " order by changed_in, message_id", row -> row.getObject("message_id", UUID.class), account, since);
+    }
+
+    /** Hides a message from one account; false when it already was. */
+    boolean hide(UUID conversationId, UUID messageId, String account) {
+        return db.update("insert into chat_hidden (message_id, account, conversation_id) values (?, ?, ?)"
+            + " on conflict (message_id, account) do nothing", messageId, account, conversationId) == 1;
+    }
+
+    /** Locks a message's row until the transaction ends. */
+    void lockMessage(UUID messageId) {
+        db.query("select 1 from chat_messages where id = ? for update", row -> 1, messageId);
+    }
+
+    /** Keeps the text a message had before it changes, for moderators. */
+    void keepVersion(UUID messageId, String text, Instant at) {
+        db.update("insert into chat_message_versions (message_id, version, text, replaced_at) select ?,"
+            + " coalesce(max(version), 0) + 1, ?, ? from chat_message_versions where message_id = ?",
+            messageId, Sql.typed(text, "text"), at, messageId);
+    }
+
+    void edit(UUID messageId, String text, List<String> mentions, Instant at) {
+        db.update("update chat_messages set text = ?, mentions = ?, edited_at = ?, changed_in = pg_current_xact_id()"
+            + " where id = ?", text, Sql.array("text", mentions), at, messageId);
+    }
+
+    /** Deletes a message for everyone: its text, mentions, reactions and files go, and its seq stays. */
+    void delete(UUID messageId, Instant at) {
+        db.update("update chat_messages set text = null, mentions = '{}', deleted_at = ?, changed_in = pg_current_xact_id()"
+            + " where id = ?", at, messageId);
+        db.update("delete from chat_reactions where message_id = ?", messageId);
+    }
+
+    /** Marks a message changed, so a sync returns it again. */
+    void touch(UUID messageId) {
+        db.update("update chat_messages set changed_in = pg_current_xact_id() where id = ?", messageId);
+    }
+
+    // Reactions
+
+    /** Adds a reaction; false when the account already had that emoji on the message. */
+    boolean react(UUID messageId, String account, String emoji, Instant at) {
+        return db.update("insert into chat_reactions (message_id, account, emoji, created_at) values (?, ?, ?, ?)"
+            + " on conflict (message_id, account, emoji) do nothing", messageId, account, emoji, at) == 1;
+    }
+
+    boolean unreact(UUID messageId, String account, String emoji) {
+        return db.update("delete from chat_reactions where message_id = ? and account = ? and emoji = ?", messageId,
+            account, emoji) == 1;
+    }
+
+    int reactions(UUID messageId, String emoji) {
+        return db.queryOne("select count(*) as n from chat_reactions where message_id = ? and emoji = ?",
+            row -> row.getInt("n"), messageId, emoji).orElse(0);
+    }
+
+    int emojis(UUID messageId, String account) {
+        return db.queryOne("select count(*) as n from chat_reactions where message_id = ? and account = ?",
+            row -> row.getInt("n"), messageId, account).orElse(0);
+    }
+
+    /** The reactions on each message, as {@code reader} sees them, in the order each emoji first came. */
+    Map<UUID, List<Reaction>> reactionsOf(List<UUID> messageIds, String reader) {
+        Map<UUID, List<Reaction>> byMessage = new HashMap<>();
+        db.query("select message_id, emoji, count(*) as n, bool_or(account = ?) as mine from chat_reactions"
+                + " where message_id = any(?) group by message_id, emoji order by message_id, min(created_at), emoji",
+            row -> byMessage.computeIfAbsent(row.getObject("message_id", UUID.class), id -> new ArrayList<>())
+                .add(new Reaction(row.getString("emoji"), row.getInt("n"), row.getBoolean("mine"))),
+            Sql.typed(reader, "varchar"), Sql.array("uuid", messageIds));
+        return byMessage;
+    }
+
+    // Attachments
+
+    void insertAttachment(Attachment a, String uploader, String key, boolean uploaded, Instant at) {
+        db.update("insert into chat_attachments (id, conversation_id, uploader, name, content_type, size, storage_key,"
+                + " uploaded, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            a.id(), a.conversationId(), uploader, a.name(), a.contentType(), a.size(), key, uploaded, at);
+    }
+
+    /** An attachment with its uploader, message, storage key and whether it's uploaded. */
+    record AttachmentRow(Attachment attachment, String uploader, UUID messageId, String key, boolean uploaded) {
+    }
+
+    Optional<AttachmentRow> attachment(UUID conversationId, UUID id) {
+        return db.queryOne("select id, conversation_id, uploader, message_id, name, content_type, size, storage_key, uploaded"
+            + " from chat_attachments where conversation_id = ? and id = ?", ChatStore::attachmentRow, conversationId, id);
+    }
+
+    /** Attaches uploaded files to a message, now that their sizes are known. */
+    void attach(UUID id, UUID messageId, long size) {
+        db.update("update chat_attachments set message_id = ?, size = ?, uploaded = true where id = ?", messageId, size, id);
+    }
+
+    /** The files of each message, in the order they were uploaded. */
+    Map<UUID, List<Attachment>> attachmentsOf(List<UUID> messageIds) {
+        Map<UUID, List<Attachment>> byMessage = new HashMap<>();
+        db.query("select id, conversation_id, uploader, message_id, name, content_type, size, storage_key, uploaded"
+                + " from chat_attachments where message_id = any(?) order by created_at, id",
+            row -> {
+                AttachmentRow a = attachmentRow(row);
+                return byMessage.computeIfAbsent(a.messageId(), id -> new ArrayList<>()).add(a.attachment());
+            },
+            Sql.array("uuid", messageIds));
+        return byMessage;
+    }
+
+    /** Removes a message's files from the table, returning their storage keys to delete after the commit. */
+    List<String> detach(UUID messageId) {
+        return db.query("delete from chat_attachments where message_id = ? returning storage_key",
+            row -> row.getString("storage_key"), messageId);
     }
 
     // Accounts
@@ -299,9 +433,31 @@ final class ChatStore {
     }
 
     private static ChatMessage message(ResultSet row) throws SQLException {
+        UUID replyTo = row.getObject("reply_to", UUID.class);
+        Quote quote = replyTo == null || row.getObject("q_sender") == null ? null
+            : new Quote(replyTo, row.getLong("q_seq"), row.getString("q_sender"), row.getString("q_text"),
+                row.getObject("q_deleted") != null);
         return new ChatMessage(row.getObject("id", UUID.class), row.getObject("conversation_id", UUID.class),
             row.getLong("seq"), row.getString("sender"), row.getString("client_id"), Type.valueOf(row.getString("type")),
-            row.getString("text"), row.getString("about"), at(row, "created_at"));
+            row.getString("text"), row.getString("about"), quote, strings(row.getArray("mentions")), List.of(), List.of(),
+            at(row, "created_at"), at(row, "edited_at"), at(row, "deleted_at"));
+    }
+
+    private static AttachmentRow attachmentRow(ResultSet row) throws SQLException {
+        return new AttachmentRow(new Attachment(row.getObject("id", UUID.class), row.getObject("conversation_id", UUID.class),
+            row.getString("name"), row.getString("content_type"), row.getLong("size")), row.getString("uploader"),
+            row.getObject("message_id", UUID.class), row.getString("storage_key"), row.getBoolean("uploaded"));
+    }
+
+    private static List<String> strings(Array array) throws SQLException {
+        if (array == null) {
+            return List.of();
+        }
+        List<String> values = new ArrayList<>();
+        for (Object value : (Object[]) array.getArray()) {
+            values.add((String) value);
+        }
+        return List.copyOf(values);
     }
 
     private static MemberRow member(ResultSet row) throws SQLException {
@@ -319,12 +475,13 @@ final class ChatStore {
         ChatMessage last = row.getObject("lm_id") == null ? null
             : new ChatMessage(row.getObject("lm_id", UUID.class), id, row.getLong("lm_seq"), row.getString("lm_sender"),
                 row.getString("lm_client_id"), Type.valueOf(row.getString("lm_type")), row.getString("lm_text"),
-                row.getString("lm_about"), at(row, "lm_created_at"));
+                row.getString("lm_about"), null, List.of(), List.of(), List.of(), at(row, "lm_created_at"),
+                at(row, "lm_edited_at"), at(row, "lm_deleted_at"));
         Long othersDelivered = nullableLong(row, "others_delivered");
         Long othersRead = row.getBoolean("i_show_reads") ? nullableLong(row, "others_read") : null;
         return new Conversation(id, Kind.valueOf(row.getString("kind")), row.getString("title"), row.getString("other"),
             row.getInt("member_count"), Role.valueOf(row.getString("role")), lastSeq, last,
-            left ? 0 : Math.max(0, lastSeq - read), row.getLong("delivered_up_to"), read, othersDelivered, othersRead, left,
+            left ? 0 : Math.max(0, lastSeq - read), left ? 0 : row.getLong("mention_count"), row.getLong("delivered_up_to"), read, othersDelivered, othersRead, left,
             at(row, "created_at"), at(row, "last_message_at"));
     }
 

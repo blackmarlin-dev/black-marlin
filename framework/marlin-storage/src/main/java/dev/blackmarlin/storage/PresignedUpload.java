@@ -1,5 +1,6 @@
 package dev.blackmarlin.storage;
 
+import dev.blackmarlin.validation.NotNull;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Map;
@@ -13,5 +14,6 @@ import java.util.Map;
  * @param headers headers the request must carry, such as {@code Content-Type}
  * @param expires when the URL stops working
  */
-public record PresignedUpload(URI url, String method, Map<String, String> headers, Instant expires) {
+public record PresignedUpload(@NotNull URI url, @NotNull String method, @NotNull Map<String, String> headers,
+                              @NotNull Instant expires) {
 }
