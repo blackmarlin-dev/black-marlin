@@ -14,9 +14,11 @@ import java.time.Duration;
  * @param pingInterval         how often the server pings, to notice clients that are gone ({@code ping-interval}, 30s)
  * @param idleTimeout          how long a connection may send and receive nothing before it's closed ({@code idle-timeout}, 30m)
  * @param ticketLifetime       how long a ticket from {@code POST /_marlin/socket-ticket} is good for ({@code ticket-lifetime}, 30s)
+ * @param presenceGrace        how long a member of a {@link Presence} room may be gone before the others are told it
+ *                             left ({@code presence.grace}, 5s)
  */
 record SocketLimits(int maxMessageSize, int sendQueue, int maxMessagesPerSecond, Duration pingInterval, Duration idleTimeout,
-                    Duration ticketLifetime) {
+                    Duration ticketLifetime, Duration presenceGrace) {
 
     static SocketLimits from(Config config) {
         long size = config.getSize("marlin.sockets.max-message-size", 64L * 1024);
@@ -49,6 +51,12 @@ record SocketLimits(int maxMessageSize, int sendQueue, int maxMessagesPerSecond,
             throw new ConfigException("marlin.sockets.ticket-lifetime is " + dev.blackmarlin.core.spi.Refusals.format(ticket) + ". Use up to 5m,"
                 + " such as 30s: a ticket is for connecting right away, and a short life keeps it useless in logs.");
         }
-        return new SocketLimits((int) size, queue, rate, ping, idle, ticket);
+        Duration grace = config.getDuration("marlin.sockets.presence.grace", Duration.ofSeconds(5));
+        if (grace.isNegative() || grace.compareTo(Duration.ofMinutes(1)) > 0) {
+            throw new ConfigException("marlin.sockets.presence.grace is " + dev.blackmarlin.core.spi.Refusals.format(grace)
+                + ". Use 0s to 1m, such as 5s: long enough for a page to reload, short enough that people who left are"
+                + " soon shown as gone.");
+        }
+        return new SocketLimits((int) size, queue, rate, ping, idle, ticket, grace);
     }
 }

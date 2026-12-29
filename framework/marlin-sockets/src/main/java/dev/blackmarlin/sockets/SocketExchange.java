@@ -28,6 +28,24 @@ final class SocketExchange implements Exchange {
         this.remote = remote;
     }
 
+    /**
+     * The same request, carrying {@code trace} as its {@code traceparent}, so each message
+     * handled under it is a new span in the upgrade's trace (ADR 0076).
+     */
+    SocketExchange traced(dev.blackmarlin.core.tracing.TraceContext trace) {
+        if (trace == null) {
+            return this;
+        }
+        Map<String, List<String>> copy = new java.util.LinkedHashMap<>(headers);
+        copy.put(dev.blackmarlin.core.tracing.TraceContext.TRACEPARENT, List.of(trace.traceparent()));
+        if (trace.traceState() != null) {
+            copy.put(dev.blackmarlin.core.tracing.TraceContext.TRACESTATE, List.of(trace.traceState()));
+        } else {
+            copy.remove(dev.blackmarlin.core.tracing.TraceContext.TRACESTATE);
+        }
+        return new SocketExchange(path, query, copy, remote);
+    }
+
     @Override
     public String method() {
         return "GET";

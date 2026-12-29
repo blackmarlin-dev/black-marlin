@@ -29,12 +29,24 @@ public final class Sockets implements Broadcast.Subscriber {
     /** Each signed-in connection is in its caller's room, so {@link #user(String)} reaches them. */
     static final String USER_ROOM = "marlin:user:";
 
+    /**
+     * One account in a room of a {@link Presence} socket.
+     *
+     * @param subject     the account, {@code Principal.subject()}
+     * @param status      its status, such as {@code online}
+     * @param since       when its first connection joined the room
+     * @param connections how many of its connections are in the room, on every instance
+     */
+    public record Member(String subject, String status, java.time.Instant since, int connections) {
+    }
+
     /** One send, as it travels between instances. */
     record Delivery(List<String> rooms, boolean everyone, String except, String text) {
     }
 
     private final Map<String, Connection> open = new ConcurrentHashMap<>();
     private final Map<String, Set<Connection>> rooms = new ConcurrentHashMap<>();
+    private final PresenceRooms presence = new PresenceRooms(this);
     private volatile Broadcast broadcast;
 
     Sockets() {
@@ -76,6 +88,36 @@ public final class Sockets implements Broadcast.Subscriber {
         return open.size();
     }
 
+    /**
+     * The members of a room on a {@link Presence} socket, on every instance, earliest first. A
+     * member who left within the grace period is still listed. It can be a ping interval behind
+     * when an instance has just crashed.
+     */
+    public List<Member> members(String room) {
+        return presence.members(room);
+    }
+
+    /** Whether the account has a connection to a {@link Presence} socket, on any instance. */
+    public boolean online(String subject) {
+        return presence.online(subject);
+    }
+
+    /** The account's status on the {@link Presence} sockets, or empty when it isn't online. */
+    public java.util.Optional<String> status(String subject) {
+        return presence.status(subject);
+    }
+
+    /**
+     * Runs {@code listener} with the account's subject when its last connection to a {@link
+     * Presence} socket closes and it doesn't come back within the grace period, such as to save
+     * when it was last seen. It runs on the instance the account was last connected to, on a
+     * background thread, and should return quickly. Best effort: an instance that crashes runs
+     * nothing.
+     */
+    public void onOffline(java.util.function.Consumer<String> listener) {
+        presence.onOffline(Objects.requireNonNull(listener));
+    }
+
     /** Where a send goes: rooms, or everyone, less one connection. */
     public final class Room {
 
@@ -109,6 +151,11 @@ public final class Sockets implements Broadcast.Subscriber {
     public void connect(Broadcast broadcast) {
         this.broadcast = broadcast;
         broadcast.subscribe(CHANNEL, message -> deliver(Json.read(message, Delivery.class)));
+        presence.connect(broadcast);
+    }
+
+    PresenceRooms presence() {
+        return presence;
     }
 
     private void publish(Delivery delivery) {
@@ -148,10 +195,16 @@ public final class Sockets implements Broadcast.Subscriber {
         for (String room : new HashSet<>(connection.joined())) {
             left(connection, room);
         }
+        if (connection.tracked()) {
+            presence.closed(connection);
+        }
     }
 
     void joined(Connection connection, String room) {
         rooms.computeIfAbsent(room, r -> ConcurrentHashMap.newKeySet()).add(connection);
+        if (connection.tracked() && !room.startsWith(USER_ROOM)) {
+            presence.joined(connection, room);
+        }
     }
 
     void left(Connection connection, String room) {
@@ -159,6 +212,16 @@ public final class Sockets implements Broadcast.Subscriber {
             members.remove(connection);
             return members.isEmpty() ? null : members;
         });
+        if (connection.tracked() && !room.startsWith(USER_ROOM)) {
+            presence.left(connection, room);
+        }
+    }
+
+    /** The members of each room on this instance, for the Dev UI. */
+    Map<String, Integer> roomSizes() {
+        Map<String, Integer> sizes = new java.util.TreeMap<>();
+        rooms.forEach((room, members) -> sizes.put(room, members.size()));
+        return sizes;
     }
 
     /** This instance's open connections. */

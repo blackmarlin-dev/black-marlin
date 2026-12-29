@@ -54,6 +54,15 @@ public interface SocketSession {
     /** The rooms this connection is in. */
     Set<String> rooms();
 
+    /**
+     * Sets the caller's status on a {@link Presence} socket, such as {@code busy}. It's the
+     * account's status, on every connection, and the room members are told.
+     *
+     * @throws IllegalStateException    on a socket without {@code @Presence}, or with nobody signed in
+     * @throws IllegalArgumentException for a status the socket's {@code @Presence(statuses)} doesn't list
+     */
+    void status(String status);
+
     /** A value kept with this connection, or null. */
     <T> T attribute(String name);
 
