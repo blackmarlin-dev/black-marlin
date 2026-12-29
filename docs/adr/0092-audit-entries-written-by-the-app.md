@@ -1,6 +1,6 @@
 # 0092. Audit entries the app writes itself, beside the automatic ones
 
-**Status:** Proposed, after launch · **Date:** 2026-12-29 · **Builds on:** [0061](0061-audit-logs-on-data.md), [0090](0090-audit-settings-in-config.md)
+**Status:** Proposed, before launch · **Date:** 2026-12-29 · **Builds on:** [0061](0061-audit-logs-on-data.md), [0090](0090-audit-settings-in-config.md)
 
 ## Context
 `marlin_audit_log` holds the changes the generated repositories make to audited tables (ADR
