@@ -353,6 +353,9 @@ impl Painter {
         if lower.starts_with("warning:") {
             return format!("{indent}{} {} {}", self.wrap(Role::Warn, "!", true, false), self.wrap(Role::Warn, &rest[..8], true, false), self.inline(rest[8..].trim_start()));
         }
+        if let Some(at) = tree_branch(rest) {
+            return format!("{indent}{}", self.tree(&rest[..at], &rest[at..]));
+        }
         let first = rest.split_whitespace().next().unwrap_or_default();
         if DONE.contains(&first) {
             return format!("{indent}{} {first}{}", self.role(Role::Ok, "✓"), self.inline(&rest[first.len()..]));
@@ -374,6 +377,25 @@ impl Painter {
             return format!("{indent}{}{}", self.command(command), self.role(Role::Dim, comment));
         }
         format!("{indent}{}", self.inline(rest))
+    }
+
+    /// A line of a tree, such as `marlin graph`'s: the branches dim, a module's name bold green
+    /// with its notes dim, and a row's label purple before its plain items.
+    fn tree(&self, branches: &str, item: &str) -> String {
+        let branches = self.role(Role::Dim, branches);
+        if let Some((label, items)) = item.split_once("  ").filter(|(label, _)| label.chars().all(|c| c.is_ascii_lowercase())) {
+            let pad = items.len() - items.trim_start().len();
+            return format!("{branches}{}  {}{}", self.role(Role::Label, label), " ".repeat(pad), self.inline(items.trim_start()));
+        }
+        let (name, note) = match item.find(" (") {
+            Some(at) => item.split_at(at),
+            None => (item, ""),
+        };
+        if name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains(' ') {
+            format!("{branches}{}{}", self.wrap(Role::Command, name, true, false), self.role(Role::Dim, note))
+        } else {
+            format!("{branches}{}", self.inline(item))
+        }
     }
 
     /// Backticked code, links and file names inside a sentence.
@@ -501,6 +523,13 @@ const JAVA_KEYWORDS: [&str; 24] = [
     "import", "package", "implements", "extends", "this", "null", "true", "false", "var", "throw", "throws", "if",
 ];
 
+/// Where a tree line's item starts, after branches such as `│  ├─ `; None for other lines.
+fn tree_branch(text: &str) -> Option<usize> {
+    let end = text.find(|c: char| !matches!(c, '│' | '├' | '└' | '─' | ' ')).unwrap_or(text.len());
+    let branches = &text[..end];
+    (branches.contains('├') || branches.contains('└')).then_some(end).filter(|&e| e < text.len())
+}
+
 /// `Next:`, `Package:`, `New dependencies:`: a short capitalised label and a colon at the start.
 fn label(text: &str) -> Option<(&str, &str)> {
     let colon = text.find(':')?;
@@ -550,6 +579,17 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_tree_paints_its_branches_modules_and_labels() {
+        let module = DARK.line("│  ├─ ProductsModule (see above)");
+        assert_eq!(strip(&module), "│  ├─ ProductsModule (see above)", "the words are kept");
+        assert!(module.contains("\x1b[1;38;2;80;250;123mProductsModule\x1b[0m"), "{module:?}");
+        let row = DARK.line("│  └─ providers    Db, Redis");
+        assert_eq!(strip(&row), "│  └─ providers    Db, Redis");
+        assert!(row.contains("\x1b[3;") && row.contains("providers\x1b[0m"), "the label is purple and italic: {row:?}");
+        assert_eq!(DARK.line("plain words"), "plain words");
     }
 
     #[test]

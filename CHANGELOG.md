@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **`marlin graph` draws a tree:** each module under the one that imports it, from the root
+  module down, with its providers, controllers and exports, in colour at a terminal. At a
+  workspace's root it shows every app, and says which haven't been built yet.
 - **In-process events in the Dev UI and the CLI (ADR 0089):** the Dev UI's App events section
   shows each event type with its listeners, how often it was emitted, the last 50 emits and what
   async and after-commit listeners threw. `marlin explain <module>` lists what the module listens

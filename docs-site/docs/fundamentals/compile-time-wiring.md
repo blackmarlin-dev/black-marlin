@@ -166,7 +166,7 @@ what `javac` compiled:
 | Command | Shows |
 | --- | --- |
 | `marlin routes` | Every route, who may call it, its handler and guards |
-| `marlin graph` | The module graph |
+| `marlin graph` | The module graph as a tree, from the root module down |
 | `marlin explain <module>` | What a module provides, exports, imports and serves, and who depends on it |
 | `marlin config <profile>` | The config files a profile loads, and the `@Config` records' keys |
 | `marlin doctor` | Among its checks, whether the metadata is older than your sources |
