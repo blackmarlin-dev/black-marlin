@@ -1,6 +1,6 @@
 # 0099. A chat battery: conversations, history, delivered and read
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
 
 ## Context
 Sockets (ADR 0069) carry messages while both sides are connected, and presence (ADR 0096) says
@@ -161,3 +161,42 @@ their devices have received and shown. They only go up.
   leaves messages at sent; the TypeScript client does it for the app.
 - The battery waits on ADR 0069 phase 2 and ADR 0096 for the TypeScript socket client and
   presence, and on ADR 0101 phase 2 for push.
+
+## As built (phase 1, 2026-12-30)
+- marlin-chat holds `Chat` and its records; `marlin add chat` needs postgres, security and
+  websockets, and writes the migration, `ChatModule`, `ChatSocket`, `ChatController` and
+  `ChatControllerTest`. The library's tests render the socket and controller from the CLI's
+  templates, so what apps get is what's tested.
+- Phase 1's migration has `chat_conversations`, `chat_members`, `chat_messages` and a
+  `chat_accounts` table: an account's `show_read_receipts` and `last_seen_at` are kept once per
+  account, not in every `chat_members` row. `chat_reactions` and `chat_attachments` come with
+  phase 2, in a migration of their own.
+- Messages a client sends on the socket are `send`, `delivered`, `read`, `typing` and `join`,
+  without the `chat.` prefix, since the socket is `/chat`. The server sends `message.sent`,
+  `message.new`, `message.delivered`, `message.read`, `conversation.new`, `conversation.read`
+  (to an account's other connections when it reads), `conversation.left` and `chat.typing`.
+- CH2's roles: one owner, any number of admins and members. Admins add and remove members and
+  rename; only the owner adds or removes admins. `{"role": "OWNER"}` hands a group over and
+  makes the old owner an admin, so there's always one owner; an owner who leaves hands it to the
+  earliest admin, or else the earliest member. Role changes are `ROLE` notes in the history. A
+  direct conversation can't be left.
+- A member sees messages from the note that added them (`visible_from`), and that note is their
+  first unread message.
+- CH5's sync cursor is built from Postgres transaction ids (`xid8`). Each row records the
+  transaction that last wrote it, and a finished sync's cursor is the oldest transaction still
+  running when it began (`pg_snapshot_xmin`), so a message that commits after a later one isn't
+  skipped. A message can come twice across syncs, and clients keep one per id. While a sync
+  pages (`marlin.chat.sync-page`, 500), its cursor carries the horizon it will end on.
+- `message.delivered` and `message.read` go to senders only: for each sender of a message in the
+  range a member's number moved over, how far every other member has now got.
+- Each connection joins the presence rooms (`chat:<id>`) of its account's latest 500
+  conversations on open, and the client sends `join` for a new one. A removed member's open
+  connections stay in that room until they reconnect, since `Sockets` can't make another
+  connection leave a room.
+- The library's request records carry `@NotBlank`, `@NotNull` and `@Size`, so the generated
+  validation and the TypeScript client's types follow them. `Sockets.users(subjects)` sends to
+  many accounts in one broadcast, and `TestUser.subject()` gives a test user's id.
+- The TypeScript client has no chat helper of its own yet: `marlin ts-client` types `api.chat`
+  and `api.sockets.chat` from the app's controller and socket, and the app sends `delivered`
+  and `read`. A helper that does it for the app comes with phase 2.
+- Not in phase 1: a tenant column, and the app events of CH9, which come with phase 3.
