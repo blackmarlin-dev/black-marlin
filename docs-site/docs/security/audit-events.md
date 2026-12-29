@@ -36,10 +36,20 @@ field. A 401 for a missing credential isn't recorded; it's an ordinary request w
 Record your own with the same fields:
 
 ```java
-Audit.success("order.refunded", order.id(), Map.of("amount", amount));
+Audit.success("order.refunded", order.id().toString(), Map.of("amount", amount));
 ```
 
-To keep events somewhere else as well, such as a table or a SIEM, provide an `AuditSink`:
+To keep them in the database, beside the data changes, list them in config. With
+`marlin add audit` they're written to `marlin_audit_log`, where `AuditLog` reads them (see
+[security events](../data/audit-logs.md#security-events)):
+
+```yaml
+marlin:
+  audit:
+    events: [account.sign-in, account.roles-change]   # or: all
+```
+
+To keep events somewhere else as well, such as a SIEM, provide an `AuditSink`:
 
 ```java
 @Provides
@@ -66,6 +76,7 @@ row itself; see [who changed a row](../data/entities.md#who-changed-a-row).
 
 ## Related pages
 
+- [Audit logs](../data/audit-logs.md): data changes, entries the app writes and stored events
 - [Logging](../techniques/logging.md): JSON logs and the request id each event carries
 - [Accounts and sessions](accounts.md): the sign-ins and changes recorded
 - [Authorization](access-rules.md): `access.denied` and `AccessAdmin` changes

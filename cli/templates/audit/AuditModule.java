@@ -8,8 +8,9 @@ import dev.blackmarlin.data.Db;
 /**
  * Audit logs on data (ADR 0061): put @Audited on a @Table record, or on a package-info.java for
  * every table under it, and each change is recorded in marlin_audit_log in the same statement.
- * Inject AuditLog to read a row's history, a caller's changes or a time range. Added by
- * `marlin add audit`.
+ * Inject AuditLog to read a row's history, a caller's changes or a time range, and to record
+ * entries of your own, such as auditLog.record("order.refunded", "orders", id, details) (ADR
+ * 0092). Added by `marlin add audit`.
  */
 @Module(imports = {{dbModule}}.class, exports = AuditLog.class)
 public final class AuditModule {
