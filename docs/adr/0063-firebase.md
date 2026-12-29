@@ -1,6 +1,6 @@
 # 0063. Firebase
 
-**Status:** Proposed, after launch · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
 
 ## Context
 Many mobile and web apps start on Firebase. The client signs users in with Firebase
@@ -158,3 +158,40 @@ and can come earlier if users ask.
 - Marlin follows Firebase's REST APIs and token formats itself. When Google changes one, the
   module needs a release. Contract tests against recorded responses catch format changes.
 - Verifying tokens works offline after the first key fetch, and needs no secrets.
+
+## As built (phase 1, sign-in and App Check, 2026-12-31)
+
+- **`FirebaseAuthenticator` is two `JwtAuthenticator`s**, one for ID tokens and one for session
+  cookies, plus the `iat` and `auth_time` checks. Google publishes both key sets as maps of key
+  ids to X.509 certificates, not as a JWKS, so `Jwks` reads that format too. A new
+  `JwtAuthenticator.Builder.describedAs` names the token in 401s, such as `Invalid Firebase ID
+  token: the token expired.`
+- **Beside the app's own tokens.** Bearer tokens whose `iss` names another issuer are left to the
+  app's other authenticators. Core changed with it: a 401 from one authenticator no longer stops
+  the ones after it, since the credential may be theirs. When none signs the caller in, one 401
+  joins what each found wrong. The order of providers doesn't matter.
+- **App Check is a guard, not a new annotation.** `@UseGuards(AppCheck.class)` and
+  `@UseGuards(LimitedUseAppCheck.class)` replace `@AppCheck` and `@AppCheck(consume = true)`, so
+  neither core nor the processor knows about Firebase. `AppCheck.app(ctx)` names the app.
+- **Credentials came in phase 1**, because limited-use tokens are spent through Firebase's API.
+  `FirebaseCredentials` signs a JWT bearer grant with a service account key (JSON or a file path
+  in `marlin.firebase.credentials`), or asks the metadata server when that's empty. Access tokens
+  are reused until a minute before they expire.
+- **The JDK's HTTP client, not marlin-client**, as `Jwks` already does: these are a few fixed
+  calls, and marlin-client's typed clients would add nothing. Phase 2 may revisit this for FCM.
+- **Linking to accounts uses marlin-oauth2's identities**, with provider `firebase` in
+  `marlin_external_identities`, so a linked app needs `marlin add oauth2` for the table. As with
+  OAuth2 sign-in, an email that already has an account isn't linked by the email alone: the
+  answer is 409, and `firebaseAuthenticator.link(accountId, idToken)` links it for the signed-in
+  owner. A user without a verified email gets 403.
+- **The emulator** is `marlin.firebase.auth-emulator-host`, set from
+  `FIREBASE_AUTH_EMULATOR_HOST`. Only tokens with `alg: none` skip the signature check, and their
+  claims are still checked.
+- **`FakeFirebase` is in marlin-firebase, not marlin-testing**, so marlin-testing doesn't depend
+  on Firebase. It signs tokens with a key made for the test.
+- **The Dev UI's Firebase section** shows the project, what's in use and the last 50 checks.
+  Pushes come with phase 2.
+- **Moved to later phases:**
+  - `check-revoked`, which needs credentials and the users API, moved to phase 3.
+  - `marlin doctor`'s warning about FCM without credentials comes with FCM in phase 2.
+- **Not built:** ADR 0059 has no risk signals yet, so App Check results aren't a `RiskSignal`.
