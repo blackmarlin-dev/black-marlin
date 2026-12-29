@@ -515,7 +515,7 @@ public final class Config {
     }
 
     /**
-     * A duration written as {@code 500ms}, {@code 10s}, {@code 2m}, {@code 1h}, or in ISO-8601
+     * A duration written as {@code 500ms}, {@code 10s}, {@code 2m}, {@code 1h}, {@code 90d}, or in ISO-8601
      * ({@code PT10S}).
      */
     public java.time.Duration getDuration(String key, java.time.Duration defaultValue) {
@@ -593,7 +593,7 @@ public final class Config {
     }
 
     private static java.time.Duration duration(String text) {
-        var m = java.util.regex.Pattern.compile("(\\d+)\\s*(ms|s|m|h)").matcher(text.trim().toLowerCase(java.util.Locale.ROOT));
+        var m = java.util.regex.Pattern.compile("(\\d+)\\s*(ms|s|m|h|d)").matcher(text.trim().toLowerCase(java.util.Locale.ROOT));
         if (!m.matches()) {
             return java.time.Duration.parse(text.trim());
         }
@@ -602,7 +602,8 @@ public final class Config {
             case "ms" -> java.time.Duration.ofMillis(n);
             case "s" -> java.time.Duration.ofSeconds(n);
             case "m" -> java.time.Duration.ofMinutes(n);
-            default -> java.time.Duration.ofHours(n);
+            case "h" -> java.time.Duration.ofHours(n);
+            default -> java.time.Duration.ofDays(n);
         };
     }
 
