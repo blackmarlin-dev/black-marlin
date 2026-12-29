@@ -217,7 +217,9 @@ const CAPABILITIES: &[Capability] = &[
                the row and the action. @Audited(level = Audited.Level.ADVANCED) adds each column's value before and after; \
                @Encrypt and @NotAudited columns are recorded as \"changed\". Or audit tables per environment in config: \
                marlin.audit.tables: [orders] (or all), with marlin.audit.level. audit/AuditModule provides AuditLog: \
-               auditLog.ofRow(\"payments\", id, PageRequest.of(0, 20)) reads a row's history.",
+               auditLog.ofRow(\"payments\", id, PageRequest.of(0, 20)) reads a row's history, and \
+               auditLog.record(\"order.refunded\", \"orders\", id, Map.of(...)) writes an entry of your own. \
+               AuditContext.because(\"support ticket 4411\") gives the request's entries a reason.",
     },
     Capability {
         name: "gateway",

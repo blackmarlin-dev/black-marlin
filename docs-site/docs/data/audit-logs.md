@@ -27,7 +27,8 @@ public record Payment(@Id UUID id, String status, BigDecimal amount,
 
 Auditing is off until a table has `@Audited`, or until config names it (see
 [choosing tables in config](#choosing-tables-in-config)). Tables that neither audits run the
-same SQL as before.
+same SQL as before. The same table keeps [entries the app writes](#writing-entries-of-your-own)
+and, if you choose, Marlin's [security events](#security-events).
 
 ## What an entry holds
 
@@ -40,6 +41,9 @@ same SQL as before.
 | `table_name`, `row_id` | The table and the row's `@Id` |
 | `action` | `insert`, `update`, `delete` or `restore` |
 | `changes` | Advanced entries: the values before and after, as JSON |
+| `reason` | Why, when the code gave one with [`AuditContext`](#a-reason-for-the-change) |
+| `details` | Entries the app writes: their values, as JSON |
+| `outcome` | `ok`; `failed` or `denied` for [security events](#security-events) |
 
 A soft delete (`@DeletedAt`) is a `delete`, and `restoreById` a `restore`.
 
@@ -155,9 +159,9 @@ public class PaymentHistoryController {
 }
 ```
 
-`byActor(subject, page)` reads what one caller changed, `between(from, to, page)` a time range,
-and `ofRequest(requestId)` everything one request changed. Each `AuditEntry` has the columns
-above, with `changes` as a map.
+`byActor(subject, page)` reads what one caller did, `between(from, to, page)` a time range,
+and `ofRequest(requestId)` everything one request wrote. Each `AuditEntry` has the columns
+above, with `changes` and `details` as maps.
 
 With [tenants](entities.md#multi-tenancy), build it with them, so a tenant's requests read
 only that tenant's entries. Outside a request, name the tenant with `tenants.runAs`, or use
@@ -170,11 +174,93 @@ static AuditLog auditLog(Db db, Tenants tenants) {
 }
 ```
 
+## Writing entries of your own
+
+Many things an auditor asks about aren't one row's change: a refund approved, a report
+exported, a role granted by support. Record them with `AuditLog.record`, in the same table:
+
+```java
+@Injectable
+public class RefundService {
+
+    private final Orders orders;
+    private final AuditLog auditLog;
+
+    public RefundService(Orders orders, AuditLog auditLog) {
+        this.orders = orders;
+        this.auditLog = auditLog;
+    }
+
+    @Transactional
+    public Order refund(Order order, String reason) {
+        Order refunded = orders.update(order.withStatus(Status.REFUNDED));
+        auditLog.record("order.refunded", "orders", order.id(),
+            Map.of("amount", order.total(), "reason", reason));
+        return refunded;
+    }
+}
+```
+
+- The action is `area.verb`, such as `order.refunded`. Reports group entries by it, and
+  `auditLog.ofAction("order.refunded", page)` reads them.
+- `record(action, details)` writes an entry about no row, such as `report.exported`.
+- `at`, `actor`, `tenant` and `request_id` are filled in as for the automatic entries, so
+  `byActor` and `ofRequest` show the row changes and these entries together.
+- Inside a transaction the entry is written in it, so a rolled-back refund leaves no
+  "refunded" entry. Outside one it's written on its own.
+- `details` is stored as JSON. Never put passwords, tokens, keys or `@Encrypt` values in it.
+
+## A reason for the change
+
+Auditors ask why something changed as often as what changed. `AuditContext.because` gives every
+entry written after it a reason, the automatic ones and `record`'s alike:
+
+```java
+@Post("/{id}/refund")
+@Roles("support")
+public Order refund(@Param UUID id, @Body RefundRequest request) {
+    AuditContext.because("support ticket " + request.ticket());
+    return refunds.refund(orders.findById(id).orElseThrow(), request.note());
+}
+```
+
+Inside a request the reason holds for the rest of it. Outside one, such as in a
+[job](../techniques/scheduler.md), pass the work, and the reason holds for that work only:
+
+```java
+AuditContext.because("nightly clean-up",
+    () -> drafts.deleteOlderThan(cutoff));
+```
+
+## Security events
+
+Marlin's own modules record [security events](../security/audit-events.md) through `Audit`:
+sign-ins, denied requests, rate limits, role and key changes. They go to the
+`dev.blackmarlin.audit` logger. To keep them in `marlin_audit_log` as well, name them in config.
+It's off by default, since denied requests can come in great numbers during an attack:
+
+```yaml
+marlin:
+  audit:
+    events: [account.sign-in, account.roles-change]   # or: all
+```
+
+Events of your own, recorded with `Audit`, are kept the same way when listed:
+
+```java
+Audit.denied("report.exported", null, Map.of("reason", "over the limit"));
+```
+
+A stored event has its target as `row_id`, its details with the request and client address in
+`details`, and `ok`, `failed` or `denied` as its `outcome`. It's written on its own, outside the
+current transaction, so a failed sign-in stays recorded when the request's transaction rolls
+back.
+
 ## What it costs
 
 A write to an audited table inserts one more row, in the same statement. An advanced update also
 reads the row it changes, in that statement. The entry's table has indexes on the row, the
-caller and the time, for the reads above.
+caller, the time and the action, for the reads above.
 
 Choosing tables in config costs nothing per write, since the choice is made once at startup. It
 makes the app larger: three generated classes per repository instead of one.
@@ -209,6 +295,8 @@ class PaymentsAuditTest {
   Marlin's entries name the signed-in caller, the tenant and the request.
 - **TypeORM subscribers** run after the change, in separate statements. Marlin's entry is part of
   the change's own statement.
+- **Spring Boot's `AuditEventRepository`** keeps security events in memory unless you write a
+  store. `marlin.audit.events` keeps them in `marlin_audit_log`, beside the data changes.
 
 ## When it fails
 
@@ -256,6 +344,28 @@ marlin.audit.enabled is false in the prod profile, which would stop recording
 marlin.audit names orders, but no repository in this app can write audit
   entries. Run `marlin add audit`, which adds marlin-audit and the
   marlin_audit_log table, then `marlin db sync`, and build again.
+```
+
+**An action that isn't `area.verb`**, at the `record` call:
+
+```text
+Audit action 'refunded' isn't area.verb. Name it as what happened to what, such
+  as order.refunded or report.exported; reports group entries by it.
+```
+
+**A reason set outside a request**, without the work:
+
+```text
+AuditContext.because(reason) sets the reason for the rest of a request, and
+  there's no request here. Outside a request, pass the work:
+  AuditContext.because(reason, () -> ...).
+```
+
+**`all` beside named events** stops the app at startup:
+
+```text
+marlin.audit.events lists all beside other actions (all, account.sign-in).
+  Write `events: all` alone, or list the actions.
 ```
 
 ## Related pages

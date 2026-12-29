@@ -7,8 +7,8 @@ import java.util.List;
  * The SQL of writes to an {@code @Audited} table (ADR 0061): the write as a CTE, and its
  * {@code marlin_audit_log} entries inserted from what it returns, in one statement. A single
  * statement is atomic, so a change is never kept without its entry, or the reverse, with or
- * without a transaction. The entry's own parameters, who and which request, come last, so the
- * write keeps its parameters in order ({@code Repositories.audited} appends them).
+ * without a transaction. The entry's own parameters, who, which request and why, come last, so
+ * the write keeps its parameters in order ({@code Repositories.audited} appends them).
  *
  * @param table   the audited table
  * @param id      its id column
@@ -119,9 +119,10 @@ record AuditSql(String table, String id, String tenant, boolean advanced, List<C
 
     /** {@code , marlin_logged as (insert into marlin_audit_log ... select ... from marlin_changed)}. */
     private String log(String action, String changes, String join) {
-        return ", marlin_logged as (insert into " + LOG + " (actor, tenant, request_id, table_name, row_id, action, changes)"
-            + " select ?::text, " + (tenant == null ? "null" : CHANGED + "." + tenant + "::text") + ", ?::text, "
-            + literal(table) + ", " + CHANGED + "." + id + "::text, " + action + ", " + changes + " from " + CHANGED + join + ")";
+        return ", marlin_logged as (insert into " + LOG + " (actor, tenant, request_id, table_name, row_id, action, changes,"
+            + " reason) select ?::text, " + (tenant == null ? "null" : CHANGED + "." + tenant + "::text") + ", ?::text, "
+            + literal(table) + ", " + CHANGED + "." + id + "::text, " + action + ", " + changes + ", ?::text from " + CHANGED
+            + join + ")";
     }
 
     /** Every column's value, as {@code {"name": {"after": value}}} (or "before"). */

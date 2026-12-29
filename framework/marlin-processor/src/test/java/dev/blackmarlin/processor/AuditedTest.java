@@ -75,8 +75,9 @@ class AuditedTest {
         c.assertSucceeded();
         String impl = c.generatedSource("shop.Payments_Impl");
         assertTrue(impl.contains("with marlin_changed as (insert into payments"), impl);
-        assertTrue(impl.contains("insert into marlin_audit_log (actor, tenant, request_id, table_name, row_id, action, changes)"
-            + " select ?::text, null, ?::text, 'payments', marlin_changed.id::text, 'insert'"), impl);
+        assertTrue(impl.contains("insert into marlin_audit_log (actor, tenant, request_id, table_name, row_id, action, changes,"
+            + " reason) select ?::text, null, ?::text, 'payments', marlin_changed.id::text, 'insert'"), impl);
+        assertTrue(impl.contains(", ?::text from marlin_changed"), "the reason, last of the entry's parameters: " + impl);
         assertTrue(impl.contains("dev.blackmarlin.data.Repositories.audited(insertValues(entity, true))"), impl);
         // The update reads the row before it in the same statement, locked.
         assertTrue(impl.contains("from (select to_jsonb(marlin_row) as marlin_before, marlin_row.id as marlin_id from payments"
@@ -103,7 +104,7 @@ class AuditedTest {
         Compilation c = compile(PAYMENT.replace("(level = Audited.Level.ADVANCED)", ""), PAYMENTS, null, List.of());
         c.assertSucceeded();
         String impl = c.generatedSource("shop.Payments_Impl");
-        assertTrue(impl.contains("marlin_changed.id::text, 'update', null from marlin_changed"), impl);
+        assertTrue(impl.contains("marlin_changed.id::text, 'update', null, ?::text from marlin_changed"), impl);
         assertFalse(impl.contains("for update"), "a basic entry needs no before-values: " + impl);
         assertFalse(impl.contains("jsonb_build_object"), impl);
     }
@@ -166,7 +167,7 @@ class AuditedTest {
         c.assertSucceeded();
         assertFalse(c.generatedSource("shop.Payments_Impl").contains("marlin_audit_log"), "the record's own level: none");
         String basic = c.generatedSource("shop.Payments_BasicAudit_Impl");
-        assertTrue(basic.contains("marlin_changed.id::text, 'update', null from marlin_changed"), basic);
+        assertTrue(basic.contains("marlin_changed.id::text, 'update', null, ?::text from marlin_changed"), basic);
         assertTrue(basic.contains(" * It writes basic audit entries, for when marlin.audit says so (ADR 0090)."), basic);
         assertTrue(c.generatedSource("shop.Payments_AdvancedAudit_Impl").contains("jsonb_build_object"));
         assertFalse(c.hasClass("shop.Payments_Unaudited_Impl"), "the record's own class is the unaudited one");

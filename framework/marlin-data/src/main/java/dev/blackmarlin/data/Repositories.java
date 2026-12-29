@@ -239,16 +239,18 @@ public final class Repositories {
     }
 
     /**
-     * {@code values}, then who made the change and the request id: the parameters of a write to
-     * an {@code @Audited} table, whose audit entry comes last in the statement (ADR 0061). Either
-     * is null outside a request or without a signed-in caller.
+     * {@code values}, then who made the change, the request id and the reason: the parameters of
+     * a write to an {@code @Audited} table, whose audit entry comes last in the statement (ADR
+     * 0061). The first two are null outside a request or without a signed-in caller; the reason is
+     * null unless {@link dev.blackmarlin.core.audit.AuditContext} holds one (ADR 0092).
      */
     public static Object[] audited(Object... values) {
         java.util.Optional<dev.blackmarlin.core.http.Context> request = dev.blackmarlin.core.http.RequestScope.find();
-        Object[] out = java.util.Arrays.copyOf(values, values.length + 2);
+        Object[] out = java.util.Arrays.copyOf(values, values.length + 3);
         out[values.length] = request.flatMap(dev.blackmarlin.core.access.Principal::current)
             .map(dev.blackmarlin.core.access.Principal::subject).orElse(null);
         out[values.length + 1] = request.map(dev.blackmarlin.core.http.Context::requestId).orElse(null);
+        out[values.length + 2] = dev.blackmarlin.core.audit.AuditContext.reason().orElse(null);
         return out;
     }
 

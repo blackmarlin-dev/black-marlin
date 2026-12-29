@@ -1,6 +1,6 @@
 # 0092. Audit entries the app writes itself, beside the automatic ones
 
-**Status:** Proposed, before launch · **Date:** 2026-12-29 · **Builds on:** [0061](0061-audit-logs-on-data.md), [0090](0090-audit-settings-in-config.md)
+**Status:** Built · **Date:** 2026-12-29 · **Builds on:** [0061](0061-audit-logs-on-data.md), [0090](0090-audit-settings-in-config.md)
 
 ## Context
 `marlin_audit_log` holds the changes the generated repositories make to audited tables (ADR
@@ -69,3 +69,36 @@ page gains a section on writing entries, the reason, and the existing `Audit` AP
 - `marlin_audit_log` grows a column and its first follow-up migration, which `marlin db sync`
   and the schema checks must handle for apps created before it.
 - `Audit` becomes documented API, so its method names are kept stable from here.
+
+## As built (2026-12-29)
+
+- `AuditLog.record(action, table, id, details)` and `record(action, details)` for an entry about
+  no row. The action must be `area.verb`; a null id or table names the other method. The
+  caller, request and reason come from `Repositories.audited()`, as for generated writes, and
+  the tenant from `Tenants` when one is known. `ofAction(action, page)` reads the entries of one
+  action, with an index on `(action, id)`.
+- The reason has a column of its own, `reason`, rather than a key in `details`, so it's the same
+  for row changes, app entries and events, and reports can filter by it. Generated writes pass
+  it as a third audit parameter after the caller and the request.
+- Since nothing has been released, the original `marlin_audit_log` migration gained `details`,
+  `reason`, a nullable `table_name` and the action index, instead of a follow-up migration. No
+  schema check looks for the old shape, as no app has it. A change to the table after launch
+  gets its own migration, as AE2 says.
+- `AuditContext` is static and lives in core (`dev.blackmarlin.core.audit`), so the generated
+  repositories in marlin-data read it. `because(reason)` holds for the rest of the request and
+  fails outside one with a message naming `because(reason, work)`, which binds the reason for
+  that work anywhere, such as in a job. There's no transaction-scoped form.
+- `marlin.audit.events` is a list of actions or `all`, like `marlin.audit.tables`, rather than
+  `table` plus `marlin.audit.events.actions`: YAML can't give a key both a value and children.
+  marlin-audit's `AuditFeature` registers `StoredAuditEvents`, an `AuditSink`, when it's set.
+  Outcomes are stored as `ok`, `failed` and `denied`; the event's target is the `row_id`, and
+  its details gain `request` and `ip`.
+- An event is written outside the current transaction, on a virtual thread of its own when one
+  is open, so a failed sign-in or a denial stays recorded when the request's transaction rolls
+  back. App entries stay in the transaction, as AE1 says.
+- `marlin.audit.chain` (ADR 0061, phase 3) isn't built yet; when it is, it covers these entries
+  too.
+- Tests: tests/data `AuditRecordTest` (the request's reason on every entry, rollback, work
+  outside a request, an event outliving a rollback, the action check), core `AuditContextTest`,
+  and processor `AuditedTest` for the reason parameter. The audit logs page has sections on
+  writing entries, the reason and security events; the audit events page links to them.

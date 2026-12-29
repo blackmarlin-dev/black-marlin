@@ -5,6 +5,12 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Audit entries the app writes (ADR 0092):** `auditLog.record("order.refunded", "orders", id,
+  details)` writes an entry of your own to `marlin_audit_log`, with the caller, tenant and
+  request filled in and in the current transaction. `AuditContext.because("support ticket
+  4411")` gives every later entry in the request a reason, the automatic ones too.
+  `marlin.audit.events` keeps Marlin's security events, such as sign-ins and denials, in the
+  same table. The table gains `details` and `reason` columns.
 - **Auditing in config (ADR 0090):** `marlin.audit.tables` (a list, or `all`), `level` and
   `levels` audit tables per environment beside `@Audited`. Config adds tables and raises levels,
   never lowers them, and is chosen once at startup, so a write costs what it does with
