@@ -5,6 +5,7 @@ import dev.blackmarlin.annotations.Provides;
 import dev.blackmarlin.chat.Chat;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.data.Db;
+import dev.blackmarlin.events.AppEvents;
 import dev.blackmarlin.sockets.Sockets;
 import dev.blackmarlin.storage.Storage;
 {{dbModuleImport}}
@@ -17,9 +18,13 @@ import dev.blackmarlin.storage.Storage;
 @Module(imports = {{{dbModule}}.class, StorageModule.class}, controllers = {ChatSocket.class, ChatController.class}, exports = Chat.class)
 public final class ChatModule {
 
-    /** marlin.chat.* sets its limits: message length, group size, edit window and files. */
+    /**
+     * marlin.chat.* sets its limits: message length, group size, edit window, files, rate and
+     * retention. Add .filter(...) to check messages before they're stored; ChatEvents reach the
+     * app's @OnEvent methods.
+     */
     @Provides
-    static Chat chat(Db db, Sockets sockets, Storage storage, Config config) {
-        return Chat.builder(db, sockets).storage(storage).fromConfig(config).build();
+    static Chat chat(Db db, Sockets sockets, Storage storage, AppEvents events, Config config) {
+        return Chat.builder(db, sockets).storage(storage).events(events).fromConfig(config).build();
     }
 }

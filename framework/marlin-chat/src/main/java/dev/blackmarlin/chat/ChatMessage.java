@@ -19,7 +19,11 @@ import java.util.UUID;
  *     sent without text
  * @param about the account an {@code ADDED}, {@code REMOVED}, {@code LEFT} or {@code ROLE} note is
  *     about; null otherwise
- * @param replyTo the message it replies to, as it is now; null when it isn't a reply
+ * @param replyTo the message it replies to, as it is now; null when it isn't a reply; for
+ *     {@code PINNED}, the message pinned
+ * @param thread the id of the first message of the thread it's in; null in the main conversation
+ * @param replies on a thread's first message: its replies; null when it has none
+ * @param pinned whether it's pinned in its conversation
  * @param mentions the accounts it mentions
  * @param attachments the files sent with it
  * @param reactions each emoji members reacted with, how many did and whether the reader did
@@ -28,20 +32,26 @@ import java.util.UUID;
  * @param deletedAt when it was deleted for everyone; null when it wasn't
  */
 public record ChatMessage(@NotNull UUID id, @NotNull UUID conversationId, long seq, @NotNull String sender, String clientId,
-                          @NotNull Type type, String text, String about, Quote replyTo, @NotNull List<String> mentions,
-                          @NotNull List<Attachment> attachments, @NotNull List<Reaction> reactions,
-                          @NotNull Instant createdAt, Instant editedAt, Instant deletedAt) {
+                          @NotNull Type type, String text, String about, Quote replyTo, UUID thread, ThreadInfo replies,
+                          boolean pinned, @NotNull List<String> mentions, @NotNull List<Attachment> attachments,
+                          @NotNull List<Reaction> reactions, @NotNull Instant createdAt, Instant editedAt,
+                          Instant deletedAt) {
 
     /** A note, or text without replies, mentions, files or reactions. */
     static ChatMessage of(UUID id, UUID conversationId, long seq, String sender, String clientId, Type type, String text,
                           String about, Instant createdAt) {
-        return new ChatMessage(id, conversationId, seq, sender, clientId, type, text, about, null, List.of(), List.of(),
-            List.of(), createdAt, null, null);
+        return new ChatMessage(id, conversationId, seq, sender, clientId, type, text, about, null, null, null, false,
+            List.of(), List.of(), List.of(), createdAt, null, null);
     }
 
     ChatMessage withExtras(List<Attachment> attachments, List<Reaction> reactions) {
-        return new ChatMessage(id, conversationId, seq, sender, clientId, type, text, about, replyTo, mentions,
-            attachments, reactions, createdAt, editedAt, deletedAt);
+        return new ChatMessage(id, conversationId, seq, sender, clientId, type, text, about, replyTo, thread, replies,
+            pinned, mentions, attachments, reactions, createdAt, editedAt, deletedAt);
+    }
+
+    ChatMessage withThread(ThreadInfo replies, boolean pinned) {
+        return new ChatMessage(id, conversationId, seq, sender, clientId, type, text, about, replyTo, thread, replies,
+            pinned, mentions, attachments, reactions, createdAt, editedAt, deletedAt);
     }
 
     /** What a message is. Everything but {@code TEXT} is written by the chat itself. */
@@ -59,6 +69,8 @@ public record ChatMessage(@NotNull UUID id, @NotNull UUID conversationId, long s
         /** {@code sender} renamed the group to {@code text}. */
         RENAMED,
         /** {@code sender} made {@code about} the role in {@code text}. */
-        ROLE
+        ROLE,
+        /** {@code sender} pinned the message in {@code replyTo}. */
+        PINNED
     }
 }

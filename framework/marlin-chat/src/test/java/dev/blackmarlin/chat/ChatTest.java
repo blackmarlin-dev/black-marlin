@@ -9,6 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.blackmarlin.chat.Conversation.Role;
 import dev.blackmarlin.chat.app.AppModule;
 import dev.blackmarlin.data.Db;
+import dev.blackmarlin.events.AppEvents;
+import dev.blackmarlin.sockets.Sockets;
+import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.storage.Storage;
 import dev.blackmarlin.testing.TestClient;
 import dev.blackmarlin.testing.TestApp;
@@ -46,7 +49,11 @@ class ChatTest {
 
     /** A user of its own for each test, so tests don't see each other's conversations. */
     private static TestUser user(String name) {
-        return TestUser.of(name + "-" + UUID.randomUUID().toString().substring(0, 8));
+        return user(name, "t-main");
+    }
+
+    private static TestUser user(String name, String tenant) {
+        return TestUser.of(name + "-" + UUID.randomUUID().toString().substring(0, 8)).claim("tenant", tenant);
     }
 
     private static String id(TestUser user) {
@@ -610,5 +617,313 @@ class ChatTest {
             + late.json(ChatMessage.class).id()).status());
         assertFalse(storage.exists(key), "deleting the message deletes its files");
         assertEquals(404, app.client().as(ada).get(uploads + "/" + upload.attachment().id()).status());
+    }
+
+    // Phase 3: threads, pins, blocks, reports, search, limits, keeping and forgetting
+
+    private static TestResponse patch(TestUser user, String path, Object body) {
+        return app.client().as(user).send("PATCH", path, body);
+    }
+
+    private static List<ChatMessage> search(TestUser user, String query) {
+        TestResponse response = app.client().as(user).get("/chat/search?q="
+            + URLEncoder.encode(query, StandardCharsets.UTF_8));
+        assertEquals(200, response.status(), response.body());
+        return Arrays.asList(response.json(ChatMessage[].class));
+    }
+
+    @Test
+    void repliesInAThreadStayOutOfTheConversationAndCountTheirOwnUnread() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        TestUser cy = user("cy");
+        UUID id = group(ada, "Launch", bob, cy).id();
+        ChatMessage root = send(ada, id, "a-1", "Release notes draft is up");
+        long unreadBefore = conversation(cy, id).unread();
+
+        TestResponse first = sendBody(bob, id, Map.of("clientId", "b-1", "text", "Typo in line 3", "thread", root.id()));
+        assertEquals(201, first.status(), first.body());
+        ChatMessage reply = first.json(ChatMessage.class);
+        assertEquals(root.id(), reply.thread());
+        assertEquals(201, sendBody(cy, id, Map.of("clientId", "c-1", "text", "Looks good", "thread", root.id())).status());
+
+        List<ChatMessage> main = history(ada, id);
+        assertTrue(main.stream().noneMatch(m -> m.thread() != null), "replies stay in their thread");
+        ThreadInfo replies = only(main, root.id()).replies();
+        assertEquals(2, replies.replies());
+        assertEquals(2, replies.unread());
+        assertEquals(0, only(history(cy, id), root.id()).replies().unread(), "replying reads the thread up to the reply");
+        assertEquals(unreadBefore, conversation(cy, id).unread(), "thread replies don't count in the conversation");
+        TestResponse thread = app.client().as(cy).get("/chat/conversations/" + id + "/messages?thread=" + root.id());
+        assertEquals(200, thread.status(), thread.body());
+        assertEquals(List.of("Typo in line 3", "Looks good"),
+            Arrays.stream(thread.json(ChatMessage[].class)).map(ChatMessage::text).toList());
+
+        try (TestSocket socket = app.client().as(ada).socket("/chat")) {
+            socket.send("read", Map.of("conversationId", id, "seq", reply.seq(), "thread", root.id()));
+            assertEquals(new ThreadRead(id, root.id(), reply.seq()), socket.waitFor("thread.read").data(ThreadRead.class));
+        }
+        assertEquals(1, only(history(ada, id), root.id()).replies().unread(), "cy's reply came after");
+
+        TestResponse nested = sendBody(cy, id, Map.of("clientId", "c-2", "text", "+1", "thread", reply.id()));
+        assertEquals(400, nested.status(), nested.body());
+        assertTrue(nested.body().contains("is a reply in a thread. Send replies to the thread's first message: thread "
+            + root.id()), nested.body());
+    }
+
+    @Test
+    void ownersAndAdminsPinUpToTenMessages() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        UUID id = group(ada, "Office", bob).id();
+        ChatMessage wifi = send(bob, id, "b-1", "Wi-Fi password is on the fridge");
+        String pin = "/chat/conversations/" + id + "/messages/" + wifi.id() + "/pin";
+
+        TestResponse member = app.client().as(bob).post(pin, Map.of());
+        assertEquals(403, member.status(), member.body());
+        assertTrue(member.body().contains("Only the group's owner and admins pin messages."), member.body());
+        try (TestSocket socket = app.client().as(bob).socket("/chat")) {
+            assertEquals(204, app.client().as(ada).post(pin, Map.of()).status());
+            assertEquals(new PinChanged(id, wifi.id(), true, id(ada)), socket.waitFor("message.pinned").data(PinChanged.class));
+        }
+        List<ChatMessage> seen = history(bob, id);
+        assertTrue(only(seen, wifi.id()).pinned());
+        ChatMessage note = seen.getLast();
+        assertEquals(ChatMessage.Type.PINNED, note.type());
+        assertEquals(wifi.id(), note.replyTo().id());
+        List<Pin> pins = Arrays.asList(app.client().as(bob).get("/chat/conversations/" + id + "/pins").json(Pin[].class));
+        assertEquals(List.of(wifi.id()), pins.stream().map(p -> p.message().id()).toList());
+        assertEquals(id(ada), pins.getFirst().pinnedBy());
+
+        for (int i = 2; i <= 10; i++) {
+            UUID next = send(ada, id, "a-" + i, "Notice " + i).id();
+            assertEquals(204, app.client().as(ada).post("/chat/conversations/" + id + "/messages/" + next + "/pin",
+                Map.of()).status());
+        }
+        UUID eleventh = send(ada, id, "a-11", "One too many").id();
+        TestResponse full = app.client().as(ada).post("/chat/conversations/" + id + "/messages/" + eleventh + "/pin",
+            Map.of());
+        assertEquals(409, full.status(), full.body());
+        assertTrue(full.body().contains("The conversation has 10 pinned messages, the most. Unpin one first"), full.body());
+        assertEquals(204, app.client().as(ada).delete(pin).status());
+        assertFalse(only(history(bob, id), wifi.id()).pinned());
+    }
+
+    @Test
+    void aBlockStopsDirectMessagesBothWaysButNotGroups() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        UUID direct = direct(ada, bob).id();
+        UUID together = group(ada, "Book club", bob).id();
+
+        TestResponse blocked = app.client().as(ada).post("/chat/blocks", Map.of("account", id(bob)));
+        assertEquals(201, blocked.status(), blocked.body());
+        assertEquals(id(bob), blocked.json(Block.class).account());
+        TestResponse fromBob = sendBody(bob, direct, Map.of("clientId", "b-1", "text", "hello?"));
+        assertEquals(403, fromBob.status(), fromBob.body());
+        assertTrue(fromBob.body().contains(id(ada) + " doesn't take messages from you."), fromBob.body());
+        TestResponse fromAda = sendBody(ada, direct, Map.of("clientId", "a-1", "text", "hi"));
+        assertEquals(403, fromAda.status(), fromAda.body());
+        assertTrue(fromAda.body().contains("You've blocked " + id(bob) + ". Unblock them to send: DELETE /chat/blocks/"
+            + id(bob) + "."), fromAda.body());
+        send(bob, together, "b-2", "Chapter 4 for Thursday");
+        TestUser cy = user("cy");
+        app.client().as(cy).post("/chat/blocks", Map.of("account", id(ada)));
+        TestResponse newPair = app.client().as(ada).post("/chat/conversations/direct", Map.of("with", id(cy)));
+        assertEquals(403, newPair.status(), newPair.body());
+
+        assertEquals(List.of(id(bob)), Arrays.stream(app.client().as(ada).get("/chat/blocks").json(Block[].class))
+            .map(Block::account).toList());
+        assertEquals(204, app.client().as(ada).delete("/chat/blocks/" + id(bob)).status());
+        send(bob, direct, "b-1", "hello?");
+    }
+
+    @Test
+    void aReportKeepsTheTextAndModeratorsResolveIt() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        TestUser moderator = user("mod").roles("admin");
+        UUID id = direct(ada, bob).id();
+        ChatMessage rude = send(ada, id, "a-1", "something rude");
+        assertEquals(200, patch(ada, "/chat/conversations/" + id + "/messages/" + rude.id(),
+            Map.of("text", "something milder")).status());
+        String report = "/chat/conversations/" + id + "/messages/" + rude.id() + "/report";
+
+        TestResponse made = app.client().as(bob).post(report, Map.of("reason", "harassment"));
+        assertEquals(201, made.status(), made.body());
+        Report first = made.json(Report.class);
+        assertEquals("something milder", first.text());
+        assertEquals(id(ada), first.sender());
+        assertEquals(first.id(), app.client().as(bob).post(report, Map.of()).json(Report.class).id(), "once per reporter");
+        TestResponse own = app.client().as(ada).post(report, Map.of());
+        assertEquals(400, own.status(), own.body());
+        assertEquals(403, app.client().as(bob).get("/chat/reports").status());
+
+        List<ReportView> open = Arrays.asList(app.client().as(moderator).get("/chat/reports").json(ReportView[].class));
+        ReportView view = open.stream().filter(r -> r.report().id().equals(first.id())).findFirst().orElseThrow();
+        assertEquals(List.of("something rude"), view.versions().stream().map(MessageVersion::text).toList());
+        TestResponse resolved = patch(moderator, "/chat/reports/" + first.id(),
+            Map.of("resolution", "removed and warned", "deleteMessage", true));
+        assertEquals(200, resolved.status(), resolved.body());
+        assertNotNull(resolved.json(ReportView.class).report().resolvedAt());
+        assertNotNull(only(history(bob, id), rude.id()).deletedAt(), "deleted for everyone");
+        TestResponse again = patch(moderator, "/chat/reports/" + first.id(), Map.of("resolution", "again"));
+        assertEquals(409, again.status(), again.body());
+        assertTrue(Arrays.stream(app.client().as(moderator).get("/chat/reports").json(ReportView[].class))
+            .noneMatch(r -> r.report().id().equals(first.id())), "no longer open");
+    }
+
+    @Test
+    void searchFindsWordsInTheCallersConversationsOnly() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        TestUser eve = user("eve");
+        UUID id = direct(ada, bob).id();
+        String word = "quarterly" + UUID.randomUUID().toString().substring(0, 6);
+        ChatMessage budget = send(ada, id, "a-1", "The " + word + " budget is ready");
+        send(ada, id, "a-2", "Lunch at noon?");
+        ChatMessage gone = send(ada, id, "a-3", "Old " + word + " numbers");
+        app.client().as(ada).delete("/chat/conversations/" + id + "/messages/" + gone.id());
+
+        assertEquals(List.of(budget.id()), search(bob, word).stream().map(ChatMessage::id).toList());
+        assertEquals(List.of(budget.id()), search(bob, "\"" + word + " budget\"").stream().map(ChatMessage::id).toList());
+        assertEquals(List.of(), search(eve, word));
+        TestResponse empty = app.client().as(bob).get("/chat/search?q=");
+        assertEquals(400, empty.status(), empty.body());
+        assertTrue(empty.body().contains("q is missing: send the words to search for."), empty.body());
+    }
+
+    @Test
+    void filtersMaskOrRefuseAndTheRateLimitsSenders() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        UUID id = direct(ada, bob).id();
+        assertEquals("d**n, missed the bus", send(ada, id, "a-1", "darn, missed the bus").text());
+        TestResponse spam = sendBody(ada, id, Map.of("clientId", "a-2", "text", "win at spam-link.example"));
+        assertEquals(400, spam.status(), spam.body());
+        assertTrue(spam.body().contains("Links to spam-link.example aren't allowed here."), spam.body());
+
+        for (int i = 3; i <= 21; i++) {
+            send(ada, id, "a-" + i, "message " + i);
+        }
+        TestResponse limited = sendBody(ada, id, Map.of("clientId", "a-22", "text", "one more"));
+        assertEquals(429, limited.status(), limited.body());
+        assertTrue(limited.body().contains("You've sent 20 messages in the last minute, the most marlin.chat.rate"
+            + " allows. Wait a moment, then send again."), limited.body());
+        send(bob, id, "b-1", "bob isn't limited by ada's messages");
+    }
+
+    @Test
+    void eachStepIsAnAppEvent() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        TestUser cy = user("cy");
+        try (AppEvents.Recording seen = app.get(AppEvents.class).record()) {
+            UUID id = group(ada, "Events", bob).id();
+            app.client().as(ada).post("/chat/conversations/" + id + "/members", Map.of("account", id(cy)));
+            ChatMessage hello = send(bob, id, "b-1", "hello");
+            app.client().as(cy).post("/chat/conversations/" + id + "/messages/" + hello.id() + "/reactions",
+                Map.of("emoji", "👋"));
+
+            assertEquals(1, seen.of(ChatEvent.ConversationCreated.class).size());
+            assertEquals(List.of(id(cy)), seen.of(ChatEvent.MemberJoined.class).stream()
+                .map(ChatEvent.MemberJoined::account).toList());
+            assertEquals(List.of(hello.id()), seen.of(ChatEvent.MessageSent.class).stream()
+                .map(e -> e.message().id()).toList());
+            assertEquals("👋", seen.of(ChatEvent.Reacted.class).getFirst().reaction().emoji());
+            assertTrue(seen.of(ChatEvent.class).stream().allMatch(e -> e.conversationId().equals(id)));
+        }
+    }
+
+    @Test
+    void eachTenantSeesOnlyItsOwnConversations() {
+        TestUser ada = user("ada", "t-acme");
+        TestUser bob = user("bob", "t-acme");
+        TestUser globex = user("bob", "t-globex");
+        UUID id = direct(ada, bob).id();
+        send(ada, id, "a-1", "Acme only");
+
+        TestUser bobElsewhere = TestUser.of(id(bob)).claim("tenant", "t-globex");
+        assertEquals(404, app.client().as(bobElsewhere).get("/chat/conversations/" + id).status());
+        assertTrue(Arrays.stream(app.client().as(bobElsewhere).get("/chat/conversations").json(Conversation[].class))
+            .noneMatch(c -> c.id().equals(id)));
+        assertEquals(List.of(), search(bobElsewhere, "Acme"));
+        UUID other = direct(bobElsewhere, ada).id();
+        assertFalse(other.equals(id), "the same pair has a conversation per tenant");
+        assertEquals(0, history(globex, direct(globex, ada).id()).size());
+
+        TestResponse noTenant = app.client().as(TestUser.of(id(ada))).get("/chat/conversations");
+        assertEquals(403, noTenant.status(), noTenant.body());
+        assertTrue(noTenant.body().contains("Your sign-in has no 'tenant' claim"), noTenant.body());
+    }
+
+    @Test
+    void messagesCanBeKeptEncryptedAtRest() {
+        Db db = app.get(Db.class);
+        Chat sealed = Chat.builder(db, app.get(Sockets.class)).encrypt(true).rate(0).build();
+        String ada = "ada-" + UUID.randomUUID();
+        String bob = "bob-" + UUID.randomUUID();
+        UUID id = sealed.direct(ada, bob).id();
+        ChatMessage sent = sealed.send(ada, id, new NewMessage("a-1", "my door code is 4512"));
+
+        assertTrue(db.queryOne("select text is null as sealed from chat_messages where id = ?",
+            row -> row.getBoolean("sealed"), sent.id()).orElseThrow(), "no plain text in the table");
+        byte[] stored = db.queryOne("select text_sealed from chat_messages where id = ?", row -> row.getBytes("text_sealed"),
+            sent.id()).orElseThrow();
+        assertFalse(new String(stored, StandardCharsets.ISO_8859_1).contains("4512"));
+        assertEquals("my door code is 4512", only(sealed.history(bob, id, null, null), sent.id()).text());
+        assertEquals("my door code is 4512", sealed.conversation(bob, id).lastMessage().text());
+        HttpStatusException search = org.junit.jupiter.api.Assertions.assertThrows(HttpStatusException.class,
+            () -> sealed.search(bob, "door", null, null));
+        assertTrue(search.getMessage().contains("Search is off: messages are kept encrypted (marlin.chat.encrypt)"),
+            search.getMessage());
+    }
+
+    @Test
+    void forgettingAnAccountClearsWhatItWroteAndHandsOverItsGroups() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        TestUser cy = user("cy");
+        UUID direct = direct(ada, bob).id();
+        UUID club = group(ada, "Chess club", bob, cy).id();
+        ChatMessage secret = send(ada, direct, "a-1", "my address is 1 Elm St");
+        ChatMessage hello = send(bob, club, "b-1", "hello all");
+        app.client().as(ada).post("/chat/conversations/" + club + "/messages/" + hello.id() + "/reactions",
+            Map.of("emoji", "👍"));
+
+        app.get(Chat.class).forget(id(ada));
+
+        ChatMessage placeholder = only(history(bob, direct), secret.id());
+        assertNull(placeholder.text());
+        assertNotNull(placeholder.deletedAt());
+        assertEquals(List.of(), only(history(bob, club), hello.id()).reactions());
+        assertEquals(Role.OWNER, role(bob, club, bob), "the earliest member takes over");
+        assertEquals(0, app.get(Db.class).queryOne("select count(*) as n from chat_members where account = ?"
+            + " and left_at is null", row -> row.getInt("n"), id(ada)).orElseThrow());
+        assertEquals(404, app.client().as(ada).get("/chat/conversations/" + club).status());
+    }
+
+    @Test
+    void oldMessagesAndUnsentFilesArePurged() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        UUID id = direct(ada, bob).id();
+        ChatMessage old = send(ada, id, "a-1", "from long ago");
+        TestResponse uploaded = app.client().as(ada).postForm("/chat/conversations/" + id + "/attachments",
+            Map.of("file", TestClient.file("never-sent.txt", "text/plain", "x".getBytes(StandardCharsets.UTF_8))));
+        Attachment unsent = uploaded.json(Attachment.class);
+        String key = "chat/" + id + "/" + unsent.id();
+        Storage storage = app.get(Storage.class);
+        assertTrue(storage.exists(key));
+
+        AppModule.CLOCK.advance(Duration.ofDays(31));
+        ChatMessage recent = send(ada, id, "a-2", "from today");
+        assertTrue(app.get(Chat.class).purge() >= 1);
+
+        List<UUID> left = history(bob, id).stream().map(ChatMessage::id).toList();
+        assertFalse(left.contains(old.id()), "older than marlin.chat.retention");
+        assertTrue(left.contains(recent.id()));
+        assertFalse(storage.exists(key), "uploaded a day ago and never sent");
+        assertEquals("from today", conversation(bob, id).lastMessage().text());
     }
 }

@@ -6,6 +6,8 @@ dependencies {
     api(project(":framework:marlin-sockets"))
     // Files sent in messages.
     api(project(":framework:marlin-storage"))
+    // App events for each step, such as ChatEvent.MessageSent.
+    api(project(":framework:marlin-events"))
 
     // An app with a chat socket and controller, wired by the processor and started by the testing kit.
     testAnnotationProcessor(project(":framework:marlin-processor"))

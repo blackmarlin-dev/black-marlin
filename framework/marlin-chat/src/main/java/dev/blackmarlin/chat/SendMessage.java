@@ -17,7 +17,8 @@ import java.util.UUID;
  * @param replyTo the id of the message it replies to, in the same conversation
  * @param mentions the members it mentions, by account
  * @param attachments the ids of files uploaded to the conversation, up to 10
+ * @param thread the id of a message to reply under, in its thread
  */
 public record SendMessage(@NotNull UUID conversationId, @NotBlank @Size(max = 64) String clientId, String text,
-                          UUID replyTo, List<String> mentions, List<UUID> attachments) {
+                          UUID replyTo, List<String> mentions, List<UUID> attachments, UUID thread) {
 }
