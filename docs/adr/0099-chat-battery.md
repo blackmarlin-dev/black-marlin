@@ -75,8 +75,22 @@ their devices have received and shown. They only go up.
   with a new cursor. Clients don't need to remember each conversation.
 - History pages by `seq` (`?before=120&limit=50`), with keyset queries on
   `(conversation_id, seq)`.
-- An account with no presence (ADR 0096) gets a push notification through Firebase (ADR 0063),
-  one per conversation while it stays unread, unless the conversation is muted.
+- **Push when offline**, through Firebase Cloud Messaging (ADR 0063), which reaches Android, iOS
+  (through APNs) and browsers:
+  - A member with no presence (ADR 0096) is pushed after `marlin.chat.push-delay` (3s by
+    default), and only if the message is still unread then, so reading it on another device
+    doesn't buzz the phone.
+  - Each conversation uses its own collapse key, so ten messages show as one notification that
+    updates, not ten. The badge is the account's total unread count.
+  - The data carries the conversation id and `seq`, so a tap opens the conversation at that
+    message.
+  - When the member reads the conversation anywhere, a silent data message clears its
+    notification on their other devices.
+  - Muted conversations, and quiet hours an account sets, aren't pushed; mentions can break
+    through a mute when the account allows it.
+  - A `ChatPushFormatter` provider in the app decides the text, such as "Ada: see you at 6", or
+    only "New message" for privacy. Encrypted conversations (ADR 0100) always send no text.
+  - Sends go through the queue, so a slow or failing FCM never holds up a message.
 
 ### CH6. What a message can be
 - Text up to `marlin.chat.max-length` (4,000 characters by default), with mentions (`@` an
