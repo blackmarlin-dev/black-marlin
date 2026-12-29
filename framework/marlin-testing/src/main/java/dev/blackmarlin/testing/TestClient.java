@@ -92,6 +92,18 @@ public final class TestClient {
         }
     }
 
+    /**
+     * Connects to a {@code @Socket} (ADR 0069) as this client: its user and headers go with the
+     * upgrade request.
+     *
+     * @param path the socket's path, with any query, such as {@code /chat?room=lobby}
+     * @return the open connection; close it when done
+     * @throws TestSocket.Rejected when the server refuses, with the HTTP status it answered
+     */
+    public TestSocket socket(String path) {
+        return TestSocket.connect(http, baseUrl, path, headers);
+    }
+
     /** A file for {@link #postForm(String, Map)}. */
     public record FilePart(String filename, String contentType, byte[] content) {
     }

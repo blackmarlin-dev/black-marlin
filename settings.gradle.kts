@@ -50,6 +50,7 @@ include(
     "framework:marlin-events",
     "framework:marlin-kafka",
     "framework:marlin-grpc",
+    "framework:marlin-sockets",
     "framework:marlin-aws",
     "framework:marlin-storage",
     "framework:marlin-template",

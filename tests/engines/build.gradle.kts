@@ -4,6 +4,8 @@ dependencies {
     testImplementation(project(":framework:marlin-core"))
     testImplementation(project(":framework:marlin-server-jdk"))
     testImplementation(project(":framework:marlin-server-helidon"))
+    // Sockets on each engine: served on Helidon, refused at startup on the JDK engine (ADR 0069).
+    testImplementation(project(":framework:marlin-sockets"))
     // The allocation test's app has a generated controller (ADR 0046).
     testImplementation(project(":framework:marlin-style-modules"))
     testAnnotationProcessor(project(":framework:marlin-processor"))
