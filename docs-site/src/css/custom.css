@@ -167,6 +167,57 @@ h1, h2, h3, h4 {
 [class*='searchBar'] input {
   border: 1px solid var(--marlin-control-border);
   background: var(--marlin-bg);
+  font: inherit;
+  font-size: 0.9375rem;
+}
+
+/* Room for the ⌘K hint and the clear button, so typed text doesn't run under
+   them. Phones show a search button instead of the field. */
+@media (min-width: 577px) {
+  .navbar__search-input {
+    padding-right: 3rem;
+  }
+}
+
+/* On wide screens the search sits in the middle of the navbar and grows with
+   what's typed (src/clientModules/searchWidth.js sets the width, up to the room
+   between the links). Below 1200px there isn't room, so it stays on the right. */
+@media (min-width: 1200px) {
+  .navbar__inner {
+    position: relative;
+  }
+
+  [class*='navbarSearchContainer'] {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 0;
+  }
+
+  .navbar__search {
+    margin-left: 0;
+  }
+
+  .navbar__search-input {
+    --marlin-search-width: 15rem;
+    width: var(--marlin-search-width);
+    max-width: none;
+    transition: width 180ms var(--marlin-ease);
+  }
+
+  /* Results open under the middle of the box, not off its right edge. */
+  .navbar__inner .navbar__search [class*='dropdownMenu'] {
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%);
+  }
+}
+
+@media (min-width: 1200px) and (prefers-reduced-motion: reduce) {
+  .navbar__search-input {
+    transition: none;
+  }
 }
 
 /* ------------------------------------------------------------------ sidebar */
