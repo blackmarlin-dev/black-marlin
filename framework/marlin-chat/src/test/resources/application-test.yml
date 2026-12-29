@@ -1,0 +1,10 @@
+app:
+  name: chat-tests
+marlin:
+  sockets:
+    # A closed socket is offline at once, so last seen is written straight away.
+    presence:
+      grace: 0s
+  chat:
+    # Small pages, so a test can page through a sync.
+    sync-page: 3

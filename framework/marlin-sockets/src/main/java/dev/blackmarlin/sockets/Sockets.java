@@ -78,6 +78,18 @@ public final class Sockets implements Broadcast.Subscriber {
         return to(USER_ROOM + Objects.requireNonNull(subject));
     }
 
+    /**
+     * Every connection of each of these callers, by subject: one send for a whole group, such as a
+     * chat conversation's members, instead of one per member.
+     */
+    public Room users(Collection<String> subjects) {
+        Set<String> rooms = new java.util.LinkedHashSet<>();
+        for (String subject : subjects) {
+            rooms.add(USER_ROOM + Objects.requireNonNull(subject));
+        }
+        return new Room(Set.copyOf(rooms), false, null);
+    }
+
     /** Every open connection, on every socket. */
     public Room everyone() {
         return new Room(Set.of(), true, null);
