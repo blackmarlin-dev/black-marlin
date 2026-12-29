@@ -30,11 +30,13 @@ The first public release.
   (`marlin add websockets`): `@Socket` classes with typed `@OnMessage` handlers, access checked at
   the upgrade and per message, rooms across instances, limits on every connection, and
   `@Presence` for who's online and their status. Both reach every instance through Redis.
-- **Chat:** `marlin add chat` (ADR 0099 phase 1) writes direct and group conversations, a
+- **Chat:** `marlin add chat` (ADR 0099) writes direct and group conversations, a
   `/chat` socket, routes and a test into the app, on the marlin-chat library: messages
   ordered by a per-conversation `seq` and stored once per client id; sent, delivered and read;
   unread counts; one sync cursor for catching up; typing and presence; groups with one owner,
-  admins and members. `Sockets.users(...)` sends to many accounts, and `TestUser.subject()` gives
+  admins and members; replies, mentions, reactions, edits, deletes and files; and
+  `api.chat.live()` in the TypeScript client, which sends delivered receipts and catches up after
+  a reconnect. `Sockets.users(...)` sends to many accounts, and `TestUser.subject()` gives
   a test user's id.
 - **Security:** deny-by-default access with roles, permissions and groups, JWT and OIDC (roles and
   permissions from nested claims such as Keycloak's), API keys, accounts with Argon2id and cookie

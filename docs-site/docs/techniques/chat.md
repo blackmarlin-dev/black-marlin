@@ -10,6 +10,7 @@ title: Chat (messages, read receipts, unread counts)
 - messages that arrive in order and are stored once, however often a phone on a bad network
   retries;
 - the ticks users expect: sent, delivered and read;
+- replies, mentions, reactions, edits and deletes, and files;
 - unread counts, and catching up after being offline with one call;
 - typing indicators, and who's online in each conversation;
 - groups with one owner, any number of admins, and members.
@@ -21,7 +22,7 @@ library.
 ## Quick start
 
 ```bash
-marlin add postgres security websockets   # if the app doesn't have them yet
+marlin add postgres security websockets storage   # any it lacks
 marlin add chat
 ```
 
@@ -36,7 +37,7 @@ Created src/main/java/com/example/shelf/chat/ChatModule.java
 Updated src/main/java/com/example/shelf/AppModule.java
 ```
 
-Run `marlin db sync` as it asks, so the build knows the new tables. `marlin routes` lists 15
+Run `marlin db sync` as it asks, so the build knows the new tables. `marlin routes` lists 23
 chat routes and the socket; some of them:
 
 ```text
@@ -53,8 +54,10 @@ WS      /chat                          signed in  ChatSocket
 
 ```java
 @Provides
-static Chat chat(Db db, Sockets sockets, Config config) {
-    return Chat.builder(db, sockets).fromConfig(config).build();
+static Chat chat(Db db, Sockets sockets, Storage storage,
+                 Config config) {
+    return Chat.builder(db, sockets).storage(storage)
+        .fromConfig(config).build();
 }
 ```
 
@@ -133,6 +136,58 @@ Clients send on the socket:
 
 `POST /chat/conversations/{id}/messages` sends without the socket, with the same `clientId` rule.
 
+## Replies, mentions, reactions and edits
+
+A send can reply to an earlier message and mention members by account:
+
+```json
+{"type": "send", "data": {"conversationId": "0195...", "clientId": "c-81f3",
+  "text": "Me too", "replyTo": "0195...", "mentions": ["8b1e07c2-..."]}}
+```
+
+- **Replies** come with `replyTo`: the quoted message's id, seq, sender and first 200
+  characters, as it is now, so a deleted message shows as deleted in every reply to it.
+- **Mentions** must be members. Each member's conversation has `mentions`, the unread messages
+  that mention them, beside `unread`.
+- **Reactions:** `POST .../messages/{messageId}/reactions` with `{"emoji": "🎉"}`, and
+  `DELETE .../reactions/{emoji}` to take one back. Members get `message.reaction` with the new
+  count, and each message lists its emoji with a count and whether the reader reacted.
+- **Edits:** `PATCH .../messages/{messageId}` with new `text`, by the sender, within
+  `marlin.chat.edit-window` (15 minutes). Members get `message.edited`, and the message has
+  `editedAt`.
+- **Deleting for everyone:** `DELETE .../messages/{messageId}`, by the sender within the edit
+  window, or by a group's owner or admins at any time. The text, mentions, reactions and files go;
+  the message stays as a placeholder with `deletedAt`, so seqs don't move. Members get
+  `message.deleted`.
+- **Deleting for me:** `POST .../messages/{messageId}/hide` hides it from one account. Its other
+  devices get `message.hidden`, and a sync lists it in `hidden`.
+
+Earlier texts of edited and deleted messages are kept in `chat_message_versions` for moderators,
+and never sent to members.
+
+## Files
+
+A file is uploaded first, then sent in a message by its id, up to 10 per message:
+
+```http
+POST /chat/conversations/{id}/attachments        (multipart, field "file")
+→ 201 {"id": "0195...", "name": "plan.pdf", "contentType": "application/pdf",
+       "size": 48211, "conversationId": "0195..."}
+
+POST /chat/conversations/{id}/messages
+{"clientId": "c-81f4", "text": "The plan", "attachments": ["0195..."]}
+```
+
+Files go to the app's [storage](files.md#storage) under `chat/`, checked against
+`marlin.chat.attachments.max-size` and `types`. For big files, `POST .../attachments/links`
+with the name, type and size gives a signed link the client uploads to directly, without the
+file passing through the app; the message checks the file is there when it's sent. That needs
+S3, or local storage with a `signing-key`.
+
+`GET /chat/conversations/{id}/attachments/{attachmentId}` serves a file to members who can see
+its message, and before it's sent only to whoever uploaded it. Images show in the browser; other
+files download. Deleting the message deletes its files.
+
 ## Delivered and read
 
 Each member keeps two numbers per conversation: how far their devices have received it, and how
@@ -164,11 +219,12 @@ its conversations: the conversations, with their unread counts and receipts, and
 messages. Without `since`, it gets every conversation and a cursor to start from.
 
 ```json
-{"conversations": [...], "messages": [...], "cursor": "MTo3NDI...", "more": false}
+{"conversations": [...], "messages": [...], "hidden": [...],
+ "cursor": "MTo3NDI...", "more": false}
 ```
 
 While `more` is true, sync again with the new cursor straight away. A message can come twice
-across syncs, so keep one per id. That's the price of never missing one: Postgres commits
+across syncs, so keep one per id: a reaction, edit or delete sends it again. That's the price of never missing one: Postgres commits
 transactions in any order, so the cursor starts at the oldest transaction that was still running,
 and a message that took a while to commit comes in the next sync instead of being skipped.
 
@@ -189,31 +245,34 @@ time is saved, and `GET /chat/conversations/{id}/members` shows it.
 ## In the browser
 
 `marlin ts-client` types both sides: `api.chat` for the routes and `api.sockets.chat` for the
-socket, each message checked against what the server takes and sends.
+socket, each message checked against what the server takes and sends. `api.chat.live()` opens
+the socket and does the chores every chat client needs: it sends `delivered` as messages
+arrive, joins new conversations' rooms, and syncs when it connects and after every reconnect.
 
 ```ts
-const { conversations, cursor } = await api.chat.sync({});
-const chat = api.sockets.chat();
-
-chat.on("message.new", (message) => {
-  show(message);
-  chat.send("delivered", {
-    conversationId: message.conversationId,
-    seq: message.seq,
-  });
+const chat = api.chat.live({
+  cursor: localStorage.getItem("chat-cursor") ?? undefined,
+  onCursor: (cursor) => localStorage.setItem("chat-cursor", cursor),
 });
-chat.on("message.read", ({ conversationId, upTo }) => tick(conversationId, upTo));
 
-chat.send("send", {
-  conversationId: conversations[0].id,
+chat.onSync(({ conversations, messages, hidden }) =>
+  store.merge(conversations, messages, hidden));
+chat.socket.on("message.new", (message) => store.add(message));
+chat.socket.on("message.read", ({ conversationId, upTo }) =>
+  store.tick(conversationId, upTo));
+
+chat.socket.send("send", {
+  conversationId,
   clientId: crypto.randomUUID(),
   text: "see you at 6",
 });
-chat.presence.setStatus("away");
+chat.read(conversationId, lastSeqOnScreen);
+chat.socket.presence.setStatus("away");
 ```
 
-The socket reconnects by itself (see [the TypeScript client](../apis/typescript-client.md#websockets));
-after it does, call `api.chat.sync({ since: cursor })` to fill the gap.
+The socket reconnects by itself (see
+[the TypeScript client](../apis/typescript-client.md#websockets)), and `live()` catches up after
+each reconnect.
 
 ## Configuration
 
@@ -222,6 +281,9 @@ after it does, call `api.chat.sync({ since: cursor })` to fill the gap.
 | `marlin.chat.max-length` | `4000` | The most characters a message's text may have |
 | `marlin.chat.max-members` | `1000` | The most members a group may have |
 | `marlin.chat.sync-page` | `500` | The most messages one sync answer holds |
+| `marlin.chat.edit-window` | `15m` | How long a sender can edit, or delete for everyone |
+| `marlin.chat.attachments.max-size` | `25MB` | The largest file a message can carry |
+| `marlin.chat.attachments.types` | images, video, audio, PDF, text | The file types messages can carry, such as `image/*` |
 
 What changes from app to app is in the files `marlin add chat` wrote. `ChatController` is where
 you decide who may talk to whom, such as only accounts of the same tenant.
@@ -269,9 +331,9 @@ like the rest of the app's tests.
 | Offline catch-up | Their SDK | Yours to write | `GET /chat/sync` |
 | Cost | Per user per month | Your servers | Your servers |
 
-Not here yet: reactions, edits, deletes, replies, mentions, attachments, and push notifications
-to phones that aren't connected. They come next, with push through the
-[notifications](../project/roadmap.md) battery. End-to-end encryption is planned separately.
+Not here yet: push notifications to phones that aren't connected, through the
+[notifications](../project/roadmap.md) battery, and blocking, reports, search, pins and threads.
+End-to-end encryption is planned separately.
 
 ## When it fails
 
@@ -282,7 +344,7 @@ error: chat sends messages live over a WebSocket. Run `marlin add
   websockets` first, then `marlin add chat`.
 ```
 
-It asks for `marlin add postgres` and `marlin add security` the same way.
+It asks for `marlin add postgres`, `security` and `storage` the same way.
 
 **A send to a conversation the caller isn't in** is an `error` message to that client, with
 status 404 and `replyTo` `send`. Chat doesn't say whether the conversation exists:
@@ -312,6 +374,33 @@ Only the group's owner and admins add members.
 A direct conversation needs another account: with is your own.
 ```
 
+**An edit after the window** is a 403 that names the setting:
+
+```text
+Messages can be edited for 15 minutes after they're sent
+  (marlin.chat.edit-window), and this one was sent 16 minutes ago.
+```
+
+Deleting for everyone after the window points at deleting for yourself instead, with the
+`/hide` route.
+
+**A file of a type the app doesn't take** is a 400:
+
+```text
+Files of type application/x-msdownload can't be sent here.
+  marlin.chat.attachments.types allows image/*, video/*, audio/*,
+  application/pdf, text/plain.
+```
+
+**A signed upload link from local storage without a signing key** is a 503:
+
+```text
+Storage 'files' can't sign URLs without a key. Set
+  marlin.storage.files.signing-key to at least 32 random characters.
+  Until then, upload files through the app: POST
+  /chat/conversations/01a2c2c2-8736-70a8-ada2-fdd3f0477099/attachments.
+```
+
 **A `since` the app didn't give**, such as one edited by hand, is a 400:
 
 ```text
@@ -323,4 +412,5 @@ The sync cursor isn't one this app gave. Send the cursor from the last
 
 - [WebSockets](websockets.md): the socket chat runs on
 - [Presence](presence.md): who's online, and their status
+- [Files](files.md): the storage chat keeps files in
 - [The TypeScript client](../apis/typescript-client.md): `api.chat` and `api.sockets.chat`

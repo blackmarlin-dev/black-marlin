@@ -459,6 +459,11 @@ room.close();
 The options are `reconnect: false`, a `signal` that closes it, and `WebSocket` for a runtime
 without a global one.
 
+An app with [`marlin add chat`](../techniques/chat.md) also gets `api.chat.live()`: the chat
+socket, sending delivered receipts as messages arrive and catching up with `GET /chat/sync` on
+every connect, with `read(conversationId, seq)` and `onSync(handler)`. See
+[In the browser](../techniques/chat.md#in-the-browser).
+
 ## Hooks into every call
 
 ```ts
