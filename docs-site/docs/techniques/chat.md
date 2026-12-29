@@ -11,13 +11,15 @@ title: Chat (messages, read receipts, unread counts)
   retries;
 - the ticks users expect: sent, delivered and read;
 - replies, mentions, reactions, edits and deletes, and files;
+- threads, pinned messages and search;
 - unread counts, and catching up after being offline with one call;
 - typing indicators, and who's online in each conversation;
 - groups with one owner, any number of admins, and members.
 
 The tables, the socket and the controller are written into your app, as code you own. The parts
 that must be right in every app, such as ordering, receipts and sync, are in the marlin-chat
-library.
+library. Blocking, reports, filters, retention and tenants are on
+[Chat moderation](chat-moderation.md).
 
 ## Quick start
 
@@ -165,6 +167,41 @@ A send can reply to an earlier message and mention members by account:
 Earlier texts of edited and deleted messages are kept in `chat_message_versions` for moderators,
 and never sent to members.
 
+## Threads and pins
+
+A send with `thread`, the id of a message in the conversation, is a reply in that message's
+thread:
+
+```json
+{"type": "send", "data": {"conversationId": "0195...", "clientId": "c-82a0",
+  "text": "Typo in line 3", "thread": "0195..."}}
+```
+
+- History leaves thread replies out. `GET .../messages?thread=<id>` pages through one thread,
+  the same way.
+- The thread's first message carries `replies`: how many, when the last came, and how many the
+  reader hasn't read. A reply can't start a thread of its own.
+- `read` with `thread` moves only the thread's read number, and the account's other connections
+  get `thread.read`. Replying reads the thread up to the reply, not the conversation around it.
+- Thread replies don't count in the conversation's `unread`, and aren't its `lastMessage`.
+
+`POST .../messages/{messageId}/pin` pins a message, up to 10 per conversation. In a group the
+owner and admins pin; in a direct conversation either member can. Members get `message.pinned`
+and a `PINNED` note quoting the message, pinned messages have `pinned: true`, and
+`GET .../pins` lists them, latest first. `DELETE .../pin` unpins, and deleting a message unpins
+it.
+
+## Search
+
+`GET /chat/search?q=budget` finds messages with the words, newest first, 20 or `?limit=` up to
+50. `?conversationId=` searches one conversation. Quoted phrases, `or` and `-word` work as in a
+web search. It only sees conversations the caller is in, from when they joined, and leaves out
+deleted and hidden messages.
+
+Search uses Postgres full-text search without a language, so it works for any language but
+doesn't match `budgets` to `budget`. It's off when messages are
+[kept encrypted](chat-moderation.md#encryption-at-rest).
+
 ## Files
 
 A file is uploaded first, then sent in a message by its id, up to 10 per message:
@@ -284,9 +321,14 @@ each reconnect.
 | `marlin.chat.edit-window` | `15m` | How long a sender can edit, or delete for everyone |
 | `marlin.chat.attachments.max-size` | `25MB` | The largest file a message can carry |
 | `marlin.chat.attachments.types` | images, video, audio, PDF, text | The file types messages can carry, such as `image/*` |
+| `marlin.chat.rate` | `60` | The most messages an account sends a minute; `0` for no limit |
+| `marlin.chat.retention` | none | How long messages are kept, such as `365d` |
+| `marlin.chat.purge-every` | `1h` | How often old messages and unsent files are deleted |
+| `marlin.chat.encrypt` | `false` | Keep message text encrypted in the database |
+| `marlin.chat.tenant-claim` | none | The claim naming the caller's tenant, such as `tenant` |
 
 What changes from app to app is in the files `marlin add chat` wrote. `ChatController` is where
-you decide who may talk to whom, such as only accounts of the same tenant.
+you decide who may talk to whom, and `ChatModule` is where filters go.
 
 ## Testing
 
@@ -332,8 +374,8 @@ like the rest of the app's tests.
 | Cost | Per user per month | Your servers | Your servers |
 
 Not here yet: push notifications to phones that aren't connected, through the
-[notifications](../project/roadmap.md) battery, and blocking, reports, search, pins and threads.
-End-to-end encryption is planned separately.
+[notifications](../project/roadmap.md) battery, and reports in an admin screen. End-to-end
+encryption is planned separately.
 
 ## When it fails
 
@@ -401,6 +443,22 @@ Storage 'files' can't sign URLs without a key. Set
   /chat/conversations/01a2c2c2-8736-70a8-ada2-fdd3f0477099/attachments.
 ```
 
+**A reply to a reply in a thread** is a 400 that names the thread's first message:
+
+```text
+Message 0195a0c4-2b1e-7c3f-9d2a-6f1e8b0c7d41 is a reply in a thread. Send
+  replies to the thread's first message: thread
+  0195a0c3-f1d2-7e4b-8a6c-3b9d0e2f1a57.
+```
+
+**An eleventh pin** is a 409:
+
+```text
+The conversation has 10 pinned messages, the most. Unpin one first:
+  DELETE /chat/conversations/0195a0c3-f1d2-7e4b-8a6c-3b9d0e2f1a57/messages/
+  <messageId>/pin.
+```
+
 **A `since` the app didn't give**, such as one edited by hand, is a 400:
 
 ```text
@@ -410,6 +468,7 @@ The sync cursor isn't one this app gave. Send the cursor from the last
 
 ## Related pages
 
+- [Chat moderation](chat-moderation.md): blocks, reports, filters, retention and tenants
 - [WebSockets](websockets.md): the socket chat runs on
 - [Presence](presence.md): who's online, and their status
 - [Files](files.md): the storage chat keeps files in
