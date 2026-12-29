@@ -411,6 +411,11 @@ pub fn generate(meta: &Value, app: &str, bindings: Bindings) -> Result<Vec<(Stri
             helpers.join(", ")
         ));
     }
+    let sockets = gen.sockets();
+    if !sockets.is_empty() {
+        let names: Vec<String> = sockets.iter().flat_map(|s| [s.input.clone(), s.output.clone()]).collect();
+        index.push_str(&format!("export type {{ {} }} from \"./client\";\n", names.join(", ")));
+    }
     let mut files = vec![
         ("runtime.ts".into(), RUNTIME.to_string()),
         ("cache.ts".into(), CACHE.to_string()),
@@ -570,7 +575,8 @@ export { createCache, indexedDbStorage, tanstack } from \"./cache\";\n\
 export type { CacheOptions, DehydratedCache, InfiniteQuery, InfiniteState, Mutable, Mutation, MutationOptions, MutationState, PersistOptions, \
 PersistStorage, Query, QueryCache, QueryOptions, QueryState } from \"./cache\";\n\
 export type { Auth, CacheLink, CallOptions, ClientOptions, DeclaredError, DeviceInfo, DeviceOptions, EventHandlers, EventOptions, EventSubscription, \
-Pending, Problem, Result, ServerEvent, Slice, TanstackOptions, Upload, Validation } from \"./runtime\";\n";
+Pending, PresenceMember, Problem, Result, ServerEvent, Slice, Socket, SocketError, SocketOptions, SocketPresence, SocketState, TanstackOptions, \
+Upload, Validation } from \"./runtime\";\n";
 
 /// What `new Client(options...)` gets after the options: the API's fingerprint, and
 /// `{ devices: true }` when a module provides marlin-devices' `Devices` (ADR 0059), so the client
@@ -617,6 +623,9 @@ const RESERVED: &[&str] = &[
     "bearer", "check", "createClient", "encode", "errors", "isSafe", "isTokens", "locked", "memoryStore", "pending", "result",
     "retryAfter", "routes", "session", "sessionAuth", "size", "sleep", "stepUpNeeded", "tokenAuth", "tokens", "uuid",
     "validators", "abortableSleep", "readEvents", "DEVICE_KEY", "DeviceInfo", "DeviceOptions", "base64url", "browserDevice", "deviceKey",
+    // WebSockets (ADR 0069) and presence (ADR 0096).
+    "Handler", "LiveSocket", "MAX_WAITING", "PresenceMember", "PresenceMessages", "Socket", "SocketDef", "SocketError", "SocketMessages",
+    "SocketOptions", "SocketPresence", "SocketState", "TICKET", "finalClose", "sockets",
     // The cache and the React hooks.
     "CacheEntry", "CacheLink", "CacheOptions", "DehydratedCache", "DehydratedQuery", "IDLE", "InfiniteQuery", "InfiniteState", "Mutable",
     "Mutation", "MutationOptions", "MutationState", "PENDING", "PersistOptions", "PersistStorage", "Query", "QueryCache", "QueryOptions",
@@ -653,6 +662,23 @@ struct Route {
     /** Cache tags from `@Reads` and `@Changes` (ADR 0043). */
     reads: Vec<String>,
     changes: Vec<String>,
+}
+
+/// A `@Socket` class as the client opens it (ADR 0069).
+struct SocketGen {
+    /// Its name under `api.sockets`, such as `readingRoom` for ReadingRoomSocket.
+    name: String,
+    path: String,
+    /// Its `@OnOpen` query values: (name, required).
+    query: Vec<(String, bool)>,
+    /// A `@Presence` socket's statuses; None without presence.
+    presence: Option<Vec<String>>,
+    /// What the server sends (`@Sends`) and what the socket takes (`@OnMessage`): (type, TypeScript type).
+    sends: Vec<(String, String)>,
+    takes: Vec<(String, String)>,
+    /// The names of its message interfaces, such as `ReadingRoomIn` and `ReadingRoomOut`.
+    input: String,
+    output: String,
 }
 
 /// An error routes declare (ADR 0051): an `@ErrorStatus` exception in a method's `throws`.
@@ -1097,7 +1123,7 @@ impl<'a> Gen<'a> {
                 group = format!("{}{}", camel(module.strip_suffix("Module").unwrap_or(module)), pascal(&group));
             }
             // The client's own members keep their names: a DeleteController's routes are api.deleteRoutes.
-            if matches!(group.as_str(), "get" | "post" | "put" | "patch" | "delete" | "schemas") {
+            if matches!(group.as_str(), "get" | "post" | "put" | "patch" | "delete" | "schemas" | "sockets") {
                 group.push_str("Routes");
             }
             let mut name = handler.split('#').nth(1).unwrap_or("call").to_string();
@@ -1164,13 +1190,123 @@ impl<'a> Gen<'a> {
         routes
     }
 
+    /// The app's sockets, from the metadata's `sockets` (ADR 0069).
+    fn sockets(&self) -> Vec<SocketGen> {
+        let mut taken: BTreeSet<String> = RESERVED.iter().map(|n| n.to_string()).chain(self.names.values().cloned()).collect();
+        let mut used = BTreeSet::new();
+        let mut out = Vec::new();
+        for s in self.meta["sockets"].as_array().cloned().unwrap_or_default() {
+            let class = simple(s["class"].as_str().unwrap_or("Socket"));
+            let base = class.strip_suffix("Socket").filter(|b| !b.is_empty()).unwrap_or(&class).to_string();
+            let mut name = camel(&base);
+            while !used.insert(name.clone()) {
+                name.push('_');
+            }
+            let mut unique = |wanted: String| {
+                let mut n = wanted;
+                while !taken.insert(n.clone()) {
+                    n.push('_');
+                }
+                n
+            };
+            let input = unique(format!("{}In", pascal(&name)));
+            let output = unique(format!("{}Out", pascal(&name)));
+            let data = |m: &Value| m["data"].as_str().map(|d| self.ts(d));
+            out.push(SocketGen {
+                path: s["path"].as_str().unwrap_or("/").to_string(),
+                query: s["query"].as_array().into_iter().flatten()
+                    .map(|q| (q["name"].as_str().unwrap_or_default().to_string(), q["required"] == true)).collect(),
+                presence: s["presence"].is_object().then(|| strings(&s["presence"]["statuses"])),
+                sends: s["sends"].as_array().into_iter().flatten()
+                    .map(|m| (m["type"].as_str().unwrap_or_default().to_string(), data(m).unwrap_or_else(|| "unknown".into()))).collect(),
+                takes: s["messages"].as_array().into_iter().flatten()
+                    .map(|m| (m["type"].as_str().unwrap_or_default().to_string(), data(m).unwrap_or_else(|| "undefined".into()))).collect(),
+                name,
+                input,
+                output,
+            });
+        }
+        out
+    }
+
+    /// The sockets' table, after the routes': `sockets.readingRoom` is its path, query and statuses.
+    fn socket_table(&self, mode: Mode) -> String {
+        let sockets = self.sockets();
+        if sockets.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("\n/** Each WebSocket: its path, the query values it takes and, with presence, its statuses. */\n");
+        if mode == Mode::Dts {
+            out.push_str("export declare const sockets: {\n");
+            for s in &sockets {
+                out.push_str(&format!("  readonly {}: SocketDef;\n", key(&s.name)));
+            }
+            out.push_str("};\n");
+            return out;
+        }
+        out.push_str("export const sockets = {\n");
+        for s in &sockets {
+            let query: Vec<String> = s.query.iter().map(|(n, r)| format!("{}: {r}", key(n))).collect();
+            let mut fields = vec![
+                format!("path: {}", serde_json::to_string(&s.path).unwrap_or_default()),
+                if query.is_empty() { "query: {}".to_string() } else { format!("query: {{ {} }}", query.join(", ")) },
+            ];
+            if let Some(statuses) = &s.presence {
+                fields.push(format!("presence: {}", serde_json::to_string(statuses).unwrap_or_default()));
+            }
+            out.push_str(&format!("  {}: {{ {} }},\n", key(&s.name), fields.join(", ")));
+        }
+        out.push_str(if mode == Mode::Ts { "} satisfies Record<string, SocketDef>;\n" } else { "};\n" });
+        out
+    }
+
+    /// The message interfaces of each socket, and its member of the Api's `sockets`.
+    fn socket_types(&self) -> (String, String) {
+        let sockets = self.sockets();
+        if sockets.is_empty() {
+            return (String::new(), String::new());
+        }
+        let mut types = String::new();
+        let mut api = String::from("  /** The WebSockets: each opens a connection that reconnects until closed. */\n  sockets: {\n");
+        for s in &sockets {
+            let status = match &s.presence {
+                Some(list) if !list.is_empty() => list.iter().map(|v| serde_json::to_string(v).unwrap_or_default()).collect::<Vec<_>>().join(" | "),
+                _ => "string".to_string(),
+            };
+            let extends = if s.presence.is_some() { "SocketMessages, PresenceMessages" } else { "SocketMessages" };
+            types.push_str(&format!("\n/** What WS {} sends. */\nexport interface {} extends {extends} {{\n", s.path, s.input));
+            for (t, ty) in &s.sends {
+                types.push_str(&format!("  {}: {ty};\n", key(t)));
+            }
+            types.push_str(&format!("}}\n\n/** What WS {} takes. */\nexport interface {} {{\n", s.path, s.output));
+            for (t, ty) in &s.takes {
+                types.push_str(&format!("  {}: {ty};\n", key(t)));
+            }
+            if s.presence.is_some() {
+                types.push_str(&format!("  \"presence.status\": {{ status: {status} }};\n"));
+            }
+            types.push_str("}\n");
+            let args: Vec<String> = s.query.iter().map(|(n, r)| format!("{}{}: string", key(n), if *r { "" } else { "?" })).collect();
+            let optional = !s.query.iter().any(|q| q.1);
+            let args = if args.is_empty() { "{}".to_string() } else { format!("{{ {} }}", args.join("; ")) };
+            api.push_str(&format!(
+                "    /** WS {} */\n    {}(args{}: {args}, options?: SocketOptions): Socket<{}, {}, {status}>;\n",
+                s.path, key(&s.name), if optional { "?" } else { "" }, s.input, s.output
+            ));
+        }
+        api.push_str("  };\n");
+        (types, api)
+    }
+
     fn routes_ts(&self, routes: &[Route]) -> String {
         self.route_table(routes, Mode::Ts)
     }
 
     fn route_table(&self, routes: &[Route], mode: Mode) -> String {
+        let with_sockets = !self.sockets().is_empty();
         let mut out = match mode {
-            Mode::Ts => String::from("\nimport type { RouteDef } from \"./runtime\";\nimport { validators } from \"./schemas\";\n\n"),
+            Mode::Ts => format!("\nimport type {{ RouteDef{} }} from \"./runtime\";\nimport {{ validators }} from \"./schemas\";\n\n",
+                if with_sockets { ", SocketDef" } else { "" }),
             _ => String::from("\n"),
         };
         out.push_str("/** Each route: its method, path, parameters and what it returns, from the app's metadata. */\n");
@@ -1180,6 +1316,7 @@ impl<'a> Gen<'a> {
                 out.push_str(&format!("  readonly {}: RouteDef;\n", r.key));
             }
             out.push_str("};\n");
+            out.push_str(&self.socket_table(mode));
             return out;
         }
         out.push_str("export const routes = {\n");
@@ -1209,6 +1346,7 @@ impl<'a> Gen<'a> {
             out.push_str(&format!("  {}: {{ {} }},\n", r.key, fields.join(", ")));
         }
         out.push_str(if mode == Mode::Ts { "} satisfies Record<string, RouteDef>;\n" } else { "};\n" });
+        out.push_str(&self.socket_table(mode));
         out
     }
 
@@ -1234,11 +1372,15 @@ impl<'a> Gen<'a> {
     fn client(&self, routes: &[Route], mode: Mode) -> String {
         let mut out = String::new();
         let streams = routes.iter().any(|r| r.returns == "events");
+        let sockets = self.sockets();
         if mode == Mode::Ts {
             out.push_str(&format!(
-                "\nimport {{ Client, type CallOptions, type ClientOptions, {}type Pending, type RouteDef, type Slice, type TanstackOptions }} from \"./runtime\";\n\
-                 import {{ routes }} from \"./routes\";\nimport * as S from \"./schemas\";\n",
-                if streams { "type EventHandlers, type EventOptions, type EventSubscription, " } else { "" }
+                "\nimport {{ Client, type CallOptions, type ClientOptions, {}type Pending, {}type RouteDef, type Slice, {}type TanstackOptions }} from \"./runtime\";\n\
+                 import {{ routes{} }} from \"./routes\";\nimport * as S from \"./schemas\";\n",
+                if streams { "type EventHandlers, type EventOptions, type EventSubscription, " } else { "" },
+                if sockets.iter().any(|s| s.presence.is_some()) { "type PresenceMessages, " } else { "" },
+                if sockets.is_empty() { "" } else { "type Socket, type SocketMessages, type SocketOptions, " },
+                if sockets.is_empty() { "" } else { ", sockets" },
             ));
         }
         let mut groups: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
@@ -1304,7 +1446,22 @@ impl<'a> Gen<'a> {
                 t("args?: Record<string, unknown>, query?: Record<string, string>", "args, query"),
             ));
         }
+        if !sockets.is_empty() {
+            // WebSockets (ADR 0069): each opens a typed connection that reconnects until closed.
+            out.push_str(&format!(
+                "  const socket = ({}) => ({}) => client.socket(sockets[name], args, o);\n",
+                t("name: keyof typeof sockets", "name"),
+                t("args?: Record<string, unknown>, o?: SocketOptions", "args, o"),
+            ));
+        }
         out.push_str("  return {\n");
+        if !sockets.is_empty() {
+            out.push_str("    sockets: {\n");
+            for s in &sockets {
+                out.push_str(&format!("      {}: socket(\"{}\"),\n", key(&s.name), s.name));
+            }
+            out.push_str("    },\n");
+        }
         for (group, list) in &groups {
             out.push_str(&format!("    {}: {{\n", key(group)));
             for r in list {
@@ -1347,7 +1504,10 @@ impl<'a> Gen<'a> {
                           /** The stream's address with these arguments, plus `query`: for an EventSource. */\n  \
                           url(args?: Partial<A>, query?: Record<string, string>): string;\n}\n");
         }
+        let (socket_types, socket_api) = self.socket_types();
+        out.push_str(&socket_types);
         out.push_str("\nexport interface Api {\n");
+        out.push_str(&socket_api);
         for (group, list) in groups {
             out.push_str(&format!("  {}: {{\n", key(group)));
             for r in list {
@@ -1614,6 +1774,42 @@ mod tests {
         assert!(client.contains("type EventHandlers, type EventOptions, type EventSubscription, type Pending"), "{client}");
         assert!(!client.contains("\"GET /orders/{id}/live\""), "{client}");
         assert_eq!(file(&files, "runtime.ts"), RUNTIME);
+    }
+
+    #[test]
+    fn each_socket_is_typed_both_ways_with_presence() {
+        let mut m = meta();
+        m["sockets"] = json!([{
+            "path": "/reading-room", "class": "shop.ReadingRoomSocket", "module": "shop.AppModule",
+            "access": { "summary": "signed in" },
+            "query": [{ "name": "topic", "required": true }, { "name": "since", "required": false }], "headers": [],
+            "messages": [{ "type": "say", "data": "shop.Order.Line", "access": null }, { "type": "typing", "data": null, "access": null }],
+            "sends": [{ "type": "said", "data": "shop.Order.Line" }, { "type": "cleared", "data": null }],
+            "text": false, "binary": false, "presence": { "statuses": ["online", "away"] }
+        }]);
+        let files = generate(&m, "shop", Bindings::default()).unwrap();
+        let routes = file(&files, "routes.ts");
+        assert!(routes.contains("import type { RouteDef, SocketDef } from \"./runtime\";"), "{routes}");
+        assert!(routes.contains("  readingRoom: { path: \"/reading-room\", query: { topic: true, since: false }, presence: [\"online\",\"away\"] },"),
+            "{routes}");
+        assert!(routes.contains("} satisfies Record<string, SocketDef>;"), "{routes}");
+        let client = file(&files, "client.ts");
+        assert!(client.contains("export interface ReadingRoomIn extends SocketMessages, PresenceMessages {\n  said: S.OrderLine;\n  cleared: unknown;\n}"),
+            "{client}");
+        assert!(client.contains("export interface ReadingRoomOut {\n  say: S.OrderLine;\n  typing: undefined;\n  \"presence.status\": { status: \"online\" | \"away\" };\n}"),
+            "{client}");
+        assert!(client.contains("    readingRoom(args: { topic: string; since?: string }, options?: SocketOptions): Socket<ReadingRoomIn, ReadingRoomOut, \"online\" | \"away\">;"),
+            "{client}");
+        assert!(client.contains("      readingRoom: socket(\"readingRoom\"),"), "{client}");
+        assert!(client.contains("import { routes, sockets } from \"./routes\";"), "{client}");
+        assert!(file(&files, "index.ts").contains("export type { ReadingRoomIn, ReadingRoomOut } from \"./client\";"));
+
+        let package = generate_package(&m, "shop", "shop-api", "1.0.0", Bindings::default()).unwrap();
+        assert!(file(&package, "index.d.ts").contains("export declare const sockets: {\n  readonly readingRoom: SocketDef;\n};"));
+        assert!(file(&package, "index.js").contains("const socket = (name) => (args, o) => client.socket(sockets[name], args, o);"));
+        // Without sockets, nothing about them.
+        let plain = generate(&meta(), "shop", Bindings::default()).unwrap();
+        assert!(!file(&plain, "client.ts").contains("sockets"));
     }
 
     #[test]

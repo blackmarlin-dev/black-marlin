@@ -163,7 +163,110 @@ async function main() {
   });
   assert(refused.status === 400 && refused.fields.count === "must be at least 1", `events refused: ${refused.status}`);
 
+  await sockets();
   console.log("ts-client OK: " + sent + " requests");
+}
+
+/** WebSockets (ADR 0069): typed both ways through the app, then presence and reconnects (ADR 0096). */
+async function sockets() {
+  const lobby = api.sockets.lobby({ room: "e2e" });
+  const said: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`socket: ${said.join()} (${lobby.state})`)), 5_000);
+    lobby.on("said", (data) => {
+      said.push(`${data.room}:${data.text}`);
+      if (said.length === 1) lobby.send("say", { text: "hello" });
+      if (said.length === 2) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+  assert(said.join() === "e2e:welcome,e2e:hello", `socket: ${said.join()}`);
+  // Bad data is an error message, and the connection stays open.
+  const invalid = await new Promise<{ status: number; replyTo: string | null }>((resolve) => {
+    const off = lobby.on("error", (error) => {
+      off();
+      resolve(error);
+    });
+    lobby.send("say", { text: " " });
+  });
+  assert(invalid.status === 400 && invalid.replyTo === "say" && lobby.state === "open", `socket error: ${JSON.stringify(invalid)}`);
+  let closedWith = 0;
+  lobby.onClose((code) => {
+    closedWith = code;
+  });
+  lobby.close();
+  assert(lobby.state === "closed" && closedWith === 1000, `socket close: ${lobby.state} ${closedWith}`);
+  let threw = false;
+  try {
+    api.sockets.lobby({} as { room: string });
+  } catch (e) {
+    threw = e instanceof TypeError && e.message === "WS /lobby needs room.";
+  }
+  assert(threw, "a socket without its query value");
+
+  // Presence and reconnects, with a WebSocket the check plays the server for.
+  const opened: FakeSocket[] = [];
+  class FakeSocket {
+    binaryType = "blob";
+    sent: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onclose: ((event: { code: number; reason: string }) => void) | null = null;
+    constructor(readonly url: string) {
+      opened.push(this);
+      setTimeout(() => this.onopen?.(), 0);
+    }
+    send(data: string) {
+      this.sent.push(data);
+    }
+    close(code = 1000, reason = "") {
+      setTimeout(() => this.onclose?.({ code, reason }), 0);
+    }
+    serve(type: string, data: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ type, data }) });
+    }
+  }
+  const next = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const room = new Client({ baseUrl }).socket({ path: "/room", query: {}, presence: ["online", "away"] }, undefined,
+    { WebSocket: FakeSocket as unknown as typeof WebSocket });
+  const changes: string[] = [];
+  room.presence.onChange((name, members) => changes.push(`${name}=${members.map((m) => `${m.subject}:${m.status}`).join("+")}`));
+  await next();
+  const first = opened[0];
+  assert(first.url === baseUrl.replace("http", "ws") + "/room", `socket url: ${first.url}`);
+  first.serve("presence.state", { room: "r", members: [{ subject: "ada", status: "online", since: "2027-01-01T09:00:00Z" }] });
+  first.serve("presence.joined", { room: "r", subject: "bob", status: "online", since: "2027-01-01T09:01:00Z" });
+  first.serve("presence.status", { room: "r", subject: "bob", status: "away" });
+  first.serve("presence.left", { room: "r", subject: "ada" });
+  assert(changes.join() === "r=ada:online,r=ada:online+bob:online,r=ada:online+bob:away,r=bob:away", `presence: ${changes.join()}`);
+  assert(room.presence.members().map((m) => m.subject).join() === "bob", "presence members");
+  room.presence.setStatus("away");
+  assert(first.sent.pop() === '{"type":"presence.status","data":{"status":"away"}}', "presence status sent");
+  threw = false;
+  try {
+    room.presence.setStatus("asleep");
+  } catch (e) {
+    threw = e instanceof TypeError;
+  }
+  assert(threw, "an unknown status");
+  // A dropped connection reconnects; what's sent meanwhile waits for it.
+  first.onclose?.({ code: 1006, reason: "" });
+  assert(room.state === "reconnecting", `socket state: ${room.state}`);
+  room.send("hello", { n: 1 });
+  for (let i = 0; i < 100 && opened.length < 2; i++) await next();
+  await next();
+  assert(opened.length === 2 && room.state === "open" && opened[1].sent.join() === '{"type":"hello","data":{"n":1}}',
+    `socket reconnect: ${opened.length} ${room.state} ${opened[1]?.sent.join()}`);
+  // A close reconnecting won't fix stops it.
+  let stopped = 0;
+  room.onClose((code) => {
+    stopped = code;
+  });
+  opened[1].onclose?.({ code: 1008, reason: "Over 50 messages a second" });
+  await next();
+  assert(room.state === "closed" && stopped === 1008 && opened.length === 2, `socket stop: ${room.state} ${stopped}`);
 }
 
 main().catch((e) => {

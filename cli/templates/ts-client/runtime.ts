@@ -453,12 +453,62 @@ export class Client {
     };
   }
 
+  // Open sockets, so a change of user reconnects them as the new one.
+  private readonly live = new Set<{ restart(): void }>();
+
+  /**
+   * Opens a WebSocket (ADR 0069) with typed messages both ways. It reconnects when the
+   * connection drops, getting a fresh ticket from POST /_marlin/socket-ticket each time when the
+   * client signs in, since a browser can't send headers with a WebSocket.
+   */
+  socket(def: SocketDef, args?: Record<string, unknown>, options: SocketOptions = {}): Socket<any, any, string> {
+    this.socketUrl(def, args);
+    const socket = new LiveSocket(this, def, args, options, (s) => this.live.delete(s));
+    this.live.add(socket);
+    return socket as unknown as Socket<any, any, string>;
+  }
+
+  /** A socket's address, ws: or wss:, with its query values and a ticket. */
+  socketUrl(def: SocketDef, args?: Record<string, unknown>, ticket?: string): string {
+    const query = new URLSearchParams();
+    for (const [name, required] of Object.entries(def.query)) {
+      const value = args?.[name];
+      if (value === undefined || value === null || value === "") {
+        if (required) throw new TypeError(`WS ${def.path} needs ${name}.`);
+        continue;
+      }
+      query.append(name, String(value));
+    }
+    if (ticket) query.set("ticket", ticket);
+    const where = (globalThis as { location?: { href: string } }).location?.href;
+    if (!/^https?:/i.test(this.base) && !where) {
+      throw new TypeError(`A socket needs an absolute baseUrl, such as "https://api.example.com", not "${this.base}".`);
+    }
+    const base = new URL(this.base || "/", where).href.replace(/\/+$/, "").replace(/^http/i, "ws");
+    const search = query.toString();
+    return base + def.path + (search ? `?${search}` : "");
+  }
+
+  /** A single-use ticket for the signed-in caller, or undefined when nobody is signed in. */
+  async socketTicket(): Promise<string | undefined> {
+    if (!this.options.auth) return undefined;
+    try {
+      const { data } = await this.exchange(TICKET, undefined, { retries: 1 });
+      return (data as { ticket: string }).ticket;
+    } catch (e) {
+      // Signed out: connect as nobody, which a @Public socket allows.
+      if (e instanceof ApiError && e.status === 401) return undefined;
+      throw e;
+    }
+  }
+
   /**
    * The signed-in user changed: a cache forgets what it held, which was the last user's. The
    * generated tokens() and session() call it on signing in and out.
    */
   identityChanged(): void {
     this.tellCache(() => this.options.cache?.reset());
+    for (const socket of this.live) socket.restart();
   }
 
   private tellCache(tell: () => void): void {
@@ -582,6 +632,328 @@ export class Client {
       }
       throw new ApiError(response.status, problem, response);
     }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// WebSockets (ADR 0069): typed messages both ways, reconnecting, with presence (ADR 0096).
+
+/** A socket as the generated table describes it. */
+export interface SocketDef {
+  path: string;
+  /** The query values its @OnOpen reads: true when required. */
+  query: Record<string, boolean>;
+  /** A @Presence socket's statuses (empty for any); absent without presence. */
+  presence?: readonly string[];
+}
+
+export type SocketState = "connecting" | "open" | "reconnecting" | "closed";
+
+export interface SocketOptions {
+  /** Connect again when the connection drops. Default true. */
+  reconnect?: boolean;
+  /** Closes the socket when aborted, as close() does. */
+  signal?: AbortSignal;
+  /** The WebSocket class to use where there's no global one. */
+  WebSocket?: typeof WebSocket;
+}
+
+/** Sent when a message failed, such as invalid data; the connection stays open. */
+export interface SocketError {
+  replyTo: string | null;
+  status: number;
+  message: string;
+  errors?: { field: string; message: string }[];
+}
+
+/** What every socket can send. */
+export interface SocketMessages {
+  error: SocketError;
+}
+
+/** One account in a room of a @Presence socket. */
+export interface PresenceMember {
+  subject: string;
+  status: string;
+  since: string;
+}
+
+/** What a @Presence socket sends about its rooms. */
+export interface PresenceMessages {
+  "presence.state": { room: string; members: PresenceMember[] };
+  "presence.joined": { room: string; subject: string; status: string; since: string };
+  "presence.left": { room: string; subject: string };
+  "presence.status": { room: string; subject: string; status: string };
+}
+
+/** Who is in the socket's rooms, kept up to date from the presence messages. */
+export interface SocketPresence<Status extends string = string> {
+  /** A room's members, earliest first. Without a room: the only room's, or none. */
+  members(room?: string): PresenceMember[];
+  /** The rooms the socket has members for. */
+  rooms(): string[];
+  /** Runs `handler` when a room's members or their statuses change. */
+  onChange(handler: (room: string, members: PresenceMember[]) => void): () => void;
+  /** Sets the signed-in account's status, on every connection it has. */
+  setStatus(status: Status): void;
+}
+
+/** An open socket. Messages sent while it (re)connects wait and go once it's open. */
+export interface Socket<In, Out, Status extends string = string> {
+  readonly state: SocketState;
+  /** Sends `{"type": type, "data": data}`. */
+  send<K extends keyof Out & string>(type: K, ...data: undefined extends Out[K] ? [data?: Out[K]] : [data: Out[K]]): void;
+  /** Runs `handler` with each message of `type`; returns a function that stops it. */
+  on<K extends keyof In & string>(type: K, handler: (data: In[K]) => void): () => void;
+  /** Sends a frame as it is, for a socket with a protocol of its own. */
+  sendRaw(data: string | ArrayBuffer | Blob): void;
+  /** Runs `handler` with each frame that isn't a JSON envelope. */
+  onRaw(handler: (data: string | ArrayBuffer) => void): () => void;
+  onState(handler: (state: SocketState) => void): () => void;
+  /** The socket stopped for good: close(), a refusal, or a close reconnecting won't fix. */
+  onClose(handler: (code: number, reason: string) => void): () => void;
+  close(code?: number, reason?: string): void;
+  readonly presence: SocketPresence<Status>;
+}
+
+const TICKET: RouteDef = { method: "POST", path: "/_marlin/socket-ticket", params: {}, returns: "json" };
+
+/** Closes that reconnecting won't fix: a normal close, bad data, a policy, or a refusal (4400s) other than an expired token. */
+function finalClose(code: number): boolean {
+  return [1000, 1003, 1007, 1008, 1009, 1010].includes(code) || (code >= 4400 && code < 4500 && code !== 4401);
+}
+
+const MAX_WAITING = 1_000;
+
+type Handler = (data: any) => void;
+
+class LiveSocket {
+  state: SocketState = "connecting";
+  private ws: WebSocket | null = null;
+  private stopped = false;
+  private restarting = false;
+  private failures = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly waiting: (string | ArrayBuffer | Blob)[] = [];
+  private readonly handlers = new Map<string, Set<Handler>>();
+  private readonly raw = new Set<Handler>();
+  private readonly states = new Set<Handler>();
+  private readonly closes = new Set<(code: number, reason: string) => void>();
+  private readonly changes = new Set<(room: string, members: PresenceMember[]) => void>();
+  private readonly rooms = new Map<string, Map<string, PresenceMember>>();
+  readonly presence: SocketPresence;
+
+  constructor(private readonly client: Client, private readonly def: SocketDef, private readonly args: Record<string, unknown> | undefined,
+              private readonly options: SocketOptions, private readonly done: (socket: LiveSocket) => void) {
+    const self = this;
+    this.presence = {
+      members(room?: string): PresenceMember[] {
+        const name = room ?? self.onlyRoom();
+        return name === undefined ? [] : [...(self.rooms.get(name)?.values() ?? [])];
+      },
+      rooms: () => [...this.rooms.keys()],
+      onChange: (handler) => this.add(this.changes, handler),
+      setStatus: (status: string) => {
+        if (!this.def.presence) throw new TypeError(`WS ${this.def.path} doesn't track presence: put @Presence on the socket.`);
+        if (this.def.presence.length > 0 && !this.def.presence.includes(status)) {
+          throw new TypeError(`A status on ${this.def.path} is one of ${this.def.presence.join(", ")}, not "${status}".`);
+        }
+        this.send("presence.status", { status });
+      },
+    };
+    if (options.signal?.aborted) {
+      this.stop(1000, "");
+      return;
+    }
+    options.signal?.addEventListener("abort", () => this.close(), { once: true });
+    void this.connect();
+  }
+
+  send(type: string, data?: unknown): void {
+    if (!type) throw new TypeError("A message needs a type, such as send(\"say\", { text: \"hello\" }).");
+    this.sendRaw(JSON.stringify({ type, data: data ?? null }));
+  }
+
+  sendRaw(data: string | ArrayBuffer | Blob): void {
+    if (this.stopped) throw new Error(`The socket to ${this.def.path} is closed; open a new one.`);
+    if (this.ws && this.state === "open") {
+      this.ws.send(data);
+      return;
+    }
+    if (this.waiting.length >= MAX_WAITING) {
+      throw new Error(`${MAX_WAITING} messages are waiting for ${this.def.path} to connect; wait for onState("open").`);
+    }
+    this.waiting.push(data);
+  }
+
+  on(type: string, handler: Handler): () => void {
+    let set = this.handlers.get(type);
+    if (!set) this.handlers.set(type, (set = new Set()));
+    return this.add(set, handler);
+  }
+
+  onRaw(handler: Handler): () => void {
+    return this.add(this.raw, handler);
+  }
+
+  onState(handler: Handler): () => void {
+    return this.add(this.states, handler);
+  }
+
+  onClose(handler: (code: number, reason: string) => void): () => void {
+    return this.add(this.closes, handler);
+  }
+
+  close(code = 1000, reason = ""): void {
+    if (this.stopped) return;
+    const ws = this.ws;
+    this.stop(code, reason);
+    ws?.close(code, reason);
+  }
+
+  /** Connects again at once, such as after the user signed in or out. */
+  restart(): void {
+    if (this.stopped) return;
+    if (this.ws) {
+      this.restarting = true;
+      this.ws.close(1000, "Signing in again");
+    } else {
+      clearTimeout(this.timer);
+      this.failures = 0;
+      void this.connect();
+    }
+  }
+
+  private add<H>(set: Set<H>, handler: H): () => void {
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+
+  private onlyRoom(): string | undefined {
+    if (this.rooms.size <= 1) return this.rooms.keys().next().value;
+    throw new TypeError(`WS ${this.def.path} has several rooms (${[...this.rooms.keys()].join(", ")}): name one, such as members("${this.rooms.keys().next().value}").`);
+  }
+
+  private setState(state: SocketState): void {
+    if (this.state === state) return;
+    this.state = state;
+    this.each(this.states, (h) => h(state));
+  }
+
+  private each<H>(set: Set<H>, run: (handler: H) => void): void {
+    for (const handler of [...set]) {
+      try {
+        run(handler);
+      } catch (e) {
+        // One handler's failure isn't the others'.
+        console.error(`A handler for WS ${this.def.path} failed`, e);
+      }
+    }
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return;
+    let opened = false;
+    try {
+      const ticket = await this.client.socketTicket();
+      if (this.stopped) return;
+      const Impl = this.options.WebSocket ?? (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
+      if (!Impl) {
+        this.stop(1006, "No WebSocket here");
+        throw new TypeError("There's no WebSocket here. Pass one: api.sockets.name(args, { WebSocket }).");
+      }
+      const ws = new Impl(this.client.socketUrl(this.def, this.args, ticket));
+      ws.binaryType = "arraybuffer";
+      this.ws = ws;
+      ws.onopen = () => {
+        opened = true;
+        this.failures = 0;
+        this.setState("open");
+        for (const data of this.waiting.splice(0)) ws.send(data);
+      };
+      ws.onmessage = (event) => this.receive(event.data);
+      ws.onclose = (event) => {
+        if (this.ws === ws) this.ws = null;
+        this.dropped(event.code, event.reason, opened);
+      };
+    } catch (e) {
+      if (this.stopped) {
+        if (e instanceof TypeError) throw e;
+        return;
+      }
+      // The ticket couldn't be had, such as with the server unreachable: try again.
+      this.dropped(1006, String(e), false);
+    }
+  }
+
+  private dropped(code: number, reason: string, opened: boolean): void {
+    if (this.stopped) return;
+    if (this.restarting) {
+      this.restarting = false;
+      this.setState("connecting");
+      void this.connect();
+      return;
+    }
+    if (this.options.reconnect === false || (opened && finalClose(code)) || (!opened && code >= 4400 && code < 4500 && code !== 4401)) {
+      this.stop(code, reason);
+      return;
+    }
+    this.setState("reconnecting");
+    // An expired token reconnects at once with a fresh ticket; anything else backs off, up to 30s.
+    const wait = code === 4401 ? 0 : Math.min(500 * 2 ** this.failures++, 30_000) * (0.5 + Math.random() / 2);
+    this.timer = setTimeout(() => void this.connect(), wait);
+  }
+
+  private stop(code: number, reason: string): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.waiting.length = 0;
+    this.done(this);
+    this.setState("closed");
+    this.each(this.closes, (h) => h(code, reason));
+  }
+
+  private receive(data: unknown): void {
+    let message: unknown;
+    if (typeof data === "string") {
+      try {
+        message = JSON.parse(data);
+      } catch {
+        message = undefined;
+      }
+    }
+    if (!message || typeof message !== "object" || typeof (message as { type?: unknown }).type !== "string") {
+      this.each(this.raw, (h) => h(data));
+      return;
+    }
+    const { type, data: body } = message as { type: string; data: unknown };
+    if (type.startsWith("presence.")) this.presenceChanged(type, body as Record<string, any>);
+    const set = this.handlers.get(type);
+    if (set) this.each(set, (h) => h(body));
+  }
+
+  private presenceChanged(type: string, data: Record<string, any>): void {
+    if (!data || typeof data.room !== "string") return;
+    const room: string = data.room;
+    let members = this.rooms.get(room);
+    if (type === "presence.state") {
+      members = new Map((data.members as PresenceMember[]).map((m) => [m.subject, { subject: m.subject, status: m.status, since: m.since }]));
+      this.rooms.set(room, members);
+    } else if (type === "presence.joined") {
+      if (!members) this.rooms.set(room, (members = new Map()));
+      members.set(data.subject, { subject: data.subject, status: data.status, since: data.since });
+    } else if (type === "presence.left") {
+      members?.delete(data.subject);
+    } else if (type === "presence.status") {
+      const member = members?.get(data.subject);
+      if (member) members!.set(data.subject, { ...member, status: data.status });
+    } else {
+      return;
+    }
+    if (members && members.size === 0 && type === "presence.left") this.rooms.delete(room);
+    const now = [...(this.rooms.get(room)?.values() ?? [])];
+    this.each(this.changes, (h) => h(room, now));
   }
 }
 
