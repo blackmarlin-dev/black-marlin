@@ -1746,6 +1746,98 @@ step "marlin add chat: a direct conversation, a message over the socket once, an
     || { echo "error: ChatModule doesn't import StorageModule for files" >&2; exit 1; }
 )
 
+step "marlin add firebase: a Firebase ID token signs in beside the app's own tokens, and App Check guards a route"
+(
+  cd agent-api
+  "$marlin" add firebase | has "FakeFirebase" \
+    || { echo "error: marlin add firebase didn't say how tests sign in" >&2; exit 1; }
+  grep -q "FirebaseModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: FirebaseModule isn't in AppModule's imports" >&2; exit 1; }
+  grep -q "^FIREBASE_PROJECT_ID=$" .env.example \
+    || { echo "error: marlin add firebase didn't name FIREBASE_PROJECT_ID in .env.example" >&2; exit 1; }
+  dir=src/main/java/com/example/agentapi/firebase
+  sed -i.bak 's/^@Module(exports = /@Module(controllers = WhoController.class, exports = /' "$dir/FirebaseModule.java" \
+    && rm -f "$dir/FirebaseModule.java.bak"
+  cat > "$dir/WhoController.java" <<'JAVA'
+package com.example.agentapi.firebase;
+
+import dev.blackmarlin.annotations.Authenticated;
+import dev.blackmarlin.annotations.Controller;
+import dev.blackmarlin.annotations.Get;
+import dev.blackmarlin.annotations.Post;
+import dev.blackmarlin.annotations.Public;
+import dev.blackmarlin.annotations.UseGuards;
+import dev.blackmarlin.core.access.CurrentUser;
+import dev.blackmarlin.core.access.Principal;
+import dev.blackmarlin.core.http.Context;
+import dev.blackmarlin.firebase.AppCheck;
+import dev.blackmarlin.firebase.FirebaseUser;
+
+@Controller("/who")
+public class WhoController {
+
+    @Authenticated
+    @Get
+    public String who(@CurrentUser Principal caller) {
+        return FirebaseUser.of(caller).map(FirebaseUser::uid).orElse("not firebase");
+    }
+
+    @Public
+    @UseGuards(AppCheck.class)
+    @Post("/app")
+    public String app(Context ctx) {
+        return AppCheck.app(ctx).orElseThrow();
+    }
+}
+JAVA
+  mkdir -p src/test/java/com/example/agentapi/firebase
+  cat > src/test/java/com/example/agentapi/firebase/WhoControllerTest.java <<'JAVA'
+package com.example.agentapi.firebase;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.firebase.AppCheck;
+import dev.blackmarlin.firebase.FakeFirebase;
+import dev.blackmarlin.firebase.FirebaseAuthenticator;
+import dev.blackmarlin.testing.TestApp;
+import dev.blackmarlin.testing.TestResponse;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class WhoControllerTest {
+
+    private static final FakeFirebase FIREBASE = FakeFirebase.project("demo-test", "1");
+
+    @Test
+    void aFirebaseIdTokenSignsInAndAppCheckGuardsTheRoute() {
+        try (TestApp app = TestApp.builder(AppModule.class)
+            .override(FirebaseAuthenticator.class, FIREBASE.authenticator().build())
+            .override(AppCheck.class, FIREBASE.appCheck()).start()) {
+            TestResponse who = app.client().withHeader("Authorization", "Bearer " + FIREBASE.idToken("uid-ada")).get("/who");
+            assertEquals(200, who.status(), who.body());
+            assertEquals("\"uid-ada\"", who.body());
+            assertEquals(401, app.client().post("/who/app", Map.of()).status());
+            TestResponse genuine = app.client().withHeader(AppCheck.HEADER, FIREBASE.appCheckToken("1:1:android:abc"))
+                .post("/who/app", Map.of());
+            assertEquals(200, genuine.status(), genuine.body());
+        }
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="aFirebaseIdTokenSignsInAndAppCheckGuardsTheRoute' build/test-results/test/*WhoControllerTest*.xml \
+    || { echo "error: WhoControllerTest didn't run" >&2; exit 1; }
+  # Back as marlin add firebase wrote it, so marlin remove firebase takes all of it out.
+  rm -f "$dir/WhoController.java" src/test/java/com/example/agentapi/firebase/WhoControllerTest.java
+  sed -i.bak 's/^@Module(controllers = WhoController.class, exports = /@Module(exports = /' "$dir/FirebaseModule.java" \
+    && rm -f "$dir/FirebaseModule.java.bak"
+  "$marlin" remove firebase >/dev/null
+  ! grep -q "FirebaseModule" src/main/java/com/example/agentapi/AppModule.java && [ ! -e "$dir" ] \
+    || { echo "error: marlin remove firebase left FirebaseModule behind" >&2; exit 1; }
+  ! grep -q "FIREBASE" .env.example || { echo "error: marlin remove firebase left .env.example's FIREBASE_ keys" >&2; exit 1; }
+)
+
 step "marlin add template: a jte page rendered from compiled templates, and a broken template failing the build"
 (
   cd agent-api
