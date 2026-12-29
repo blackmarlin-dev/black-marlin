@@ -30,6 +30,7 @@ final class SocketListener implements WsListener {
     private final SocketsFeature.Runtime runtime;
     private SocketExchange exchange;
     private Principal caller;
+    private dev.blackmarlin.core.tracing.TraceContext trace;
     private volatile Connection connection;
 
     SocketListener(SocketEndpoint endpoint, SocketsFeature.Runtime runtime) {
@@ -48,7 +49,11 @@ final class SocketListener implements WsListener {
         exchange = new SocketExchange(prologue.uriPath().rawPath(), query == null || query.isEmpty() ? null : query, all,
             handshake == null ? "" : handshake.remote());
         try {
-            caller = runtime.app().call(exchange, () -> runtime.admit(endpoint, Context.current()));
+            caller = runtime.app().call(exchange, () -> {
+                Context ctx = Context.current();
+                trace = ctx.trace();
+                return runtime.admit(endpoint, ctx);
+            });
         } catch (Exception e) {
             runtime.refused(headers.first(HeaderNames.create("Sec-WebSocket-Key")).orElse(""), e);
             throw new WsUpgradeException("Refused: " + e.getMessage());
@@ -61,7 +66,7 @@ final class SocketListener implements WsListener {
 
     @Override
     public void onOpen(WsSession session) {
-        Connection opened = new Connection(endpoint, runtime, exchange, caller, session);
+        Connection opened = new Connection(endpoint, runtime, exchange.traced(trace), caller, session);
         connection = opened;
         opened.start();
     }

@@ -63,6 +63,7 @@ public final class SocketEndpoint {
     private final String path;
     private final String source;
     private Middleware access;
+    private String accessSummary = "public";
     private final List<Guard> guards = new ArrayList<>();
     private final List<String> requiredQuery = new ArrayList<>();
     private final List<String> requiredHeaders = new ArrayList<>();
@@ -71,6 +72,8 @@ public final class SocketEndpoint {
     private CloseHandler onClose;
     private TextHandler onText;
     private BinaryHandler onBinary;
+    private List<String> statuses;
+    private final List<String> sends = new ArrayList<>();
 
     private SocketEndpoint(String path, String source) {
         this.path = Objects.requireNonNull(path);
@@ -85,6 +88,12 @@ public final class SocketEndpoint {
     /** The check run when a client connects; null for {@code @Public}. */
     public SocketEndpoint access(Middleware access) {
         this.access = access;
+        return this;
+    }
+
+    /** Who may connect, in words, such as {@code authenticated}: the wiring's comment, for the Dev UI. */
+    public SocketEndpoint accessSummary(String summary) {
+        this.accessSummary = Objects.requireNonNull(summary);
         return this;
     }
 
@@ -141,6 +150,23 @@ public final class SocketEndpoint {
         return this;
     }
 
+    /**
+     * Tracks who is in this socket's rooms ({@link Presence}).
+     *
+     * @param statuses the statuses a member may have, the first being where they start; none
+     *                 allows any status of up to 32 characters, starting at {@code online}
+     */
+    public SocketEndpoint presence(String... statuses) {
+        this.statuses = List.of(statuses);
+        return this;
+    }
+
+    /** The message types this socket sends ({@link Sends}), for the Dev UI. */
+    public SocketEndpoint sends(String... types) {
+        sends.addAll(List.of(types));
+        return this;
+    }
+
     public String path() {
         return path;
     }
@@ -151,6 +177,10 @@ public final class SocketEndpoint {
 
     public Middleware access() {
         return access;
+    }
+
+    public String accessSummary() {
+        return accessSummary;
     }
 
     public List<Guard> guards() {
@@ -177,6 +207,26 @@ public final class SocketEndpoint {
     /** The message types, in the order the class declares them. */
     public List<String> messageTypes() {
         return List.copyOf(messages.keySet());
+    }
+
+    /** Whether this socket tracks presence. */
+    public boolean presence() {
+        return statuses != null;
+    }
+
+    /** The statuses a member may have; empty for any. */
+    public List<String> statuses() {
+        return statuses == null ? List.of() : statuses;
+    }
+
+    /** The status a new member starts with. */
+    String defaultStatus() {
+        return statuses == null || statuses.isEmpty() ? "online" : statuses.getFirst();
+    }
+
+    /** The message types this socket sends, as {@link Sends} declares them. */
+    public List<String> sends() {
+        return List.copyOf(sends);
     }
 
     CloseHandler closeHandler() {

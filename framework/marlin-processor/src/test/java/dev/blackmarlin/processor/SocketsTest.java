@@ -205,4 +205,55 @@ class SocketsTest {
         chat("@OnText void text(String text) {}\n@OnMessage(\"say\") void say() {}").assertError("ChatSocket has both @OnText"
             + " and @OnMessage methods, but a text message goes to one of them.");
     }
+
+    @Test
+    void presenceAndSendsGoIntoTheWiringAndTheMetadata() {
+        Compilation c = chat("@Authenticated @Presence(statuses = {\"online\", \"away\"})"
+            + " @Sends(type = \"said\", data = Plain.class) @Sends(type = \"cleared\") @Socket(\"/chat\")", """
+            @OnOpen void joined(SocketSession session, @Query("room") String room, @Query("since") Optional<String> since) {}
+            @OnMessage("say") void say(SocketSession session, Say say) {}
+            @Roles("ADMIN") @OnMessage("clear") void clear() {}
+            """);
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains(".accessSummary(\"signed in\")"), wiring);
+        assertTrue(wiring.contains(".presence(\"online\", \"away\")"), wiring);
+        assertTrue(wiring.contains(".sends(\"said\", \"cleared\")"), wiring);
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"sockets\": [{\"path\":\"/chat\",\"class\":\"shop.ChatSocket\",\"module\":\"shop.AppModule\""),
+            metadata);
+        assertTrue(metadata.contains("\"query\":[{\"name\":\"room\",\"required\":true},{\"name\":\"since\",\"required\":false}]"),
+            metadata);
+        assertTrue(metadata.contains("{\"type\":\"say\",\"data\":\"shop.Say\",\"access\":null,\"handler\":\"shop.ChatSocket#say\"}"),
+            metadata);
+        assertTrue(metadata.contains("\"sends\":[{\"type\":\"said\",\"data\":\"shop.Plain\"},{\"type\":\"cleared\",\"data\":null}]"),
+            metadata);
+        assertTrue(metadata.contains("\"presence\":{\"statuses\":[\"online\",\"away\"]}"), metadata);
+        assertTrue(metadata.contains("\"shop.Say\":"), metadata);
+        assertTrue(metadata.contains("\"shop.Plain\":"), metadata);
+    }
+
+    @Test
+    void presenceTypesAreMarlins() {
+        chat("@OnMessage(\"presence.joined\") void a() {}").assertError("@OnMessage(\"presence.joined\") on ChatSocket.a uses"
+            + " a presence.* type, which Marlin keeps for presence (ADR 0096). Name the message type differently, such as"
+            + " @OnMessage(\"joined\").");
+        chat("@Authenticated @Sends(type = \"presence.left\") @Socket(\"/chat\")", "").assertError("@Sends(type ="
+            + " \"presence.left\") on ChatSocket is a type Marlin sends itself.");
+        chat("@Authenticated @Sends(type = \"said\") @Sends(type = \"said\") @Socket(\"/chat\")", "")
+            .assertError("@Sends(type = \"said\") on ChatSocket is listed twice.");
+        chat("@Authenticated @Sends(type = \"said\", data = List.class) @Socket(\"/chat\")", "")
+            .assertError("@Sends(type = \"said\", data = List.class) on ChatSocket names a class that isn't a record.");
+    }
+
+    @Test
+    void presenceNeedsEnvelopesAndDistinctStatuses() {
+        chat("@Authenticated @Presence @Socket(\"/chat\")", "@OnText void text(String text) {}").assertError("ChatSocket"
+            + " has @Presence and @OnText, but presence needs JSON envelopes");
+        chat("@Authenticated @Presence(statuses = {\"away\", \"away\"}) @Socket(\"/chat\")", "").assertError("@Presence"
+            + "(statuses) on ChatSocket has \"away\" twice. Use distinct statuses of 1 to 32 characters");
+        compile("Chat", "@Presence public class Chat {}").assertError("@Presence on Chat only works on a @Socket class.");
+        compile("Chat", "@Sends(type = \"said\") public class Chat {}").assertError("@Sends on Chat only works on a @Socket"
+            + " class.");
+    }
 }

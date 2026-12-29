@@ -14,6 +14,8 @@ import dev.blackmarlin.core.spi.Feature;
 import dev.blackmarlin.core.spi.Refusals;
 import io.helidon.webserver.websocket.WsRouting;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,8 +53,10 @@ public final class SocketsFeature implements Feature {
         SocketLimits limits = SocketLimits.from(app.config());
         boolean expose = app.config().hasProfile("dev") || app.config().hasProfile("test");
         List<String> origins = app.config().getList("marlin.cors.origins");
+        boolean dev = app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"));
         Runtime runtime = new Runtime(app, Sockets.of(app.container()), limits, expose, new SocketTickets(limits.ticketLifetime()),
-            Cors.fromConfig(app.config()), origins.contains("*"), new ConcurrentHashMap<>());
+            Cors.fromConfig(app.config()), origins.contains("*"), new ConcurrentHashMap<>(), new SocketLog(dev));
+        runtime.sockets().presence().configure(limits.presenceGrace(), limits.pingInterval());
         WsRouting.Builder routing = WsRouting.builder();
         for (SocketEndpoint endpoint : endpoints) {
             String path = Route.normalize(app.globalPrefix(), endpoint.path());
@@ -61,6 +65,11 @@ public final class SocketsFeature implements Feature {
             app.internalRoute(HttpMethod.GET, path, ctx -> runtime.answerHttp(ctx, path), endpoint.source());
         }
         app.internalRoute(HttpMethod.POST, TICKET_PATH, runtime::ticket, "marlin-sockets#ticket");
+        if (dev) {
+            // The Dev UI's sockets section: what's open on this instance, and the last messages.
+            app.internalRoute(HttpMethod.GET, "/_marlin/api/sockets", ctx -> ctx.json(describe(app, endpoints, runtime)),
+                "marlin-sockets#dev");
+        }
         app.protocol(new SocketProtocol(routing, limits.maxMessageSize()));
 
         ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -77,6 +86,11 @@ public final class SocketsFeature implements Feature {
                     LOG.log(System.Logger.Level.WARNING, "Checking a connection to " + connection.path() + " failed", e);
                 }
             }
+            try {
+                runtime.sockets().presence().tick(now);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "Updating presence failed", e);
+            }
         }, 1, 1, TimeUnit.SECONDS));
         // As shutdown starts, so clients reconnect to another instance while this one drains.
         app.onShutdown("sockets", () -> {
@@ -90,14 +104,65 @@ public final class SocketsFeature implements Feature {
                 connection.awaitCloseSent(deadline - System.nanoTime());
             }
             ticker.shutdownNow();
+            runtime.sockets().presence().shutdown();
         });
         LOG.log(System.Logger.Level.DEBUG, "WebSockets: " + endpoints.stream().map(SocketEndpoint::path)
             .collect(Collectors.joining(", ")));
     }
 
+    /** {@code /_marlin/api/sockets}: the sockets, this instance's connections and rooms, and the last messages. */
+    private static Map<String, Object> describe(MarlinApp app, List<SocketEndpoint> endpoints, Runtime runtime) {
+        List<Map<String, Object>> sockets = new ArrayList<>();
+        for (SocketEndpoint endpoint : endpoints) {
+            Map<String, Object> s = new LinkedHashMap<>();
+            s.put("path", Route.normalize(app.globalPrefix(), endpoint.path()));
+            s.put("source", endpoint.source());
+            s.put("access", endpoint.accessSummary());
+            s.put("messages", endpoint.messageTypes());
+            s.put("sends", endpoint.sends());
+            s.put("presence", endpoint.presence() ? Map.of("statuses", endpoint.statuses()) : null);
+            sockets.add(s);
+        }
+        List<Map<String, Object>> connections = new ArrayList<>();
+        for (Connection c : runtime.sockets().connections()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", c.id());
+            m.put("path", c.path());
+            m.put("subject", c.caller().map(Principal::subject).orElse(null));
+            m.put("rooms", c.rooms().stream().sorted().toList());
+            m.put("openedAt", c.openedAt().toString());
+            m.put("received", c.received());
+            m.put("sent", c.sent());
+            m.put("queued", c.queued());
+            connections.add(m);
+        }
+        connections.sort(java.util.Comparator.comparing(m -> (String) m.get("openedAt")));
+        Map<String, List<Sockets.Member>> members = runtime.sockets().presence().rooms();
+        Map<String, Integer> sizes = runtime.sockets().roomSizes();
+        java.util.Set<String> names = new java.util.TreeSet<>(members.keySet());
+        sizes.keySet().stream().filter(r -> !r.startsWith(Sockets.USER_ROOM)).forEach(names::add);
+        List<Map<String, Object>> rooms = new ArrayList<>();
+        for (String name : names) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", name);
+            m.put("connections", sizes.getOrDefault(name, 0));
+            List<Sockets.Member> in = members.get(name);
+            m.put("members", in == null ? null : in.stream().map(member -> Map.of("subject", member.subject(),
+                "status", member.status(), "since", member.since().toString(), "connections", member.connections())).toList());
+            rooms.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sockets", sockets);
+        out.put("connections", connections);
+        out.put("rooms", rooms);
+        out.put("messages", runtime.log().recent());
+        out.put("kept", SocketLog.KEPT);
+        return out;
+    }
+
     /** What every connection shares. */
     record Runtime(MarlinApp app, Sockets sockets, SocketLimits limits, boolean expose, SocketTickets tickets,
-                   Optional<Cors> cors, boolean anyOrigin, Map<String, Refusal> refusals) {
+                   Optional<Cors> cors, boolean anyOrigin, Map<String, Refusal> refusals, SocketLog log) {
 
         /**
          * The checks a client passes to connect, run as a request: the origin, the parameters

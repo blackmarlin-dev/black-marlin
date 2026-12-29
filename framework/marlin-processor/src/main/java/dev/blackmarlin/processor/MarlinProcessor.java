@@ -67,7 +67,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.grpc.GrpcService",
     "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.sockets.Socket", "dev.blackmarlin.sockets.OnOpen",
     "dev.blackmarlin.sockets.OnMessage", "dev.blackmarlin.sockets.OnClose", "dev.blackmarlin.sockets.OnText",
-    "dev.blackmarlin.sockets.OnBinary", "dev.blackmarlin.annotations.ErrorStatus",
+    "dev.blackmarlin.sockets.OnBinary", "dev.blackmarlin.sockets.Presence", "dev.blackmarlin.sockets.Sends",
+    "dev.blackmarlin.sockets.Sends.List", "dev.blackmarlin.annotations.ErrorStatus",
     "dev.blackmarlin.annotations.NotRetryable"})
 @SupportedOptions({SchemaCheck.SCHEMA_OPTION, SchemaCheck.MIGRATIONS_OPTION, SchemaCheck.SYNC_OPTION,
     SchemaCheck.DRAFT_OPTION})
@@ -309,6 +310,8 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Map<String, GrpcServices.Service> grpcChecked = new HashMap<>();
     private final Set<String> grpcFailed = new HashSet<>();
     private final Map<String, String> grpcJson = new LinkedHashMap<>();
+    /** Each {@code @Socket} class for marlin-metadata.json's {@code sockets}, by path (ADR 0069). */
+    private final Map<String, String> socketJson = new LinkedHashMap<>();
     /** {@code @GrpcClient} providers for the metadata, by module and method. */
     private final Map<String, String> grpcClientsJson = new LinkedHashMap<>();
     private final Set<String> transactionalProviders = new HashSet<>();
@@ -979,6 +982,19 @@ public final class MarlinProcessor extends AbstractProcessor {
         if (socketAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(socketAnnotation)) {
                 seenControllers.put(qualified(element), element);
+            }
+        }
+        for (String onClass : List.of(SocketClasses.PRESENCE, SocketClasses.SENDS, SocketClasses.SENDS_LIST)) {
+            TypeElement classAnnotation = processingEnv.getElementUtils().getTypeElement(onClass);
+            if (classAnnotation == null) {
+                continue;
+            }
+            for (Element element : round.getElementsAnnotatedWith(classAnnotation)) {
+                if (!SocketClasses.isSocket(element)) {
+                    String shown = onClass.equals(SocketClasses.PRESENCE) ? "Presence" : "Sends";
+                    error(element, "@" + shown + " on " + element.getSimpleName() + " only works on a @Socket class. Add"
+                        + " @Socket(\"/path\") to " + element.getSimpleName() + ", or remove @" + shown + ".");
+                }
             }
         }
         for (String handler : SocketClasses.HANDLERS) {
@@ -2844,6 +2860,64 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + " have. Use roles or permissions, or check the caller in a guard.");
                 return null;
             }
+            List<String> statuses = null;
+            AnnotationMirror presence = annotation(controller, SocketClasses.PRESENCE);
+            if (presence != null) {
+                statuses = new ArrayList<>();
+                Object raw = value(presence, "statuses").getValue();
+                for (Object item : raw instanceof List<?> list ? list : List.of()) {
+                    String status = String.valueOf(item instanceof AnnotationValue av ? av.getValue() : item);
+                    if (status.isBlank() || status.length() > 32 || statuses.contains(status)) {
+                        fail(controller, "@Presence(statuses) on " + simpleName + " has " + (statuses.contains(status)
+                            ? q(status) + " twice" : "the status " + q(status)) + ". Use distinct statuses of 1 to 32"
+                            + " characters, such as {\"online\", \"away\", \"busy\"}.");
+                        return null;
+                    }
+                    statuses.add(status);
+                }
+            }
+            List<String> sendsJson = new ArrayList<>();
+            List<String> sendsTypes = new ArrayList<>();
+            List<AnnotationMirror> sends = new ArrayList<>();
+            if (annotation(controller, SocketClasses.SENDS) != null) {
+                sends.add(annotation(controller, SocketClasses.SENDS));
+            }
+            AnnotationMirror sendsList = annotation(controller, SocketClasses.SENDS_LIST);
+            if (sendsList != null && value(sendsList, "value").getValue() instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item instanceof AnnotationValue av && av.getValue() instanceof AnnotationMirror m) {
+                        sends.add(m);
+                    }
+                }
+            }
+            for (AnnotationMirror one : sends) {
+                String type = string(one, "type");
+                if (type.isBlank() || type.equals("error") || type.startsWith("presence.") || sendsTypes.contains(type)) {
+                    fail(controller, "@Sends(type = " + q(type) + ") on " + simpleName + (type.isBlank() ? " has no type"
+                        : sendsTypes.contains(type) ? " is listed twice" : " is a type Marlin sends itself")
+                        + ". Name each message type the socket sends once, such as @Sends(type = \"said\", data = Said.class).");
+                    return null;
+                }
+                sendsTypes.add(type);
+                Object raw = value(one, "data").getValue();
+                String dataName = null;
+                if (raw instanceof DeclaredType declared && !((TypeElement) declared.asElement()).getQualifiedName()
+                    .contentEquals("java.lang.Void")) {
+                    TypeElement dataClass = (TypeElement) declared.asElement();
+                    if (dataClass.getKind() != ElementKind.RECORD && !dataClass.getQualifiedName().contentEquals("java.lang.String")
+                        || !dataClass.getTypeParameters().isEmpty()) {
+                        fail(controller, "@Sends(type = " + q(type) + ", data = " + dataClass.getSimpleName() + ".class) on "
+                            + simpleName + " names a class that isn't a record. Send a record, so clients get its fields.");
+                        return null;
+                    }
+                    dataName = dataClass.getQualifiedName().toString();
+                    collectSchema(declared);
+                }
+                sendsJson.add("{\"type\":" + q(type) + ",\"data\":" + (dataName == null ? "null" : q(dataName)) + "}");
+            }
+            List<String> messageJson = new ArrayList<>();
+            List<String> queryJson = new ArrayList<>();
+            List<String> headerJson = new ArrayList<>();
             Set<String> taken = new HashSet<>(usedVars);
             taken.addAll(packageRoots);
             taken.addAll(fieldNames);
@@ -2859,7 +2933,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + "        dev.blackmarlin.sockets.SocketEndpoints.of(" + containerVar
                 + ").add(dev.blackmarlin.sockets.SocketEndpoint.at(" + q(path) + ", " + q(source) + ")");
             if (!access.isPublic()) {
-                code.append("\n            .access(").append(appVar).append(".access(").append(access.ruleExpression()).append("))");
+                code.append("\n            .access(").append(appVar).append(".access(").append(access.ruleExpression()).append("))")
+                    .append("\n            .accessSummary(").append(q(access.summary())).append(")");
             }
             List<String> guardExprs = uses(controller, "UseGuards", GUARD, "Guard", provided, external);
             if (!guardExprs.isEmpty()) {
@@ -2943,6 +3018,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                         fine = false;
                         continue;
                     }
+                    if (type.startsWith("presence.")) {
+                        fail(method, "@OnMessage(" + q(type) + ") on " + where + " uses a presence.* type, which Marlin keeps"
+                            + " for presence (ADR 0096). Name the message type differently, such as @OnMessage(\""
+                            + type.substring("presence.".length()).replace('.', '-') + "\").");
+                        fine = false;
+                        continue;
+                    }
                     ExecutableElement other = types.putIfAbsent(type, method);
                     if (other != null) {
                         fail(method, simpleName + " takes " + q(type) + " messages in both " + other.getSimpleName() + " and "
@@ -2986,6 +3068,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                         }
                         String read = session + "." + (query != null ? "query" : "header") + "(" + q(bound) + ")";
                         args.add(optional ? read : read + ".orElseThrow()");
+                        (query != null ? queryJson : headerJson).add("{\"name\":" + q(bound) + ",\"required\":" + !optional
+                            + "}");
                         if (!optional) {
                             required.add((query != null ? "Query" : "Header") + ":" + bound);
                         }
@@ -3029,6 +3113,13 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
                 String invoke = node.var() + "." + method.getSimpleName() + "(" + String.join(", ", args) + ")";
                 String handler = source + "#" + method.getSimpleName();
+                if (type != null) {
+                    if (dataType != null) {
+                        collectSchema(processingEnv.getElementUtils().getTypeElement(dataType).asType());
+                    }
+                    messageJson.add("{\"type\":" + q(type) + ",\"data\":" + (dataType == null ? "null" : q(dataType))
+                        + ",\"access\":" + (own == null ? "null" : own.json()) + ",\"handler\":" + q(handler) + "}");
+                }
                 handlers.add(switch (simple(kind)) {
                     case "OnOpen" -> "\n            .onOpen(" + session + " -> " + invoke + ")";
                     case "OnMessage" -> "\n            .onMessage(" + q(type) + ", " + (dataType == null ? "null" : dataType + ".class")
@@ -3045,8 +3136,28 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + " protocol of your own.");
                 fine = false;
             }
+            if (statuses != null && once.containsKey(SocketClasses.ON_TEXT)) {
+                fail(once.get(SocketClasses.ON_TEXT), simpleName + " has @Presence and @OnText, but presence needs JSON"
+                    + " envelopes, since clients send {\"type\": \"presence.status\", ...}. Use @OnMessage methods, or"
+                    + " remove @Presence.");
+                fine = false;
+            }
             if (!fine) {
                 return null;
+            }
+            socketJson.put(path, "{\"path\":" + q(path) + ",\"class\":" + q(source)
+                + ",\"module\":" + q(module.getQualifiedName().toString()) + ",\"access\":" + access.json()
+                + ",\"query\":[" + String.join(",", queryJson) + "],\"headers\":[" + String.join(",", headerJson) + "]"
+                + ",\"messages\":[" + String.join(",", messageJson) + "],\"sends\":[" + String.join(",", sendsJson) + "]"
+                + ",\"text\":" + once.containsKey(SocketClasses.ON_TEXT) + ",\"binary\":" + once.containsKey(SocketClasses.ON_BINARY)
+                + ",\"presence\":" + (statuses == null ? "null" : "{\"statuses\":" + qList(statuses) + "}") + "}");
+            if (statuses != null) {
+                code.append("\n            .presence(").append(String.join(", ", statuses.stream().map(MarlinProcessor::q).toList()))
+                    .append(")");
+            }
+            if (!sendsTypes.isEmpty()) {
+                code.append("\n            .sends(").append(String.join(", ", sendsTypes.stream().map(MarlinProcessor::q).toList()))
+                    .append(")");
             }
             List<String> queries = required.stream().filter(r -> r.startsWith("Query:")).map(r -> q(r.substring(6))).toList();
             List<String> headers = required.stream().filter(r -> r.startsWith("Header:")).map(r -> q(r.substring(7))).toList();
@@ -4034,7 +4145,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"appEvents\": [" + String.join(",", appEventJson.entrySet().stream().map(e -> "{\"type\":" + q(e.getKey())
                         + ",\"listeners\":[" + String.join(",", e.getValue().values()) + "]}").toList()) + "],\n"
                     + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "], \"clients\": ["
-                    + String.join(",", grpcClientsJson.values()) + "]}";
+                    + String.join(",", grpcClientsJson.values()) + "]},\n"
+                    + "  \"sockets\": [" + String.join(",", socketJson.values()) + "]";
             writeResource("META-INF/marlin/marlin-metadata.json",
                 body + ",\n  \"libraries\": [" + String.join(",\n", libraryMetadata()) + "]\n}\n");
             // A copy without the libraries, for apps compiled against this one as a library: they find it

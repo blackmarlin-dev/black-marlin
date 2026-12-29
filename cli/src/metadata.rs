@@ -1,8 +1,9 @@
 //! `marlin routes`, `graph` and `explain`, read from the `marlin-metadata.json` the annotation
 //! processor writes at compile time. Nothing has to be running. `marlin g test` (testgen.rs) reads
 //! the same file: routes, `schemas`, `enums` and `services`. `marlin ts-client` (tsclient.rs) reads
-//! routes, `schemas` (with each field's `checks`, its constraints as written), `enums` and `unions`
-//! (each sealed interface with the records it permits).
+//! routes, `schemas` (with each field's `checks`, its constraints as written), `enums`, `unions`
+//! (each sealed interface with the records it permits) and `sockets` (each `@Socket` class with its
+//! query values, the messages it takes and sends, and its presence statuses).
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -65,7 +66,7 @@ pub fn load(project: &Project) -> Result<Metadata> {
 pub fn with_libraries(mut value: Value) -> Value {
     let Some(libraries) = value.get("libraries").and_then(Value::as_array).cloned() else { return value };
     for library in &libraries {
-        for key in ["modules", "routes", "groups", "config", "clients", "events", "appEvents"] {
+        for key in ["modules", "routes", "groups", "config", "clients", "events", "appEvents", "sockets"] {
             merge_list(&mut value, &[key], library.get(key));
         }
         for key in ["services", "clients"] {
@@ -709,10 +710,32 @@ pub fn routes(project: &Project) -> Result<Output> {
             String::new(),
         ]);
     }
+    // WebSockets (ADR 0069) are under the prefix, like routes.
+    let mut sockets = Vec::new();
+    for s in m.value["sockets"].as_array().cloned().unwrap_or_default() {
+        let path = format!("{prefix}{}", s["path"].as_str().unwrap_or_default());
+        rows.push(vec![
+            "WS".to_string(),
+            path.clone(),
+            access_summary(&s),
+            simple(s["class"].as_str().unwrap_or_default()).to_string(),
+            String::new(),
+            String::new(),
+            socket_body(&s),
+            String::new(),
+            String::new(),
+        ]);
+        let mut entry = s.clone();
+        entry["path"] = json!(path);
+        sockets.push(entry);
+    }
     if rows.is_empty() {
         let mut text = "No routes. Add a @Controller to a module's controllers.\n".to_string();
         text.push_str(stale_note(&m));
-        return Ok(Output::new(json!({ "routes": out, "rpcs": rpcs, "globalPrefix": prefix, "stale": m.stale }), text));
+        return Ok(Output::new(
+            json!({ "routes": out, "rpcs": rpcs, "sockets": sockets, "globalPrefix": prefix, "stale": m.stale }),
+            text,
+        ));
     }
     // The interceptors and body columns only appear when some route has them.
     let mut columns: Vec<(usize, &str)> = vec![(0, "METHOD"), (1, "PATH"), (2, "ACCESS"), (3, "HANDLER"), (4, "GUARDS")];
@@ -741,7 +764,30 @@ pub fn routes(project: &Project) -> Result<Output> {
         text.push_str(&line(columns.iter().map(|(i, _)| row[*i].as_str()).collect()));
     }
     text.push_str(stale_note(&m));
-    Ok(Output::new(json!({ "routes": out, "rpcs": rpcs, "globalPrefix": prefix, "stale": m.stale }), text))
+    Ok(Output::new(json!({ "routes": out, "rpcs": rpcs, "sockets": sockets, "globalPrefix": prefix, "stale": m.stale }), text))
+}
+
+/// What a socket takes and sends, for the BODY column: `say, kick -> said`, with `presence`
+/// when it tracks who's in its rooms (ADR 0096), or `text` and `binary` for raw frames.
+fn socket_body(socket: &Value) -> String {
+    let types = |key: &str| -> Vec<String> {
+        socket[key].as_array().into_iter().flatten().filter_map(|m| m["type"].as_str().map(str::to_string)).collect()
+    };
+    let mut taken = types("messages");
+    for raw in ["text", "binary"] {
+        if socket[raw] == true {
+            taken.push(raw.to_string());
+        }
+    }
+    let sent = types("sends");
+    let mut body = if taken.is_empty() { "-".to_string() } else { taken.join(", ") };
+    if !sent.is_empty() {
+        body = format!("{body} -> {}", sent.join(", "));
+    }
+    if socket["presence"].is_object() {
+        body.push_str(" (presence)");
+    }
+    body
 }
 
 /// The statuses a `Response<T>` route lists on `@Status` when it can answer more than one
@@ -1449,6 +1495,19 @@ mod tests {
         assert_eq!(route_body(&json!({ "body": "shop.Old" })), "JSON Old", "metadata from before forms");
         assert_eq!(route_body(&json!({ "body": null })), "");
         assert_eq!(route_body(&json!({ "body": null, "events": true })), "-> event stream");
+    }
+
+    #[test]
+    fn a_socket_lists_what_it_takes_and_sends() {
+        let socket = json!({
+            "path": "/chat", "class": "shop.ChatSocket", "access": { "public": false },
+            "messages": [{ "type": "say" }, { "type": "kick" }], "sends": [{ "type": "said" }],
+            "text": false, "binary": false, "presence": { "statuses": [] }
+        });
+        assert_eq!(socket_body(&socket), "say, kick -> said (presence)");
+        let raw = json!({ "messages": [], "sends": [], "text": true, "binary": true, "presence": null });
+        assert_eq!(socket_body(&raw), "text, binary");
+        assert_eq!(socket_body(&json!({ "messages": [], "presence": { "statuses": [] } })), "- (presence)");
     }
 
     #[test]

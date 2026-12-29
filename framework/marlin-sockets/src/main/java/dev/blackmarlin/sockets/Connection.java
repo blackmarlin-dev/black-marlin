@@ -81,6 +81,9 @@ final class Connection implements SocketSession {
     private ByteArrayOutputStream binary;
     private long windowStart = System.nanoTime();
     private int windowCount;
+    private final Instant openedAt = Instant.now();
+    private final java.util.concurrent.atomic.AtomicLong received = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
 
     Connection(SocketEndpoint endpoint, SocketsFeature.Runtime runtime, SocketExchange exchange, Principal caller, WsSession ws) {
         this.endpoint = endpoint;
@@ -176,6 +179,62 @@ final class Connection implements SocketSession {
     }
 
     @Override
+    public void status(String status) {
+        if (!endpoint.presence()) {
+            throw new IllegalStateException(endpoint.source() + " doesn't track presence, so a connection has no status."
+                + " Put @Presence on the socket.");
+        }
+        if (caller == null) {
+            throw new IllegalStateException("Nobody signed in on this connection to " + path() + ", and presence tracks"
+                + " accounts. Check session.caller() first.");
+        }
+        String problem = statusProblem(status);
+        if (problem != null) {
+            throw new IllegalArgumentException(problem);
+        }
+        runtime.sockets().presence().status(this, status);
+    }
+
+    /** Why {@code status} isn't allowed, or null when it is. */
+    private String statusProblem(String status) {
+        List<String> allowed = endpoint.statuses();
+        if (!allowed.isEmpty()) {
+            return status != null && allowed.contains(status) ? null : "A status on " + path() + " is one of "
+                + String.join(", ", allowed) + ", not " + (status == null ? "nothing" : "\"" + status + "\"") + ".";
+        }
+        if (status == null || status.isBlank() || status.length() > 32) {
+            return "A status is 1 to 32 characters, such as \"away\".";
+        }
+        return null;
+    }
+
+    /** The socket this connection is to. */
+    SocketEndpoint endpoint() {
+        return endpoint;
+    }
+
+    /** Whether presence tracks this connection: a signed-in caller on a {@link Presence} socket. */
+    boolean tracked() {
+        return caller != null && endpoint.presence();
+    }
+
+    Instant openedAt() {
+        return openedAt;
+    }
+
+    long received() {
+        return received.get();
+    }
+
+    long sent() {
+        return sent.get();
+    }
+
+    int queued() {
+        return outbox.size();
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     public <T> T attribute(String name) {
         return (T) attributes.get(name);
@@ -220,6 +279,9 @@ final class Connection implements SocketSession {
     /** Runs once the client is connected: starts the writer, joins the caller's room, runs {@code @OnOpen}. */
     void start() {
         runtime.sockets().opened(this);
+        if (tracked()) {
+            runtime.sockets().presence().opened(this);
+        }
         if (caller != null) {
             rooms.add(Sockets.USER_ROOM + caller.subject());
             runtime.sockets().joined(this, Sockets.USER_ROOM + caller.subject());
@@ -280,6 +342,8 @@ final class Connection implements SocketSession {
             binary = null;
             if (counted()) {
                 lastActivity = System.nanoTime();
+                received.incrementAndGet();
+                runtime.log().binary(this, "in", message.length);
                 try {
                     run(() -> endpoint.binaryHandler().handle(this, message));
                 } catch (Exception e) {
@@ -370,6 +434,8 @@ final class Connection implements SocketSession {
 
     private void handleText(String message) {
         lastActivity = System.nanoTime();
+        received.incrementAndGet();
+        runtime.log().text(this, "in", message);
         SocketEndpoint.TextHandler onText = endpoint.textHandler();
         if (onText != null) {
             try {
@@ -379,21 +445,26 @@ final class Connection implements SocketSession {
             }
             return;
         }
-        if (endpoint.messageTypes().isEmpty()) {
+        if (endpoint.messageTypes().isEmpty() && !endpoint.presence()) {
             closeWith(CloseReason.UNSUPPORTED, "This socket takes binary messages");
             return;
         }
+        String example = endpoint.messageTypes().isEmpty() ? "presence.status" : endpoint.messageTypes().getFirst();
         Object parsed;
         try {
             parsed = Json.parse(message);
         } catch (JsonException e) {
             replyError(null, HttpStatusException.badRequest("A message must be JSON, such as {\"type\": \""
-                + endpoint.messageTypes().getFirst() + "\", \"data\": {...}}."));
+                + example + "\", \"data\": {...}}."));
             return;
         }
         if (!(parsed instanceof Map<?, ?> envelope) || !(envelope.get("type") instanceof String type) || type.isBlank()) {
             replyError(null, HttpStatusException.badRequest("A message needs a type, such as {\"type\": \""
-                + endpoint.messageTypes().getFirst() + "\", \"data\": {...}}."));
+                + example + "\", \"data\": {...}}."));
+            return;
+        }
+        if (type.startsWith("presence.") && endpoint.presence()) {
+            presenceMessage(type, envelope.get("data"));
             return;
         }
         SocketEndpoint.Message<?> handler = endpoint.message(type);
@@ -407,6 +478,27 @@ final class Connection implements SocketSession {
         } catch (Exception e) {
             replyError(type, e);
         }
+    }
+
+    /** A {@code presence.*} message, which Marlin answers itself. */
+    private void presenceMessage(String type, Object data) {
+        if (!type.equals("presence.status")) {
+            replyError(type, new HttpStatusException(404, "Clients send presence.status; Marlin sends the other presence"
+                + " messages."));
+            return;
+        }
+        if (caller == null) {
+            replyError(type, HttpStatusException.unauthorized("Sign in to have a status: presence tracks accounts."));
+            return;
+        }
+        Object status = data instanceof Map<?, ?> m ? m.get("status") : null;
+        String problem = status instanceof String s ? statusProblem(s) : "A presence.status message is {\"type\":"
+            + " \"presence.status\", \"data\": {\"status\": \"away\"}}.";
+        if (problem != null) {
+            replyError(type, HttpStatusException.badRequest(problem));
+            return;
+        }
+        runtime.sockets().presence().status(this, (String) status);
     }
 
     private <T> void invoke(SocketEndpoint.Message<T> message, Object data) throws Exception {
@@ -523,8 +615,16 @@ final class Connection implements SocketSession {
             while (!finished.get()) {
                 Out out = outbox.take();
                 switch (out) {
-                    case Text(String t) -> ws.send(t, true);
-                    case Binary(byte[] bytes) -> ws.send(BufferData.create(bytes), true);
+                    case Text(String t) -> {
+                        ws.send(t, true);
+                        sent.incrementAndGet();
+                        runtime.log().text(this, "out", t);
+                    }
+                    case Binary(byte[] bytes) -> {
+                        ws.send(BufferData.create(bytes), true);
+                        sent.incrementAndGet();
+                        runtime.log().binary(this, "out", bytes.length);
+                    }
                     case Ping() -> ws.ping(BufferData.empty());
                     case Close(int code, String reason) -> {
                         try {

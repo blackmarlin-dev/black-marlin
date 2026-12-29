@@ -14,6 +14,9 @@ final class SocketClasses {
     static final String ON_TEXT = P + "OnText";
     static final String ON_BINARY = P + "OnBinary";
     static final List<String> HANDLERS = List.of(ON_OPEN, ON_MESSAGE, ON_CLOSE, ON_TEXT, ON_BINARY);
+    static final String PRESENCE = P + "Presence";
+    static final String SENDS = P + "Sends";
+    static final String SENDS_LIST = P + "Sends.List";
     static final String SESSION = P + "SocketSession";
     static final String CLOSE_REASON = P + "CloseReason";
     /** Created on first use from the container; socket classes and providers inject it to send to rooms. */
