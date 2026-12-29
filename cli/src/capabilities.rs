@@ -190,6 +190,21 @@ const CAPABILITIES: &[Capability] = &[
                the TypeScript client) and, for admins, the rules and PUT and DELETE /flags/{name} for flags in marlin_flags.",
     },
     Capability {
+        name: "chat",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-chat\")"],
+        build_block: "",
+        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n",
+        test_config: "",
+        env: "",
+        note: "chat/ChatModule provides Chat. ChatSocket at /chat takes send, delivered, read, typing and join messages and \
+               sends message.sent, message.new, the ticks (message.delivered and message.read) and chat.typing, with presence \
+               in each conversation's room. ChatController under /chat serves conversations, members, history, receipts and \
+               GET /chat/sync, which catches up a client that was offline. Groups have one owner, any number of admins and \
+               members. Decide in ChatController who may talk to whom. `marlin ts-client` types both: api.chat and \
+               api.sockets.chat.",
+    },
+    Capability {
         name: "money",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-money\")"],
@@ -659,6 +674,15 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if (name == "webhooks" || name == "flags") && !build.contains("// marlin:security") {
         bail!("{name} writes admin routes (@Roles(\"admin\")) that need a signed-in caller. Run `marlin add security` first, then `marlin add {name}`.");
     }
+    if name == "chat" && !build.contains("// marlin:postgres") {
+        bail!("chat keeps conversations and messages in the database. Run `marlin add postgres` first, then `marlin add chat`.");
+    }
+    if name == "chat" && !build.contains("// marlin:security") {
+        bail!("chat needs signed-in callers: every message has a sender. Run `marlin add security` first, then `marlin add chat`.");
+    }
+    if name == "chat" && !build.contains("// marlin:websockets") {
+        bail!("chat sends messages live over a WebSocket. Run `marlin add websockets` first, then `marlin add chat`.");
+    }
     if name == "mfa" && !build.contains("// marlin:accounts") {
         bail!("second factors protect marlin-accounts sign-in. Run `marlin add accounts` first, then `marlin add mfa`.");
     }
@@ -844,6 +868,9 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "flags" {
         writes.extend(flags_files(project)?);
+    }
+    if name == "chat" {
+        writes.extend(chat_files(project)?);
     }
     if name == "audit" {
         writes.extend(audit_files(project)?);
@@ -1464,6 +1491,48 @@ fn flags_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "FlagsModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// The migration with the chat tables, `chat/ChatModule`, ChatSocket, ChatController and its test.
+/// ChatModule imports the module that provides Db, and is registered in AppModule's imports.
+fn chat_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
+    let mut writes = Vec::new();
+    migration_once(project, "marlin_chat", crate::templates::CHAT_MIGRATION, &mut writes);
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    let values = [("basePkg", project.base_package.as_str())];
+    let module_fqn = match existing_class(project, "ChatModule") {
+        Some(existing) => class_fqn(&existing, "ChatModule"),
+        None => {
+            let (dir, pkg) = placed(project, "chat", Role::Controller);
+            let module_pkg = format!("{}.chat", project.base_package);
+            let (db_module, db_import) = database_module(project, &mut writes);
+            let mut source = crate::templates::fill(crate::templates::CHAT_MODULE, &values)
+                .replace("{{dbModuleImport}}\n", &db_import)
+                .replace("{{dbModule}}", &db_module);
+            if pkg != module_pkg {
+                source = crate::generate::add_import(&source, &format!("{pkg}.ChatController"));
+                source = crate::generate::add_import(&source, &format!("{pkg}.ChatSocket"));
+            }
+            for (class, template) in [("ChatSocket", crate::templates::CHAT_SOCKET), ("ChatController", crate::templates::CHAT_CONTROLLER)] {
+                if existing_class(project, class).is_none() {
+                    writes.push((dir.join(format!("{class}.java")), crate::templates::fill(template, &values).replace("{{pkg}}", &pkg)));
+                }
+            }
+            if existing_test(project, "ChatControllerTest").is_none() {
+                writes.push((project.test_dir_for(&dir).join("ChatControllerTest.java"),
+                    crate::templates::fill(crate::templates::CHAT_TEST, &values).replace("{{pkg}}", &pkg)));
+            }
+            writes.push((base.join("chat/ChatModule.java"), source));
+            format!("{module_pkg}.ChatModule")
+        }
+    };
+    let app_module = project.root_module_file();
+    if let Ok(text) = std::fs::read_to_string(&app_module) {
+        if let Some(updated) = crate::generate::register(&text, "imports", "ChatModule", &module_fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -2212,6 +2281,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "network" => &["marlin_network"],
         "webhooks" => &["marlin_webhooks"],
         "flags" => &["marlin_flags"],
+        "chat" => &["marlin_chat"],
         "audit" => &["marlin_audit_log"],
         "queue" => &["marlin_queue", "marlin_queue_trace"],
         "scheduler" => &["marlin_scheduler"],
@@ -2564,6 +2634,51 @@ mod tests {
             let out = super::remove(&project, "webhooks", false).unwrap();
             assert!(!project.root.join(format!("{main}/webhooks/WebhooksModule.java")).exists(), "{}", out.text);
             assert!(!read(&project, "build.gradle.kts").contains("marlin-webhooks"));
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn chat_needs_a_database_security_and_websockets_then_follows_the_layout() {
+        let project = app_in("chat-early", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        let Err(error) = super::add(&project, "chat", false) else { panic!("chat needs security") };
+        assert!(error.to_string().contains("Run `marlin add security` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+        let project = app_in("chat-no-sockets", Some("layer"),
+            "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+        let Err(error) = super::add(&project, "chat", false) else { panic!("chat needs websockets") };
+        assert!(error.to_string().contains("Run `marlin add websockets` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        for (arch, folder) in [("layer", "/controller"), ("feature", "")] {
+            let project = app_in(&format!("chat-{arch}"), Some(arch),
+                "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+            super::add(&project, "websockets", false).unwrap();
+            let out = super::add(&project, "chat", false).unwrap();
+            let main = "src/main/java/com/acme/shop";
+            let pkg = format!("com.acme.shop.chat{}", folder.replace('/', "."));
+            let socket = read(&project, &format!("{main}/chat{folder}/ChatSocket.java"));
+            assert!(socket.starts_with(&format!("package {pkg};")) && socket.contains("@Presence("), "{arch}: {socket}");
+            let controller = read(&project, &format!("{main}/chat{folder}/ChatController.java"));
+            assert!(controller.contains("@Controller(\"/chat\")"), "{controller}");
+            assert!(project.root.join(format!("src/test/java/com/acme/shop/chat{folder}/ChatControllerTest.java")).exists());
+            let module = read(&project, &format!("{main}/chat/ChatModule.java"));
+            assert!(module.contains("import com.acme.shop.database.DatabaseModule;")
+                && module.contains("@Module(imports = {DatabaseModule.class}, controllers = {ChatSocket.class, ChatController.class}"),
+                "{module}");
+            assert_eq!(module.contains(&format!("import {pkg}.ChatSocket;")), !folder.is_empty(), "{module}");
+            assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.chat.ChatModule;"));
+            let migrations: Vec<String> = std::fs::read_dir(project.resources().join("db/migration")).unwrap()
+                .flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            assert!(migrations.iter().any(|m| m.ends_with("__marlin_chat.sql")), "{migrations:?}");
+            assert!(read(&project, "src/main/resources/application.yml").contains("max-length: 4000"));
+            assert!(out.text.contains("api.sockets.chat"), "{}", out.text);
+
+            let out = super::remove(&project, "chat", false).unwrap();
+            assert!(!project.root.join(format!("{main}/chat/ChatModule.java")).exists(), "{}", out.text);
+            assert!(!read(&project, "build.gradle.kts").contains("marlin-chat"));
+            assert!(migrations.iter().all(|m| !m.ends_with("__marlin_chat.sql")
+                || project.resources().join("db/migration").join(m).exists()), "the migration stays");
             std::fs::remove_dir_all(&project.root).unwrap();
         }
     }
