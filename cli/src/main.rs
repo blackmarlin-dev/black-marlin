@@ -304,7 +304,7 @@ enum Command {
         action: Option<DefaultsAction>,
     },
 
-    /// Show the module graph.
+    /// Show the module graph as a tree, from the root module down; in a workspace, every app's.
     Graph {
         /// text, mermaid or json.
         #[arg(long, default_value = "text")]
@@ -894,10 +894,20 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
                 DbAction::Sync { image } => db::sync(&project, &image).map(Some),
             }
         }
-        Command::Graph { format } => {
-            let project = project::Project::find(dir.as_deref())?;
-            metadata::graph(&project, &format).map(Some)
-        }
+        Command::Graph { format } => match project::Project::find(dir.as_deref()) {
+            Ok(project) => metadata::graph(&project, &format).map(Some),
+            // A workspace, or a folder of services: every app's graph.
+            Err(not_a_project) => {
+                let start = match dir.as_deref() {
+                    Some(d) => d.to_path_buf(),
+                    None => std::env::current_dir()?,
+                };
+                match services::service_projects(&start) {
+                    Some((root, projects)) if !projects.is_empty() => metadata::graph_of(&root, &projects, &format).map(Some),
+                    _ => Err(not_a_project),
+                }
+            }
+        },
         Command::Explain { module } => {
             let project = project::Project::find(dir.as_deref())?;
             metadata::explain(&project, &module).map(Some)

@@ -850,23 +850,143 @@ pub fn graph(project: &Project, format: &str) -> Result<Output> {
             s
         }
         "text" | "json" => {
-            let mut s = String::new();
-            for module in &modules {
-                let global = if module["global"].as_bool() == Some(true) { " (global)" } else { "" };
-                s.push_str(&format!("{}{global}\n", module["name"].as_str().unwrap_or_default()));
-                for (label, key) in [("imports", "imports"), ("providers", "providers"), ("controllers", "controllers"), ("exports", "exports"), ("config", "config")] {
-                    let items: Vec<String> = strings(&module[key]).iter().map(|i| simple(i).to_string()).collect();
-                    if !items.is_empty() {
-                        s.push_str(&format!("  {label:<12} {}\n", items.join(", ")));
-                    }
-                }
-            }
+            let mut s = module_tree(&format!("{}/", project.name), &modules);
             s.push_str(stale_note(&m));
             s
         }
         other => bail!("unknown format '{other}'. Use text, mermaid or json."),
     };
     Ok(Output::new(json!({ "modules": modules, "stale": m.stale }), text))
+}
+
+/// `marlin graph` over several projects, such as a workspace's apps: each app's tree under its
+/// folder, or in Mermaid one subgraph per app. An app that hasn't been built yet says so.
+pub fn graph_of(root: &Path, projects: &[PathBuf], format: &str) -> Result<Output> {
+    if !matches!(format, "text" | "json" | "mermaid") {
+        bail!("unknown format '{format}'. Use text, mermaid or json.");
+    }
+    let mut text = if format == "mermaid" { String::from("graph LR\n") } else { String::new() };
+    let mut apps = Vec::new();
+    let mut stale = false;
+    for dir in projects {
+        let Ok(project) = Project::load(dir) else { continue };
+        let folder = dir.strip_prefix(root).unwrap_or(dir).display().to_string();
+        match load(&project) {
+            Ok(m) => {
+                let modules = m.value["modules"].as_array().cloned().unwrap_or_default();
+                stale |= m.stale;
+                if format == "mermaid" {
+                    text.push_str(&mermaid_subgraph(&project.name, &modules));
+                } else {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&module_tree(&format!("{folder}/"), &modules));
+                }
+                apps.push(json!({ "name": project.name, "path": folder, "modules": modules, "stale": m.stale }));
+            }
+            Err(_) => {
+                if format != "mermaid" {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&format!("{folder}/\n└─ not built yet: run `marlin build --project {folder}`\n"));
+                }
+                apps.push(json!({ "name": project.name, "path": folder, "built": false }));
+            }
+        }
+    }
+    if stale && format != "mermaid" {
+        text.push_str("\nNote: sources changed since the last build of some apps; rebuild them for current results.\n");
+    }
+    Ok(Output::new(json!({ "apps": apps }), text))
+}
+
+/// One app's modules for Mermaid, inside a subgraph named after the app, with ids that keep two
+/// apps' modules of the same name apart.
+fn mermaid_subgraph(app: &str, modules: &[Value]) -> String {
+    let id = |name: &str| format!("{}_{name}", app.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>());
+    let mut s = format!("  subgraph {}[\"{app}\"]\n", id("app"));
+    for module in modules {
+        let name = module["name"].as_str().unwrap_or_default();
+        let label = if module["global"].as_bool() == Some(true) { format!("{name} (global)") } else { name.to_string() };
+        s.push_str(&format!("    {}[\"{label}\"]\n", id(name)));
+        for import in strings(&module["imports"]) {
+            s.push_str(&format!("    {} --> {}\n", id(name), id(simple(&import))));
+        }
+    }
+    s.push_str("  end\n");
+    s
+}
+
+/// The modules as a tree under `header`: each root module (one nothing imports), what it
+/// provides, serves, exports and reads from config, then the modules it imports, each the same
+/// way. A module met again is named with "(see above)" rather than drawn twice.
+fn module_tree(header: &str, modules: &[Value]) -> String {
+    let name_of = |m: &Value| m["name"].as_str().unwrap_or_default().to_string();
+    let by_name: std::collections::HashMap<String, &Value> = modules.iter().map(|m| (name_of(m), m)).collect();
+    let imported: std::collections::HashSet<String> =
+        modules.iter().flat_map(|m| strings(&m["imports"])).map(|i| simple(&i).to_string()).collect();
+    let mut roots: Vec<&Value> = modules.iter().filter(|m| !imported.contains(&name_of(m))).collect();
+    if roots.is_empty() {
+        roots.extend(modules.first());
+    }
+    let mut out = format!("{header}\n");
+    if modules.is_empty() {
+        out.push_str("└─ no modules yet\n");
+        return out;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let count = roots.len();
+    for (i, root) in roots.into_iter().enumerate() {
+        tree_node(&mut out, root, "", i + 1 == count, &by_name, &mut seen);
+    }
+    // Modules only a cycle reaches, which have no root above them.
+    let rest: Vec<&Value> = modules.iter().filter(|m| !seen.contains(&name_of(m))).collect();
+    let count = rest.len();
+    for (i, module) in rest.into_iter().enumerate() {
+        tree_node(&mut out, module, "", i + 1 == count, &by_name, &mut seen);
+    }
+    out
+}
+
+fn tree_node(
+    out: &mut String,
+    module: &Value,
+    prefix: &str,
+    last: bool,
+    by_name: &std::collections::HashMap<String, &Value>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    let name = module["name"].as_str().unwrap_or_default();
+    let branch = if last { "└─ " } else { "├─ " };
+    if !seen.insert(name.to_string()) {
+        out.push_str(&format!("{prefix}{branch}{name} (see above)\n"));
+        return;
+    }
+    let global = if module["global"].as_bool() == Some(true) { " (global)" } else { "" };
+    out.push_str(&format!("{prefix}{branch}{name}{global}\n"));
+    let inner = format!("{prefix}{}", if last { "   " } else { "│  " });
+    let rows: Vec<(&str, String)> = ["providers", "controllers", "exports", "config"]
+        .into_iter()
+        .filter_map(|key| {
+            let items: Vec<String> = strings(&module[key]).iter().map(|i| simple(i).to_string()).collect();
+            (!items.is_empty()).then(|| (key, items.join(", ")))
+        })
+        .collect();
+    let imports = strings(&module["imports"]);
+    let total = rows.len() + imports.len();
+    for (i, (label, items)) in rows.iter().enumerate() {
+        let branch = if i + 1 == total { "└─ " } else { "├─ " };
+        out.push_str(&format!("{inner}{branch}{label:<11}  {items}\n"));
+    }
+    for (i, import) in imports.iter().enumerate() {
+        let last = rows.len() + i + 1 == total;
+        match by_name.get(simple(import)) {
+            Some(child) => tree_node(out, child, &inner, last, by_name, seen),
+            None => out.push_str(&format!("{inner}{}{}\n", if last { "└─ " } else { "├─ " }, simple(import))),
+        }
+    }
 }
 
 pub fn explain(project: &Project, query: &str) -> Result<Output> {
@@ -1026,9 +1146,63 @@ mod tests {
         assert!(explained.contains("Global:           its exports can be injected in every module"), "{explained}");
         assert!(!super::explain(&project, "app").unwrap().text.contains("Global:"));
         let text = super::graph(&project, "text").unwrap().text;
-        assert!(text.contains("CommonModule (global)\n") && text.contains("AppModule\n"), "{text}");
+        assert_eq!(text, "shop/\n└─ AppModule\n   └─ CommonModule (global)\n      └─ exports      Stamp\n");
         let mermaid = super::graph(&project, "mermaid").unwrap().text;
         assert!(mermaid.contains("  CommonModule[\"CommonModule (global)\"]\n") && mermaid.contains("AppModule --> CommonModule"), "{mermaid}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_graph_is_a_tree_from_the_root_module() {
+        let modules = serde_json::json!([
+            { "name": "DatabaseModule", "providers": ["shop.Db"], "exports": ["shop.Db"] },
+            { "name": "AppModule", "imports": ["shop.RedisModule", "shop.ProductsModule"] },
+            { "name": "RedisModule", "providers": ["shop.Redis"] },
+            { "name": "ProductsModule", "imports": ["shop.DatabaseModule"], "providers": ["shop.ProductsService"],
+              "controllers": ["shop.ProductsController"] },
+            { "name": "KafkaModule", "imports": ["shop.DatabaseModule"], "providers": ["shop.Events"] },
+        ]);
+        let tree = super::module_tree("inventory/", modules.as_array().unwrap());
+        assert_eq!(tree, [
+            "inventory/",
+            "├─ AppModule",
+            "│  ├─ RedisModule",
+            "│  │  └─ providers    Redis",
+            "│  └─ ProductsModule",
+            "│     ├─ providers    ProductsService",
+            "│     ├─ controllers  ProductsController",
+            "│     └─ DatabaseModule",
+            "│        ├─ providers    Db",
+            "│        └─ exports      Db",
+            "└─ KafkaModule",
+            "   ├─ providers    Events",
+            "   └─ DatabaseModule (see above)",
+            "",
+        ].join("\n"));
+        assert_eq!(super::module_tree("empty/", &[]), "empty/\n└─ no modules yet\n");
+    }
+
+    #[test]
+    fn a_workspace_graph_has_each_app_and_says_which_arent_built() {
+        let root = std::env::temp_dir().join(format!("marlin-graph-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (app, built) in [("inventory", true), ("orders", false)] {
+            let dir = root.join("apps").join(app);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("marlin.yml"), format!("name: {app}\nbase-package: shop.{app}\n")).unwrap();
+            if built {
+                let meta = dir.join(super::CANDIDATES[0]);
+                std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
+                std::fs::write(&meta, serde_json::json!({ "modules": [{ "name": "AppModule", "providers": ["shop.Stock"] }] })
+                    .to_string()).unwrap();
+            }
+        }
+        let projects = vec![root.join("apps/inventory"), root.join("apps/orders")];
+        let text = super::graph_of(&root, &projects, "text").unwrap().text;
+        assert!(text.starts_with("apps/inventory/\n└─ AppModule\n   └─ providers    Stock\n\napps/orders/\n"), "{text}");
+        assert!(text.contains("└─ not built yet: run `marlin build --project apps/orders`"), "{text}");
+        let mermaid = super::graph_of(&root, &projects, "mermaid").unwrap().text;
+        assert!(mermaid.contains("  subgraph inventory_app[\"inventory\"]\n    inventory_AppModule[\"AppModule\"]\n  end\n"), "{mermaid}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

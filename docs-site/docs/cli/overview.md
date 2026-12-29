@@ -86,7 +86,7 @@ native and format.
 | Command | What it does |
 | --- | --- |
 | `marlin routes` | Every route, who may call it, its handler, guards, interceptors and what its declared exceptions answer; gRPC rpcs as `GRPC` rows |
-| `marlin graph [--format mermaid]` | The module graph |
+| `marlin graph [--format mermaid]` | The module graph as a tree, from the root module down; in a workspace, every app's |
 | `marlin explain <module>` | What a module owns, exports, imports and serves, and who imports it |
 | `marlin topics` | The Kafka topics, each with its event, key and consumers ([Kafka](../microservices/kafka.md#seeing-it)) |
 | `marlin services [--graph]` | The services in this folder: each one's dev port and what its clients call |
