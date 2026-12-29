@@ -107,6 +107,11 @@ section: each event type with its `@OnEvent` listeners, when each runs and how o
 and how often the event was emitted; then what async and after-commit listeners threw, and the
 last 50 emits with their values. It refreshes every few seconds while it's open.
 
+Apps with [WebSockets](../techniques/websockets.md#in-development) get a **WebSockets** section:
+each socket with who may connect, the messages it takes and sends and its presence statuses; the
+connections open on this instance with their rooms and message counts; each room with its
+[presence](../techniques/presence.md) members; and the last 100 messages either way.
+
 ## Entities and repositories
 
 Apps with [marlin-data](../data/entities.md) get a **Data** section. Everything in it comes from what the

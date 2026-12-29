@@ -1,6 +1,6 @@
 # 0096. Presence: who is in a room, and what they're doing
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0069](0069-websockets.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0063](0063-firebase.md)
+**Status:** Built · **Date:** 2026-12-30 · **Builds on:** [0069](0069-websockets.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0063](0063-firebase.md)
 
 ## Context
 ADR 0069 phase 1 gives sockets rooms and `sockets.user(subject)`, so one-to-one and group chat
@@ -114,3 +114,28 @@ Members of a room receive these messages without the app writing a handler:
 - With Redis, every ping on a `@Presence` socket also renews a Redis entry. That's a write per
   connection every 30 seconds by default.
 - Members can stay listed for up to two ping intervals after a crash.
+
+## As built (2026-12-30)
+- All three phases were built together, before launch, with ADR 0069 phase 2.
+- P5 changed: instead of a Redis hash per room, each instance gossips on the app's `Broadcast`
+  (channel `marlin.sockets.presence`), which is Redis with marlin-redis and the process without
+  it. An instance sends its changes as they happen, for the rooms and accounts they touch, and a
+  snapshot of everything it has once per ping interval. Each instance merges what it hears, and
+  forgets an instance it hasn't heard from for two ping intervals and a second, telling its
+  rooms those members left. A shutting-down instance says so, and a gap in the broadcast makes
+  the others ask for snapshots. This needs no Redis data structure and works the same without
+  Redis, at the cost of a broadcast message per change and per instance per ping interval.
+- Each instance applies the grace period to its own view, so a member who moves to another
+  instance within the grace doesn't leave.
+- `presence.state` carries the room as well as its members, `{room, members}`, since a
+  connection can be in several rooms.
+- The `PresenceLeft` app event became `sockets.onOffline(listener)`, so marlin-sockets doesn't
+  depend on marlin-events. It runs once, on the instance the account was last connected to,
+  when its last connection to a `@Presence` socket closes and it doesn't come back within the
+  grace. `sockets.status(subject)` gives the account's status.
+- A new connection takes the account's current status, if it has one, instead of the first
+  status: opening a tab doesn't undo `busy`.
+- `presence.status` from a client on a socket without `@Presence` is an unknown type (404), and
+  `session.status(...)` there throws. `@Presence` with `@OnText` fails the build.
+- `marlin.sockets.presence.grace` is 0s to 1m.
+

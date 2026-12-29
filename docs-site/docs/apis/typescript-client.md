@@ -422,6 +422,43 @@ const live = api.orderEvents.progress({ id }, {
 live.close();
 ```
 
+## WebSockets
+
+Each [`@Socket`](../techniques/websockets.md) class gets a call under `api.sockets`, named after
+the class without `Socket`. It opens the connection and returns the socket, typed both ways:
+`send` takes the socket's `@OnMessage` types, and `on` the types it lists with `@Sends`:
+
+```ts
+const room = api.sockets.readingRoom({ topic: "java" });
+const stop = room.on("shared", (link) => showLink(link.url, link.title));
+room.on("error", (error) => showProblem(error.message, error.errors));
+room.send("share", { url: "https://dev.java", title: "dev.java" });
+stop();
+room.close();
+```
+
+- The arguments are the query values `@OnOpen` reads; a missing required one throws a
+  `TypeError` before connecting.
+- Messages sent while it connects wait, and go once it's open.
+- When the client signs in (`auth`), each connection gets a fresh single-use ticket from
+  `POST /_marlin/socket-ticket`, since browsers can't send headers with a WebSocket. Signed out,
+  it connects as nobody, which a `@Public` socket allows.
+- It reconnects when the connection drops, waiting longer each time, up to 30 seconds, and at
+  once with a new ticket when the token expired (4401). It stops for good on a close that
+  reconnecting won't fix: 1000, 1003, 1007 to 1010, or 4400 to 4499 from `@OnOpen`.
+- Signing in or out reconnects open sockets as the new user.
+
+| Member | What it does |
+| --- | --- |
+| `state` | `connecting`, `open`, `reconnecting` or `closed` |
+| `onState(handler)` / `onClose(handler)` | Each change of state; the final close, with its code and reason |
+| `sendRaw(data)` / `onRaw(handler)` | Frames that aren't JSON envelopes, for `@OnText` and `@OnBinary` sockets |
+| `close(code?, reason?)` | Closes it; it doesn't reconnect |
+| `presence` | On a [`@Presence`](../techniques/presence.md) socket: `members(room?)`, `rooms()`, `onChange(handler)` and `setStatus(status)` |
+
+The options are `reconnect: false`, a `signal` that closes it, and `WebSocket` for a runtime
+without a global one.
+
 ## Hooks into every call
 
 ```ts

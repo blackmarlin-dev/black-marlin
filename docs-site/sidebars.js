@@ -96,6 +96,7 @@ module.exports = {
       'techniques/files',
       'techniques/server-sent-events',
       'techniques/websockets',
+      'techniques/presence',
       'techniques/http-client',
       'techniques/logging',
       'techniques/tracing',
