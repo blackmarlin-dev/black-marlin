@@ -108,6 +108,11 @@ public final class AccessCheck implements Middleware {
      * The caller of a request, signed in by the first of {@code authenticators} that knows them and
      * resolved by {@code source}, or empty for nobody. Remembered on the request, as routes do.
      *
+     * <p>An authenticator that refuses the request's credential with 401 doesn't stop the others:
+     * a bearer token one doesn't know may be another's, such as a Firebase ID token beside the
+     * app's own tokens. When none signs the caller in, the refusal is thrown; when several refused,
+     * one 401 says what each found wrong.
+     *
      * @throws Exception when an authenticator or the access source fails
      */
     public static Optional<Principal> caller(Context ctx, List<Authenticator> authenticators, AccessSource source) throws Exception {
@@ -115,8 +120,18 @@ public final class AccessCheck implements Middleware {
         if (known.isPresent()) {
             return known;
         }
+        List<HttpStatusException> refused = new java.util.ArrayList<>();
         for (Authenticator authenticator : authenticators) {
-            Optional<Principal> found = authenticator.authenticate(ctx);
+            Optional<Principal> found;
+            try {
+                found = authenticator.authenticate(ctx);
+            } catch (HttpStatusException e) {
+                if (e.status() != 401) {
+                    throw e;
+                }
+                refused.add(e);
+                continue;
+            }
             if (found.isPresent()) {
                 Principal resolved = source.resolve(found.get());
                 if (resolved == null || !resolved.subject().equals(found.get().subject())) {
@@ -127,6 +142,13 @@ public final class AccessCheck implements Middleware {
                 ctx.attribute(Context.SUBJECT, resolved.subject());
                 return Optional.of(resolved);
             }
+        }
+        if (refused.size() == 1) {
+            throw refused.getFirst();
+        }
+        if (!refused.isEmpty()) {
+            throw HttpStatusException.unauthorized(refused.stream().map(Throwable::getMessage).distinct()
+                .collect(Collectors.joining(" ")));
         }
         return Optional.empty();
     }

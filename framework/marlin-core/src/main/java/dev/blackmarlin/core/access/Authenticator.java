@@ -10,7 +10,9 @@ import java.util.Optional;
  *
  * <p>Return empty when the request doesn't carry your kind of credential, so the next
  * authenticator can try. Throw {@link dev.blackmarlin.core.http.HttpStatusException} with 401 when
- * it does carry one that's invalid, such as an expired token.
+ * it does carry one that's invalid, such as an expired token. The authenticators after it are
+ * still asked, since the credential may be theirs; when none signs the caller in, the 401 says
+ * what each that refused found wrong.
  *
  * <pre>{@code
  * @Provides
