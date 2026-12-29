@@ -34,10 +34,13 @@ The first public release.
   `/chat` socket, routes and a test into the app, on the marlin-chat library: messages
   ordered by a per-conversation `seq` and stored once per client id; sent, delivered and read;
   unread counts; one sync cursor for catching up; typing and presence; groups with one owner,
-  admins and members; replies, mentions, reactions, edits, deletes and files; and
-  `api.chat.live()` in the TypeScript client, which sends delivered receipts and catches up after
-  a reconnect. `Sockets.users(...)` sends to many accounts, and `TestUser.subject()` gives
-  a test user's id.
+  admins and members; replies, mentions, reactions, edits, deletes and files; threads, pins
+  and full-text search; blocking, reports for moderators, a rate limit, message filters,
+  retention, forgetting an account, text encrypted at rest and tenants kept apart; a
+  `ChatEvent` for each step; and `api.chat.live()` in the TypeScript client, which sends
+  delivered receipts and catches up after a reconnect. `Sockets.users(...)` sends to many
+  accounts, `TestUser.subject()` gives a test user's id, and config durations take days
+  (`90d`).
 - **Security:** deny-by-default access with roles, permissions and groups, JWT and OIDC (roles and
   permissions from nested claims such as Keycloak's), API keys, accounts with Argon2id and cookie
   sessions, second factors (`marlin add mfa`: TOTP, recovery codes, step-up), one-time codes

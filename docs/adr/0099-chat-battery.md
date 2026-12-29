@@ -223,3 +223,61 @@ their devices have received and shown. They only go up.
   and synced messages (one per conversation per tick), joins new conversations' rooms, and syncs
   on connecting and after each reconnect, keeping the cursor.
 - Push and muting wait for ADR 0101.
+
+## As built (phase 3, safety and search, 2026-12-30)
+- CH8 and CH9 without the admin screen, plus pins, threads and tenants. The tables went into the
+  same unreleased migration: `chat_blocks`, `chat_reports`, `chat_pins` and `chat_thread_reads`,
+  and new columns on `chat_messages` (`thread_root`, `reply_count`, `last_reply_at`,
+  `text_sealed` and a generated `search` tsvector).
+- **Blocking** is per pair, both ways: neither can start a direct conversation or send in the
+  one they have, and typing isn't passed on. The blocker hears "Unblock them to send: DELETE
+  /chat/blocks/<account>"; the blocked account hears that the other doesn't take its messages.
+  Groups they share aren't affected. Routes: `GET`, `POST /chat/blocks`,
+  `DELETE /chat/blocks/{account}`.
+- **Reports** are `POST /chat/conversations/{id}/messages/{messageId}/report`, one per reporter
+  and message, keeping the text as it was then. `GET /chat/reports` and
+  `PATCH /chat/reports/{reportId}` are `@Roles("admin")` in the written controller; a report
+  view has the message as it is now and its earlier texts, and resolving can delete the message
+  for everyone at any time. The admin screen (ADR 0098) comes later.
+- **Rate**: `marlin.chat.rate` (60 a minute, 0 for none) counts the account's stored messages in
+  the last minute, so it holds across instances; over it is a 429.
+- **Filters** are `Chat.builder(...).filter(MessageFilter)`, not providers found by type, since
+  wiring doesn't scan. A filter accepts, replaces the text, or rejects with a reason the sender
+  gets as a 400; filters run on sends and edits, outside the transaction.
+- **Retention**: `marlin.chat.retention` (such as `365d`; `Config` durations now take `d`)
+  deletes older messages in batches of 1,000 every `marlin.chat.purge-every` (1h), on one
+  instance at a time through a Postgres advisory lock. The same purge deletes files uploaded a
+  day ago and never sent. `Chat` is a `Lifecycle`, so the schedule starts and stops with the app;
+  `chat.purge()` runs it at once.
+- **Forgetting an account**: `chat.forget(account)` clears the text, mentions and earlier
+  versions of its messages, which stay as deleted placeholders, and removes its reactions,
+  hidden messages, thread reads, blocks, settings and files. It leaves its groups, handing over
+  any it owns, and its direct conversations.
+- **Encryption at rest**: `marlin.chat.encrypt: true` writes message text and earlier versions
+  to `bytea` columns with the keys of `marlin.encryption` (ADR 0025), not `@Encrypt`, since the
+  library's SQL isn't generated. Search then answers 400 saying why.
+- **Search**: `GET /chat/search?q=&conversationId=&limit=` uses `websearch_to_tsquery` with the
+  `simple` configuration (no language stemming, so it works for any language), over messages
+  the caller can see, newest first, at most 50.
+- **Pins**: a group's owner and admins, or either member of a direct conversation, pin up to 10
+  messages. A pin writes a `PINNED` note quoting the message and sends `message.pinned`;
+  messages carry `pinned`, and `GET .../pins` lists them. Deleting a message unpins it.
+- **Threads**: a send with `thread` (the first message's id) is a reply in that thread. History
+  without `?thread=` leaves replies out, and with it gives one thread. The first message carries
+  `replies` (count, last reply, the reader's unread replies), from its own read number per
+  account and thread; `read` with `thread` moves only that number and sends `thread.read` to the
+  account's other connections. Replying reads the thread, not the conversation around it.
+- Because threads share the conversation's `seq`, CH5's unread count became a count of the
+  conversation's messages after `readUpTo` that aren't thread replies, on the
+  `(conversation_id, seq)` key, and the conversation's last message is its last one outside
+  threads.
+- **App events**: with `.events(appEvents)`, which the written `ChatModule` passes, each step
+  emits a `ChatEvent` inside its transaction: `ConversationCreated`, `MemberJoined`,
+  `MemberLeft`, `MessageSent`, `MessageEdited`, `MessageDeleted`, `MessageDelivered`,
+  `MessageRead`, `Reacted`, `Pinned` and `Reported`. An `@OnEvent(when = AFTER_COMMIT)` listener
+  sees only what committed.
+- **Tenants**: `marlin.chat.tenant-claim` (such as `tenant`) names the caller's claim. Each
+  conversation records its tenant, every query by account filters by it, and a direct pair has
+  one conversation per tenant. Socket messages don't run in a request, so `Tenants` can't find
+  the tenant there; the chat reads the claim from the socket's caller instead. Calls from the
+  app's own code, outside a request, see every tenant.
