@@ -43,6 +43,12 @@ unchanged, since none of this is an API.
   takes it, up to the controllers.
 - `--format mermaid` draws the same as a flowchart, with one subgraph per module.
 - In a workspace, as for modules, each app's graph.
+- `-L n` (`--level n`) stops the tree `n` levels down, as `tree -L` does, for the module graph
+  as well as the class graph. In a workspace, `marlin graph -L 1` lists the apps, `-L 2` adds
+  their root modules, and each level after that goes one import deeper. A node with more below
+  the cut says how much, such as `KafkaModule (1 module, 2 rows below)`, so nothing is hidden
+  without a sign.
+- Like `tree`, the graph ends with a count: `6 apps, 23 modules, 41 providers, 9 controllers`.
 
 ### CG3. What the graph warns about
 - **Unused exports:** an export no other module's class takes. Exporting it is harmless, but
