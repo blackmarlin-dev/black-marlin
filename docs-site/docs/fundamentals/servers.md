@@ -60,9 +60,9 @@ engines that are available and the dependency to add.
 | TLS and mTLS | Planned | Planned |
 | [Server-sent events](../techniques/server-sent-events.md) | Yes | Yes |
 | [gRPC](../microservices/grpc.md), and HTTP/2 for routes | No | Yes, with marlin-grpc |
-| WebSockets | No | Planned |
+| [WebSockets](../techniques/websockets.md) | No | Yes, with marlin-sockets |
 
-Marlin builds the APIs for these features (`@Sse`, WebSocket gateways, `@GrpcService`), and each
+Marlin builds the APIs for these features (`EventStream`, `@Socket`, `@GrpcService`), and each
 engine serves the protocols it supports. If an app uses a feature its engine can't serve, it
 doesn't start, and the error tells you to switch to `marlin-server-helidon`. See ADR 0013 in the
 repository for the plan.

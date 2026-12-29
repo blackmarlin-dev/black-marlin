@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **WebSockets (ADR 0069, phase 1):** `marlin add websockets` adds `marlin-sockets`. A
+  `@Socket("/chat")` class has `@OnOpen`, `@OnMessage("say")` and `@OnClose` methods, called by
+  generated code, with JSON envelopes read into validated records, or raw frames with `@OnText`
+  and `@OnBinary`. Access rules are checked at the upgrade and per message; browsers connect
+  with their cookie or a single-use ticket from `POST /_marlin/socket-ticket`, and an `Origin`
+  check keeps other sites' pages out. Each connection has a bounded send queue and size, rate,
+  ping and idle limits, and is closed with 4401 when its token expires. `Sockets` sends to
+  rooms, an account's connections or everyone, across instances with Redis. Tests connect with
+  `client.socket(path)`. Sockets run on the Helidon engine.
 - **`marlin graph` draws a tree:** each module under the one that imports it, from the root
   module down, with its providers, controllers and exports, in colour at a terminal. At a
   workspace's root it shows every app, and says which haven't been built yet.

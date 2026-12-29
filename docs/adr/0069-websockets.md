@@ -1,6 +1,6 @@
 # 0069. WebSockets: two-way connections between browsers and an app
 
-**Status:** Proposed, after launch · **Date:** 2026-12-29 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0033](0033-typescript-client.md), [0064](0064-server-sent-events.md), [0066](0066-marlin-gateway.md), [0076](0076-trace-context.md), [0081](0081-generated-json-codecs.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-29 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0033](0033-typescript-client.md), [0064](0064-server-sent-events.md), [0066](0066-marlin-gateway.md), [0076](0076-trace-context.md), [0081](0081-generated-json-codecs.md)
 
 ## Context
 Server-sent events (ADR 0064) push from the server to a browser. Some apps need both directions on
@@ -119,3 +119,37 @@ The Helidon engine serves sockets. The JDK engine has no WebSocket support, so a
 - Apps that need sockets run on the Helidon engine.
 - A room message can be lost when an instance or Redis fails. That's stated, and durable work goes
   elsewhere.
+
+## As built (phase 1, 2026-12-29)
+- `marlin-sockets` (`marlin add websockets`) serves `@Socket` classes on the Helidon engine. They
+  are listed in a module's `controllers`, and `Sockets` can be injected anywhere. The JDK engine
+  refuses to start an app that has the module, naming the fix.
+- WS4 was built in this phase too: `sockets.to(rooms)`, `sockets.user(subject)` (every connection
+  of one account), `sockets.everyone()` and `.except(session)` travel on the app's `Broadcast`, so
+  they reach other instances when the app has Redis.
+- `@Query` and `@Header` are read only by `@OnOpen`, as `String` (required: missing is a 400 at
+  the upgrade) or `Optional<String>`. Socket paths are fixed; path parameters can come later.
+- `@OnMessage` data is a record (validated as a `@Body` is) or a `String`. Generic types, arrays
+  and primitives fail the build. Handler methods must be public when the socket is in another
+  package than its module, since the wiring is generated in the module's package.
+- `@UseGuards` on the class runs at the upgrade. Interceptors, `@RateLimit`, `@Idempotent`,
+  `@QueryBudget` and `@SecondFactor` don't apply to socket methods, and the build says what to
+  use instead. `@Permission(rule = ...)` needs a request, so it fails the build on a socket.
+- A refused upgrade is answered over HTTP with a problem body (401 with `WWW-Authenticate`, 403 or
+  400); a plain GET to the path is a 426. An exception in `@OnOpen` closes with 4000 plus its
+  status, or 1011 for a 5xx.
+- The `Origin` check allows the app's own host and `marlin.cors.origins`. With `*`, other origins
+  may connect only without a `Cookie` header.
+- Tickets are kept in memory on the instance that issued them, so behind a load balancer the
+  ticket request and the upgrade need sticky sessions, or the app uses cookies. Shared tickets
+  can come with Redis later. `marlin.sockets.ticket-lifetime` sets their life (30s, up to 5m).
+- Settings: `marlin.sockets.max-message-size` (64KB), `max-messages-per-second` (50),
+  `send-queue` (256), `ping-interval` (30s; it must be shorter than `marlin.server.idle-timeout`),
+  `idle-timeout` (30m, counting messages either way) and `ticket-lifetime`.
+- A single frame over the size limit is refused by Helidon itself, with its reason "Payload too
+  large"; a message joined from fragments gets Marlin's "Message over 64KB". Both close with 1009.
+- The example in WS1 calls `session.user().subject()`: `Principal` has a subject, not an id.
+- `TestClient.socket(path)` returns a `TestSocket` (`send`, `next(type)`, `closed()`, `Rejected`
+  with the status). The engine contract tests cover the upgrade, the 1009 close and 426.
+- Left for phase 2: the TypeScript client, `marlin-metadata.json`, the Dev UI section and trace
+  context on the upgrade. Phase 3: the gateway and `SocketClient`.

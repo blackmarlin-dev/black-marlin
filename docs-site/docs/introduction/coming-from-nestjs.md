@@ -126,6 +126,7 @@ answers 400. The `DatabaseModule` here is what `marlin add postgres` writes.
 | TypeORM or Prisma | `marlin-data`: `@Table` records, repositories, Flyway | |
 | TypeORM's `createQueryBuilder("user")` | The same, on every repository | [Query builder (TypeORM syntax)](../data/query-builder.md) |
 | Mongoose | `marlin-mongo`: `@Document` records | |
+| `@WebSocketGateway`, `@SubscribeMessage('say')` | `@Socket("/chat")`, `@OnMessage("say")` | `marlin add websockets`; [WebSockets](../techniques/websockets.md) |
 | Microservices: Kafka, gRPC | `@Consumer` with `marlin add kafka`; `marlin add grpc` | |
 | `nest new`, `nest g resource` | `marlin new`, `marlin g res` | |
 | `nest start --watch` | `marlin dev` | |
@@ -160,8 +161,6 @@ answers 400. The `DatabaseModule` here is what `marlin add postgres` writes.
 
 ## Not here yet
 
-- **WebSockets** are planned for the Helidon engine. [Server-sent events](../techniques/server-sent-events.md)
-  cover pushing updates to browsers today.
 - **The Express style**, routes in one file without modules, is planned.
 - **`forRoot()` and `forFeature()` dynamic modules** aren't part of the design. A battery adds its
   module with `marlin add`, configured from `application.yml`.

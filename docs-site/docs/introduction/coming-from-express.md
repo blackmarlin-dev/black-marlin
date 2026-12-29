@@ -117,6 +117,7 @@ public final class NotesModule {
 | nodemon | `marlin dev` |
 | A hand-made `db.js` you import everywhere | A provider, injected through constructors |
 | Jest and supertest | `@MarlinTest` and `TestClient` |
+| ws, socket.io | A `@Socket` class: `marlin add websockets`, [WebSockets](../techniques/websockets.md) |
 | swagger-jsdoc | OpenAPI from the routes, at `/openapi.json` and `/docs` |
 
 ## Structure, without designing it
@@ -143,8 +144,6 @@ keeps to it: `marlin new --arch layer` (the default) puts `controller/`, `servic
 - **Routes in one file**, without modules: the Express style is planned.
 - **Serving a folder of static files**, as `express.static` does, isn't built in. Serve the
   frontend from its own host or CDN, or return a file from a route with `Download`.
-- **WebSockets** are planned; [server-sent events](../techniques/server-sent-events.md) push updates
-  to browsers today.
 
 ## Next
 
