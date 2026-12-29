@@ -23,11 +23,12 @@ class ConfigTest {
 
     @Test
     void durationsTakeShortFormsAndIso() {
-        Config config = Config.load(HERE, new String[] {"--t.a=500ms", "--t.b=10s", "--t.c=2m", "--t.d=PT1H", "--t.e=soon"}, Map.of(), LOADER);
+        Config config = Config.load(HERE, new String[] {"--t.a=500ms", "--t.b=10s", "--t.c=2m", "--t.d=PT1H", "--t.e=soon", "--t.f=90d"}, Map.of(), LOADER);
         assertEquals(java.time.Duration.ofMillis(500), config.getDuration("t.a", null));
         assertEquals(java.time.Duration.ofSeconds(10), config.getDuration("t.b", null));
         assertEquals(java.time.Duration.ofMinutes(2), config.getDuration("t.c", null));
         assertEquals(java.time.Duration.ofHours(1), config.getDuration("t.d", null));
+        assertEquals(java.time.Duration.ofDays(90), config.getDuration("t.f", null));
         ConfigException e = assertThrows(ConfigException.class, () -> config.getDuration("t.e", null));
         assertTrue(e.getMessage().contains("500ms, 10s, 2m or PT10S"), e.getMessage());
     }
