@@ -181,7 +181,9 @@ class SocketsTest {
             }
             try (TestSocket ada = app.client().as(ADA).socket("/chat?room=lobby")) {
                 ada.next("welcome");
-                for (int i = 0; i < 10; i++) {
+                // The sixth message is one over the limit; nothing is sent after it, since the server
+                // closes at once and a later send would fail on the closed socket.
+                for (int i = 0; i < 6; i++) {
                     ada.send("say", Map.of("text", "hi"));
                 }
                 assertEquals(new TestSocket.Closed(1008, "Over 5 messages a second"), ada.closed());

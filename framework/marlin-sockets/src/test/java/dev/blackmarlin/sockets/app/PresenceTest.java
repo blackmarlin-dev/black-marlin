@@ -70,8 +70,8 @@ class PresenceTest {
         try (TestApp app = start("0s");
              TestSocket bob = app.client().as(BOB).socket("/room?topic=java");
              TestSocket ada = app.client().as(ADA).socket("/room?topic=java")) {
-            bob.next("presence.state");
-            bob.next("presence.joined");
+            // waitFor skips what comes first: bob's presence.state.
+            assertEquals("ada", ((Map<?, ?>) bob.waitFor("presence.joined").data()).get("subject"));
             ada.next("presence.state");
 
             ada.send("presence.status", Map.of("status", "away"));

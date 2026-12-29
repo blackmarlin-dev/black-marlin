@@ -8,6 +8,8 @@ import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -121,6 +123,30 @@ public final class TestSocket implements AutoCloseable {
             throw new AssertionError("Expected a " + type + " message from " + path + ", but got " + message.text());
         }
         return message;
+    }
+
+    /**
+     * The next text message of {@code type}, skipping others, waiting up to five seconds: for a
+     * socket that sends things the test isn't about, such as presence messages (ADR 0096).
+     */
+    public Message waitFor(String type) {
+        long deadline = System.nanoTime() + WAIT.toNanos();
+        List<String> skipped = new ArrayList<>();
+        while (true) {
+            Object item = poll(deadline);
+            if (item instanceof Message message) {
+                if (type.equals(message.type())) {
+                    return message;
+                }
+                skipped.add(message.type());
+            } else if (item instanceof byte[]) {
+                skipped.add("binary");
+            } else {
+                throw new AssertionError("Expected a " + type + " message from " + path + ", but "
+                    + (item == null ? "none came within " + WAIT.toSeconds() + "s" : describe(item))
+                    + (skipped.isEmpty() ? "" : " (skipped " + String.join(", ", skipped) + ")") + ".");
+            }
+        }
     }
 
     /** The next binary message, waiting up to five seconds. */
