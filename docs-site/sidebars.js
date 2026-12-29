@@ -99,7 +99,7 @@ module.exports = {
         type: 'category',
         label: 'WebSockets',
         link: {type: 'doc', id: 'techniques/websockets'},
-        items: ['techniques/presence'],
+        items: ['techniques/presence', 'techniques/chat'],
       },
       'techniques/http-client',
       'techniques/logging',
