@@ -29,6 +29,11 @@ public final class TestUser {
         this.claims = claims;
     }
 
+    /** The caller's subject, such as the account id other callers send to reach it. */
+    public String subject() {
+        return subject;
+    }
+
     /** A caller with this subject and no roles or permissions. */
     public static TestUser of(String subject) {
         if (subject == null || subject.isBlank()) {
