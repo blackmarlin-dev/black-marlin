@@ -103,6 +103,7 @@ public final class JwtAuthenticator implements Authenticator {
     private final long leewaySeconds;
     private final boolean requireExpiry;
     private final Clock clock;
+    private final String describedAs;
 
     private JwtAuthenticator(Builder b, Keys keys, Set<JwtAlgorithm> algorithms) {
         this.keys = keys;
@@ -114,6 +115,7 @@ public final class JwtAuthenticator implements Authenticator {
         this.leewaySeconds = b.leewaySeconds;
         this.requireExpiry = b.requireExpiry;
         this.clock = b.clock;
+        this.describedAs = b.describedAs;
     }
 
     public static Builder builder() {
@@ -182,7 +184,7 @@ public final class JwtAuthenticator implements Authenticator {
     }
 
     private HttpStatusException invalid(String why) {
-        return HttpStatusException.unauthorized("Invalid bearer token: " + why + ".");
+        return HttpStatusException.unauthorized("Invalid " + describedAs + ": " + why + ".");
     }
 
     /** The names in every one of these claims, together. */
@@ -265,8 +267,18 @@ public final class JwtAuthenticator implements Authenticator {
         private Clock clock = Clock.systemUTC();
         private Config config;
         private String prefix;
+        private String describedAs = "bearer token";
 
         private Builder() {
+        }
+
+        /**
+         * What 401 messages call the token, such as {@code Firebase ID token}. Default
+         * {@code bearer token}.
+         */
+        public Builder describedAs(String name) {
+            this.describedAs = name;
+            return this;
         }
 
         /** The HS256 secret, at least 32 characters. Read it from config: {@code auth.jwt-secret: ${JWT_SECRET}}. */

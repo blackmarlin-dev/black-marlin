@@ -389,4 +389,29 @@ class TokensTest {
             () -> JwtAuthenticator.builder().rolesClaim(" "));
         assertEquals("rolesClaim needs a claim name, such as \"roles\" or \"realm_access.roles\".", e.getMessage());
     }
+
+    @Test
+    void googlesMapOfCertificatesIsAKeySetToo(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        // A self-signed certificate made for this test, as Google publishes Firebase's keys.
+        java.nio.file.Path store = dir.resolve("test.p12");
+        Process keytool = new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+            "-genkeypair", "-alias", "k1", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=test", "-validity", "1",
+            "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass", "test-only", "-keypass", "test-only")
+            .redirectErrorStream(true).start();
+        assertEquals(0, keytool.waitFor(), new String(keytool.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        java.security.KeyStore keys = java.security.KeyStore.getInstance("PKCS12");
+        try (var in = java.nio.file.Files.newInputStream(store)) {
+            keys.load(in, "test-only".toCharArray());
+        }
+        String pem = "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder().encodeToString(
+            keys.getCertificate("k1").getEncoded()) + "\n-----END CERTIFICATE-----\n";
+
+        List<Jwks.Jwk> found = Jwks.parse(Json.write(Map.of("k1", pem)));
+        assertEquals(1, found.size());
+        assertEquals("k1", found.getFirst().kid());
+        assertEquals(keys.getCertificate("k1").getPublicKey(), found.getFirst().key());
+
+        IllegalStateException neither = assertThrows(IllegalStateException.class, () -> Jwks.parse("{\"k1\": \"text\"}"));
+        assertTrue(neither.getMessage().contains("or a map of key ids to X.509 certificates"), neither.getMessage());
+    }
 }

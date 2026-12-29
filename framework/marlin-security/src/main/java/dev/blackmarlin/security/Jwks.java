@@ -26,7 +26,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Public keys from a JSON Web Key Set, fetched over HTTPS and cached. The set is fetched again
+ * Public keys from a JSON Web Key Set, or from a map of key ids to X.509 certificates as Google
+ * publishes them for Firebase, fetched over HTTPS and cached. The set is fetched again
  * when it is older than the refresh interval, or when a token names a key id the cache doesn't
  * have (at most once per {@link #MIN_REFETCH}), so an identity provider can rotate keys at any
  * time. If a fetch fails, the keys already known keep working; with none, requests get 503.
@@ -164,12 +165,20 @@ final class Jwks {
         }
     }
 
-    /** The signing keys in a JWKS document; keys of other types or uses are skipped. */
+    /**
+     * The signing keys in a JWKS document, or in a map of key ids to PEM certificates; keys of
+     * other types or uses are skipped.
+     */
     @SuppressWarnings("unchecked")
     static List<Jwk> parse(String json) {
         Object parsed = Json.parse(json);
+        if (parsed instanceof Map<?, ?> map && !map.isEmpty() && map.values().stream()
+            .allMatch(v -> v instanceof String pem && pem.contains("BEGIN CERTIFICATE"))) {
+            return certificates((Map<String, String>) map);
+        }
         if (!(parsed instanceof Map<?, ?> document) || !(document.get("keys") instanceof List<?> keys)) {
-            throw new IllegalStateException("the response isn't a JWKS document ({\"keys\": [...]})");
+            throw new IllegalStateException("the response isn't a JWKS document ({\"keys\": [...]}) or a map of key ids"
+                + " to X.509 certificates");
         }
         List<Jwk> found = new ArrayList<>();
         for (Object item : keys) {
@@ -188,6 +197,26 @@ final class Jwks {
             if (key != null) {
                 found.add(new Jwk((String) jwk.get("kid"), (String) jwk.get("alg"), key));
             }
+        }
+        return List.copyOf(found);
+    }
+
+    /** Keys from {@code {"<kid>": "-----BEGIN CERTIFICATE-----..."}}; certificates that don't parse are skipped. */
+    private static List<Jwk> certificates(Map<String, String> pems) {
+        List<Jwk> found = new ArrayList<>();
+        try {
+            java.security.cert.CertificateFactory factory = java.security.cert.CertificateFactory.getInstance("X.509");
+            pems.forEach((kid, pem) -> {
+                try {
+                    java.security.cert.Certificate cert = factory.generateCertificate(
+                        new java.io.ByteArrayInputStream(pem.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+                    found.add(new Jwk(kid, null, cert.getPublicKey()));
+                } catch (java.security.cert.CertificateException ignored) {
+                    // skip it, as JWKS keys of unknown types are skipped
+                }
+            });
+        } catch (java.security.cert.CertificateException e) {
+            throw new IllegalStateException("X.509 certificates can't be read: " + e.getMessage(), e);
         }
         return List.copyOf(found);
     }
