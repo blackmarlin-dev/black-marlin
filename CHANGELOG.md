@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **In-process events in the Dev UI and the CLI (ADR 0089):** the Dev UI's App events section
+  shows each event type with its listeners, how often it was emitted, the last 50 emits and what
+  async and after-commit listeners threw. `marlin explain <module>` lists what the module listens
+  to, and a listener cycle's error names the listeners that go round.
 - **Audit entries the app writes (ADR 0092):** `auditLog.record("order.refunded", "orders", id,
   details)` writes an entry of your own to `marlin_audit_log`, with the caller, tenant and
   request filled in and in the current transaction. `AuditContext.because("support ticket

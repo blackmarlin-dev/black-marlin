@@ -65,7 +65,7 @@ pub fn load(project: &Project) -> Result<Metadata> {
 pub fn with_libraries(mut value: Value) -> Value {
     let Some(libraries) = value.get("libraries").and_then(Value::as_array).cloned() else { return value };
     for library in &libraries {
-        for key in ["modules", "routes", "groups", "config", "clients", "events"] {
+        for key in ["modules", "routes", "groups", "config", "clients", "events", "appEvents"] {
             merge_list(&mut value, &[key], library.get(key));
         }
         for key in ["services", "clients"] {
@@ -401,6 +401,53 @@ fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
         text.push_str(&line(row.iter().map(String::as_str).collect()));
     }
     text
+}
+
+/// An `@OnEvent` method from `appEvents` in the metadata (ADR 0089): `source` is
+/// `com.acme.Receipts#send`; `when` is `NOW` or `AFTER_COMMIT`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppEventListener {
+    pub event_type: String,
+    pub source: String,
+    pub when: String,
+    pub is_async: bool,
+    pub order: i64,
+}
+
+/// The `appEvents` section, one entry per listener; empty for apps without marlin-events or
+/// built before it existed.
+pub fn app_events(value: &Value) -> Vec<AppEventListener> {
+    let mut out = Vec::new();
+    for e in value["appEvents"].as_array().into_iter().flatten() {
+        let event_type = e["type"].as_str().unwrap_or_default().to_string();
+        for l in e["listeners"].as_array().into_iter().flatten() {
+            out.push(AppEventListener {
+                event_type: event_type.clone(),
+                source: l["source"].as_str().unwrap_or_default().to_string(),
+                when: l["when"].as_str().unwrap_or("NOW").to_string(),
+                is_async: l["async"].as_bool().unwrap_or(false),
+                order: l["order"].as_i64().unwrap_or(0),
+            });
+        }
+    }
+    // In the order AppEvents runs them for an event: lowest order first, then by name.
+    out.sort_by(|a, b| (&a.event_type, a.order, simple(&a.source)).cmp(&(&b.event_type, b.order, simple(&b.source))));
+    out
+}
+
+/// When a listener runs, as `after the commit, async`; empty for the default.
+fn listener_timing(l: &AppEventListener) -> String {
+    let mut parts = Vec::new();
+    if l.when == "AFTER_COMMIT" {
+        parts.push("after the commit".to_string());
+    }
+    if l.is_async {
+        parts.push("async".to_string());
+    }
+    if l.order != 0 {
+        parts.push(format!("order {}", l.order));
+    }
+    if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) }
 }
 
 /// A consumer as `Billing.on`, with its group when it has its own.
@@ -935,10 +982,22 @@ pub fn explain(project: &Project, query: &str) -> Result<Output> {
             }
         }
     }
+    // Events this module's providers listen to inside the app (marlin-events).
+    let mut listens: Vec<Value> = Vec::new();
+    for l in app_events(&m.value) {
+        let owner = l.source.split('#').next().unwrap_or_default();
+        if providers.iter().any(|p| p == owner) {
+            if listens.is_empty() {
+                text.push_str("  Listens to:\n");
+            }
+            text.push_str(&format!("    {} -> {}{}\n", simple(&l.event_type), simple_handler(&l.source), listener_timing(&l)));
+            listens.push(json!({ "event": l.event_type, "listener": l.source, "when": l.when, "async": l.is_async, "order": l.order }));
+        }
+    }
     text.push_str(stale_note(&m));
     Ok(Output::new(
         json!({ "module": module, "importedBy": imported_by, "routes": routes, "rpcs": rpcs, "grpcClients": grpc_clients,
-                "consumes": consumes, "stale": m.stale }),
+                "consumes": consumes, "listens": listens, "stale": m.stale }),
         text,
     ))
 }
@@ -1086,6 +1145,20 @@ mod tests {
         assert_eq!(topics[0].consumers[0].group, None);
         assert_eq!(topics[0].consumers[1], EventConsumer { source: "shop.Audit#on".into(), group: Some("audit".into()), concurrency: 2, attempts: 5 });
         assert!(events(&json!({})).is_empty(), "metadata from before marlin-kafka has no events");
+    }
+
+    #[test]
+    fn reads_app_event_listeners() {
+        let value = json!({ "appEvents": [{ "type": "shop.OrderPlaced", "listeners": [
+            { "source": "shop.Receipts#send", "when": "AFTER_COMMIT", "async": true, "order": -1 },
+            { "source": "shop.Stock#reserve", "when": "NOW", "async": false, "order": 0 }
+        ]}]});
+        let listeners = app_events(&value);
+        assert_eq!(listeners.len(), 2);
+        assert_eq!(listeners[0].event_type, "shop.OrderPlaced");
+        assert_eq!(listener_timing(&listeners[0]), " (after the commit, async, order -1)");
+        assert_eq!(listener_timing(&listeners[1]), "", "the default says nothing");
+        assert!(app_events(&json!({})).is_empty(), "metadata from before marlin-events has no listeners");
     }
     use super::*;
 

@@ -95,6 +95,12 @@ final class AppEventListeners {
             + RepositoryGenerator.q(owner.getSimpleName() + "#" + listener.method().getSimpleName()) + ");";
     }
 
+    /** The listener in {@code appEvents} in marlin-metadata.json: where it is and when it runs. */
+    static String json(String source, Method listener) {
+        return "{\"source\":" + MarlinProcessor.q(source) + ",\"when\":" + MarlinProcessor.q(listener.when()) + ",\"async\":"
+            + listener.async() + ",\"order\":" + listener.order() + "}";
+    }
+
     private Object value(AnnotationMirror mirror, String key) {
         for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry
             : env.getElementUtils().getElementValuesWithDefaults(mirror).entrySet()) {

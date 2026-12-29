@@ -35,7 +35,8 @@ public final class AppEvents {
     private static final System.Logger LOG = System.getLogger("dev.blackmarlin.events");
     /** How deep listeners may emit events whose listeners emit more, before it's taken for a cycle. */
     static final int MAX_DEPTH = 16;
-    private static final ThreadLocal<int[]> DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+    /** The listeners running on this thread, outermost first, as {@code Ping → Listeners#pong}. */
+    private static final ThreadLocal<java.util.ArrayDeque<String>> CHAIN = ThreadLocal.withInitial(java.util.ArrayDeque::new);
 
     /** Handles one event. */
     @FunctionalInterface
@@ -53,6 +54,8 @@ public final class AppEvents {
     private final Map<Class<?>, List<Definition<?>>> byType = new ConcurrentHashMap<>();
     private final List<Recording> recordings = new CopyOnWriteArrayList<>();
     private volatile List<Transactions> transactions;
+    /** What the Dev UI shows, kept only when it's on; see {@link #keepRecent}. */
+    private volatile Recent recent;
 
     private AppEvents(Container container) {
         this.container = container;
@@ -94,27 +97,175 @@ public final class AppEvents {
             recording.seen.add(event);
         }
         List<Definition<?>> chosen = byType.computeIfAbsent(event.getClass(), this::listenersFor);
+        Recent kept = recent;
+        if (kept != null) {
+            kept.emitted(event, chosen.size());
+        }
         if (chosen.isEmpty()) {
             return;
         }
-        int[] depth = DEPTH.get();
-        if (depth[0] >= MAX_DEPTH) {
+        java.util.ArrayDeque<String> chain = CHAIN.get();
+        if (chain.size() >= MAX_DEPTH) {
             throw new IllegalStateException(event.getClass().getSimpleName() + " was emitted " + MAX_DEPTH + " events deep:"
-                + " a listener emits an event whose listeners emit it again. Break the cycle, such as by emitting a"
-                + " different event, or by checking whether the work is done already.");
+                + " a listener emits an event whose listeners emit it again: " + cycle(event.getClass(), chain)
+                + ". Break the cycle, such as by emitting a different event, or by checking whether the work is done"
+                + " already.");
         }
         TraceContext trace = TraceContext.current().orElse(null);
-        depth[0]++;
-        try {
-            for (Definition<?> definition : chosen) {
-                if (definition.when() == OnEvent.When.AFTER_COMMIT) {
-                    afterCommit(() -> run(definition, event, trace));
-                } else {
-                    run(definition, event, trace);
-                }
+        for (Definition<?> definition : chosen) {
+            if (definition.when() == OnEvent.When.AFTER_COMMIT) {
+                afterCommit(() -> {
+                    try {
+                        run(definition, event, trace);
+                    } catch (RuntimeException | Error e) {
+                        failed(definition, event, e);
+                        throw e;
+                    }
+                });
+            } else {
+                run(definition, event, trace);
             }
-        } finally {
-            depth[0]--;
+        }
+    }
+
+    /**
+     * The steps that repeat, from the last listener that took an event of this class:
+     * {@code OrderPlaced → Receipts#send, ReceiptSent → Orders#confirm, then OrderPlaced again}.
+     */
+    private static String cycle(Class<?> type, java.util.ArrayDeque<String> chain) {
+        List<String> steps = new ArrayList<>(chain);
+        String prefix = type.getSimpleName() + " → ";
+        int from = Math.max(0, steps.size() - 4);
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            if (steps.get(i).startsWith(prefix)) {
+                from = i;
+                break;
+            }
+        }
+        return String.join(", ", steps.subList(from, steps.size())) + ", then " + type.getSimpleName() + " again";
+    }
+
+    /**
+     * Keeps the last {@code size} emits and listener failures for the Dev UI, and counts emits by
+     * type. marlin-events turns it on when the Dev UI is on; otherwise emitting keeps nothing.
+     */
+    public void keepRecent(int size) {
+        recent = size <= 0 ? null : new Recent(size);
+    }
+
+    /**
+     * What the Dev UI's App events section shows: each event type with its listeners and how
+     * often it was emitted, the recent emits, and the listener failures that didn't reach the
+     * emitter. Empty lists before {@link #keepRecent}.
+     */
+    public Map<String, Object> describe() {
+        Recent kept = recent;
+        Map<Class<?>, Long> counts = kept == null ? Map.of() : kept.counts();
+        Map<Class<?>, List<Definition<?>>> byListened = new java.util.LinkedHashMap<>();
+        for (Definition<?> definition : listeners()) {
+            byListened.computeIfAbsent(definition.type(), t -> new ArrayList<>()).add(definition);
+        }
+        for (Class<?> emitted : counts.keySet()) {
+            if (byListened.keySet().stream().noneMatch(t -> t.isAssignableFrom(emitted))) {
+                byListened.put(emitted, List.of());
+            }
+        }
+        List<Map<String, Object>> types = new ArrayList<>();
+        byListened.entrySet().stream().sorted(Comparator.comparing(e -> e.getKey().getSimpleName())).forEach(e -> {
+            Map<String, Object> one = new java.util.LinkedHashMap<>();
+            one.put("type", e.getKey().getName());
+            one.put("name", e.getKey().getSimpleName());
+            one.put("emitted", counts.entrySet().stream().filter(c -> e.getKey().isAssignableFrom(c.getKey()))
+                .mapToLong(Map.Entry::getValue).sum());
+            List<Map<String, Object>> listening = new ArrayList<>();
+            for (Definition<?> d : e.getValue()) {
+                Map<String, Object> l = new java.util.LinkedHashMap<>();
+                l.put("source", d.source());
+                l.put("when", d.when().name());
+                l.put("async", d.async());
+                l.put("order", d.order());
+                l.put("failures", kept == null ? 0 : kept.failuresOf(d.source()));
+                listening.add(l);
+            }
+            one.put("listeners", listening);
+            types.add(one);
+        });
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("kept", kept == null ? 0 : kept.size);
+        out.put("types", types);
+        out.put("recent", kept == null ? List.of() : kept.emits());
+        out.put("failures", kept == null ? List.of() : kept.failures());
+        return out;
+    }
+
+    private void failed(Definition<?> definition, Object event, Throwable e) {
+        Recent kept = recent;
+        if (kept != null) {
+            kept.failed(definition, event, e);
+        }
+    }
+
+    /** The last emits and failures, newest first, and emits counted by class. */
+    private static final class Recent {
+
+        private final int size;
+        private final java.util.ArrayDeque<Map<String, Object>> emits = new java.util.ArrayDeque<>();
+        private final java.util.ArrayDeque<Map<String, Object>> failures = new java.util.ArrayDeque<>();
+        private final Map<Class<?>, Long> counts = new java.util.HashMap<>();
+        private final Map<String, Integer> failuresBySource = new java.util.HashMap<>();
+
+        Recent(int size) {
+            this.size = size;
+        }
+
+        synchronized void emitted(Object event, int listeners) {
+            counts.merge(event.getClass(), 1L, Long::sum);
+            Map<String, Object> one = new java.util.LinkedHashMap<>();
+            one.put("at", java.time.Instant.now().toString());
+            one.put("name", event.getClass().getSimpleName());
+            one.put("event", shortened(String.valueOf(event)));
+            one.put("listeners", listeners);
+            one.put("traceId", TraceContext.current().map(TraceContext::traceId).orElse(null));
+            push(emits, one);
+        }
+
+        synchronized void failed(Definition<?> definition, Object event, Throwable e) {
+            failuresBySource.merge(definition.source(), 1, Integer::sum);
+            Map<String, Object> one = new java.util.LinkedHashMap<>();
+            one.put("at", java.time.Instant.now().toString());
+            one.put("source", definition.source());
+            one.put("name", event.getClass().getSimpleName());
+            one.put("event", shortened(String.valueOf(event)));
+            one.put("how", definition.async() ? "async" : "after the commit");
+            one.put("error", e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + shortened(e.getMessage())));
+            push(failures, one);
+        }
+
+        private void push(java.util.ArrayDeque<Map<String, Object>> list, Map<String, Object> one) {
+            list.addFirst(one);
+            while (list.size() > size) {
+                list.removeLast();
+            }
+        }
+
+        synchronized Map<Class<?>, Long> counts() {
+            return Map.copyOf(counts);
+        }
+
+        synchronized int failuresOf(String source) {
+            return failuresBySource.getOrDefault(source, 0);
+        }
+
+        synchronized List<Map<String, Object>> emits() {
+            return List.copyOf(emits);
+        }
+
+        synchronized List<Map<String, Object>> failures() {
+            return List.copyOf(failures);
+        }
+
+        private static String shortened(String text) {
+            return text.length() <= 300 ? text : text.substring(0, 299) + "…";
         }
     }
 
@@ -166,12 +317,15 @@ public final class AppEvents {
                 try {
                     call(definition, event, trace);
                 } catch (Exception | Error e) {
+                    failed(definition, event, e);
                     LOG.log(System.Logger.Level.ERROR, definition.source() + " failed on " + event.getClass().getSimpleName()
                         + ". It ran on its own thread (async = true), so the emitter carried on.", e);
                 }
             });
             return;
         }
+        java.util.ArrayDeque<String> chain = CHAIN.get();
+        chain.addLast(event.getClass().getSimpleName() + " → " + definition.source());
         try {
             call(definition, event, trace);
         } catch (RuntimeException e) {
@@ -179,6 +333,8 @@ public final class AppEvents {
         } catch (Exception e) {
             throw new ListenerException(definition.source() + " failed on " + event.getClass().getSimpleName() + ": "
                 + e.getMessage(), e);
+        } finally {
+            chain.removeLast();
         }
     }
 

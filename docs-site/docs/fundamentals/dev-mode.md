@@ -102,6 +102,11 @@ a **Flags** section: every flag, who it's on for, and whether it's set in config
 database. Database flags have a button that turns them on or off for everyone; configuration
 flags change only in `application.yml`.
 
+Apps with [in-process events](../techniques/events.md#seeing-events) get an **App events**
+section: each event type with its `@OnEvent` listeners, when each runs and how often it failed,
+and how often the event was emitted; then what async and after-commit listeners threw, and the
+last 50 emits with their values. It refreshes every few seconds while it's open.
+
 ## Entities and repositories
 
 Apps with [marlin-data](../data/entities.md) get a **Data** section. Everything in it comes from what the

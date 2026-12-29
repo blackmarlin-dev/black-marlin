@@ -160,6 +160,25 @@ public void scheduleReminder(BookmarkSaved event) {
 
 The job is saved with the bookmark or not at all, and the queue retries it until it's done.
 
+## Seeing events
+
+`marlin explain` lists what a module's providers listen to, in the order they run:
+
+```text
+$ marlin explain OrdersModule
+...
+  Listens to:
+    OrderPlaced -> Stock.reserve (order -1)
+    OrderPlaced -> Receipts.send (after the commit)
+    OrderPlaced -> Stock.report (async)
+```
+
+In the dev profile, the Dev UI's **App events** section at `/_marlin` shows each event type with
+its listeners and how often it was emitted, the last 50 emits, and what async and after-commit
+listeners threw. Those run after the emitter has moved on, so their exceptions are logged
+rather than thrown, and the section is the quickest place to see them. Outside the Dev UI
+nothing is kept.
+
 ## Testing
 
 `AppEvents.record()` keeps what was emitted while it's open:
@@ -221,12 +240,14 @@ The build also stops for a listener that isn't public, is static, returns a valu
 `Object` or a generic type, or is on a controller. A provider with `@OnEvent` methods that no
 module lists is a warning, since its listeners would never run.
 
-A listener that emits an event whose listeners emit it again stops at 16 levels:
+A listener that emits an event whose listeners emit it again stops at 16 levels, and the
+message names the listeners that go round:
 
 ```
 Ping was emitted 16 events deep: a listener emits an event whose listeners
-  emit it again. Break the cycle, such as by emitting a different event, or by
-  checking whether the work is done already.
+  emit it again: Ping → Listeners#pong, then Ping again. Break the cycle, such
+  as by emitting a different event, or by checking whether the work is done
+  already.
 ```
 
 ## Related pages
