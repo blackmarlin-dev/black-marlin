@@ -1,0 +1,4 @@
+marlin:
+  firebase:
+    project-id: demo-shop
+    project-number: "123456789"

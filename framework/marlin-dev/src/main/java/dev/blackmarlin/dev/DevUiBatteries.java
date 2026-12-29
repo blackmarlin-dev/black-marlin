@@ -5,7 +5,9 @@ package dev.blackmarlin.dev;
  * latest deliveries, from {@code /_marlin/api/webhooks}, which marlin-webhooks serves; and every
  * feature flag with its rule, from {@code /_marlin/api/flags}, which marlin-flags serves, with a
  * button to turn database flags on or off for everyone. Each answers 404 without its module, and
- * its section stays hidden.
+ * its section stays hidden. The Firebase section (ADR 0063) shows what marlin-firebase checks, from
+ * {@code /_marlin/api/firebase}: the project, the features in use, and the latest token checks
+ * with why they failed. Tokens are never shown.
  */
 final class DevUiBatteries {
 
@@ -23,6 +25,9 @@ final class DevUiBatteries {
                 .flag-tag { padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
                 .flag-state { font-weight: 600; }
                 .flag-state.off { color: var(--muted); font-weight: 400; }
+                #firebase-status:empty, #firebase-note:empty { display: none; }
+                #firebase-status.error { color: var(--red); }
+                #firebase-note { margin: 4px 0 0; }
             """;
 
     static final String MARKUP = """
@@ -45,6 +50,15 @@ final class DevUiBatteries {
                   <p id="flags-status" class="hint" role="status">Loading flags…</p>
                   <p id="flags-message" class="hint" role="status" aria-live="polite"></p>
                   <div class="scroll"><table class="jobs clients" id="flags-table" aria-labelledby="flags-title" hidden><thead><tr><th>Flag</th><th>On for</th><th>Set in</th><th></th></tr></thead><tbody id="flags"></tbody></table></div>
+                </section>
+                <section id="firebase-section" aria-labelledby="firebase-title" hidden>
+                  <div class="head">
+                    <div><h2 id="firebase-title">Firebase</h2><p class="hint">The Firebase ID tokens, session cookies and App Check tokens the app checked, newest first. Tokens are never shown.</p>
+                      <p id="firebase-note" class="hint"></p></div>
+                    <button type="button" id="firebase-refresh">Refresh</button>
+                  </div>
+                  <p id="firebase-status" class="hint" role="status">Loading Firebase…</p>
+                  <div class="scroll"><table class="jobs clients" id="firebase-table" aria-labelledby="firebase-title" hidden><thead><tr><th>Check</th><th>Who</th><th>Result</th><th>When</th></tr></thead><tbody id="firebase-checks"></tbody></table></div>
                 </section>
             """;
 
@@ -135,13 +149,41 @@ final class DevUiBatteries {
                 }
                 flagsRefresh.addEventListener("click", loadFlags);
 
-                document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadWebhooks(); loadFlags(); } });
+                const firebaseSection = document.getElementById("firebase-section");
+                const firebaseRefresh = document.getElementById("firebase-refresh");
+                const firebaseStatus = document.getElementById("firebase-status");
+                const CHECKS = { "id-token": "ID token", "session-cookie": "Session cookie", "app-check": "App Check" };
+                function firebaseRow(c) {
+                  return el("tr", {},
+                    cellIn("Check", "", el("div", { className: "job-name" }, CHECKS[c.kind] || c.kind)),
+                    cellIn("Who", "wide", c.who ? el("code", {}, c.who) : el("span", { className: "none" }, "Unknown")),
+                    cellIn("Result", "wide", c.ok ? el("div", { className: "delivery-state" }, "Accepted")
+                      : el("div", { className: "delivery-state failed" }, "Refused"), c.reason ? el("div", { className: "facts warn" }, c.reason) : null),
+                    cellIn("When", "wide seen", stamp(c.at)));
+                }
+                function loadFirebase() {
+                  loadSection("/_marlin/api/firebase", firebaseSection, firebaseRefresh, firebaseStatus, "Firebase checks", data => {
+                    const on = [data.signIn && "sign-in with ID tokens" + (data.sessionCookie ? " and the " + data.sessionCookie + " session cookie" : ""),
+                      data.emulator && "the Auth emulator's unsigned tokens", data.appCheck && "App Check" + (data.limitedUse ? " (also limited-use tokens)" : "")].filter(Boolean);
+                    document.getElementById("firebase-note").textContent = "Project " + (data.projectId || "not set (marlin.firebase.project-id)")
+                      + (data.projectNumber ? ", number " + data.projectNumber : "") + ". In use: " + (on.join(", ") || "nothing") + ".";
+                    firebaseStatus.textContent = data.checks.length ? ""
+                      : "No checks yet. Call a signed-in route with Authorization: Bearer and a Firebase ID token, or an App Check route with X-Firebase-AppCheck.";
+                    document.getElementById("firebase-table").hidden = !data.checks.length;
+                    document.getElementById("firebase-checks").replaceChildren(...data.checks.map(firebaseRow));
+                  });
+                }
+                firebaseRefresh.addEventListener("click", loadFirebase);
+
+                document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadWebhooks(); loadFlags(); loadFirebase(); } });
                 window.addEventListener("hashchange", () => {
                   const at = location.hash.split("/")[0];
                   if (at === "#webhooks-section") loadWebhooks();
                   if (at === "#flags-section") loadFlags();
+                  if (at === "#firebase-section") loadFirebase();
                 });
                 loadWebhooks();
                 loadFlags();
+                loadFirebase();
             """;
 }
