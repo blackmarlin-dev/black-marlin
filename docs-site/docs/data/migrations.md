@@ -66,6 +66,10 @@ alter table orders add column priority integer not null default 0;
 Read the draft, then run `marlin db sync` so the build checks the records against the new
 schema.
 
+`marlin g field Order priority:int` does both steps: it adds the component to the record and
+drafts the `alter table` migration, and lists the code that creates an `Order` and now needs the
+value ([changing a record](../cli/records-from-fields.md#changing-a-record)).
+
 ## Testing
 
 Every test run applies the migrations to an empty Postgres, so a migration that fails breaks
@@ -126,5 +130,7 @@ Fix the migration in src/main/resources/db/migration. If it already ran somewher
 ## Related pages
 
 - [Schema checks](schema-checks.md): `marlin db sync`, and drafting migrations from records
+- [Generating records from fields](../cli/records-from-fields.md): `marlin g entity` and
+  `marlin g field` write the record and its migration together
 - [Seeding the dev database](seeding.md): rows to develop with
 - [Testing](../overview/testing.md#a-database-in-tests): Postgres in Docker for tests
