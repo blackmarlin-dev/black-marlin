@@ -156,7 +156,7 @@ final class DevUiBatteries {
                 function firebaseRow(c) {
                   return el("tr", {},
                     cellIn("Check", "", el("div", { className: "job-name" }, CHECKS[c.kind] || c.kind)),
-                    cellIn("Who", "wide", c.who ? el("code", {}, c.who) : el("span", { className: "none" }, "Unknown")),
+                    cellIn("Who", "wide", c.who ? el("code", {}, c.who) : el("span", { className: "none" }, "Not verified")),
                     cellIn("Result", "wide", c.ok ? el("div", { className: "delivery-state" }, "Accepted")
                       : el("div", { className: "delivery-state failed" }, "Refused"), c.reason ? el("div", { className: "facts warn" }, c.reason) : null),
                     cellIn("When", "wide seen", stamp(c.at)));
