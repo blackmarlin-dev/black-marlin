@@ -52,6 +52,7 @@ include(
     "framework:marlin-grpc",
     "framework:marlin-sockets",
     "framework:marlin-chat",
+    "framework:marlin-firebase",
     "framework:marlin-aws",
     "framework:marlin-storage",
     "framework:marlin-template",

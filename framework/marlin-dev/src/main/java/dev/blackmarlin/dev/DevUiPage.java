@@ -1108,7 +1108,7 @@ final class DevUiPage {
 
         /** The overview, logs, caches, health and modules sections, and the section links. */
         static final String SECTIONS = """
-                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["sql-section", "SQL"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["webhooks-section", "Webhooks"], ["flags-section", "Flags"], ["app-events-section", "App events"], ["events", "Events"], ["sockets-section", "WebSockets"], ["mail", "Mail"],
+                const SECTIONS = [["overview", "Overview"], ["queries", "Queries"], ["data", "Data"], ["sql-section", "SQL"], ["documents", "Documents"], ["logs", "Logs"], ["jobs-section", "Jobs"], ["queues-section", "Queues"], ["locks-section", "Locks"], ["devices-section", "Devices"], ["network-section", "Networks"], ["webhooks-section", "Webhooks"], ["flags-section", "Flags"], ["firebase-section", "Firebase"], ["app-events-section", "App events"], ["events", "Events"], ["sockets-section", "WebSockets"], ["mail", "Mail"],
                   ["caches", "Caches"], ["health", "Health"], ["modules", "Modules"], ["routes-section", "Routes"], ["typed-config-section", "Typed config"], ["config-section", "Configuration"]];
                 // Sections the app has are hidden until their data loads; the address (#logs) says which one shows.
                 const available = () => SECTIONS.filter(([id]) => !document.getElementById(id).hidden);
