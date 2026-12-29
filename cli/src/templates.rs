@@ -84,6 +84,10 @@ templates! {
     WEBHOOKS_MODULE => "webhooks/WebhooksModule.java",
     WEBHOOKS_CONTROLLER => "webhooks/WebhookEndpointsController.java",
     WEBHOOKS_TEST => "webhooks/WebhookEndpointsControllerTest.java",
+    CHAT_MODULE => "chat/ChatModule.java",
+    CHAT_SOCKET => "chat/ChatSocket.java",
+    CHAT_CONTROLLER => "chat/ChatController.java",
+    CHAT_TEST => "chat/ChatControllerTest.java",
     FLAGS_MODULE => "flags/FlagsModule.java",
     AUDIT_MODULE => "audit/AuditModule.java",
     FLAGS_CONTROLLER => "flags/FlagsController.java",
@@ -180,6 +184,7 @@ pub const NETWORK_MIGRATION: &str = include_str!("../../framework/marlin-network
 pub const WEBHOOKS_MIGRATION: &str = include_str!("../../framework/marlin-webhooks/src/main/resources/dev/blackmarlin/webhooks/marlin_webhooks.sql");
 
 /// The marlin_flags table for DatabaseFlagStore; the framework's copy, so the two agree.
+pub const CHAT_MIGRATION: &str = include_str!("../../framework/marlin-chat/src/main/resources/dev/blackmarlin/chat/marlin_chat.sql");
 pub const FLAGS_MIGRATION: &str = include_str!("../../framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql");
 
 /// The marlin_audit_log table that @Audited tables write to; the framework's copy, so the two agree.
