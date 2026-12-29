@@ -194,7 +194,7 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-chat\")"],
         build_block: "",
-        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n    # How long after sending a sender can edit a message, or delete it for everyone.\n    edit-window: 15m\n    attachments:\n      # The largest file a message can carry. Files go to the app's storage, under chat/.\n      max-size: 25MB\n      # The types of file messages can carry.\n      types: image/*, video/*, audio/*, application/pdf, text/plain\n",
+        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n    # How long after sending a sender can edit a message, or delete it for everyone.\n    edit-window: 15m\n    attachments:\n      # The largest file a message can carry. Files go to the app's storage, under chat/.\n      max-size: 25MB\n      # The types of file messages can carry.\n      types: image/*, video/*, audio/*, application/pdf, text/plain\n    # The most messages an account may send a minute; 0 for no limit.\n    rate: 60\n    # How long messages are kept, such as 365d. Without it, they're kept.\n    # retention: 365d\n    # How often old messages and unsent files are deleted.\n    purge-every: 1h\n    # Keep message text encrypted with marlin.encryption's keys. Search is off then.\n    encrypt: false\n    # The caller's claim naming its tenant; each tenant then sees only its own conversations.\n    # tenant-claim: tenant\n",
         test_config: "",
         env: "",
         note: "chat/ChatModule provides Chat. ChatSocket at /chat takes send, delivered, read, typing and join messages and \
@@ -2688,6 +2688,7 @@ mod tests {
                 .flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
             assert!(migrations.iter().any(|m| m.ends_with("__marlin_chat.sql")), "{migrations:?}");
             assert!(read(&project, "src/main/resources/application.yml").contains("max-length: 4000"));
+            assert!(read(&project, "src/main/resources/application.yml").contains("purge-every: 1h"));
             assert!(out.text.contains("api.sockets.chat"), "{}", out.text);
 
             let out = super::remove(&project, "chat", false).unwrap();
