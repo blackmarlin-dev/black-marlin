@@ -12,7 +12,9 @@ engines.
 
 Marlin's sockets are classes with a method for each message type. Who may connect is checked as
 for routes, other sites' pages can't connect with your users' cookies, and a client that reads
-too slowly is closed instead of filling the app's memory.
+too slowly is closed instead of filling the app's memory. [Presence](presence.md) keeps who is
+in each room, and the [TypeScript client](../apis/typescript-client.md#websockets) gets a typed
+socket for each class.
 
 ## Quick start
 
@@ -189,6 +191,31 @@ Delivery is best effort, as with event streams: work that must happen goes throu
 [queue](queues.md) or [Kafka](../microservices/kafka.md), and the socket says that something
 changed.
 
+## Typed messages and the TypeScript client
+
+`@Sends` lists what a socket sends, with the record its data is. It changes nothing at run time:
+the TypeScript client types its handlers from it, and the Dev UI lists it.
+
+```java
+@Authenticated
+@Sends(type = "shared", data = Shared.class)
+@Socket("/reading-room")
+public class ReadingRoomSocket {
+```
+
+`marlin ts-client` then writes a socket for each class, typed both ways from `@OnMessage` and
+`@Sends`:
+
+```ts
+const room = api.sockets.readingRoom({ topic: "java" });
+room.on("shared", (link) => showLink(link.url, link.title));
+room.send("share", { url: "https://dev.java", title: "dev.java" });
+```
+
+It reconnects when the connection drops, and gets a fresh
+[ticket](#who-may-connect) for each connection when the client signs in. See
+[TypeScript client](../apis/typescript-client.md#websockets).
+
 ## Who may connect
 
 Access rules work as on controllers, and are checked when the client connects:
@@ -255,6 +282,7 @@ header.
 | `marlin.sockets.ping-interval` | `30s` | Pings each client; one that doesn't answer for two intervals is dropped. Keep it below `marlin.server.idle-timeout` |
 | `marlin.sockets.idle-timeout` | `30m` | Closes a connection with no messages either way for this long |
 | `marlin.sockets.ticket-lifetime` | `30s` | How long a ticket lasts, up to 5 minutes |
+| `marlin.sockets.presence.grace` | `5s` | How long a [presence](presence.md) member may be gone before the room is told they left |
 
 When the app stops, every connection is closed with 1001 (going away), so clients reconnect to
 another instance.
@@ -272,6 +300,15 @@ The close codes a client can see:
 | 1013 | The client read too slowly |
 | 4401 | The caller's token expired |
 | 4000 + status | `@OnOpen` threw an `HttpStatusException`, such as 4403 |
+
+## In development
+
+The Dev UI's **WebSockets** section at `/_marlin` lists each socket with who may connect and the
+messages it takes and sends, the connections open on this instance with their rooms and message
+counts, each room's members, and the last 100 messages either way.
+
+Each message is handled as a new span in the trace of the request that opened the connection,
+so its logs carry the same trace id as the upgrade's (see [Tracing](tracing.md)).
 
 ## Testing
 
@@ -335,6 +372,8 @@ class ReadingRoomSocketTest {
 ```
 
 - `next()` takes the next message of any type. `nextBinary()` takes a binary one.
+- `waitFor(type)` skips other messages until one of `type` comes, such as on a
+  [presence](presence.md#testing) socket.
 - `closed()` waits for the server to close, and gives the `code()` and `reason()`.
 - `client.as(TestUser.of("ada"))` and `client.withHeader("Origin", ...)` connect as someone, or
   from a page, as for HTTP calls.
@@ -399,6 +438,14 @@ error: ReadingRoomSocket.entered isn't public, and BookmarksModule's generated
   public.
 ```
 
+**A message type listed twice** in `@Sends`:
+
+```text
+error: @Sends(type = "shared") on ReadingRoomSocket is listed twice. Name each
+  message type the socket sends once, such as @Sends(type = "said", data =
+  Said.class).
+```
+
 **A socket no module lists** is a warning:
 
 ```text
@@ -437,6 +484,8 @@ proxy's idle timeout. Pings every 30 seconds keep most proxies open; lower
 
 ## Related pages
 
+- [Presence](presence.md): who is in each room, and their status
+- [TypeScript client](../apis/typescript-client.md#websockets): typed sockets in the browser
 - [Server-sent events](server-sent-events.md): when only the server sends
 - [Access rules](../security/access-rules.md): who may connect, and who may send each message
 - [CORS and security headers](../security/cors-and-headers.md): `marlin.cors.origins`

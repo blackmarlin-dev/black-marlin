@@ -5,6 +5,19 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Presence on WebSockets (ADR 0096):** `@Presence` on a socket keeps each room's members as
+  accounts, across instances, and sends `presence.state`, `presence.joined`, `presence.left` and
+  `presence.status` without a handler. A reload within `marlin.sockets.presence.grace` (5s)
+  isn't a leave. Clients set their status with a `presence.status` message and the server with
+  `session.status(...)`, checked against `@Presence(statuses)`. `sockets.members(room)`,
+  `online(subject)`, `status(subject)` and `onOffline(listener)` read it on the server.
+- **WebSockets, phase 2 (ADR 0069):** the TypeScript client gets `api.sockets.<name>(args)`,
+  typed both ways from `@OnMessage` and the new `@Sends`, reconnecting with a fresh ticket and
+  keeping `presence` up to date. Sockets go into `marlin-metadata.json` and `marlin routes`. The
+  Dev UI has a WebSockets section with the sockets, connections, rooms and the last 100
+  messages. Each message is a new span in the upgrade's trace. `TestSocket.waitFor(type)` skips
+  other messages.
+
 - **WebSockets (ADR 0069, phase 1):** `marlin add websockets` adds `marlin-sockets`. A
   `@Socket("/chat")` class has `@OnOpen`, `@OnMessage("say")` and `@OnClose` methods, called by
   generated code, with JSON envelopes read into validated records, or raw frames with `@OnText`

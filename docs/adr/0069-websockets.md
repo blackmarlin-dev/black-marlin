@@ -1,6 +1,6 @@
 # 0069. WebSockets: two-way connections between browsers and an app
 
-**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-29 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0033](0033-typescript-client.md), [0064](0064-server-sent-events.md), [0066](0066-marlin-gateway.md), [0076](0076-trace-context.md), [0081](0081-generated-json-codecs.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-29 · **Builds on:** [0013](0013-two-engines-and-protocols-on-helidon.md), [0015](0015-security-deny-by-default.md), [0033](0033-typescript-client.md), [0064](0064-server-sent-events.md), [0066](0066-marlin-gateway.md), [0076](0076-trace-context.md), [0081](0081-generated-json-codecs.md)
 
 ## Context
 Server-sent events (ADR 0064) push from the server to a browser. Some apps need both directions on
@@ -154,3 +154,28 @@ The Helidon engine serves sockets. The JDK engine has no WebSocket support, so a
   with the status). The engine contract tests cover the upgrade, the 1009 close and 426.
 - Left for phase 2: the TypeScript client, `marlin-metadata.json`, the Dev UI section and trace
   context on the upgrade. Phase 3: the gateway and `SocketClient`.
+
+## As built (phase 2, 2026-12-30)
+- `marlin-metadata.json` gains `sockets`: each socket's path, class, module, access, query and
+  header values, the messages it takes (with their data and own access), what it sends, whether
+  it takes raw frames, and its presence statuses. `marlin routes` lists them as `WS` rows. The
+  OpenAPI document leaves them out; an AsyncAPI one can come later.
+- `@Sends(type, data)`, repeatable, declares what a socket sends. It does nothing at run time;
+  the TypeScript client types its handlers from it, and the Dev UI lists it. `presence.*` and
+  `error` can't be listed, and `data` is a record or `String`.
+- The TypeScript client gets `api.sockets.<name>(args, options)`, named after the class without
+  `Socket`, returning a socket typed both ways (`send`, `on`, `sendRaw`, `onRaw`, `onState`,
+  `onClose`, `close`, `presence`). It reconnects with backoff up to 30 seconds, at once with a
+  new ticket on 4401, and stops on 1000, 1003, 1007 to 1010 and 4400 to 4499. With `auth` set it
+  asks for a ticket before each connection, and connects without one when that answers 401.
+  Messages sent while connecting wait (up to 1,000). `identityChanged()` reconnects open sockets.
+- Each message, and `@OnOpen` and `@OnClose`, runs as a new span whose parent is the upgrade
+  request's span: the connection keeps the upgrade's `traceparent` and each call continues it.
+- In development (`marlin.dev.enabled`), `/_marlin/api/sockets` serves each socket, this
+  instance's connections (subject, rooms, message counts, queue), rooms with their presence
+  members, and the last 100 messages in and out, cut at 300 characters. The Dev UI's
+  **WebSockets** section shows them.
+- `TestSocket.waitFor(type)` skips other messages, for sockets that send things a test isn't
+  about, such as presence.
+- Presence (ADR 0096) was built with this phase.
+
