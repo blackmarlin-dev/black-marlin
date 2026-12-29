@@ -122,8 +122,8 @@ their devices have received and shown. They only go up.
 
 ## Not doing
 - End-to-end encryption. It moves keys to devices and needs a protocol such as Signal's, which
-  is a project of its own, and the server could no longer search, filter or moderate. It can be
-  a later ADR.
+  is a project of its own, and the server could no longer search, filter or moderate. ADR 0100
+  plans it.
 - Voice and video calls: that's WebRTC, a separate decision.
 - Federation between apps, or protocols such as Matrix and XMPP.
 - Guaranteed delivery over the socket itself. Messages are stored first, and sync fills any
