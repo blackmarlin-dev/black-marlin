@@ -1495,29 +1495,6 @@ JAVA
     || { echo "error: marlin routes doesn't list the flags routes" >&2; exit 1; }
 )
 
-step "marlin add chat: a direct conversation, a message over the socket once, and the history"
-(
-  cd agent-api
-  "$marlin" add websockets >/dev/null
-  "$marlin" add chat | has "api.sockets.chat" \
-    || { echo "error: marlin add chat didn't say how clients reach it" >&2; exit 1; }
-  ls src/main/resources/db/migration/*__marlin_chat.sql >/dev/null \
-    || { echo "error: marlin add chat didn't write the migration" >&2; exit 1; }
-  grep -q "ChatModule.class" src/main/java/com/example/agentapi/AppModule.java \
-    || { echo "error: ChatModule isn't in AppModule's imports" >&2; exit 1; }
-  [ -f src/main/java/com/example/agentapi/chat/controller/ChatSocket.java ] \
-    && [ -f src/main/java/com/example/agentapi/chat/controller/ChatController.java ] \
-    && [ -f src/test/java/com/example/agentapi/chat/controller/ChatControllerTest.java ] \
-    || { echo "error: marlin add chat didn't follow the layer layout (chat/controller/)" >&2; exit 1; }
-  ./gradlew --quiet build
-  grep -q 'testcase name="aMessageReachesTheOtherMemberOnceAndIsInTheHistory' build/test-results/test/*ChatControllerTest*.xml \
-    || { echo "error: the generated ChatControllerTest didn't run" >&2; exit 1; }
-  "$marlin" routes | has "/chat/sync" \
-    || { echo "error: marlin routes doesn't list the chat routes" >&2; exit 1; }
-  "$marlin" routes | has "message.delivered" \
-    || { echo "error: marlin routes doesn't list what the chat socket sends" >&2; exit 1; }
-)
-
 step "marlin add locks: once-only work, fencing tokens and a @Leader in Postgres"
 (
   cd agent-api
@@ -1740,6 +1717,33 @@ JAVA
   ./gradlew --quiet build
   grep -q 'testcase name="storesAnUploadAndServesItBack' build/test-results/test/*AvatarsControllerTest*.xml \
     || { echo "error: AvatarsControllerTest didn't run" >&2; exit 1; }
+)
+
+step "marlin add chat: a direct conversation, a message over the socket once, and the history (needs storage)"
+(
+  cd agent-api
+  "$marlin" add websockets >/dev/null
+  "$marlin" add chat | has "api.sockets.chat" \
+    || { echo "error: marlin add chat didn't say how clients reach it" >&2; exit 1; }
+  ls src/main/resources/db/migration/*__marlin_chat.sql >/dev/null \
+    || { echo "error: marlin add chat didn't write the migration" >&2; exit 1; }
+  grep -q "ChatModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: ChatModule isn't in AppModule's imports" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/chat/controller/ChatSocket.java ] \
+    && [ -f src/main/java/com/example/agentapi/chat/controller/ChatController.java ] \
+    && [ -f src/test/java/com/example/agentapi/chat/controller/ChatControllerTest.java ] \
+    || { echo "error: marlin add chat didn't follow the layer layout (chat/controller/)" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="aMessageReachesTheOtherMemberOnceAndIsInTheHistory' build/test-results/test/*ChatControllerTest*.xml \
+    || { echo "error: the generated ChatControllerTest didn't run" >&2; exit 1; }
+  "$marlin" routes | has "/chat/sync" \
+    || { echo "error: marlin routes doesn't list the chat routes" >&2; exit 1; }
+  "$marlin" routes | has "message.delivered" \
+    || { echo "error: marlin routes doesn't list what the chat socket sends" >&2; exit 1; }
+  "$marlin" routes | has "/chat/conversations/{id}/attachments" \
+    || { echo "error: marlin routes doesn't list the chat file routes" >&2; exit 1; }
+  grep -q "StorageModule.class" src/main/java/com/example/agentapi/chat/ChatModule.java \
+    || { echo "error: ChatModule doesn't import StorageModule for files" >&2; exit 1; }
 )
 
 step "marlin add template: a jte page rendered from compiled templates, and a broken template failing the build"

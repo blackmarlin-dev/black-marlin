@@ -626,6 +626,8 @@ const RESERVED: &[&str] = &[
     // WebSockets (ADR 0069) and presence (ADR 0096).
     "Handler", "LiveSocket", "MAX_WAITING", "PresenceMember", "PresenceMessages", "Socket", "SocketDef", "SocketError", "SocketMessages",
     "SocketOptions", "SocketPresence", "SocketState", "TICKET", "finalClose", "sockets",
+    // The chat battery (ADR 0099).
+    "ChatLive", "ChatLiveOptions", "ChatSyncShape", "chatLive",
     // The cache and the React hooks.
     "CacheEntry", "CacheLink", "CacheOptions", "DehydratedCache", "DehydratedQuery", "IDLE", "InfiniteQuery", "InfiniteState", "Mutable",
     "Mutation", "MutationOptions", "MutationState", "PENDING", "PersistOptions", "PersistStorage", "Query", "QueryCache", "QueryOptions",
@@ -1229,6 +1231,26 @@ impl<'a> Gen<'a> {
         out
     }
 
+    /// `api.chat.live()` (ADR 0099), for an app with the chat battery's socket and sync route:
+    /// the socket's name and type, and the sync route's key and result.
+    fn chat_live(&self, routes: &[Route]) -> Option<(String, String, String, String)> {
+        let sync = routes.iter().find(|r| r.group == "chat" && r.name == "sync" && r.method == "GET")?;
+        if routes.iter().any(|r| r.group == "chat" && r.name == "live") {
+            return None;
+        }
+        let socket = self.sockets().into_iter().find(|s| {
+            let sends = |t: &str| s.sends.iter().any(|(m, _)| m == t);
+            let takes = |t: &str| s.takes.iter().any(|(m, _)| m == t);
+            sends("message.new") && sends("conversation.new") && takes("delivered") && takes("read") && takes("join")
+        })?;
+        let status = match &socket.presence {
+            Some(list) if !list.is_empty() => list.iter().map(|v| serde_json::to_string(v).unwrap_or_default()).collect::<Vec<_>>().join(" | "),
+            _ => "string".to_string(),
+        };
+        Some((socket.name.clone(), format!("Socket<{}, {}, {status}>", socket.input, socket.output), sync.result.clone(),
+            sync.key.clone()))
+    }
+
     /// The sockets' table, after the routes': `sockets.readingRoom` is its path, query and statuses.
     fn socket_table(&self, mode: Mode) -> String {
         let sockets = self.sockets();
@@ -1373,10 +1395,12 @@ impl<'a> Gen<'a> {
         let mut out = String::new();
         let streams = routes.iter().any(|r| r.returns == "events");
         let sockets = self.sockets();
+        let live = self.chat_live(routes);
         if mode == Mode::Ts {
             out.push_str(&format!(
-                "\nimport {{ Client, type CallOptions, type ClientOptions, {}type Pending, {}type RouteDef, type Slice, {}type TanstackOptions }} from \"./runtime\";\n\
+                "\nimport {{ {}Client, type CallOptions, type ClientOptions, {}type Pending, {}type RouteDef, type Slice, {}type TanstackOptions }} from \"./runtime\";\n\
                  import {{ routes{} }} from \"./routes\";\nimport * as S from \"./schemas\";\n",
+                if live.is_some() { "chatLive, type ChatLive, type ChatLiveOptions, " } else { "" },
                 if streams { "type EventHandlers, type EventOptions, type EventSubscription, " } else { "" },
                 if sockets.iter().any(|s| s.presence.is_some()) { "type PresenceMessages, " } else { "" },
                 if sockets.is_empty() { "" } else { "type Socket, type SocketMessages, type SocketOptions, " },
@@ -1464,6 +1488,10 @@ impl<'a> Gen<'a> {
         }
         for (group, list) in &groups {
             out.push_str(&format!("    {}: {{\n", key(group)));
+            if let (Some((socket, _, result, sync)), "chat") = (&live, *group) {
+                out.push_str(&format!("      live: ({}) => chatLive(socket(\"{socket}\")(undefined, o?.socket), call(\"{sync}\", \"chat\", \"sync\"){}, o),\n",
+                    t("o?: ChatLiveOptions", "o"), if ts { format!(" as (args: {{ since?: string }}) => Promise<{result}>") } else { String::new() }));
+            }
             for r in list {
                 if r.returns == "events" {
                     out.push_str(&format!("      {}: events(\"{}\"),\n", key(&r.name), r.key));
@@ -1508,8 +1536,13 @@ impl<'a> Gen<'a> {
         out.push_str(&socket_types);
         out.push_str("\nexport interface Api {\n");
         out.push_str(&socket_api);
+        let live = self.chat_live(routes);
         for (group, list) in groups {
             out.push_str(&format!("  {}: {{\n", key(group)));
+            if let (Some((_, socket, result, _)), "chat") = (&live, *group) {
+                out.push_str(&format!("    /** The chat socket, with delivered receipts, new conversations and catching up after a reconnect done for you. */\n    \
+                                       live(options?: ChatLiveOptions): ChatLive<{socket}, {result}>;\n"));
+            }
             for r in list {
                 let (args, optional) = self.args_type(r);
                 let ty = match &r.pages {
@@ -1810,6 +1843,41 @@ mod tests {
         // Without sockets, nothing about them.
         let plain = generate(&meta(), "shop", Bindings::default()).unwrap();
         assert!(!file(&plain, "client.ts").contains("sockets"));
+    }
+
+    #[test]
+    fn the_chat_battery_gets_a_live_helper() {
+        let mut m = meta();
+        let chat_socket = |sends: &[&str]| {
+            let messages: Vec<Value> = ["send", "delivered", "read", "typing", "join"].iter()
+                .map(|t| json!({ "type": t, "data": "shop.Order.Line", "access": null })).collect();
+            let sends: Vec<Value> = sends.iter().map(|t| json!({ "type": t, "data": "shop.Order" })).collect();
+            json!([{
+                "path": "/chat", "class": "shop.chat.ChatSocket", "module": "shop.chat.ChatModule",
+                "access": { "summary": "signed in" }, "query": [], "headers": [], "messages": messages, "sends": sends,
+                "text": false, "binary": false, "presence": { "statuses": ["online", "away", "busy"] }
+            }])
+        };
+        m["sockets"] = chat_socket(&["message.new", "conversation.new"]);
+        m["routes"].as_array_mut().unwrap().push(json!({
+            "method": "GET", "path": "/chat/sync", "handler": "shop.chat.ChatController#sync", "module": "shop.chat.ChatModule",
+            "params": [{ "name": "since", "in": "query", "type": "java.lang.String", "required": false }],
+            "body": null, "returns": "shop.Order", "status": 200, "idempotent": null }));
+        let files = generate(&m, "shop", Bindings::default()).unwrap();
+        let client = file(&files, "client.ts");
+        assert!(client.contains("import { chatLive, type ChatLive, type ChatLiveOptions, Client,"), "{client}");
+        assert!(client.contains("    live(options?: ChatLiveOptions): ChatLive<Socket<ChatIn, ChatOut, \"online\" | \"away\" | \"busy\">, S.Order>;"),
+            "{client}");
+        assert!(client.contains("      live: (o?: ChatLiveOptions) => chatLive(socket(\"chat\")(undefined, o?.socket), call(\"chat_sync\", \"chat\", \"sync\") \
+            as (args: { since?: string }) => Promise<S.Order>, o),"), "{client}");
+        let package = generate_package(&m, "shop", "shop-api", "1.0.0", Bindings::default()).unwrap();
+        assert!(file(&package, "index.js").contains("live: (o) => chatLive(socket(\"chat\")(undefined, o?.socket), call(\"chat_sync\", \"chat\", \"sync\"), o),"));
+        assert!(file(&package, "index.d.ts").contains("live(options?: ChatLiveOptions): ChatLive<Socket<ChatIn, ChatOut, \"online\" | \"away\" | \"busy\">, Order>;"));
+
+        // Another socket at /chat isn't the battery's: no helper.
+        m["sockets"] = chat_socket(&["message.new"]);
+        let files = generate(&m, "shop", Bindings::default()).unwrap();
+        assert!(!file(&files, "client.ts").contains("chatLive"));
     }
 
     #[test]

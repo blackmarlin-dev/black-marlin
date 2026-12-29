@@ -667,6 +667,95 @@ class LiveSocket {
         this.each(this.changes, (h) => h(room, now));
     }
 }
+/** Called by the generated `api.chat.live()` with the chat socket and the sync call. */
+export function chatLive(socket, syncCall, options = {}) {
+    let cursor = options.cursor;
+    const deliver = options.deliver !== false;
+    const fail = options.onError ?? ((error) => console.error("The chat sync failed:", error));
+    const handlers = new Set();
+    // Delivered numbers waiting to go, highest per conversation, sent together at the end of the tick.
+    const due = new Map();
+    let flushing = false;
+    let running = null;
+    let again = false;
+    const delivered = (conversationId, seq) => {
+        if (!deliver || (due.get(conversationId) ?? 0) >= seq)
+            return;
+        due.set(conversationId, seq);
+        if (flushing)
+            return;
+        flushing = true;
+        queueMicrotask(() => {
+            flushing = false;
+            for (const [id, upTo] of due)
+                socket.send("delivered", { conversationId: id, seq: upTo });
+            due.clear();
+        });
+    };
+    const sync = () => {
+        if (running) {
+            again = true;
+            return running;
+        }
+        running = (async () => {
+            try {
+                do {
+                    again = false;
+                    let page;
+                    do {
+                        page = await syncCall(cursor === undefined ? {} : { since: cursor });
+                        for (const c of page.conversations)
+                            if (!c.left && c.lastSeq > c.deliveredUpTo)
+                                delivered(c.id, c.lastSeq);
+                        for (const m of page.messages)
+                            delivered(m.conversationId, m.seq);
+                        cursor = page.cursor;
+                        options.onCursor?.(page.cursor);
+                        for (const handler of [...handlers])
+                            handler(page);
+                    } while (page.more);
+                } while (again);
+            }
+            finally {
+                running = null;
+            }
+        })();
+        return running;
+    };
+    const stops = [
+        socket.on("message.new", (m) => delivered(m.conversationId, m.seq)),
+        // A conversation made after the socket opened: join its presence room, and take what's in it.
+        socket.on("conversation.new", (c) => {
+            socket.send("join", { conversationId: c.id });
+            if (c.lastSeq > 0)
+                delivered(c.id, c.lastSeq);
+        }),
+        socket.onState((state) => {
+            if (state === "open")
+                sync().catch(fail);
+        }),
+    ];
+    if (socket.state === "open")
+        sync().catch(fail);
+    return {
+        socket,
+        onSync(handler) {
+            handlers.add(handler);
+            return () => void handlers.delete(handler);
+        },
+        sync,
+        read(conversationId, seq) {
+            socket.send("read", { conversationId, seq });
+        },
+        get cursor() {
+            return cursor;
+        },
+        close() {
+            stops.forEach((stop) => stop());
+            socket.close();
+        },
+    };
+}
 /** Keeps tokens in memory only: signed out when the page or app reloads. */
 export function memoryStore() {
     const items = new Map();

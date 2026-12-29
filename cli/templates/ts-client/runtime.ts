@@ -958,6 +958,131 @@ class LiveSocket {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The chat battery (ADR 0099): api.chat.live() when the app has `marlin add chat`.
+
+/** Options for `api.chat.live()`. */
+export interface ChatLiveOptions {
+  /** Where an earlier session's sync ended, as `onCursor` gave it; without it, the first sync gets every conversation. */
+  cursor?: string;
+  /** Runs with each new cursor, such as to keep it in localStorage for the next session. */
+  onCursor?: (cursor: string) => void;
+  /** Tells the server this device has each message as it arrives, which moves the sender's tick. Default true. */
+  deliver?: boolean;
+  /** Runs when a sync fails; it's tried again on the next reconnect or sync(). Default: console.error. */
+  onError?: (error: unknown) => void;
+  /** Options for the socket underneath. */
+  socket?: SocketOptions;
+}
+
+/** What chatLive reads of a sync answer. */
+interface ChatSyncShape {
+  conversations: { id: string; lastSeq: number; deliveredUpTo: number; left: boolean }[];
+  messages: { conversationId: string; seq: number }[];
+  cursor: string;
+  more: boolean;
+}
+
+/** The chat socket, with delivered receipts, joining new conversations and catching up after a reconnect done for you. */
+export interface ChatLive<S, Sync> {
+  /** The socket: `on("message.new", ...)`, `send("send", ...)`, `presence`. */
+  readonly socket: S;
+  /** Runs `handler` with each page of a sync: on connecting, after each reconnect, and from `sync()`. */
+  onSync(handler: (sync: Sync) => void): () => void;
+  /** Catches up now, page by page; resolves once every page is in. */
+  sync(): Promise<void>;
+  /** The account has read the conversation up to `seq`: call it while the conversation is on screen. */
+  read(conversationId: string, seq: number): void;
+  /** Where the last sync ended. */
+  readonly cursor: string | undefined;
+  /** Closes the socket. */
+  close(): void;
+}
+
+/** Called by the generated `api.chat.live()` with the chat socket and the sync call. */
+export function chatLive<S extends Socket<any, any, any>, Sync extends ChatSyncShape>(
+  socket: S, syncCall: (args: { since?: string }) => PromiseLike<Sync>, options: ChatLiveOptions = {}): ChatLive<S, Sync> {
+  let cursor = options.cursor;
+  const deliver = options.deliver !== false;
+  const fail = options.onError ?? ((error: unknown) => console.error("The chat sync failed:", error));
+  const handlers = new Set<(sync: Sync) => void>();
+  // Delivered numbers waiting to go, highest per conversation, sent together at the end of the tick.
+  const due = new Map<string, number>();
+  let flushing = false;
+  let running: Promise<void> | null = null;
+  let again = false;
+
+  const delivered = (conversationId: string, seq: number) => {
+    if (!deliver || (due.get(conversationId) ?? 0) >= seq) return;
+    due.set(conversationId, seq);
+    if (flushing) return;
+    flushing = true;
+    queueMicrotask(() => {
+      flushing = false;
+      for (const [id, upTo] of due) socket.send("delivered", { conversationId: id, seq: upTo });
+      due.clear();
+    });
+  };
+
+  const sync = (): Promise<void> => {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      try {
+        do {
+          again = false;
+          let page: Sync;
+          do {
+            page = await syncCall(cursor === undefined ? {} : { since: cursor });
+            for (const c of page.conversations) if (!c.left && c.lastSeq > c.deliveredUpTo) delivered(c.id, c.lastSeq);
+            for (const m of page.messages) delivered(m.conversationId, m.seq);
+            cursor = page.cursor;
+            options.onCursor?.(page.cursor);
+            for (const handler of [...handlers]) handler(page);
+          } while (page.more);
+        } while (again);
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  };
+
+  const stops = [
+    socket.on("message.new", (m: { conversationId: string; seq: number }) => delivered(m.conversationId, m.seq)),
+    // A conversation made after the socket opened: join its presence room, and take what's in it.
+    socket.on("conversation.new", (c: { id: string; lastSeq: number }) => {
+      socket.send("join", { conversationId: c.id });
+      if (c.lastSeq > 0) delivered(c.id, c.lastSeq);
+    }),
+    socket.onState((state: SocketState) => {
+      if (state === "open") sync().catch(fail);
+    }),
+  ];
+  if (socket.state === "open") sync().catch(fail);
+
+  return {
+    socket,
+    onSync(handler) {
+      handlers.add(handler);
+      return () => void handlers.delete(handler);
+    },
+    sync,
+    read(conversationId, seq) {
+      socket.send("read", { conversationId, seq });
+    },
+    get cursor() {
+      return cursor;
+    },
+    close() {
+      stops.forEach((stop) => stop());
+      socket.close();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Signing in: tokens() and session() in auth.ts call these with the app's routes.
 
 /** Where tokens are kept: localStorage, sessionStorage, AsyncStorage, or memory (the default). */
