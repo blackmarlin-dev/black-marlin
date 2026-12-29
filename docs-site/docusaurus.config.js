@@ -25,6 +25,7 @@ const config = {
       highlightSearchTermsOnTargetPage: true, explicitSearchResultPath: true}],
   ],
   plugins: [['@docusaurus/plugin-client-redirects', {redirects}]],
+  clientModules: [require.resolve('./src/clientModules/searchWidth.js')],
   i18n: {defaultLocale: 'en', locales: ['en']},
 
   presets: [
