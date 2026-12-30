@@ -61,7 +61,7 @@ public final class Push {
     private final int concurrency;
     private final URI send;
     private final String iid;
-    private final dev.blackmarlin.queue.Queue<PushJob> queue;
+    private final PushQueue queue;           // null without marlin-queue, whose classes it alone uses
     private final FakeFirebase fake;
     final FirebaseActivity activity;
 
@@ -75,13 +75,7 @@ public final class Push {
         this.iid = b.iid;
         this.fake = b.fake;
         this.activity = new FirebaseActivity(b.clock);
-        this.queue = b.queues == null ? null : queue(b.queues);
-    }
-
-    private dev.blackmarlin.queue.Queue<PushJob> queue(Object queues) {
-        dev.blackmarlin.queue.Queues q = (dev.blackmarlin.queue.Queues) queues;
-        q.worker(QUEUE, PushJob.class, (job, attempt) -> work(job), "marlin-firebase (Push)", 4);
-        return q.of(QUEUE, PushJob.class);
+        this.queue = b.queues == null ? null : new PushQueue(b.queues, this);
     }
 
     public static Builder builder() {
@@ -153,7 +147,7 @@ public final class Push {
         return queued().add(new PushJob(accountId, message, 1));
     }
 
-    private dev.blackmarlin.queue.Queue<PushJob> queued() {
+    private PushQueue queued() {
         if (queue == null) {
             throw new IllegalStateException("Push.queue sends through marlin-queue, but this Push has no Queues. Build it"
                 + " with queues(queues) (`marlin add queue` first), or call send(...) to wait for FCM.");
@@ -179,11 +173,11 @@ public final class Push {
                 PushMessage again = targets.get(i) == null ? job.message() : job.message().toToken(targets.get(i));
                 Duration wait = failed.retryAfter() != null ? failed.retryAfter()
                     : Duration.ofSeconds(10L << Math.min(job.attempt() - 1, 10));
-                queue.job(new PushJob(null, again, job.attempt() + 1)).delay(wait).add();
+                queue.later(new PushJob(null, again, job.attempt() + 1), wait);
             }
         }
         if (job.accountId() == null && results.getFirst() instanceof PushResult.Failed failed && !failed.retryable()) {
-            throw new dev.blackmarlin.queue.PermanentFailure("FCM refused the push message to " + failed.target() + ": "
+            throw PushQueue.refused("FCM refused the push message to " + failed.target() + ": "
                 + failed.code() + ", " + failed.message());
         }
     }
