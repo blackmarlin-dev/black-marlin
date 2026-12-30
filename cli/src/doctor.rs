@@ -125,6 +125,10 @@ pub fn run(project: &Project) -> Result<Output> {
         );
     }
 
+    if let Some(detail) = push_without_credentials(&project.root, &build) {
+        add("firebase", Status::Warn, detail);
+    }
+
     match crate::metadata::load(project) {
         Ok(m) if m.stale => add("metadata", Status::Warn, "marlin-metadata.json is older than the sources. Run `marlin build`.".into()),
         Ok(_) => add("metadata", Status::Ok, "marlin-metadata.json is up to date".into()),
@@ -230,9 +234,50 @@ fn old_encryption_name(resources: &std::path::Path) -> Option<String> {
     })
 }
 
+/// Push through FCM needs credentials (ADR 0063): a warning when the app builds a `Push` and `.env`
+/// sets no `FIREBASE_CREDENTIALS`. Only whether it's set is read, never its value.
+fn push_without_credentials(root: &std::path::Path, build: &str) -> Option<String> {
+    if !build.contains("dev.blackmarlin:marlin-firebase") || !java_contains(&root.join("src/main/java"), "Push.builder(") {
+        return None;
+    }
+    let env = std::fs::read_to_string(root.join(".env")).unwrap_or_default();
+    let set = env.lines().filter_map(|l| l.trim().strip_prefix("FIREBASE_CREDENTIALS=")).any(|v| !v.trim().is_empty());
+    (!set).then(|| "The app sends push messages through FCM, and .env sets no FIREBASE_CREDENTIALS. Set it to a service \
+        account key's JSON or file path (Firebase console, Service accounts), unless the app runs on Google Cloud."
+        .to_string())
+}
+
+fn java_contains(dir: &std::path::Path, text: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            java_contains(&path, text)
+        } else {
+            path.extension().is_some_and(|x| x == "java") && std::fs::read_to_string(&path).is_ok_and(|t| t.contains(text))
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_without_credentials_is_a_warning_until_env_sets_them() {
+        let root = std::env::temp_dir().join(format!("marlin-doctor-push-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src/main/java/com/acme/firebase")).unwrap();
+        let build = "implementation(\"dev.blackmarlin:marlin-firebase\") // marlin:firebase\n";
+        assert_eq!(push_without_credentials(&root, build), None, "no Push, no warning");
+        std::fs::write(root.join("src/main/java/com/acme/firebase/PushModule.java"), "return Push.builder().fromConfig(config)").unwrap();
+        let warning = push_without_credentials(&root, build).expect("a warning");
+        assert!(warning.contains("sets no FIREBASE_CREDENTIALS"), "{warning}");
+        std::fs::write(root.join(".env"), "FIREBASE_CREDENTIALS=\n").unwrap();
+        assert!(push_without_credentials(&root, build).is_some(), "empty counts as unset");
+        std::fs::write(root.join(".env"), "FIREBASE_CREDENTIALS=/keys/firebase.json\n").unwrap();
+        assert_eq!(push_without_credentials(&root, build), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_proxy_that_compresses_is_found_in_the_deployment_files() {

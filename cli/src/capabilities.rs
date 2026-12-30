@@ -210,7 +210,7 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-firebase\")"],
         build_block: "",
-        config: "marlin:\n  firebase:\n    # The Firebase project, from the Firebase console's project settings.\n    project-id: ${FIREBASE_PROJECT_ID:}\n    # The project number, for App Check.\n    project-number: ${FIREBASE_PROJECT_NUMBER:}\n    # A service account key's JSON, or the path to its file, for what calls Google, such as\n    # limited-use App Check tokens. Empty on Google Cloud, which has its own.\n    credentials: ${FIREBASE_CREDENTIALS:}\n    # Set by `firebase emulators:start`: the Auth emulator's unsigned tokens are accepted, in\n    # the dev and test profiles only.\n    auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}\n    auth:\n      # Also sign in with this session cookie, for server-rendered pages. Firebase Hosting\n      # passes only __session to the backend.\n      # session-cookie: __session\n      # The custom claims with roles and permissions; a dotted name reads a nested claim.\n      roles-claim: roles\n      permissions-claim: permissions\n",
+        config: "marlin:\n  firebase:\n    # The Firebase project, from the Firebase console's project settings.\n    project-id: ${FIREBASE_PROJECT_ID:}\n    # The project number, for App Check.\n    project-number: ${FIREBASE_PROJECT_NUMBER:}\n    # A service account key's JSON, or the path to its file, for what calls Google, such as\n    # limited-use App Check tokens. Empty on Google Cloud, which has its own.\n    credentials: ${FIREBASE_CREDENTIALS:}\n    # Set by `firebase emulators:start`: the Auth emulator's unsigned tokens are accepted, in\n    # the dev and test profiles only.\n    auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}\n    auth:\n      # Also sign in with this session cookie, for server-rendered pages. Firebase Hosting\n      # passes only __session to the backend.\n      # session-cookie: __session\n      # The custom claims with roles and permissions; a dotted name reads a nested claim.\n      roles-claim: roles\n      permissions-claim: permissions\n    push:\n      # How many devices one push.sendToAccount(...) sends to at once.\n      concurrency: 16\n",
         test_config: "marlin:\n  firebase:\n    project-id: demo-test\n    project-number: \"1\"\n",
         env: "# From the Firebase console's project settings.\nFIREBASE_PROJECT_ID=\nFIREBASE_PROJECT_NUMBER=\n# A service account key's JSON or file path (Service accounts, Generate new private key). Keep it out of git.\nFIREBASE_CREDENTIALS=\n",
         note: "firebase/FirebaseModule provides FirebaseAuthenticator: callers sign in with the ID token from the Firebase \
@@ -218,7 +218,10 @@ const CAPABILITIES: &[Capability] = &[
                FirebaseUser.of(principal) reads the uid, email and sign-in provider, and custom claims give roles. Put \
                @UseGuards(AppCheck.class) on routes only the genuine app may call (the X-Firebase-AppCheck header), and \
                @UseGuards(LimitedUseAppCheck.class) where a token works once. Set FIREBASE_PROJECT_ID and \
-               FIREBASE_PROJECT_NUMBER in .env. Tests sign in with FakeFirebase, which never calls Google.",
+               FIREBASE_PROJECT_NUMBER in .env. Tests sign in with FakeFirebase, which never calls Google. With a database, \
+               firebase/PushModule provides Push: clients register their FCM token at POST /me/push-tokens, and \
+               push.sendToAccount(accountId, message) reaches each of the account's devices (queueToAccount with \
+               `marlin add queue`, retried when FCM is busy). Sending needs FIREBASE_CREDENTIALS, or Google Cloud's own.",
     },
     Capability {
         name: "money",
@@ -897,6 +900,15 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     if name == "firebase" {
         writes.extend(module_file(project, "firebase/FirebaseModule.java", crate::templates::FIREBASE_MODULE, "FirebaseModule",
             "firebase")?);
+        if build.contains("// marlin:postgres") {
+            let push = push_files(project, &build, &writes)?;
+            // PushModule's AppModule replaces the one that registered FirebaseModule: it builds on it.
+            let app_module = project.root_module_file();
+            if push.iter().any(|(p, _)| *p == app_module) {
+                writes.retain(|(p, _)| *p != app_module);
+            }
+            writes.extend(push);
+        }
     }
     if name == "scheduler" || name == "queue" || name == "locks" {
         let backing = match name {
@@ -1514,6 +1526,63 @@ fn flags_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let app_module = project.root_module_file();
     if let Ok(text) = std::fs::read_to_string(&app_module) {
         if let Some(updated) = crate::generate::register(&text, "imports", "FlagsModule", &module_fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// Push through FCM, for an app with a database: the push tokens migration, `firebase/PushModule`
+/// (with the app's Queues when it has them), PushTokensController and its test.
+fn push_files(project: &Project, build: &str, pending: &Writes) -> Result<Writes> {
+    let mut writes = Vec::new();
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    if on_disk(&base.join("firebase/PushModule.java")) {
+        return Ok(writes);
+    }
+    migration_once(project, "marlin_push_tokens", crate::templates::PUSH_TOKENS_MIGRATION, &mut writes);
+    let values = [("basePkg", project.base_package.as_str())];
+    let (db_module, db_import) = database_module(project, &mut writes);
+    let mut imports = db_import;
+    let mut modules = vec![format!("{db_module}.class")];
+    let mut params = vec!["Config config".to_string(), "Db db".to_string()];
+    let mut calls = String::new();
+    if let Some((pkg, class)) = module_providing(project, "Queues.builder(").filter(|_| build.contains("// marlin:queue")) {
+        imports.push_str(&format!("import {pkg}.{class};\nimport dev.blackmarlin.queue.Queues;\n"));
+        modules.push(format!("{class}.class"));
+        params.push("Queues queues".into());
+        calls.push_str("\n            .queues(queues)");
+    }
+    let module_imports = match modules.len() {
+        1 => format!("imports = {}, ", modules[0]),
+        _ => format!("imports = {{{}}}, ", modules.join(", ")),
+    };
+    let (dir, pkg) = placed(project, "firebase", Role::Controller);
+    let mut source = crate::templates::fill(crate::templates::PUSH_MODULE, &values)
+        .replace("{{imports}}\n", &imports)
+        .replace("{{moduleImports}}", &module_imports)
+        .replace("{{params}}", &params.join(", "))
+        .replace("{{calls}}", &calls);
+    if pkg != format!("{}.firebase", project.base_package) {
+        source = crate::generate::add_import(&source, &format!("{pkg}.PushTokensController"));
+    }
+    source = crate::generate::sort_imports(&source);
+    if existing_class(project, "PushTokensController").is_none() {
+        writes.push((dir.join("PushTokensController.java"),
+            crate::templates::fill(crate::templates::PUSH_TOKENS_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+    }
+    if existing_test(project, "PushTokensControllerTest").is_none() {
+        writes.push((project.test_dir_for(&dir).join("PushTokensControllerTest.java"),
+            crate::templates::fill(crate::templates::PUSH_TOKENS_TEST, &values).replace("{{pkg}}", &pkg)));
+    }
+    let module = base.join("firebase/PushModule.java");
+    writes.push((module, source));
+    let app_module = project.root_module_file();
+    let current = pending.iter().rev().find(|(p, _)| *p == app_module).map(|(_, t)| t.clone())
+        .or_else(|| std::fs::read_to_string(&app_module).ok());
+    if let Some(text) = current {
+        let fqn = format!("{}.firebase.PushModule", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "PushModule", &fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -2310,6 +2379,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "flags" => &["marlin_flags"],
         "chat" => &["marlin_chat"],
         "audit" => &["marlin_audit_log"],
+        "firebase" => &["marlin_push_tokens"],
         "queue" => &["marlin_queue", "marlin_queue_trace"],
         "scheduler" => &["marlin_scheduler"],
         "locks" => &["marlin_locks"],
@@ -2739,6 +2809,32 @@ mod tests {
         assert!(!read(&project, &format!("{main}/AppModule.java")).contains("FirebaseModule"));
         assert!(!read(&project, ".env.example").contains("FIREBASE"));
         assert!(!read(&project, "src/main/resources/application.yml").contains("firebase"));
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn firebase_with_a_database_and_a_queue_writes_push_tokens_and_push_module() {
+        let project = app_in("firebase-push", Some("layer"), "    implementation(\"x\") // marlin:postgres\n    implementation(\"y\") // marlin:queue\n");
+        let main = "src/main/java/com/acme/shop";
+        std::fs::create_dir_all(project.root.join(format!("{main}/queue"))).unwrap();
+        std::fs::write(project.root.join(format!("{main}/queue/QueueModule.java")),
+            "package com.acme.shop.queue;\n@Module\nclass QueueModule { Queues q() { return Queues.builder().build(); } }\n").unwrap();
+        super::add(&project, "firebase", false).unwrap();
+        let module = read(&project, &format!("{main}/firebase/PushModule.java"));
+        assert!(module.contains("@Module(imports = {DatabaseModule.class, QueueModule.class}, controllers = PushTokensController.class"), "{module}");
+        assert!(module.contains("static Push push(Config config, Db db, Queues queues)") && module.contains(".queues(queues)"), "{module}");
+        assert!(module.contains("import com.acme.shop.firebase.controller.PushTokensController;"), "{module}");
+        assert_eq!(module, crate::generate::sort_imports(&module), "a new file's imports are in order");
+        assert!(project.root.join(format!("{main}/firebase/controller/PushTokensController.java")).exists());
+        assert!(project.root.join("src/test/java/com/acme/shop/firebase/controller/PushTokensControllerTest.java").exists());
+        let app = read(&project, &format!("{main}/AppModule.java"));
+        assert!(app.contains("import com.acme.shop.firebase.PushModule;") && app.contains("import com.acme.shop.firebase.FirebaseModule;"), "{app}");
+        let migration = read(&project, "src/main/resources/db/migration/V1__marlin_push_tokens.sql");
+        assert!(migration.contains("create table marlin_push_tokens"), "{migration}");
+        super::remove(&project, "firebase", false).unwrap();
+        assert!(!project.root.join(format!("{main}/firebase/PushModule.java")).exists());
+        assert!(!read(&project, &format!("{main}/AppModule.java")).contains("PushModule"));
+        assert!(project.resources().join("db/migration/V1__marlin_push_tokens.sql").exists(), "a table that may hold data stays");
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 
