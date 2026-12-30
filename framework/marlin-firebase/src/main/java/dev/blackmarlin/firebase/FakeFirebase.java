@@ -6,8 +6,14 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Firebase for tests: ID tokens, session cookies and App Check tokens signed with a key made for
@@ -20,6 +26,9 @@ import java.util.Map;
  *     .start();
  * app.client().withHeader("Authorization", "Bearer " + firebase.idToken("uid-ada")).get("/me");
  * }</pre>
+ *
+ * <p>{@link #push()} builds a {@link Push} whose messages are kept in {@link #pushed()} instead of
+ * going to FCM.
  */
 public final class FakeFirebase {
 
@@ -27,6 +36,10 @@ public final class FakeFirebase {
     private final String projectNumber;
     private final KeyPair keys;
     private Clock clock = Clock.systemUTC();
+    private final List<PushMessage> pushed = new CopyOnWriteArrayList<>();
+    private final Set<String> unregistered = ConcurrentHashMap.newKeySet();
+    private final Map<String, Set<String>> topics = new ConcurrentHashMap<>();
+    private final AtomicLong messages = new AtomicLong();
 
     private FakeFirebase(String projectId, String projectNumber) {
         this.projectId = projectId;
@@ -90,6 +103,71 @@ public final class FakeFirebase {
         claims.put("iat", now);
         claims.put("exp", now + 3600);
         return Jwt.sign(claims, JwtAlgorithm.RS256, keys.getPrivate(), "fake-app-check");
+    }
+
+    /**
+     * A {@link Push} for this project that keeps its messages in {@link #pushed()} and needs no
+     * credentials; add {@code tokens(...)} or {@code queues(...)} before {@code build()}.
+     */
+    public Push.Builder push() {
+        return Push.builder().projectId(projectId).clock(clock).fake(this);
+    }
+
+    /** The messages sent so far, each with the token, topic or condition it went to. */
+    public List<PushMessage> pushed() {
+        return List.copyOf(pushed);
+    }
+
+    /** The messages sent so far to this token. */
+    public List<PushMessage> pushedTo(String token) {
+        List<PushMessage> to = new ArrayList<>();
+        for (PushMessage message : pushed) {
+            if (token.equals(message.token())) {
+                to.add(message);
+            }
+        }
+        return to;
+    }
+
+    /** Makes FCM answer that this token no longer reaches a device, as after an uninstall. */
+    public FakeFirebase unregister(String token) {
+        unregistered.add(token);
+        return this;
+    }
+
+    /** The tokens subscribed to this topic. */
+    public Set<String> subscribers(String topic) {
+        return Set.copyOf(topics.getOrDefault(topic, Set.of()));
+    }
+
+    /** Forgets the messages sent so far, between tests. */
+    public FakeFirebase clearPushed() {
+        pushed.clear();
+        return this;
+    }
+
+    PushResult deliver(PushMessage message) {
+        if (message.token() != null && unregistered.contains(message.token())) {
+            return new PushResult.Unregistered(message.target());
+        }
+        pushed.add(message);
+        return new PushResult.Sent(message.target(),
+            "projects/" + projectId + "/messages/fake-" + messages.incrementAndGet());
+    }
+
+    Push.TopicResult topics(boolean add, String topic, List<String> deviceTokens) {
+        Map<String, String> failed = new LinkedHashMap<>();
+        Set<String> subscribed = topics.computeIfAbsent(topic, t -> ConcurrentHashMap.newKeySet());
+        for (String token : deviceTokens) {
+            if (unregistered.contains(token)) {
+                failed.put(token, "NOT_FOUND");
+            } else if (add) {
+                subscribed.add(token);
+            } else {
+                subscribed.remove(token);
+            }
+        }
+        return new Push.TopicResult(deviceTokens.size() - failed.size(), failed);
     }
 
     private String token(String issuer, String audience, String uid, Map<String, Object> extra) {

@@ -14,7 +14,8 @@ import java.util.Set;
 
 /**
  * In dev, serves the Dev UI's Firebase section at {@code /_marlin/api/firebase}: the project,
- * which features are on, and the last token checks with why they failed. Tokens are never shown.
+ * which features are on, and the last token checks and pushes with why they failed. Tokens are
+ * never shown.
  */
 public final class FirebaseFeature implements Feature {
 
@@ -28,7 +29,8 @@ public final class FirebaseFeature implements Feature {
         List<FirebaseAuthenticator> auth = provided(app, FirebaseAuthenticator.class);
         List<AppCheck> appChecks = provided(app, AppCheck.class);
         List<LimitedUseAppCheck> limited = provided(app, LimitedUseAppCheck.class);
-        if (auth.isEmpty() && appChecks.isEmpty()) {
+        List<Push> pushes = provided(app, Push.class);
+        if (auth.isEmpty() && appChecks.isEmpty() && pushes.isEmpty()) {
             return;
         }
         if (!app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
@@ -44,9 +46,11 @@ public final class FirebaseFeature implements Feature {
             status.put("emulator", auth.stream().anyMatch(FirebaseAuthenticator::emulator));
             status.put("appCheck", !appChecks.isEmpty());
             status.put("limitedUse", !limited.isEmpty());
+            status.put("push", !pushes.isEmpty());
             List<FirebaseActivity.Check> checks = new ArrayList<>();
             auth.forEach(a -> checks.addAll(a.activity.recent()));
             appChecks.forEach(a -> checks.addAll(a.activity.recent()));
+            pushes.forEach(p -> checks.addAll(p.activity.recent()));
             checks.sort(Comparator.comparing(FirebaseActivity.Check::at).reversed());
             status.put("checks", checks.stream().limit(50).map(FirebaseActivity.Check::toJson).toList());
             ctx.json(status);

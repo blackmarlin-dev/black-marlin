@@ -6,8 +6,8 @@ package dev.blackmarlin.dev;
  * feature flag with its rule, from {@code /_marlin/api/flags}, which marlin-flags serves, with a
  * button to turn database flags on or off for everyone. Each answers 404 without its module, and
  * its section stays hidden. The Firebase section (ADR 0063) shows what marlin-firebase checks, from
- * {@code /_marlin/api/firebase}: the project, the features in use, and the latest token checks
- * with why they failed. Tokens are never shown.
+ * {@code /_marlin/api/firebase}: the project, the features in use, and the latest token checks and
+ * pushes with why they failed. Tokens are never shown.
  */
 final class DevUiBatteries {
 
@@ -53,7 +53,7 @@ final class DevUiBatteries {
                 </section>
                 <section id="firebase-section" aria-labelledby="firebase-title" hidden>
                   <div class="head">
-                    <div><h2 id="firebase-title">Firebase</h2><p class="hint">The Firebase ID tokens, session cookies and App Check tokens the app checked, newest first. Tokens are never shown.</p>
+                    <div><h2 id="firebase-title">Firebase</h2><p class="hint">The Firebase ID tokens, session cookies and App Check tokens the app checked, and the pushes it sent, newest first. Tokens are never shown.</p>
                       <p id="firebase-note" class="hint"></p></div>
                     <button type="button" id="firebase-refresh">Refresh</button>
                   </div>
@@ -152,23 +152,23 @@ final class DevUiBatteries {
                 const firebaseSection = document.getElementById("firebase-section");
                 const firebaseRefresh = document.getElementById("firebase-refresh");
                 const firebaseStatus = document.getElementById("firebase-status");
-                const CHECKS = { "id-token": "ID token", "session-cookie": "Session cookie", "app-check": "App Check" };
+                const CHECKS = { "id-token": "ID token", "session-cookie": "Session cookie", "app-check": "App Check", "push": "Push" };
                 function firebaseRow(c) {
                   return el("tr", {},
                     cellIn("Check", "", el("div", { className: "job-name" }, CHECKS[c.kind] || c.kind)),
                     cellIn("Who", "wide", c.who ? el("code", {}, c.who) : el("span", { className: "none" }, "Not verified")),
-                    cellIn("Result", "wide", c.ok ? el("div", { className: "delivery-state" }, "Accepted")
+                    cellIn("Result", "wide", c.ok ? el("div", { className: "delivery-state" }, c.kind === "push" ? "Sent" : "Accepted")
                       : el("div", { className: "delivery-state failed" }, "Refused"), c.reason ? el("div", { className: "facts warn" }, c.reason) : null),
                     cellIn("When", "wide seen", stamp(c.at)));
                 }
                 function loadFirebase() {
                   loadSection("/_marlin/api/firebase", firebaseSection, firebaseRefresh, firebaseStatus, "Firebase checks", data => {
                     const on = [data.signIn && "sign-in with ID tokens" + (data.sessionCookie ? " and the " + data.sessionCookie + " session cookie" : ""),
-                      data.emulator && "the Auth emulator's unsigned tokens", data.appCheck && "App Check" + (data.limitedUse ? " (also limited-use tokens)" : "")].filter(Boolean);
+                      data.emulator && "the Auth emulator's unsigned tokens", data.appCheck && "App Check" + (data.limitedUse ? " (also limited-use tokens)" : ""), data.push && "push through FCM"].filter(Boolean);
                     document.getElementById("firebase-note").textContent = "Project " + (data.projectId || "not set (marlin.firebase.project-id)")
                       + (data.projectNumber ? ", number " + data.projectNumber : "") + ". In use: " + (on.join(", ") || "nothing") + ".";
                     firebaseStatus.textContent = data.checks.length ? ""
-                      : "No checks yet. Call a signed-in route with Authorization: Bearer and a Firebase ID token, or an App Check route with X-Firebase-AppCheck.";
+                      : "No checks yet. Call a signed-in route with Authorization: Bearer and a Firebase ID token, or an App Check route with X-Firebase-AppCheck, or send a push.";
                     document.getElementById("firebase-table").hidden = !data.checks.length;
                     document.getElementById("firebase-checks").replaceChildren(...data.checks.map(firebaseRow));
                   });
