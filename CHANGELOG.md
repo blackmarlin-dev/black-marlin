@@ -49,12 +49,14 @@ The first public release.
   limits, security headers and audit events. `marlin identity check` compares a workspace's
   scopes and audiences. When one authenticator refuses a credential, the ones after it are still
   asked, and a 401 says what each found wrong.
-- **Firebase:** `marlin add firebase` (ADR 0063, phase 1) signs callers in with Firebase ID
+- **Firebase:** `marlin add firebase` (ADR 0063, phases 1 and 2) signs callers in with Firebase ID
   tokens and session cookies, checked against Google's keys without the Admin SDK or
   credentials: roles from custom claims, the Auth emulator in dev and test, and Firebase users
   linked to accounts if wanted. `@UseGuards(AppCheck.class)` lets only the genuine app through,
-  and `LimitedUseAppCheck` takes each token once. `FakeFirebase` signs test tokens, and the Dev
-  UI shows recent checks.
+  and `LimitedUseAppCheck` takes each token once. `Push` sends through Firebase Cloud Messaging
+  to accounts' devices and topics, retried through marlin-queue, and deletes tokens FCM says are
+  gone; apps with a database get `POST`/`DELETE /me/push-tokens`. `FakeFirebase` signs test
+  tokens and keeps test pushes, and the Dev UI shows recent checks and pushes.
 - **Data:** repositories generated at build time on Postgres, with queries checked against the
   schema, result shapes, tenancy, soft delete, audit columns, query budgets, encrypted columns,
   `@Stored` enum codes, `@Mask` in responses, and Flyway migrations. `select()` joins through

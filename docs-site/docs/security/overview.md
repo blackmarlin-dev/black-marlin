@@ -79,7 +79,7 @@ this end to end, with accounts.
 | [MFA and 2FA](second-factors.md) | A second factor after the password |
 | [OTP](one-time-codes.md) | One-time codes for your own flows |
 | [OAuth2 and OIDC sign-in](social-sign-in.md) | Signing in with Google, GitHub, Microsoft and others |
-| [Firebase Auth and App Check](firebase.md) | Firebase ID tokens as sign-in, and only the genuine app on chosen routes |
+| [Firebase Auth, App Check and Cloud Messaging](firebase.md) | Firebase ID tokens as sign-in, only the genuine app on chosen routes, and push messages through FCM |
 | [Devices and networks](devices-and-networks.md) | Known devices, new-device alerts and risky networks |
 | [CORS and headers](cors-and-headers.md) | Browsers on other origins, and the headers every response carries |
 | [Hashing and encryption](hashing-and-encryption.md), [masking](masking.md) | Passwords, encrypted values and values hidden in responses |
