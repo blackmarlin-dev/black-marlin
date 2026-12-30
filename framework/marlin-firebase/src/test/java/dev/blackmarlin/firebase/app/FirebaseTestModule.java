@@ -5,11 +5,13 @@ import dev.blackmarlin.annotations.Provides;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.firebase.AppCheck;
 import dev.blackmarlin.firebase.FirebaseAuthenticator;
+import dev.blackmarlin.firebase.InMemoryPushTokens;
+import dev.blackmarlin.firebase.Push;
 import dev.blackmarlin.firebase.LimitedUseAppCheck;
 import dev.blackmarlin.security.JwtAuthenticator;
 
 /** Firebase sign-in and App Check as `marlin add firebase` provides them; the tests swap in fakes. */
-@Module(controllers = ShopController.class)
+@Module(controllers = {ShopController.class, PushTokensController.class})
 public final class FirebaseTestModule {
 
     public static final String SECRET = "test-only-secret-not-for-production-0123456789";
@@ -33,5 +35,10 @@ public final class FirebaseTestModule {
     @Provides
     static LimitedUseAppCheck limitedUse(AppCheck appCheck, Config config) {
         return LimitedUseAppCheck.builder(appCheck).fromConfig(config).build();
+    }
+
+    @Provides
+    static Push push(Config config) {
+        return Push.builder().fromConfig(config).tokens(new InMemoryPushTokens()).build();
     }
 }

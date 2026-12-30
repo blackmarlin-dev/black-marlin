@@ -13,7 +13,7 @@ import java.util.Map;
  */
 final class FirebaseActivity {
 
-    /** One check: {@code kind} is id-token, session-cookie or app-check; {@code who} a uid or app id, or null. */
+    /** One check: {@code kind} is id-token, session-cookie, app-check or push; {@code who} a uid or app id, or null. */
     record Check(Instant at, String kind, String who, boolean ok, String reason) {
         Map<String, Object> toJson() {
             return Map.of("at", at.toString(), "kind", kind, "who", who == null ? "" : who, "ok", ok,
@@ -35,6 +35,10 @@ final class FirebaseActivity {
 
     synchronized void failed(String kind, String reason) {
         add(new Check(clock.instant(), kind, null, false, reason));
+    }
+
+    synchronized void failed(String kind, String who, String reason) {
+        add(new Check(clock.instant(), kind, who, false, reason));
     }
 
     private void add(Check check) {
