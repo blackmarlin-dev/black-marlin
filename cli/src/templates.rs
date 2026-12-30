@@ -91,6 +91,9 @@ templates! {
     FLAGS_MODULE => "flags/FlagsModule.java",
     AUDIT_MODULE => "audit/AuditModule.java",
     FIREBASE_MODULE => "firebase/FirebaseModule.java",
+    PUSH_MODULE => "firebase/PushModule.java",
+    PUSH_TOKENS_CONTROLLER => "firebase/PushTokensController.java",
+    PUSH_TOKENS_TEST => "firebase/PushTokensControllerTest.java",
     FLAGS_CONTROLLER => "flags/FlagsController.java",
     FLAGS_TEST => "flags/FlagsControllerTest.java",
     REDIS_MODULE => "redis/RedisModule.java",
@@ -186,6 +189,7 @@ pub const WEBHOOKS_MIGRATION: &str = include_str!("../../framework/marlin-webhoo
 
 /// The marlin_flags table for DatabaseFlagStore; the framework's copy, so the two agree.
 pub const CHAT_MIGRATION: &str = include_str!("../../framework/marlin-chat/src/main/resources/dev/blackmarlin/chat/marlin_chat.sql");
+pub const PUSH_TOKENS_MIGRATION: &str = include_str!("../../framework/marlin-firebase/src/main/resources/dev/blackmarlin/firebase/marlin_push_tokens.sql");
 pub const FLAGS_MIGRATION: &str = include_str!("../../framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql");
 
 /// The marlin_audit_log table that @Audited tables write to; the framework's copy, so the two agree.

@@ -1746,7 +1746,7 @@ step "marlin add chat: a direct conversation, a message over the socket once, an
     || { echo "error: ChatModule doesn't import StorageModule for files" >&2; exit 1; }
 )
 
-step "marlin add firebase: a Firebase ID token signs in beside the app's own tokens, and App Check guards a route"
+step "marlin add firebase: a Firebase ID token signs in beside the app's own tokens, App Check guards a route, push tokens register"
 (
   cd agent-api
   "$marlin" add firebase | has "FakeFirebase" \
@@ -1828,6 +1828,9 @@ JAVA
   ./gradlew --quiet build
   grep -q 'testcase name="aFirebaseIdTokenSignsInAndAppCheckGuardsTheRoute' build/test-results/test/*WhoControllerTest*.xml \
     || { echo "error: WhoControllerTest didn't run" >&2; exit 1; }
+  # With a database, push tokens too: the generated PushTokensControllerTest registers one.
+  grep -q 'testcase name="theCallerRegistersAndRemovesTheirDevicesToken' build/test-results/test/*PushTokensControllerTest*.xml \
+    || { echo "error: the generated PushTokensControllerTest didn't run" >&2; exit 1; }
   # Back as marlin add firebase wrote it, so marlin remove firebase takes all of it out.
   rm -f "$dir/WhoController.java" src/test/java/com/example/agentapi/firebase/WhoControllerTest.java
   sed -i.bak 's/^@Module(controllers = WhoController.class, exports = /@Module(exports = /' "$dir/FirebaseModule.java" \
