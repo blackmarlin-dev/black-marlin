@@ -142,7 +142,10 @@ class PushTest {
         StubServer.Request request = google.lastRequest();
         assertEquals("true", request.header("access_token_auth").orElseThrow());
         assertEquals(Map.of("to", "/topics/news", "registration_tokens", List.of("token-a", "token-b")), Json.parse(request.text()));
-        assertThrows(IllegalArgumentException.class, () -> push().build().subscribe("/topics/news", List.of("t")));
+        IllegalArgumentException prefixed = assertThrows(IllegalArgumentException.class,
+            () -> push().build().subscribe("/topics/news", List.of("t")));
+        assertEquals("A topic name uses letters, digits and -_.~% only, without /topics/, not /topics/news.",
+            prefixed.getMessage());
     }
 
     @Test
@@ -154,7 +157,10 @@ class PushTest {
             assertEquals(204, added.status(), added.body());
             assertEquals("android", tokens.forAccount("acc-ada").getFirst().platform());
             assertEquals(400, ada.post("/me/push-tokens", Map.of("token", "t", "platform", "fridge")).status());
-            assertEquals(404, app.client().as(TestUser.of("acc-bo")).delete("/me/push-tokens?token=token-phone").status());
+            TestResponse notTheirs = app.client().as(TestUser.of("acc-bo")).delete("/me/push-tokens?token=token-phone");
+            assertEquals(404, notTheirs.status());
+            assertTrue(notTheirs.body().contains("You have no such push token. Register it with POST /me/push-tokens."),
+                notTheirs.body());
             assertEquals(204, ada.delete("/me/push-tokens?token=token-phone").status());
             assertTrue(tokens.forAccount("acc-ada").isEmpty());
         }

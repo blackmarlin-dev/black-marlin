@@ -1,6 +1,6 @@
 # 0063. Firebase
 
-**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
 
 ## Context
 Many mobile and web apps start on Firebase. The client signs users in with Firebase
@@ -195,3 +195,36 @@ and can come earlier if users ask.
   - `check-revoked`, which needs credentials and the users API, moved to phase 3.
   - `marlin doctor`'s warning about FCM without credentials comes with FCM in phase 2.
 - **Not built:** ADR 0059 has no risk signals yet, so App Check results aren't a `RiskSignal`.
+
+## As built (phase 2, Cloud Messaging, 2026-12-31)
+
+- **`Push`** sends through FCM's HTTP v1 API, to a token, a topic, a condition, or every token an
+  account registered (`sendToAccount`), on virtual threads with a limit
+  (`marlin.firebase.push.concurrency`, 16). Each send returns a `PushResult`: `Sent`,
+  `Unregistered` (the token was deleted) or `Failed` with FCM's code and `retryable()`.
+  `UNREGISTERED`, `SENDER_ID_MISMATCH` and an `INVALID_ARGUMENT` about the registration token
+  delete the token.
+- **`PushMessage`** writes `ttl`, `collapseKey` and `highPriority` for Android, APNs and web push
+  at once. `android`, `apns` and `webpush` merge fields in FCM's own format on top.
+- **The queue.** With `queues(...)`, `queue` and `queueToAccount` add a job to `marlin.push`.
+  Messages FCM couldn't take (429, 5xx, unreachable) are queued again on their own, with FCM's
+  `Retry-After` as the delay when it gives one in seconds, or a wait doubling from 10 seconds, up
+  to five attempts. A message FCM refuses outright fails the job (`PermanentFailure`), so it shows
+  in the queue's failed list.
+- **Tokens are in `marlin_push_tokens`**, not on ADR 0059's device rows: the table works without
+  marlin-devices, and Firebase-only apps' account ids are uids. A token belongs to one account,
+  and registering it again moves it. Not built: a remote sign-out of a device doesn't remove its
+  token yet; that needs a hook in marlin-devices.
+- **`marlin add firebase`** writes `PushModule`, `PushTokensController` (`POST` and
+  `DELETE /me/push-tokens`), its test and the migration when the app has a database, with the
+  app's `Queues` when it has `marlin add queue`. The TypeScript client gets
+  `api.pushTokens.register(...)` from the controller, rather than a hand-written
+  `registerPushToken`.
+- **Topics** go through the Instance ID API's `batchAdd` and `batchRemove`, a thousand tokens per
+  request.
+- **Seen everywhere:** the Dev UI's Firebase section lists pushes with FCM's answer (a token's
+  last six characters only), and `marlin doctor` warns when the app sends pushes and `.env` sets
+  no `FIREBASE_CREDENTIALS`.
+- **Testing:** `FakeFirebase.push()` builds a `Push` that records messages instead of calling
+  Google, and answers `Unregistered` for tokens the test names.
+- **Later:** ADR 0101's notifications battery uses `Push` as its FCM channel when it's built.
