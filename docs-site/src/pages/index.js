@@ -3,6 +3,7 @@ import Layout from '@theme/Layout';
 import Link from '@docusaurus/Link';
 import CodeBlock from '@theme/CodeBlock';
 import useBaseUrl from '@docusaurus/useBaseUrl';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import styles from './index.module.css';
 
 // Everything shown on this page is real: the session, the files and the error were captured from
@@ -55,26 +56,32 @@ module to make signed-in callers the app's default.`;
 
 const batteries = [
   {group: 'Data', items: [
-    ['postgres', 'Repositories generated as plain JDBC', '/docs/data/repositories'],
-    ['mongo', 'Documents and generated codecs', '/docs/data/mongodb'],
-    ['redis', 'One shared store for every instance', '/docs/data/redis'],
+    ['postgres', 'Repositories generated as plain JDBC', '/data/repositories'],
+    ['mongo', 'Documents and generated codecs', '/data/mongodb'],
+    ['redis', 'One shared store for every instance', '/data/redis'],
   ]},
   {group: 'Security', items: [
-    ['security', 'JWT, identity providers and API keys', '/docs/security/sign-in'],
-    ['accounts', 'Users, passwords, tokens and sessions', '/docs/security/accounts'],
-    ['mfa', 'MFA with authenticator apps, recovery codes, step-up', '/docs/security/second-factors'],
+    ['security', 'JWT, identity providers and API keys', '/security/sign-in'],
+    ['accounts', 'Users, passwords, tokens and sessions', '/security/accounts'],
+    ['mfa', 'MFA with authenticator apps, recovery codes, step-up', '/security/second-factors'],
   ]},
   {group: 'Messaging', items: [
-    ['kafka', 'Events as records, consumers checked at build', '/docs/microservices/kafka'],
-    ['grpc', 'Services from .proto files, checked at build', '/docs/microservices/grpc'],
-    ['webhooks', 'Signed and retried out, verified in', '/docs/techniques/webhooks'],
+    ['kafka', 'Events as records, consumers checked at build', '/microservices/kafka'],
+    ['grpc', 'Services from .proto files, checked at build', '/microservices/grpc'],
+    ['webhooks', 'Signed and retried out, verified in', '/techniques/webhooks'],
   ]},
   {group: 'Shipping', items: [
-    ['docker', 'A Dockerfile with a trained AOT cache', '/docs/deployment/docker'],
-    ['deployment', 'A pipeline with an environment per branch', '/docs/deployment/pipelines'],
-    ['native', 'A native executable with GraalVM', '/docs/deployment/native-and-aot'],
+    ['docker', 'A Dockerfile with a trained AOT cache', '/deployment/docker'],
+    ['deployment', 'A pipeline with an environment per branch', '/deployment/pipelines'],
+    ['native', 'A native executable with GraalVM', '/deployment/native-and-aot'],
   ]},
 ];
+
+// The docs are their own site (docs.blackmarlin.dev); links to them open in the same tab.
+function Doc({to, ...props}) {
+  const {siteConfig} = useDocusaurusContext();
+  return <a href={siteConfig.customFields.docsUrl + to} {...props} />;
+}
 
 const installCommand = 'brew install blackmarlin-dev/tap/marlin';
 
@@ -219,12 +226,12 @@ export default function Home() {
               the <code>marlin</code> CLI knows every route and module in your app.
             </p>
             <div className={styles.heroActions}>
-              <Link className={`button button--lg ${styles.primary}`} to="/docs/introduction/getting-started">Get started</Link>
-              <Link className={styles.secondary} to="/docs/">What is Black Marlin?</Link>
+              <Doc className={`button button--lg ${styles.primary}`} to="/introduction/getting-started">Get started</Doc>
+              <Doc className={styles.secondary} to="/">What is Black Marlin?</Doc>
             </div>
             <Install />
             <p className={styles.installMore}>
-              Or with <Link to="/docs/introduction/getting-started#install-the-cli">curl or cargo</Link>.
+              Or with <Doc to="/introduction/getting-started#install-the-cli">curl or cargo</Doc>.
             </p>
           </div>
           <Terminal />
@@ -247,7 +254,7 @@ export default function Home() {
               <CodeBlock language="java" title="build/generated/…/OrdersModule_Wiring.java">{wiringSource}</CodeBlock>
             </div>
             <p className={styles.more}>
-              <Link to="/docs/fundamentals/compile-time-wiring">How compile-time wiring works</Link>
+              <Doc to="/fundamentals/compile-time-wiring">How compile-time wiring works</Doc>
             </p>
           </div>
         </section>
@@ -264,7 +271,7 @@ export default function Home() {
             </div>
             <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
             <p className={styles.more}>
-              <Link to="/docs/security/access-rules">Authorization and the checks the build runs</Link>
+              <Doc to="/security/access-rules">Authorization and the checks the build runs</Doc>
             </p>
           </div>
         </section>
@@ -290,7 +297,7 @@ export default function Home() {
               />
             </figure>
             <p className={styles.more}>
-              <Link to="/docs/fundamentals/dev-mode">What the Dev UI shows</Link>
+              <Doc to="/fundamentals/dev-mode">What the Dev UI shows</Doc>
             </p>
           </div>
         </section>
@@ -311,10 +318,10 @@ export default function Home() {
                   <ul className={styles.batteryList}>
                     {b.items.map(([name, text, to]) => (
                       <li key={name}>
-                        <Link to={to} className={styles.battery}>
+                        <Doc to={to} className={styles.battery}>
                           <code>marlin add {name}</code>
                           <span>{text}</span>
-                        </Link>
+                        </Doc>
                       </li>
                     ))}
                   </ul>
@@ -322,7 +329,7 @@ export default function Home() {
               ))}
             </div>
             <p className={styles.more}>
-              <Link to="/docs/cli/overview">Every command in the CLI</Link>
+              <Doc to="/cli/overview">Every command in the CLI</Doc>
             </p>
           </div>
         </section>
@@ -340,8 +347,8 @@ export default function Home() {
               <li><Link to="https://github.com/blackmarlin-dev/black-marlin">The code on GitHub</Link></li>
               <li><Link to="https://github.com/blackmarlin-dev/black-marlin/tree/main/docs/adr">The decisions behind each feature</Link></li>
               <li><Link to="https://github.com/blackmarlin-dev/black-marlin/blob/main/CONTRIBUTING.md">How to contribute</Link></li>
-              <li><Link to="/docs/project/roadmap">The roadmap</Link></li>
-              <li><Link to="/docs/project/companies">Black Marlin for companies</Link></li>
+              <li><Doc to="/project/roadmap">The roadmap</Doc></li>
+              <li><Doc to="/project/companies">Black Marlin for companies</Doc></li>
             </ul>
           </div>
         </section>
@@ -351,15 +358,15 @@ export default function Home() {
             <h2 id="next" className={styles.nextTitle}>Where to start</h2>
             <ul className={styles.next}>
               <li>
-                <Link to="/docs/introduction/getting-started">Getting started</Link>
+                <Doc to="/introduction/getting-started">Getting started</Doc>
                 <span>Install the CLI, create an app and run it.</span>
               </li>
               <li>
-                <Link to="/docs/overview/controllers">Overview</Link>
+                <Doc to="/overview/controllers">Overview</Doc>
                 <span>Controllers, providers, modules and the rest every app uses.</span>
               </li>
               <li>
-                <Link to="/docs/fundamentals/compile-time-wiring">Fundamentals</Link>
+                <Doc to="/fundamentals/compile-time-wiring">Fundamentals</Doc>
                 <span>How Marlin works underneath, and the choices it makes.</span>
               </li>
             </ul>

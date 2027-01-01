@@ -1,6 +1,6 @@
 # First steps: Shelf
 
-The app the [First steps](https://blackmarlin.dev/docs/introduction/first-steps/) tutorial builds:
+The app the [First steps](https://docs.blackmarlin.dev/introduction/first-steps/) tutorial builds:
 a bookmarks API where people register, sign in and save links, each seeing only their own.
 
 - `src/` — modules, controllers, services, repositories and tests, as the tutorial leaves them

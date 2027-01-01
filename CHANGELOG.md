@@ -14,6 +14,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 - **Access:** `DatabaseAccessSource.Builder.onRolesChanged` tells a listener the roles a subject
   has after each `grantRole` and `revokeRole`.
 - **Docs:** push messages have their own page under Techniques.
+- **Docs:** the docs moved to [docs.blackmarlin.dev](https://docs.blackmarlin.dev), and
+  blackmarlin.dev is the landing page. Links to `blackmarlin.dev/docs/...` still reach the same
+  page, and `curl -fsSL https://blackmarlin.dev/install.sh | sh` is unchanged.
 
 ## 0.1.0 (2027-01-01)
 
