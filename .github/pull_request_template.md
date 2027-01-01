@@ -1,6 +1,8 @@
 ## What and why
 
-<!-- What changes, and the problem it solves. Link the issue. -->
+<!-- What changes, and the problem it solves. -->
+
+Closes #<!-- the issue a maintainer assigned to you (CONTRIBUTING.md, "Before you start") -->
 
 ## Checks
 
