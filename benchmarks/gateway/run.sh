@@ -89,9 +89,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Waits for $1 to answer. A process that exits, or doesn't answer in 120 s, ends the run with the
+# end of its log, since CI keeps no build folder.
 wait_for() {
+  local deadline=$((SECONDS + 120))
   until curl -sf -o /dev/null "$1"; do
-    kill -0 "$2" 2>/dev/null || { echo "error: $3 exited; see $here/build/$3.log" >&2; exit 1; }
+    if ! kill -0 "$2" 2>/dev/null; then
+      echo "error: $3 exited before answering. The end of $here/build/$3.log:" >&2
+      tail -n 40 "$here/build/$3.log" >&2
+      exit 1
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "error: $3 didn't answer $1 within 120 s. The end of $here/build/$3.log:" >&2
+      tail -n 40 "$here/build/$3.log" >&2
+      exit 1
+    fi
     sleep 0.02
   done
 }

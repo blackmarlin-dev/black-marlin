@@ -244,9 +244,21 @@ stop_app() {
   fi
   pid=""
 }
+# Waits for the app to answer $1. An app that exits, or doesn't answer in 120 s, ends the run
+# with the end of its log: CI keeps no build folder, so the log has to be in the output.
 wait_for() {
+  local log="$here/build/${2/:/-}.log" deadline=$((SECONDS + 120))
   until curl -sf -o /dev/null "http://127.0.0.1:$port$1"; do
-    kill -0 "$pid" 2>/dev/null || { echo "error: $2 exited before answering; see $here/build/$2.log" >&2; exit 1; }
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "error: $2 exited before answering $1. The end of $log:" >&2
+      tail -n 40 "$log" >&2
+      exit 1
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "error: $2 didn't answer $1 within 120 s. The end of $log:" >&2
+      tail -n 40 "$log" >&2
+      exit 1
+    fi
     sleep 0.01
   done
 }
