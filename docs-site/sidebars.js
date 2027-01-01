@@ -25,6 +25,7 @@ module.exports = {
         ],
       },
       'introduction/coming-from-spring-boot',
+      'introduction/coming-from-quarkus',
       'introduction/coming-from-nestjs',
       'introduction/coming-from-express',
     ], false),
