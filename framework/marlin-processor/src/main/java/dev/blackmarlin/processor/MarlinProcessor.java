@@ -62,7 +62,8 @@ import javax.tools.StandardLocation;
     "dev.blackmarlin.events.OnEvent",
     "dev.blackmarlin.webhooks.VerifyWebhook", "dev.blackmarlin.flags.Flag",
     "dev.blackmarlin.cache.Cached", "dev.blackmarlin.cache.CacheEvict", "dev.blackmarlin.cache.CacheEvict.List",
-    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.mongo.Document",
+    "dev.blackmarlin.kafka.Event", "dev.blackmarlin.kafka.Consumer", "dev.blackmarlin.notifications.Notification",
+    "dev.blackmarlin.mongo.Document",
     "dev.blackmarlin.mongo.Repository", "dev.blackmarlin.mongo.Migration", "dev.blackmarlin.mongo.OnChange",
     "dev.blackmarlin.grpc.GrpcService",
     "dev.blackmarlin.grpc.GrpcClient", "dev.blackmarlin.sockets.Socket", "dev.blackmarlin.sockets.OnOpen",
@@ -408,6 +409,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private final Set<String> wiredChangeOwners = new HashSet<>();
     private final Map<String, String> changeNames = new HashMap<>();
     private KafkaEvents kafka;
+    private NotificationTypes notifications;
     private final Map<Element, KafkaEvents.Method> consumerMethods = new HashMap<>();
     private final Map<String, Element> seenConsumerOwners = new LinkedHashMap<>();
     private final Set<String> wiredConsumerOwners = new HashSet<>();
@@ -882,6 +884,18 @@ public final class MarlinProcessor extends AbstractProcessor {
             for (Element element : round.getElementsAnnotatedWith(eventAnnotation)) {
                 if (element instanceof TypeElement type) {
                     kafka().ensure(type, this::error);
+                }
+            }
+        }
+        // Notification types get their _Notification class, for marlin-notifications' settings screen.
+        TypeElement notificationAnnotation = processingEnv.getElementUtils().getTypeElement(NotificationTypes.NOTIFICATION);
+        if (notificationAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(notificationAnnotation)) {
+                if (element instanceof TypeElement type) {
+                    if (notifications == null) {
+                        notifications = new NotificationTypes(processingEnv);
+                    }
+                    notifications.ensure(type, this::error);
                 }
             }
         }
@@ -4099,6 +4113,7 @@ public final class MarlinProcessor extends AbstractProcessor {
             mongoMigrations.writeService(this::error);
         }
         writeEventTypes();
+        writeNotificationTypes();
         if (wirings.isEmpty()) {
             return;
         }
@@ -4116,6 +4131,9 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             if (kafka != null) {
                 kafka.infos().forEach(info -> collectSchema(info.type().asType()));
+            }
+            if (notifications != null) {
+                notifications.infos().forEach(info -> collectSchema(info.record().asType()));
             }
             StringBuilder schemas = new StringBuilder("{");
             boolean first = true;
@@ -4142,6 +4160,7 @@ public final class MarlinProcessor extends AbstractProcessor {
                     + "  \"services\": " + jsonObject(serviceJson) + ",\n"
                     + "  \"clients\": [" + String.join(",", clients == null ? List.of() : clients.metadata()) + "],\n"
                     + "  \"events\": [" + String.join(",", kafka == null ? List.of() : kafka.metadata()) + "],\n"
+                    + "  \"notifications\": [" + String.join(",", notifications == null ? List.of() : notifications.metadata()) + "],\n"
                     + "  \"appEvents\": [" + String.join(",", appEventJson.entrySet().stream().map(e -> "{\"type\":" + q(e.getKey())
                         + ",\"listeners\":[" + String.join(",", e.getValue().values()) + "]}").toList()) + "],\n"
                     + "  \"grpc\": {\"services\": [" + String.join(",", grpcJson.values()) + "], \"clients\": ["
@@ -4321,6 +4340,24 @@ public final class MarlinProcessor extends AbstractProcessor {
             return processingEnv.getFiler().getResource(StandardLocation.CLASS_PATH, pkg, name).getCharContent(true).toString();
         } catch (IOException | IllegalArgumentException e) {
             return null;
+        }
+    }
+
+    /** Registers the generated {@code _Notification} classes, so marlin-notifications finds them with ServiceLoader. */
+    private void writeNotificationTypes() {
+        if (notifications == null || notifications.generated().isEmpty()) {
+            return;
+        }
+        try {
+            FileObject services = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "",
+                "META-INF/services/dev.blackmarlin.notifications.GeneratedNotification");
+            try (Writer w = services.openWriter()) {
+                for (String type : notifications.generated()) {
+                    w.write(type + "\n");
+                }
+            }
+        } catch (IOException e) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Cannot register the notification types: " + e.getMessage());
         }
     }
 

@@ -1,0 +1,6 @@
+app:
+  name: notifications-tests
+marlin:
+  notifications:
+    # Kept in the inbox and recorded per channel, instead of sent to FCM and SMTP.
+    record-only: true
