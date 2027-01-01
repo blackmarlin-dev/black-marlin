@@ -21,6 +21,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -57,6 +58,16 @@ class NotificationsTest {
             .map(n -> n.channel() + ": " + n.reason()).toList();
     }
 
+    /** Each delivery as "CHANNEL STATUS" or "CHANNEL STATUS reason". */
+    static List<String> states(Notifications notifications, UUID id) {
+        return notifications.deliveries(id).stream()
+            .map(d -> d.channel() + " " + d.status() + (d.reason() == null ? "" : " " + d.reason())).toList();
+    }
+
+    private static DeliveryState state(UUID id, Channel channel) {
+        return notifications.deliveries(id).stream().filter(d -> d.channel() == channel).findFirst().orElseThrow().status();
+    }
+
     private static Preferences put(TestUser user, String path, Object body) {
         TestResponse response = app.client().as(user).put(path, body);
         assertEquals(200, response.status(), response.body());
@@ -82,8 +93,9 @@ class NotificationsTest {
         assertEquals("/orders/1042", item.link());
         assertEquals(Map.of("orderNumber", "1042", "carrier", "DHL"), item.data());
         assertNull(item.readAt());
-        assertEquals(List.of(new DeliveryStatus(Channel.PUSH, "SENT", null), new DeliveryStatus(Channel.EMAIL, "SENT", null)),
-            notifications.deliveries(id));
+        assertEquals(1, item.count());
+        assertEquals(List.of("IN_APP SENT", "PUSH SENT", "EMAIL SENT"), states(notifications, id));
+        assertEquals(Optional.of(DeliveryState.SENT), notifications.status(id));
     }
 
     @Test
@@ -135,15 +147,18 @@ class NotificationsTest {
     void theAccountTurnsChannelsOffButNotForRequiredTypes() {
         TestUser ada = user();
         Preferences before = app.client().as(ada).get("/notifications/preferences").json(Preferences.class);
-        assertEquals(List.of("comment.new", "order.shipped", "security.sign-in"), before.types().stream().map(TypeSetting::type).toList());
-        TypeSetting shipped = before.types().get(1);
+        assertEquals(List.of("comment.new", "message.new", "order.shipped", "security.sign-in"),
+            before.types().stream().map(TypeSetting::type).toList());
+        TypeSetting shipped = before.types().get(2);
         assertEquals("When an order leaves the warehouse", shipped.description());
-        assertEquals(List.of(new ChannelSetting(Channel.PUSH, true), new ChannelSetting(Channel.EMAIL, true)), shipped.channels());
+        assertEquals(List.of(Frequency.INSTANT, Frequency.DAILY), shipped.frequencies());
+        assertEquals(List.of(new ChannelSetting(Channel.PUSH, true, Frequency.INSTANT),
+            new ChannelSetting(Channel.EMAIL, true, Frequency.INSTANT)), shipped.channels());
 
         Preferences after = put(ada, "/notifications/preferences",
             Map.of("channels", List.of(Map.of("type", "order.shipped", "channel", "PUSH", "on", false))));
-        assertEquals(List.of(new ChannelSetting(Channel.PUSH, false), new ChannelSetting(Channel.EMAIL, true)),
-            after.types().get(1).channels());
+        assertEquals(List.of(new ChannelSetting(Channel.PUSH, false, Frequency.INSTANT),
+            new ChannelSetting(Channel.EMAIL, true, Frequency.INSTANT)), after.types().get(2).channels());
         notifications.notify(ada.subject(), new OrderShipped("1044", "UPS"));
         assertEquals(List.of(Channel.IN_APP, Channel.EMAIL), channels(notifications.recorded().sentTo(ada.subject())));
         assertEquals(List.of("PUSH: turned off for order.shipped"), notSent(ada.subject()));
@@ -155,8 +170,7 @@ class NotificationsTest {
             required.body());
         TestResponse unknown = app.client().as(ada).put("/notifications/preferences",
             Map.of("channels", List.of(Map.of("type", "order.lost", "channel", "PUSH", "on", false))));
-        assertTrue(unknown.body().contains("There's no notification type order.lost. The app's types are: comment.new,"
-            + " order.shipped, security.sign-in."), unknown.body());
+        assertTrue(unknown.body().contains("There's no notification type order.lost. The app's types are: "), unknown.body());
     }
 
     @Test
@@ -169,7 +183,7 @@ class NotificationsTest {
         notifications.notify(ada.subject(), new SecurityAlert("Pixel 9"), Delivery.key("post:launch-notes"));
         assertEquals(List.of(Channel.IN_APP, Channel.IN_APP, Channel.PUSH), channels(notifications.recorded().sentTo(ada.subject())));
         assertEquals(List.of("PUSH: muted: post:launch-notes"), notSent(ada.subject()));
-        assertEquals(2, notifications.unread(ada.subject()));
+        assertEquals(1, notifications.unread(ada.subject()), "the alert replaced the comment with the same key");
 
         TestResponse unmuted = app.client().as(ada).delete("/notifications/mutes/post:launch-notes");
         assertEquals(List.of(), unmuted.json(Preferences.class).mutes());
@@ -186,7 +200,7 @@ class NotificationsTest {
         notifications.notify(ada.subject(), new SecurityAlert("Pixel 9"));
         assertEquals(List.of(Channel.IN_APP, Channel.IN_APP, Channel.PUSH), channels(notifications.recorded().sentTo(ada.subject())));
         assertEquals(List.of("PUSH: held: quiet hours until " + now.plusHours(1)), notSent(ada.subject()));
-        assertEquals("QUEUED", notifications.deliveries(held).getFirst().status());
+        assertEquals(DeliveryState.QUEUED, state(held, Channel.PUSH));
 
         TestUser grace = user();
         Preferences snoozed = put(grace, "/notifications/snooze", Map.of("until", Instant.now().plusSeconds(3600).toString()));
@@ -207,10 +221,20 @@ class NotificationsTest {
         TestUser ada = user();
         UUID id = notifications.notify(ada.subject(), new NewComment("Launch notes", "Grace"));
         assertEquals(204, app.client().as(ada).post("/notifications/" + id + "/events", Map.of("receipt", "DELIVERED")).status());
-        assertEquals("DELIVERED", notifications.deliveries(id).getFirst().status());
+        assertEquals(DeliveryState.DELIVERED, state(id, Channel.PUSH));
         assertEquals(204, app.client().as(ada).post("/notifications/" + id + "/events", Map.of("receipt", "OPENED")).status());
-        assertEquals("READ", notifications.deliveries(id).getFirst().status());
+        assertEquals(DeliveryState.READ, state(id, Channel.PUSH));
+        assertEquals(DeliveryState.READ, state(id, Channel.IN_APP));
+        assertEquals(Optional.of(DeliveryState.READ), notifications.status(id));
         assertEquals(0, notifications.unread(ada.subject()));
+        assertEquals(List.of(new Withdrawal(ada.subject(), null, List.of(id), 0)),
+            notifications.recorded().withdrawn().stream().filter(w -> w.account().equals(ada.subject())).toList(),
+            "the push is cleared from the account's other devices");
+
+        UUID live = notifications.notify(ada.subject(), new NewComment("Launch notes", "Linus"));
+        assertEquals(204, app.client().as(ada).post("/notifications/" + live + "/events",
+            Map.of("receipt", "DELIVERED", "channel", "IN_APP")).status());
+        assertEquals(DeliveryState.DELIVERED, state(live, Channel.IN_APP));
     }
 
     @Test

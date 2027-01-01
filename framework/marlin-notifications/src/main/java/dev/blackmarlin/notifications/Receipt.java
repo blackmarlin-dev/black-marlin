@@ -1,9 +1,9 @@
 package dev.blackmarlin.notifications;
 
-/** What a client reports about a push it got (ADR 0101, N6). */
+/** What a client reports about a notification it got, by push or live in the inbox (ADR 0101, N6). */
 public enum Receipt {
-    /** The push reached the device. */
+    /** It reached the device, or the open app. */
     DELIVERED,
-    /** The account tapped it; the notification is read everywhere. */
+    /** The account tapped or opened it; the notification is read everywhere. */
     OPENED
 }

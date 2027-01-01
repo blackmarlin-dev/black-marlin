@@ -210,7 +210,7 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-notifications\")"],
         build_block: "",
-        config: "marlin:\n  notifications:\n    # The language notifications are written in, for Notifiable.content(locale).\n    locale: en\n    # The queue each channel is sent on, with retries, when the app has marlin-queue.\n    queue: notifications\n",
+        config: "marlin:\n  notifications:\n    # The language notifications are written in, for Notifiable.content(locale).\n    locale: en\n    # The queue each channel and digest is sent on, with retries, when the app has marlin-queue.\n    queue: notifications\n    # The most of one type an account gets on one channel in an hour, so a bug can't send a thousand pushes. 0: no limit.\n    rate:\n      per-hour: 100\n",
         test_config: "marlin:\n  notifications:\n    # Kept in the inbox and recorded per channel (notifications.recorded()), not sent.\n    record-only: true\n",
         env: "",
         note: "notifications/NotificationsModule provides Notifications: call notifications.notify(accountId, record) with a \
