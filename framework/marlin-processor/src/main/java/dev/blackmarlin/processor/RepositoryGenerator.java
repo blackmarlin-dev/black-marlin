@@ -200,18 +200,26 @@ final class RepositoryGenerator {
      */
     void round(java.util.Collection<? extends Element> repositories) {
         for (Element element : repositories) {
-            if (!(element instanceof TypeElement repo)) {
-                continue;
-            }
-            for (TypeMirror parent : repo.getInterfaces()) {
-                if (parent instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty()
-                    && (((TypeElement) declared.asElement()).getQualifiedName().contentEquals(CRUD)
-                        || ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(SOFT))
-                    && env.getTypeUtils().asElement(declared.getTypeArguments().getFirst()) instanceof TypeElement entity) {
+            if (element instanceof TypeElement repo) {
+                TypeElement entity = entityOf(repo);
+                if (entity != null) {
                     roundEntities.putIfAbsent(entity.getQualifiedName().toString(), entity);
                 }
             }
         }
+    }
+
+    /** The entity a repository extends CrudRepository or SoftDeleteRepository of, or null. */
+    TypeElement entityOf(TypeElement repo) {
+        for (TypeMirror parent : repo.getInterfaces()) {
+            if (parent instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty()
+                && (((TypeElement) declared.asElement()).getQualifiedName().contentEquals(CRUD)
+                    || ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(SOFT))
+                && env.getTypeUtils().asElement(declared.getTypeArguments().getFirst()) instanceof TypeElement entity) {
+                return entity;
+            }
+        }
+        return null;
     }
 
     /** The implementation's name: {@code Outer.Inner} becomes {@code Outer_Inner_Impl}. */
@@ -232,6 +240,40 @@ final class RepositoryGenerator {
             done.put(key, generate(repo, fail));
         }
         return done.get(key);
+    }
+
+    /**
+     * One component as an admin screen shows it (ADR 0098).
+     *
+     * @param hidden   the tenant or deleted-at column, which staff don't see
+     * @param sortable a column the list can sort by: compared in SQL, and never null, for keyset paging
+     */
+    record AdminColumn(String name, TypeMirror type, Element element, boolean id, boolean createdAt, boolean hidden,
+                       boolean json, boolean encrypted, boolean queryable, boolean sortable) {
+    }
+
+    /** An entity as an admin screen shows it: its table, metamodel class and components. */
+    record AdminEntity(String table, String meta, List<AdminColumn> columns) {
+    }
+
+    /** The entity of a repository {@link #ensure} has checked, for an admin screen; empty when it failed. */
+    Optional<AdminEntity> adminEntity(TypeElement type) {
+        Optional<Entity> found = entities.getOrDefault(type.getQualifiedName().toString(), Optional.empty());
+        return found.map(e -> {
+            SchemaCheck.TableView table = schema.describe(e.table());
+            List<AdminColumn> columns = new ArrayList<>();
+            for (Prop p : e.props()) {
+                SchemaCheck.ColumnView c = table == null ? null : table.columns().stream()
+                    .filter(x -> x.name().equalsIgnoreCase(p.column())).findFirst().orElse(null);
+                boolean notNull = p.id() || p.createdAt() || p.type().getKind().isPrimitive() || c != null && !c.nullable();
+                // The metamodel has a property for these; lists, JSON, bytes and encrypted values have none.
+                boolean queryable = p.codec().sqlType() != null && !p.encrypted();
+                boolean json = !p.encrypted() && (p.json() || p.codec().sqlType() == null && !p.type().toString().equals("byte[]"));
+                columns.add(new AdminColumn(p.name(), p.type(), p.element(), p.id(), p.createdAt(), p.tenant() || p.deletedAt(),
+                    json, p.encrypted(), queryable, queryable && !json && notNull));
+            }
+            return new AdminEntity(e.table(), metaName(e.type()), List.copyOf(columns));
+        });
     }
 
     // ------------------------------------------------------------------ checking the repository

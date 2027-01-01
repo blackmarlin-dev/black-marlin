@@ -1,0 +1,9 @@
+app:
+  name: Harbour Supply
+marlin:
+  admin:
+    enabled: true
+  # For Ticket.note, an @Encrypt column.
+  encryption:
+    keys:
+      k1: dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTAxMjM0NTY=
