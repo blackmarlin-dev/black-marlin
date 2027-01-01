@@ -13,9 +13,10 @@ notifications.notify(customerId, new OrderShipped("1042", "DHL"));
 - every notification is kept in the account's inbox, with an unread count for a badge, live in
   open apps over [server-sent events](server-sent-events.md);
 - it's also sent by [push](push-messages.md) and [email](mail.md), on the channels its type lists;
-- each account decides: channels on or off per type, quiet hours, a snooze, and mutes;
+- each account decides: channels on or off per type, how often, quiet hours, a snooze, caps, and
+  mutes;
 - nothing is sent for a transaction that rolls back, and a slow provider never holds up a request;
-- each channel's delivery is recorded: sent, skipped and why, held, failed.
+- each channel's delivery is recorded: sent, delivered, read, held, skipped and why, failed.
 
 The tables and the controller are written into your app. The rules, such as who gets what and
 when, are in the marlin-notifications library (ADR 0101).
@@ -131,12 +132,16 @@ sent after the commit: on the queue with marlin-queue, retried with backoff; oth
 thread, once. If `update` fails and the transaction rolls back, nothing is kept or sent.
 
 Give a notification a key when it's about one thing, such as a conversation or an order. Muting
-the key mutes it, and on phones a push with the same key replaces the last one:
+the key mutes it, a newer unread notification with the key replaces it in the inbox and on phones,
+and `withdraw(account, key)` takes it back:
 
 ```java
 notifications.notify(memberId, new NewComment(post.title(), author),
     Delivery.key("post:" + post.id()));
 ```
+
+[Digests, grouping and delivery tracking](notification-digests.md) covers keys, delays, digests,
+caps and each delivery's status.
 
 ## The inbox
 
@@ -150,7 +155,7 @@ Every notification is in the account's inbox, whatever channels it also went to.
 | `GET /notifications/live` | Server-sent events: `notification.new`, `notification.read` |
 | `POST /notifications/{id}/read` | Marks one read |
 | `POST /notifications/read-all` | Marks all read |
-| `POST /notifications/{id}/events` | A push was `DELIVERED` to the device or `OPENED` |
+| `POST /notifications/{id}/events` | A push, or the live inbox, was `DELIVERED` or `OPENED` |
 
 Each item has the content, the key, when it was sent and read, and `data`, the record's fields:
 
@@ -162,13 +167,15 @@ Each item has the content, the key, when it was sent and read, and `data`, the r
   "body": "Sent with DHL.",
   "link": "/orders/1042",
   "data": {"orderNumber": "1042", "carrier": "DHL"},
+  "count": 1,
   "createdAt": "2027-01-01T09:30:00Z",
   "readAt": null
 }
 ```
 
 `/notifications/live` sends `notification.unread` when it opens, then `notification.new` with the
-item and the unread count, and `notification.read` with the id (null for all) and the count. It
+item, the id it `replaces` and the unread count, and `notification.read` with the `id`, or the
+`key` withdrawn, the `ids` read and the count. It
 reaches every open app of the account, on any instance, as [server-sent
 events](server-sent-events.md) do.
 
@@ -177,7 +184,8 @@ An account only sees its own notifications: another account's id answers 404.
 ## Settings
 
 `GET /notifications/preferences` gives the settings screen everything it shows: every type the app
-has, its channels and whether each is on, then the quiet hours, time zone, snooze and mutes.
+has, its channels with whether each is on and how often, then the quiet hours, time zone, snooze,
+mutes, caps and digest time.
 
 ```json
 {
@@ -185,19 +193,24 @@ has, its channels and whether each is on, then the quiet hours, time zone, snooz
     "type": "order.shipped",
     "description": "When an order leaves the warehouse",
     "required": false, "urgent": false,
-    "channels": [{"channel": "PUSH", "on": true},
-                 {"channel": "EMAIL", "on": false}]
+    "frequencies": ["INSTANT", "DAILY"],
+    "channels": [
+      {"channel": "PUSH", "on": true, "frequency": "INSTANT"},
+      {"channel": "EMAIL", "on": true, "frequency": "DAILY"}]
   }],
   "quietHours": [{"channel": "PUSH", "from": "22:00", "to": "07:00"}],
   "timeZone": "Africa/Lagos",
   "snoozedUntil": null,
-  "mutes": [{"key": "post:launch-notes", "until": null}]
+  "mutes": [{"key": "post:launch-notes", "until": null}],
+  "caps": [{"channel": "PUSH", "perDay": 3}],
+  "digestAt": "08:00",
+  "digestDay": "MONDAY"
 }
 ```
 
 | Route | Body | Does |
 | --- | --- | --- |
-| `PUT /notifications/preferences` | `channels`, `quietHours`, `timeZone`, each optional | Turns channels on or off per type; replaces the quiet hours |
+| `PUT /notifications/preferences` | `channels`, `quietHours`, `timeZone`, `caps`, `digestAt`, `digestDay`, each optional | Turns channels on or off, or sets how often, per type; replaces the quiet hours and caps |
 | `PUT /notifications/snooze` | `{"until": "..."}` | Holds everything but urgent types, for up to 30 days |
 | `DELETE /notifications/snooze` | | Ends the snooze |
 | `PUT /notifications/mutes` | `{"key": "...", "until": null}` | Mutes a key, until a time or for good |
@@ -207,16 +220,17 @@ When each channel is sent, the account's settings decide:
 
 - a channel turned off for the type is skipped, unless the type is `required`;
 - a muted key is skipped everywhere but the inbox, unless the type is `required`;
-- quiet hours and a snooze hold it, and it's sent when they end, unless the type is `urgent`;
-- a notification read in the meantime isn't sent.
+- quiet hours, a snooze, a cap or a chosen frequency gather it into a digest, unless the type is
+  `urgent`;
+- a notification read or withdrawn in the meantime isn't sent.
 
 What's held or skipped stays in the inbox.
 
 ## Push and email
 
 **Push** goes to each device the account registered with Firebase (`POST /me/push-tokens`, see
-[Push messages](push-messages.md)). Its data has `notificationId`, `type`, `link` and `key`, so the
-app opens the right screen, and reports back:
+[Push messages](push-messages.md)). Its data has `notificationId`, `type`, `link`, `key` and
+`badge`, the unread count, so the app opens the right screen, and reports back:
 
 ```http
 POST /notifications/01943b2e-.../events
@@ -229,17 +243,9 @@ inbox and on the account's other open apps.
 **Email** uses the title as the subject, and the body and link as the text. With `emailTemplate`,
 the template renders the HTML from `notification` (the record), `content` and `account`.
 
-Every delivery is recorded in `notification_deliveries`, and `notifications.deliveries(id)` reads
-it:
-
-| Status | Means |
-| --- | --- |
-| `SENT` | The provider took it |
-| `DELIVERED` | The device said it arrived |
-| `READ` | It was opened |
-| `QUEUED` | Held by quiet hours or a snooze, with until when |
-| `SKIPPED` | Not sent, with why: turned off, muted, read already, no device, no address |
-| `FAILED` | The provider refused it; retried on the queue when that may work |
+Every delivery is recorded in `notification_deliveries`: `notifications.deliveries(id)` lists them,
+and [Digests, grouping and delivery tracking](notification-digests.md#tracking-each-delivery)
+describes each status.
 
 ## In the TypeScript client
 
@@ -268,7 +274,8 @@ api.notifications.live({}, {
 | Key | Default | Means |
 | --- | --- | --- |
 | `marlin.notifications.locale` | `en` | The language `content(locale)` gets |
-| `marlin.notifications.queue` | `notifications` | The queue each channel is sent on |
+| `marlin.notifications.queue` | `notifications` | The queue each channel and digest is sent on |
+| `marlin.notifications.rate.per-hour` | `100` | The most of one type an account gets on a channel in an hour; 0 for no limit |
 | `marlin.notifications.record-only` | `false` | Record instead of sending; the dev and test profiles only |
 
 ## Testing
@@ -306,7 +313,7 @@ and why, such as `turned off for order.shipped` or `held: quiet hours until 07:0
 | Sending | `$user->notify(...)` | An API call to their service | `notifications.notify(account, record)` |
 | After a rollback | Sent, unless queued `afterCommit` | Sent | Never sent |
 | The inbox | The `notifications` table | Their hosted feed | The `notifications` table, live over SSE |
-| Preferences | Yours to build | Per workflow and channel | Per type and channel, quiet hours, snooze, mutes |
+| Preferences | Yours to build | Per workflow and channel | Per type and channel: on or off, how often; quiet hours, snooze, caps, mutes |
 | Tests | `Notification::fake()` | A test environment | `record-only` and `recorded()` |
 
 ## When it fails
@@ -359,14 +366,14 @@ can't be turned off: the app needs every account to get it.`
 
 ## Not here yet
 
-ADR 0101 builds this in phases. Coming next: notifications that update in place ("Ada: 10 new
-messages"), withdrawing one from every device, delays, badges on push, hourly and daily digests,
-caps per day, and rate limits. Then SMS, WhatsApp, Telegram, web push, Slack and the other
-channels, with verified contacts; escalation; a Dev UI section; and a notifications service that
-several services send to.
+ADR 0101 builds this in phases. Coming next: SMS, WhatsApp, Telegram, web push, Slack and the
+other channels, with verified contacts; escalation; a Dev UI section; and a notifications service
+that several services send to.
 
 ## Related pages
 
+- [Digests, grouping and delivery tracking](notification-digests.md): keys, withdrawing, digests,
+  caps and statuses
 - [Push messages](push-messages.md): device tokens and Firebase Cloud Messaging
 - [Mail](mail.md): SMTP, templates and the mail queue
 - [Queues](queues.md): retries and backoff for each channel

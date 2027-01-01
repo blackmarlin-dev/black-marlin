@@ -95,6 +95,7 @@ module.exports = {
       'techniques/mail',
       'techniques/push-messages',
       'techniques/notifications',
+      'techniques/notification-digests',
       'techniques/templates',
       'techniques/files',
       'techniques/server-sent-events',
