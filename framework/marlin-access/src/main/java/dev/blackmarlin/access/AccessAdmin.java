@@ -68,7 +68,8 @@ public final class AccessAdmin {
     /** Holding {@code role} also grants {@code inherited}, and what that grants. */
     public void inherit(String role, String inherited) {
         if (role.equals(inherited)) {
-            throw new IllegalArgumentException(role + " can't inherit itself.");
+            throw new IllegalArgumentException(role + " can't inherit itself. Remove " + role
+                + " from its own inherited roles, or inherit a different role.");
         }
         insert("marlin_role_inherits", "role", role, "inherits", inherited);
         source.invalidateAll();

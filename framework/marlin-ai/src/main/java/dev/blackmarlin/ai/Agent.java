@@ -142,7 +142,8 @@ public final class Agent {
         public Builder tools(Tool... add) {
             for (Tool tool : add) {
                 if (tools.putIfAbsent(tool.name(), tool) != null) {
-                    throw new IllegalStateException("Two tools are named " + tool.name());
+                    throw new IllegalStateException("Two tools are named " + tool.name()
+                            + ". Rename one of them; tool names must be unique.");
                 }
             }
             return this;
@@ -172,7 +173,8 @@ public final class Agent {
                 throw new IllegalStateException("Agent needs a model(...)");
             }
             if (maxSteps < 1) {
-                throw new IllegalStateException("maxSteps must be at least 1");
+                throw new IllegalStateException("maxSteps must be at least 1; call maxSteps(1) or more, "
+                        + "or leave it unset for the default.");
             }
             return new Agent(this);
         }

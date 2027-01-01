@@ -59,7 +59,8 @@ public final class Totp {
         for (char c : clean.toCharArray()) {
             int value = BASE32.indexOf(c);
             if (value < 0) {
-                throw new IllegalArgumentException("Not base32: " + c);
+                throw new IllegalArgumentException("Not base32: '" + c + "'. Use only the letters A-Z and digits 2-7 "
+                        + "from the secret your authenticator app shows.");
             }
             buffer = (buffer << 5) | value;
             bits += 5;

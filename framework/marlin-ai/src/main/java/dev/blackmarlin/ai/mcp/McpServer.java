@@ -196,7 +196,8 @@ public final class McpServer {
 
         public McpServer build() {
             if (tools.isEmpty()) {
-                throw new IllegalStateException("McpServer " + name + " has no tools to expose.");
+                throw new IllegalStateException("McpServer " + name + " has no tools to expose. "
+                        + "Add at least one with tools(...) before build().");
             }
             return new McpServer(this);
         }

@@ -52,7 +52,8 @@ public record AccessNames(Set<String> roles, Set<String> permissions, Map<String
                 }
             }
         } catch (IOException e) {
-            throw new UncheckedIOException("Cannot read marlin-metadata.json", e);
+            throw new UncheckedIOException("Cannot read META-INF/marlin/marlin-metadata.json. "
+                    + "Rebuild the app so the annotation processor writes it, and check it is on the class path.", e);
         }
         return new AccessNames(roles, permissions, groups);
     }
