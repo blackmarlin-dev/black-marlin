@@ -35,8 +35,8 @@ import java.util.Map;
 public final class FirebaseCredentials {
 
     static final String SCOPES = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/firebase.messaging";
-    private static final URI METADATA = URI.create(
-        "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token");
+    static final String METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/";
+    static final String IAM = "https://iamcredentials.googleapis.com";
 
     private record Token(String value, Instant expiresAt) {
     }
@@ -47,15 +47,21 @@ public final class FirebaseCredentials {
     private final URI tokenUri;
     private final HttpClient http;
     private final Clock clock;
+    private final String metadata;
+    private final String iam;
     private Token token;
+    private String metadataEmail;
 
-    private FirebaseCredentials(String clientEmail, String keyId, PrivateKey key, URI tokenUri, HttpClient http, Clock clock) {
+    private FirebaseCredentials(String clientEmail, String keyId, PrivateKey key, URI tokenUri, HttpClient http, Clock clock,
+                                String metadata, String iam) {
         this.clientEmail = clientEmail;
         this.keyId = keyId;
         this.key = key;
         this.tokenUri = tokenUri;
         this.http = http;
         this.clock = clock;
+        this.metadata = metadata;
+        this.iam = iam;
     }
 
     /**
@@ -78,12 +84,17 @@ public final class FirebaseCredentials {
         }
         String uri = account.get("token_uri") instanceof String t ? t : "https://oauth2.googleapis.com/token";
         return new FirebaseCredentials(email, account.get("private_key_id") instanceof String id ? id : null, privateKey(pem),
-            URI.create(uri), http, clock);
+            URI.create(uri), http, clock, METADATA, IAM);
     }
 
     /** From the Google Cloud metadata server, for apps running on Cloud Run, GKE or Compute Engine. */
     public static FirebaseCredentials metadataServer(HttpClient http, Clock clock) {
-        return new FirebaseCredentials(null, null, null, METADATA, http, clock);
+        return metadataServer(http, clock, METADATA, IAM);
+    }
+
+    /** For tests: a metadata server and IAM API at these addresses. */
+    static FirebaseCredentials metadataServer(HttpClient http, Clock clock, String metadata, String iam) {
+        return new FirebaseCredentials(null, null, null, URI.create(metadata + "token"), http, clock, metadata, iam);
     }
 
     /**
@@ -115,6 +126,70 @@ public final class FirebaseCredentials {
     /** The service account's email, or null on the metadata server. */
     public String clientEmail() {
         return clientEmail;
+    }
+
+    /**
+     * The service account's email: the key's, or on Google Cloud the one the metadata server
+     * names.
+     */
+    synchronized String serviceAccountEmail() {
+        if (key != null) {
+            return clientEmail;
+        }
+        if (metadataEmail == null) {
+            HttpResponse<String> answer = call(HttpRequest.newBuilder(URI.create(metadata + "email"))
+                .header("Metadata-Flavor", "Google").timeout(Duration.ofSeconds(5)).GET().build(), "the metadata server");
+            if (answer.statusCode() != 200) {
+                throw unavailableFrom("the metadata server", "it answered " + answer.statusCode());
+            }
+            metadataEmail = answer.body().trim();
+        }
+        return metadataEmail;
+    }
+
+    /**
+     * A JWT with these claims signed as the service account: with the key, or on Google Cloud
+     * through the IAM Credentials API, which needs the Service Account Token Creator role on the
+     * account itself.
+     */
+    String signJwt(Map<String, Object> claims) {
+        if (key != null) {
+            return Jwt.sign(claims, JwtAlgorithm.RS256, key, keyId);
+        }
+        String email = serviceAccountEmail();
+        HttpRequest request = HttpRequest.newBuilder(URI.create(iam + "/v1/projects/-/serviceAccounts/"
+                + URLEncoder.encode(email, StandardCharsets.UTF_8) + ":signJwt"))
+            .header("Authorization", "Bearer " + accessToken()).header("Content-Type", "application/json")
+            .timeout(Duration.ofSeconds(10))
+            .POST(HttpRequest.BodyPublishers.ofString(Json.write(Map.of("payload", Json.write(claims))))).build();
+        HttpResponse<String> response = call(request, "Google's IAM Credentials API");
+        if (response.statusCode() == 403) {
+            throw new HttpStatusException(503, "Google refused to sign a token as " + email + ". Grant that service"
+                + " account the Service Account Token Creator role on itself (IAM, Service accounts), or set"
+                + " FIREBASE_CREDENTIALS to a key.");
+        }
+        if (response.statusCode() != 200) {
+            throw unavailableFrom("Google's IAM Credentials API", "it answered " + response.statusCode());
+        }
+        if (!(Json.parse(response.body()) instanceof Map<?, ?> answer) || !(answer.get("signedJwt") instanceof String jwt)) {
+            throw unavailableFrom("Google's IAM Credentials API", "its answer has no signedJwt");
+        }
+        return jwt;
+    }
+
+    private HttpResponse<String> call(HttpRequest request, String what) {
+        try {
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw unavailableFrom(what, "it can't be reached (" + e.getMessage() + ")");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw unavailableFrom(what, "interrupted");
+        }
+    }
+
+    private static HttpStatusException unavailableFrom(String what, String why) {
+        return new HttpStatusException(503, "Can't sign as the Firebase service account: " + what + " failed, " + why + ".");
     }
 
     /**

@@ -1,4 +1,4 @@
-description = "Firebase without the Admin SDK: ID tokens and session cookies as sign-in, App Check on routes, and push through FCM (ADR 0063)."
+description = "Firebase without the Admin SDK: ID tokens and session cookies as sign-in, App Check on routes, push through FCM, custom tokens and users (ADR 0063)."
 
 dependencies {
     api(project(":framework:marlin-core"))
@@ -9,6 +9,8 @@ dependencies {
     // Push tokens in the database, and queued pushes with retries, when the app has them.
     compileOnly(project(":framework:marlin-data"))
     compileOnly(project(":framework:marlin-queue"))
+    // Roles granted with marlin-access copied into custom claims (RoleClaims).
+    compileOnly(project(":framework:marlin-access"))
 
     testAnnotationProcessor(project(":framework:marlin-processor"))
     testImplementation(project(":framework:marlin-style-modules"))
@@ -18,6 +20,7 @@ dependencies {
     testImplementation(project(":framework:marlin-oauth2"))
     testImplementation(project(":framework:marlin-data"))
     testImplementation(project(":framework:marlin-queue"))
+    testImplementation(project(":framework:marlin-access"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
