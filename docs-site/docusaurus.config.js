@@ -1,16 +1,33 @@
 // @ts-check
 const {themes: prismThemes} = require('prism-react-renderer');
 // Old URLs to their pages after the restructure (ADR 0071), so shared links keep working.
-const redirects = require('./redirects.json');
+const redirectsUnderDocs = require('./redirects.json');
+
+// One source, two sites. MARLIN_SITE=docs (the default) builds the docs at the root of
+// docs.blackmarlin.dev; MARLIN_SITE=landing builds only the landing page, for blackmarlin.dev.
+const SITE = process.env.MARLIN_SITE === 'landing' ? 'landing' : 'docs';
+const HOME_URL = 'https://blackmarlin.dev';
+const DOCS_URL = 'https://docs.blackmarlin.dev';
+const GITHUB = 'https://github.com/blackmarlin-dev/black-marlin';
+const docs = SITE === 'docs';
+
+// A link to a docs page: inside the site when building the docs, across to it from the landing
+// page. `to` rather than `href`, so it opens in the same tab without the external-link arrow.
+const docLink = (label, path, extra = {}) =>
+  docs ? {label, to: path, ...extra} : {label, to: DOCS_URL + path, target: '_self', ...extra};
+
+// The docs moved from blackmarlin.dev/docs/... to the root of docs.blackmarlin.dev.
+const unprefixed = (path) => path.replace(/^\/docs(?=\/|$)/, '') || '/';
+const redirects = redirectsUnderDocs.map(({from, to}) => ({from: unprefixed(from), to: unprefixed(to)}));
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Black Marlin',
   tagline: 'Express-simple to start, structured when you grow. Wiring you can read. A CLI that knows your app.',
   favicon: 'img/marlin-badge.svg',
-  // The docs workflow sets these; until blackmarlin.dev is live the site is served from GitHub Pages.
-  url: process.env.DOCS_URL || 'https://blackmarlin.dev',
-  baseUrl: process.env.DOCS_BASE_URL || '/',
+  url: docs ? DOCS_URL : HOME_URL,
+  baseUrl: '/',
+  customFields: {docsUrl: docs ? '' : DOCS_URL},
   organizationName: 'blackmarlin-dev',
   projectName: 'black-marlin',
   onBrokenLinks: 'throw',
@@ -21,11 +38,11 @@ const config = {
   themes: [
     '@docusaurus/theme-mermaid',
     // Local search: the index is built with the site, no outside service (ADR 0071).
-    ['@easyops-cn/docusaurus-search-local', {hashed: true, indexBlog: false, docsRouteBasePath: '/docs',
-      highlightSearchTermsOnTargetPage: true, explicitSearchResultPath: true}],
+    ...(docs ? [['@easyops-cn/docusaurus-search-local', {hashed: true, indexBlog: false, docsRouteBasePath: '/',
+      highlightSearchTermsOnTargetPage: true, explicitSearchResultPath: true}]] : []),
   ],
-  plugins: [['@docusaurus/plugin-client-redirects', {redirects}]],
-  clientModules: [require.resolve('./src/clientModules/searchWidth.js')],
+  plugins: docs ? [['@docusaurus/plugin-client-redirects', {redirects}]] : [],
+  clientModules: docs ? [require.resolve('./src/clientModules/searchWidth.js')] : [],
   i18n: {defaultLocale: 'en', locales: ['en']},
 
   presets: [
@@ -33,10 +50,13 @@ const config = {
       'classic',
       /** @type {import('@docusaurus/preset-classic').Options} */
       ({
-        docs: {
+        docs: docs && {
+          routeBasePath: '/',
           sidebarPath: require.resolve('./sidebars.js'),
-          editUrl: 'https://github.com/blackmarlin-dev/black-marlin/edit/main/docs-site/',
+          editUrl: `${GITHUB}/edit/main/docs-site/`,
         },
+        // The landing page (src/pages) is only in the landing site; the docs' home is why-marlin.md.
+        pages: !docs && {},
         blog: false,
         theme: {customCss: require.resolve('./src/css/custom.css')},
       }),
@@ -51,11 +71,13 @@ const config = {
         title: 'Black Marlin',
         logo: {alt: 'Black Marlin', src: 'img/marlin-leap.svg', srcDark: 'img/marlin-leap-dark.svg'},
         items: [
-          {type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs'},
-          {to: '/docs/recipes', label: 'Recipes', position: 'left'},
-          {to: '/docs/cli/overview', label: 'CLI', position: 'left'},
-          {to: '/docs/ai/agentic', label: 'Agentic', position: 'left'},
-          {href: 'https://github.com/blackmarlin-dev/black-marlin', label: 'GitHub', position: 'right'},
+          docs
+            ? {type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs'}
+            : docLink('Docs', '/', {position: 'left'}),
+          docLink('Recipes', '/recipes', {position: 'left'}),
+          docLink('CLI', '/cli/overview', {position: 'left'}),
+          docLink('Agentic', '/ai/agentic', {position: 'left'}),
+          {href: GITHUB, label: 'GitHub', position: 'right'},
         ],
       },
       footer: {
@@ -64,16 +86,17 @@ const config = {
           {
             title: 'Docs',
             items: [
-              {label: 'Getting started', to: '/docs/introduction/getting-started'},
-              {label: 'Modules and wiring', to: '/docs/overview/modules'},
-              {label: 'CLI', to: '/docs/cli/overview'},
+              docLink('Getting started', '/introduction/getting-started'),
+              docLink('Modules and wiring', '/overview/modules'),
+              docLink('CLI', '/cli/overview'),
             ],
           },
           {
             title: 'Project',
             items: [
-              {label: 'Roadmap', to: '/docs/project/roadmap'},
-              {label: 'GitHub', href: 'https://github.com/blackmarlin-dev/black-marlin'},
+              ...(docs ? [{label: 'blackmarlin.dev', href: HOME_URL}] : []),
+              docLink('Roadmap', '/project/roadmap'),
+              {label: 'GitHub', href: GITHUB},
             ],
           },
         ],

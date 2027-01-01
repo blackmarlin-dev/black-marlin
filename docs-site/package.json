@@ -5,6 +5,8 @@
   "scripts": {
     "start": "docusaurus start",
     "build": "docusaurus build",
+    "start:landing": "MARLIN_SITE=landing docusaurus start",
+    "build:landing": "MARLIN_SITE=landing docusaurus build --out-dir build-landing && node scripts/split-sites.js build build-landing",
     "serve": "docusaurus serve",
     "clear": "docusaurus clear",
     "version-docs": "docusaurus docs:version"

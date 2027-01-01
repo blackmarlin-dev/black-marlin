@@ -13,7 +13,10 @@ and crates.io, all at the same version. Pushing a `v*` tag runs `.github/workflo
 | The `blackmarlin-dev/homebrew-tap` repository, empty, public | GitHub |
 | A fine-grained token that can write to `homebrew-tap` (Contents: read and write) | GitHub → Settings → Developer settings |
 | A crates.io token scoped to publishing `marlin-cli` | crates.io → Account Settings → API Tokens |
-| GitHub Pages from Actions, custom domain `blackmarlin.dev`, HTTPS enforced | Repository → Settings → Pages |
+| GitHub Pages from Actions, custom domain `blackmarlin.dev` (the landing page), HTTPS enforced | Repository → Settings → Pages |
+| The `blackmarlin-dev/docs` repository, with Pages from its `main` branch, custom domain `docs.blackmarlin.dev`, HTTPS enforced | GitHub |
+| A fine-grained token with Contents read and write on `blackmarlin-dev/docs` only, in this repository's `DOCS_DEPLOY_TOKEN` secret (the enterprise turns deploy keys off) | GitHub → Settings → Developer settings |
+| DNS: `blackmarlin.dev` A/AAAA records and `docs` CNAME `blackmarlin-dev.github.io`, not proxied | Cloudflare |
 | Private vulnerability reporting | Repository → Settings → Code security |
 
 In the repository, create an environment named `release` (Settings → Environments), limit it to
