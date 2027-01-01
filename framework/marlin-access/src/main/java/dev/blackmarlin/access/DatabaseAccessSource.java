@@ -71,6 +71,7 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle, Broa
     private final Map<String, Cached<Grants>> callers = new ConcurrentHashMap<>();
     private final Map<String, Cached<Set<String>>> members = new ConcurrentHashMap<>();
     private final AccessAdmin admin;
+    private final List<RolesChanged> rolesChanged;
     private volatile Broadcast broadcast;
 
     private DatabaseAccessSource(Builder b) {
@@ -79,6 +80,7 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle, Broa
         this.syncNames = b.syncNames;
         this.names = b.names != null ? b.names : AccessNames.fromClassPath(DatabaseAccessSource.class.getClassLoader());
         this.clock = b.clock;
+        this.rolesChanged = List.copyOf(b.rolesChanged);
         this.admin = new AccessAdmin(db, names, this);
     }
 
@@ -115,6 +117,22 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle, Broa
     @Override
     public Set<String> members(AccessGroup group, AccessRule.Kind kind) {
         return storedMembers(group.name(), kind == AccessRule.Kind.ROLE ? "role" : "permission");
+    }
+
+    /** Tells the {@link RolesChanged} listeners the subject's roles now; a failing listener is logged. */
+    void rolesChanged(String subject) {
+        if (rolesChanged.isEmpty()) {
+            return;
+        }
+        List<String> roles = admin.rolesOf(subject);
+        for (RolesChanged listener : rolesChanged) {
+            try {
+                listener.changed(subject, roles);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "A RolesChanged listener failed for " + subject + ": " + e.getMessage()
+                    + ". The roles were changed; the listener runs again on the next change to them.", e);
+            }
+        }
     }
 
     /** Forgets what was loaded for one caller, on every instance, so their next request reads the database. */
@@ -257,6 +275,7 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle, Broa
         private boolean syncNames = true;
         private AccessNames names;
         private Clock clock = Clock.systemUTC();
+        private final List<RolesChanged> rolesChanged = new java.util.ArrayList<>();
 
         private Builder(Db db) {
             this.db = Objects.requireNonNull(db, "db");
@@ -291,6 +310,12 @@ public final class DatabaseAccessSource implements AccessSource, Lifecycle, Broa
 
         public Builder clock(Clock clock) {
             this.clock = Objects.requireNonNull(clock);
+            return this;
+        }
+
+        /** Tells the listener whenever {@code admin().grantRole} or {@code revokeRole} changes a subject's roles. */
+        public Builder onRolesChanged(RolesChanged listener) {
+            this.rolesChanged.add(Objects.requireNonNull(listener, "listener"));
             return this;
         }
 
