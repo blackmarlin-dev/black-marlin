@@ -1,6 +1,6 @@
 # 0101. Notifications: one `notify`, every channel, the user's own settings
 
-**Status:** In progress: phase 1 of 5 built · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
+**Status:** In progress: phase 2 of 5 built · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
 
 ## Context
 ADR 0060 lists notifications as a battery in one paragraph: `notify(account, notification)`
@@ -354,3 +354,50 @@ so they're defined to work in both:
 - `marlin ts-client` types `InboxItem` as a union on `type`, so `item.data` has the record's
   fields. Not in phase 1: a live inbox helper in the client, one-click unsubscribe links, and
   the Dev UI section (phase 4).
+
+## As built (phase 2, 2027-01-01)
+- Phase 2's columns and tables went into `marlin_notifications.sql`, since no release had it yet:
+  `count`, `replaced_by`, `withdrawn_at` and `expires_at` on notifications; the account, type,
+  due time, `gathered` flag and per-status times on deliveries; `frequency` on preferences; the
+  digest time and day on settings; `notification_caps` and `notification_bounces`.
+- Collapse: a notification with a key replaces the account's unread one with that key, under an
+  advisory lock per account and key. The new row has `count`, the inbox leaves out replaced rows,
+  and the unread count counts a key once. `Notifiable.content(locale, count)` says what a group
+  shows. Reading a notification reads the older ones it replaced. The key groups across types.
+- `Delivery` has `key`, `delay` (up to a day) and `ttl`, with `Delivery.key(...)`,
+  `Delivery.after(...)` and the withers `withKey`, `withDelay` and `withTtl`. A delayed delivery
+  is `QUEUED` from the start, with when it's due; the inbox has the notification at once.
+- `withdraw(account, key)` marks the key's notifications read and withdrawn, so waiting
+  deliveries are skipped as `withdrawn`. Reading, withdrawing and read-all send a silent push only
+  when a push reached a device: `NotificationChannel.withdraw(Withdrawal)`, a default no-op, with
+  data `withdraw`, `notificationIds` or `all`, and the badge. The silent push goes once, on a
+  virtual thread, not on the queue.
+- Every push carries `badge` and `aps.badge`. The inbox has a delivery row of its own, `SENT` on
+  notify, `DELIVERED` when a client reports it with `"channel": "IN_APP"`, `READ` when read.
+- `@Notification(frequency = ...)` offers the frequencies, the first the default, `{INSTANT,
+  DAILY}` when left out. The processor fails the build for an empty list, and for an urgent type
+  that offers more than `INSTANT`; an urgent type that leaves it out offers only `INSTANT`. The
+  metadata lists each type's frequencies.
+- Quiet hours, snoozes, a non-instant frequency and a cap all gather a delivery: `QUEUED`,
+  `gathered`, with a due time, and one queue job per account, channel and time (the job id
+  dedupes). The digest re-checks each delivery, sends one left as itself, and otherwise sends one
+  message with the gathered items (`Outgoing.items`, `type` null), each delivery `SENT` with
+  `in a digest of N`. It runs in a transaction under an advisory lock per account and channel.
+  `Builder.digests(...)` writes a digest's content; `Digest.standard` lists titles by type.
+- Over a cap, deliveries wait for the next day's digest time. Caps count messages sent today in
+  the account's time zone, a digest as one. Urgent types pass quiet hours, snoozes, caps and
+  frequencies, not the rate limit.
+- `marlin.notifications.rate.per-hour` (100) skips deliveries over the limit per account, type
+  and channel. A `Failed` with `retryAfter` re-queues the job after it, up to an hour, instead of
+  the queue's backoff. `NotificationChannel.Bounced` records `BOUNCED` and a row in
+  `notification_bounces`, which skips the channel until `clearBounce`; the email channel treats
+  permanent SMTP replies with a 5.1.x status, or 550, 551 or 553 with words such as "user unknown",
+  as bounces.
+- `DeliveryStatus` has a `DeliveryState` enum and the sent, delivered and read times;
+  `status(id)` is the furthest delivery. `CLICKED` waits for link tracking in phase 4.
+- `record-only` schedules nothing that waits: `sendDue()` sends delayed deliveries and digests
+  due at the clock's time, for tests, and after a restart without marlin-queue, where waiting work
+  is scheduled in memory. `TestNotifications` adds `digests()`, `withdrawn()`, and `count` and
+  `unread` on each `Sent`.
+- Not in phase 2: app events per status (with phase 4's metrics), organisation-wide defaults, and
+  escalation.

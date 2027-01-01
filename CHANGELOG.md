@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Notifications:** digests, grouping and delivery tracking (ADR 0101, phase 2). A notification
+  with a key replaces the account's unread one with that key and stands for both, in the inbox
+  and on devices; `withdraw(account, key)` takes them back, with a silent push, and
+  `Delivery.after(...)` waits before sending. Each account chooses how often per type and
+  channel (instantly, hourly, daily or weekly), when its digests go, and a daily cap per
+  channel; quiet hours and snoozes gather what they hold into one digest. Pushes carry the
+  unread badge. Every delivery, the inbox included, records queued, sent, delivered, read,
+  failed, bounced, skipped or expired, with `status(id)`; a rate limit per type, `Retry-After`
+  and email bounces are handled. `sendDue()` sends what's due, for tests.
 - **Notifications:** marlin-notifications (ADR 0101, phase 1). A `@Notification` record is a
   type accounts can turn on and off; `Notifications.notify` keeps it in the account's inbox in
   the caller's transaction and, after the commit, sends it by push through Firebase and by
