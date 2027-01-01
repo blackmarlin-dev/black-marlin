@@ -244,19 +244,27 @@ stop_app() {
   fi
   pid=""
 }
+# Shows why an app failed: the log's errors first, since a stack trace's root cause is often
+# above its last 40 lines, then the end of the log.
+show_log() {
+  echo "Errors in $1:" >&2
+  { grep -E "Caused by|FATAL|ERROR|Error:" "$1" || true; } | head -n 12 >&2
+  echo "The end of $1:" >&2
+  tail -n 40 "$1" >&2
+}
 # Waits for the app to answer $1. An app that exits, or doesn't answer in 120 s, ends the run
-# with the end of its log: CI keeps no build folder, so the log has to be in the output.
+# with its log: CI keeps no build folder, so the log has to be in the output.
 wait_for() {
   local log="$here/build/${2/:/-}.log" deadline=$((SECONDS + 120))
   until curl -sf -o /dev/null "http://127.0.0.1:$port$1"; do
     if ! kill -0 "$pid" 2>/dev/null; then
-      echo "error: $2 exited before answering $1. The end of $log:" >&2
-      tail -n 40 "$log" >&2
+      echo "error: $2 exited before answering $1." >&2
+      show_log "$log"
       exit 1
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "error: $2 didn't answer $1 within 120 s. The end of $log:" >&2
-      tail -n 40 "$log" >&2
+      echo "error: $2 didn't answer $1 within 120 s." >&2
+      show_log "$log"
       exit 1
     fi
     sleep 0.01

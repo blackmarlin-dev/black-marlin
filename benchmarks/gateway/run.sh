@@ -89,19 +89,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Waits for $1 to answer. A process that exits, or doesn't answer in 120 s, ends the run with the
-# end of its log, since CI keeps no build folder.
+# Shows why an app failed: the log's errors first, since a stack trace's root cause is often
+# above its last 40 lines, then the end of the log.
+show_log() {
+  echo "Errors in $1:" >&2
+  { grep -E "Caused by|FATAL|ERROR|Error:" "$1" || true; } | head -n 12 >&2
+  echo "The end of $1:" >&2
+  tail -n 40 "$1" >&2
+}
+# Waits for $1 to answer. A process that exits, or doesn't answer in 120 s, ends the run with its
+# log, since CI keeps no build folder.
 wait_for() {
   local deadline=$((SECONDS + 120))
   until curl -sf -o /dev/null "$1"; do
     if ! kill -0 "$2" 2>/dev/null; then
-      echo "error: $3 exited before answering. The end of $here/build/$3.log:" >&2
-      tail -n 40 "$here/build/$3.log" >&2
+      echo "error: $3 exited before answering." >&2
+      show_log "$here/build/$3.log"
       exit 1
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "error: $3 didn't answer $1 within 120 s. The end of $here/build/$3.log:" >&2
-      tail -n 40 "$here/build/$3.log" >&2
+      echo "error: $3 didn't answer $1 within 120 s." >&2
+      show_log "$here/build/$3.log"
       exit 1
     fi
     sleep 0.02
