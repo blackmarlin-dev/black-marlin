@@ -33,12 +33,14 @@ public final class AccessAdmin {
         insert("marlin_user_roles", "subject", subject, "role", role);
         source.invalidate(subject);
         Audit.success("access.role-granted", subject, Map.of("role", role));
+        source.rolesChanged(subject);
     }
 
     public void revokeRole(String subject, String role) {
         db.update("delete from marlin_user_roles where subject = ? and role = ?", subject, role);
         source.invalidate(subject);
         Audit.success("access.role-revoked", subject, Map.of("role", role));
+        source.rolesChanged(subject);
     }
 
     /** The roles granted to {@code subject} in the database, sorted; without inherited roles or token roles. */
