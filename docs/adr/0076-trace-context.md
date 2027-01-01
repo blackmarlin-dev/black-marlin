@@ -95,7 +95,7 @@ Phase 1, on 2026-12-29:
 - `TestEvents` records the trace an event was published in and delivers it in that trace.
 - `traceId` joins problem+json bodies, so a test comparing a whole body must allow for it.
 - WebSockets wait for ADR 0069.
-- Measured with `benchmarks/jmh/run.sh --only RequestBenchmark` before (304ec22) and after, on
+- Measured with `benchmarks/jmh/run.sh --only RequestBenchmark` before (b88fd67) and after, on
   one laptop. Bytes allocated per request didn't change on the paths that succeed (plaintext,
   JSON, path and query parameters, a posted body: within 80 B either way, the run-to-run
   spread). An error response allocates about 340 B more, for the trace id in its body; trace and
