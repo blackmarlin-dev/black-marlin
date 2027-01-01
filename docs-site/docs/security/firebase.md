@@ -1,9 +1,9 @@
 ---
-title: Firebase Auth, App Check and Cloud Messaging
-sidebar_label: Firebase Auth, App Check and FCM
+title: Firebase Auth and App Check
+sidebar_label: Firebase Auth and App Check
 ---
 
-# Firebase Auth, App Check and Cloud Messaging
+# Firebase Auth and App Check
 
 `marlin add firebase` adds `marlin-firebase`, for apps whose clients already use Firebase:
 
@@ -11,7 +11,10 @@ sidebar_label: Firebase Auth, App Check and FCM
   give roles.
 - **App Check.** A guard lets a route answer only the genuine app.
 - **Accounts (optional).** Each Firebase user can be a marlin-accounts account.
-- **Push messages.** `Push` sends to devices through Firebase Cloud Messaging (FCM).
+- **Users.** `FirebaseAuth` makes custom tokens and session cookies, disables users, ends their
+  sessions and sets their custom claims.
+
+Push messages through Firebase Cloud Messaging have [their own page](../techniques/push-messages.md).
 
 It doesn't use the Firebase Admin SDK. Tokens are checked against Google's public keys with the
 JWT code Marlin already has, so checking them needs no credentials, only the project id.
@@ -119,8 +122,37 @@ marlin:
 
 The cookie is checked against the session cookie keys, with `iss`
 `https://session.firebase.google.com/<project-id>`. Firebase Hosting passes only the cookie named
-`__session` to the backend. Making session cookies needs credentials and comes with user
-management (phase 3).
+`__session` to the backend.
+
+To make one, the client signs in with the Firebase SDK and sends its fresh ID token once;
+`FirebaseAuth` exchanges it for the cookie's value, which needs credentials:
+
+```java
+@Controller("/session")
+public class SessionController {
+
+    private final FirebaseAuth firebaseAuth;
+
+    public SessionController(FirebaseAuth firebaseAuth) {
+        this.firebaseAuth = firebaseAuth;
+    }
+
+    public record SignIn(@NotBlank String idToken) {
+    }
+
+    @Public
+    @Post
+    public Response<Void> signIn(@Body SignIn body) {
+        String value = firebaseAuth.sessionCookie(body.idToken(),
+            Duration.ofDays(5));
+        return Response.noContent().cookie(
+            Cookie.of("__session", value).maxAge(Duration.ofDays(5)));
+    }
+}
+```
+
+A session cookie lasts from 5 minutes to 2 weeks, and Firebase makes one only from an ID token
+signed in the last 5 minutes.
 
 ## The Auth emulator
 
@@ -133,6 +165,23 @@ FIREBASE_AUTH_EMULATOR_HOST is set (localhost:9099), and the Auth emulator's
   tokens aren't signed, so anyone could sign in as anyone. Unset
   FIREBASE_AUTH_EMULATOR_HOST outside the dev and test profiles.
 ```
+
+## Revoked tokens
+
+A Firebase ID token works until it expires, an hour after it's issued, even when the user is
+disabled meanwhile. To refuse tokens at once, turn on `check-revoked`:
+
+```yaml
+marlin:
+  firebase:
+    auth:
+      check-revoked: true
+```
+
+Each sign-in then also asks Firebase whether the user was deleted or disabled, or had their
+sessions ended after they signed in, and remembers the answer for a minute. Changes made through
+the app's own `FirebaseAuth` apply at once; changes in the Firebase console, within the minute.
+It calls Google, so it needs credentials.
 
 ## Firebase users as accounts
 
@@ -182,6 +231,61 @@ public class FirebaseLinkController {
 The caller here signed in with the app's own token, and `link` checks the ID token as sign-in
 does. `FirebaseUser.of(caller)` still reads the Firebase claims of a linked caller.
 
+## Custom tokens
+
+An app that signs users in itself can hand them to Firebase, so Firestore's and Storage's
+security rules see them. `customToken` signs a token as the project's service account:
+
+```java
+@Authenticated
+@Post("/firebase-token")
+public Map<String, String> firebaseToken(@CurrentUser Principal caller) {
+    String token = firebaseAuth.customToken(caller.subject(),
+        Map.of("roles", List.copyOf(caller.roles())));
+    return Map.of("token", token);
+}
+```
+
+The client signs in with `signInWithCustomToken(getAuth(), token)` within the hour, and the
+claims are in `request.auth.token` in security rules. On Google Cloud, without a key, the IAM
+Credentials API signs the token: grant the service account the Service Account Token Creator role
+on itself.
+
+## Managing users
+
+`firebaseAuth.users()` is a small client for what a backend needs:
+
+| Call | Does |
+| --- | --- |
+| `get(uid)` | The user: email, disabled, custom claims, providers, when they signed in |
+| `disable(uid)`, `enable(uid)` | Stops or allows their sign-in |
+| `revokeTokens(uid)` | Ends every session; with `check-revoked`, their tokens are refused at once |
+| `setClaims(uid, claims)` | Replaces their custom claims, in their next ID token |
+| `mergeClaims(uid, changes)` | Sets these claims and keeps the others; `null` removes one |
+| `delete(uid)` | Deletes them; `false` when there was none |
+
+Claims are 1000 characters of JSON at most, and can't use the names Firebase sets itself, such as
+`sub` or `exp`. The client sees new claims at once with `getIdToken(true)`.
+
+**Roles in claims.** With `marlin add access`, `RoleClaims` copies the roles the app grants into
+each user's claims, so security rules and `@Roles` agree:
+
+```java
+@Provides
+static DatabaseAccessSource accessSource(Db db, Config config,
+                                         FirebaseAuth firebaseAuth) {
+    return DatabaseAccessSource.builder(db).fromConfig(config)
+        .onRolesChanged(RoleClaims.mirror(firebaseAuth.users()))
+        .build();
+}
+```
+
+Each `grantRole` or `revokeRole` writes the user's granted roles into the `roles` claim and keeps
+their other claims. When Firebase users are linked to accounts, add
+`.linkedAccounts(new DatabaseExternalIdentityStore(db))`, so each account's roles go to its
+Firebase user. If Firebase can't be reached, the grant still stands, the Dev UI and the log say
+so, and the next change copies all the roles again.
+
 ## App Check
 
 App Check proves that a request comes from the genuine app, through Play Integrity, App Attest,
@@ -216,81 +320,10 @@ Check doesn't say whether a device is rooted, so it doesn't replace
 The guard checks the token, then spends it at Firebase, so a captured token can't be sent again.
 Spending a token calls Google, so it needs credentials.
 
-## Push messages (Cloud Messaging)
-
-In an app with a database, `marlin add firebase` also writes `firebase/PushModule.java`,
-`PushTokensController`, its test, and the `marlin_push_tokens` migration. Clients register the
-token FCM gives them after sign-in, and the app sends to accounts:
-
-```ts
-const token = await getToken(getMessaging(), { vapidKey });
-await api.pushTokens.register({ body: { token, platform: "web" } });
-```
-
-| Route | Does |
-| --- | --- |
-| `POST /me/push-tokens` | Keeps the caller's device token, with `platform` `android`, `ios` or `web` |
-| `DELETE /me/push-tokens?token=...` | Removes it, at sign-out; 404 when the caller has no such token |
-
-A token belongs to one account: registering it for another moves it, since the device changed
-hands. Inject `Push` to send:
-
-```java
-@Injectable
-public class OrderNotices {
-
-    private final Push push;
-
-    public OrderNotices(Push push) {
-        this.push = push;
-    }
-
-    public List<PushResult> shipped(String accountId, String orderId) {
-        PushMessage message = PushMessage.builder()
-            .notification("Order shipped", "Order " + orderId + " is on its way")
-            .data("orderId", orderId)
-            .ttl(Duration.ofHours(4))
-            .collapseKey("order-" + orderId)
-            .build();
-        return push.sendToAccount(accountId, message);
-    }
-}
-```
-
-`sendToAccount` sends to each of the account's devices, 16 at once
-(`marlin.firebase.push.concurrency`), through FCM's HTTP v1 API. `send` takes a message with its
-own target: `.token(...)`, `.topic("news")` or `.condition("'news' in topics")`.
-
-| `PushMessage.Builder` | Becomes, in FCM's message |
-| --- | --- |
-| `notification(title, body)`, `image(url)` | `notification` |
-| `data(key, value)` | `data`; FCM carries strings only |
-| `ttl(duration)` | `android.ttl`, APNs `apns-expiration`, web push `TTL` |
-| `collapseKey(key)` | `android.collapse_key`, `apns-collapse-id`, web push `Topic` |
-| `highPriority()` | `android.priority`, `apns-priority: 10`, web push `Urgency` |
-| `android(...)`, `apns(...)`, `webpush(...)` | Fields added to or replacing those above |
-
-**Each send returns what FCM answered:** `PushResult.Sent` with FCM's message name,
-`PushResult.Unregistered` when the token no longer reaches a device (it's deleted from
-`marlin_push_tokens`), or `PushResult.Failed` with the status and FCM's code. `retryable()` is
-true when FCM was busy or down.
-
-**Through the queue.** With `marlin add queue`, `PushModule` passes the app's `Queues`, and
-`push.queueToAccount(accountId, message)` returns at once. The `marlin.push` queue sends it, and
-what FCM couldn't take (429 or 5xx) is sent again after FCM's `Retry-After`, or a wait that
-doubles from 10 seconds, up to five times.
-
-**Topics.** `push.subscribe("news", tokens)` and `push.unsubscribe(...)` change a topic's
-devices, a thousand tokens per request; the answer counts them and lists the tokens FCM refused.
-
-**Credentials.** Sending calls Google, so `Push` needs `FIREBASE_CREDENTIALS` or Google Cloud's
-own. `marlin doctor` warns when the app sends pushes and `.env` sets none. Without credentials,
-each send answers `Failed` with code `NO_ACCESS_TOKEN`.
-
 ## Credentials
 
-Checking ID tokens and App Check tokens needs none. Calls to Google, such as spending a
-limited-use token or sending a push message, need an access token:
+Checking ID tokens and App Check tokens needs none. Calls to Google need an access token: spending
+a limited-use token, `FirebaseAuth`, `check-revoked` and push messages:
 
 - **On Google Cloud** (Cloud Run, GKE, Compute Engine), leave `FIREBASE_CREDENTIALS` empty and
   the metadata server gives one.
@@ -303,9 +336,9 @@ An access token is reused until a minute before it expires.
 ## In the Dev UI
 
 The Firebase section shows the project, what's in use, and the last 50 checks: ID tokens,
-session cookies and App Check tokens, each with the uid or app id, or why it was refused, and
-pushes with FCM's answer. Tokens are never shown; a push to a device shows its token's last six
-characters.
+session cookies and App Check tokens, each with the uid or app id, or why it was refused; the
+custom tokens, session cookies and user changes the app made; and pushes with FCM's answer.
+Tokens are never shown.
 
 ## Testing
 
@@ -342,30 +375,19 @@ class OrdersControllerTest {
 `application-test.yml`, so tests start without the real project. Tests that don't check Firebase
 itself can sign in with `@WithUser` as usual.
 
-`FIREBASE.push()` builds a `Push` that keeps messages instead of sending them, and needs no
-credentials. `unregister(token)` makes FCM answer that a device is gone:
+`FIREBASE.auth()` builds a `FirebaseAuth` whose users are kept in the test. As in Firebase, a
+user exists once they've signed in: each `FIREBASE.idToken(uid)` adds its user, and carries the
+claims set for them:
 
 ```java
-@Test
-void theBuyerHearsTheOrderShipped() {
-    PushTokens tokens = new InMemoryPushTokens();
-    Push push = FIREBASE.push().tokens(tokens).build();
-    try (TestApp app = TestApp.builder(AppModule.class)
-            .override(Push.class, push)
-            .start()) {
-        tokens.register("acc-ada", "token-phone", "android",
-            Instant.now());
-        app.client().as(TestUser.of("acc-ada"))
-            .post("/orders/1042/ship", Map.of());
-        PushMessage sent =
-            FIREBASE.pushedTo("token-phone").getFirst();
-        assertEquals("Order shipped", sent.title());
-    }
-}
+FirebaseAuth firebaseAuth = FIREBASE.auth().build();
+FIREBASE.idToken("uid-ada");                    // adds the user
+firebaseAuth.users().setClaims("uid-ada",
+    Map.of("roles", List.of("admin")));
+String admin = FIREBASE.idToken("uid-ada");     // roles: [admin]
 ```
 
-`pushed()` lists every message with its target, `subscribers(topic)` the tokens on a topic, and
-`clearPushed()` forgets them between tests.
+`FIREBASE.push()` does the same for [push messages](../techniques/push-messages.md#testing).
 
 ## Compared with the Admin SDK
 
@@ -377,8 +399,9 @@ void theBuyerHearsTheOrderShipped() {
 | App Check | `appCheck().verifyToken` in middleware | `@UseGuards(AppCheck.class)` |
 | Limited-use tokens | `verifyToken(token, {consume: true})` | `@UseGuards(LimitedUseAppCheck.class)` |
 | Credentials to check tokens | Initialised with a service account | None, the project id only |
-| Push messages | `messaging().send(...)`, retries by hand | `Push`, retried through marlin-queue |
-| Devices' tokens | A table you design | `marlin_push_tokens` and `/me/push-tokens` |
+| Revoked tokens | `verifyIdToken(token, true)`, a call each time | `check-revoked`, remembered for a minute |
+| Roles in claims | Written by hand after each change | `RoleClaims` on marlin-access |
+| Custom tokens on Google Cloud | IAM signing, set up in code | The same, from the metadata server |
 | Tests | The emulator, or mocks | `FakeFirebase`, no network |
 
 ## When it fails
@@ -409,38 +432,42 @@ void theBuyerHearsTheOrderShipped() {
     Verify the email in Firebase (sendEmailVerification()), then sign in again.
   ```
 
-- **A device's token is gone** (the app was uninstalled, or the token belongs to another
-  project): the send answers `PushResult.Unregistered`, and the token is deleted.
-- **A message with two targets** fails to build:
+- **A disabled user's token**, with `check-revoked`, gets 401:
 
   ```text
-  A push message goes to one of a token, a topic or a condition, not 2 of them.
-    Send it once for each.
+  This Firebase user is disabled, so their Firebase ID token isn't accepted.
+    Enable them in the Firebase console or with users().enable(uid).
   ```
 
-- **A topic named with its prefix** throws:
+- **A token from before `revokeTokens`**, with `check-revoked`, gets 401 `This Firebase ID token
+  was revoked: the user's sessions were ended after they signed in. Sign in again.`
+- **Making a session cookie from an old ID token** gets 401:
 
   ```text
-  A topic name uses letters, digits and -_.~% only, without /topics/, not
-    /topics/news.
+  Firebase refused the ID token (INVALID_ID_TOKEN). Sign in again in the client
+    and send the new ID token; session cookies are made from tokens signed in
+    the last 5 minutes.
   ```
 
-- **Removing a token the caller doesn't have** gets 404 `You have no such push token. Register
-  it with POST /me/push-tokens.`
-- **No credentials outside Google Cloud:** each send answers `Failed` with `NO_ACCESS_TOKEN`, and
-  `marlin doctor` warns before that.
+- **A claim Firebase sets itself**, or more than 1000 characters of claims, throws:
+
+  ```text
+  A custom token can't set the claim sub, which Firebase sets itself. Name it
+    something else, such as app_sub.
+  ```
+
+- **Signing on Google Cloud without the role** gets 503, naming the Service Account Token Creator
+  role. **A service account without Firebase rights** gets 503 naming the Firebase Authentication
+  Admin role.
 - **Google's keys can't be fetched** on the first request: 503, and the keys already fetched keep
   working through later outages.
 
 ## Not here yet
 
-- Custom tokens, user management, making session cookies, checking revoked tokens, and roles
-  mirrored into custom claims (phase 3 of
-  [ADR 0063](https://github.com/blackmarlin-dev/black-marlin/blob/main/docs/adr/0063-firebase.md)).
-- Removing a device's push token when it's signed out remotely from
-  [Devices and networks](devices-and-networks.md).
-- Notifications through FCM beside mail, SMS and the in-app inbox, with each person's choices
-  (ADR 0101).
+- App Check results as a risk signal for
+  [Devices and networks](devices-and-networks.md) (ADR 0059).
+- Creating users, importing them, and email action links: Firebase's client SDKs and console do
+  those.
 
 ## Related pages
 
@@ -449,5 +476,5 @@ void theBuyerHearsTheOrderShipped() {
 - [OAuth2 and OIDC sign-in](social-sign-in.md): the identities table linked accounts use.
 - [Access rules](access-rules.md): `@Roles` and `@Permission`.
 - [Devices and networks](devices-and-networks.md): what App Check doesn't say about a device.
-- [Background jobs and queues](../techniques/queues.md): the queue `queueToAccount` sends
-  through.
+- [Push messages (FCM)](../techniques/push-messages.md): notifications to the same users'
+  devices.

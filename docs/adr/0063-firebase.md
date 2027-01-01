@@ -1,6 +1,6 @@
 # 0063. Firebase
 
-**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
+**Status:** Built · **Date:** 2026-12-24 · **Builds on:** [0059](0059-devices-and-risk.md), [0060](0060-batteries.md)
 
 ## Context
 Many mobile and web apps start on Firebase. The client signs users in with Firebase
@@ -228,3 +228,35 @@ and can come earlier if users ask.
 - **Testing:** `FakeFirebase.push()` builds a `Push` that records messages instead of calling
   Google, and answers `Unregistered` for tokens the test names.
 - **Later:** ADR 0101's notifications battery uses `Push` as its FCM channel when it's built.
+
+## As built (phase 3, custom tokens and users, 2027-01-01)
+
+- **`FirebaseAuth`** holds the calls that act as the service account: `customToken(uid, claims)`,
+  `sessionCookie(idToken, validFor)` (5 minutes to 2 weeks), and `users()`. The class name is the
+  ADR's `firebaseAuth`; it's a provider `marlin add firebase` now writes into `FirebaseModule`.
+- **Custom tokens on Google Cloud.** Without a key file, the IAM Credentials API's `signJwt`
+  signs the token as the metadata server's service account, as the Admin SDK does with
+  `signBlob`. A 403 names the Service Account Token Creator role.
+- **`FirebaseUsers`** is the small client the ADR describes: `get`, `disable`, `enable`,
+  `delete`, `revokeTokens`, `setClaims` and `mergeClaims`, on Identity Toolkit's REST API. Claims
+  are checked before they're sent: no names Firebase sets itself, 1000 characters of JSON at
+  most. With the Auth emulator, calls go to it as `Bearer owner`, and custom tokens aren't signed.
+- **`check-revoked`** (`marlin.firebase.auth.check-revoked`, or `checkRevoked(users)`) refuses
+  tokens and session cookies of deleted and disabled users, and those signed in before
+  `revokeTokens`. Answers are remembered for a minute; changes through the app's own
+  `FirebaseUsers` clear them at once, which is why the generated module passes
+  `users(auth.users())` to the authenticator.
+- **Roles mirrored into claims** needed a hook in marlin-access, which had none:
+  `DatabaseAccessSource.Builder.onRolesChanged(RolesChanged)`, told the granted roles after each
+  `grantRole` and `revokeRole`. `RoleClaims.mirror(users)` merges them into the `roles` claim
+  (or `claim(name)`), keeping the user's other claims; `linkedAccounts(identities)` maps account
+  ids to Firebase uids. It runs after the change and doesn't undo it when Firebase can't be
+  reached: the Dev UI and the log say so, and the next change copies all the roles again.
+  Inherited roles aren't copied, only granted ones.
+- **`FakeFirebase.auth()`** keeps users in the test and answers the same REST calls, so the
+  claim checks and error mapping run in tests too. As in Firebase, a user exists once they've
+  signed in (`idToken(uid)`), and their claims are in their next ID token.
+- **Docs:** push messages moved to their own page under Techniques, so the Firebase page stays
+  about sign-in, App Check and users.
+- **Not built:** creating and importing users, and email action links, which the client SDKs and
+  the console do.

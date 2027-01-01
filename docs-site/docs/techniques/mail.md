@@ -372,3 +372,4 @@ the test above catches a missing one, because it checks the link.
 - [Queues](queues.md): the `mail` queue, its retries and failed jobs
 - [One-time codes](../security/one-time-codes.md): sign-in codes sent by email
 - [Files](files.md): links to large files instead of attachments
+- [Push messages (FCM)](push-messages.md): notifications to phones and browsers
