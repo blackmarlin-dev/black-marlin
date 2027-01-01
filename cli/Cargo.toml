@@ -17,6 +17,7 @@ anstream = "1"
 anstyle = "1"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 getrandom = "0.4"
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = { package = "yaml_serde", version = "0.10.7" }

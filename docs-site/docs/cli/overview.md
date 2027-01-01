@@ -115,6 +115,7 @@ http-client, [kafka](../microservices/kafka.md), [grpc](../microservices/grpc.md
 | `marlin java` / `java install` / `java use 25` | The Java Gradle and your IDE will use; install Java 25 through SDKMAN, Homebrew or winget; pin it for a project ([install Java](../introduction/getting-started.md#install-java)) |
 | `marlin defaults [set\|unset <key>]` | Choices saved on this machine: `package-prefix` and `theme` |
 | `marlin mcp` | An MCP server over stdio, so coding agents can call these commands ([coding agents](../ai/coding-agents.md)) |
+| `marlin completions <shell>` | Print a completion script for marlin itself (`bash`, `zsh`, `fish` or `powershell`): `marlin completions zsh > ~/.zfunc/_marlin`, `marlin completions bash > ~/.local/share/bash-completion/completions/marlin`, `marlin completions fish > ~/.config/fish/completions/marlin.fish`; for PowerShell, save the output and dot-source it from your profile. Restart your shell afterwards |
 
 ## Add and remove
 

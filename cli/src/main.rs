@@ -50,7 +50,7 @@ mod yaml;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::output::Output;
 
@@ -347,6 +347,13 @@ enum Command {
 
     /// Run as an MCP server over stdio, so coding agents can call marlin's tools.
     Mcp,
+
+    /// Print a shell completion script for marlin itself, such as
+    /// `marlin completions zsh > ~/.zfunc/_marlin`, then restart your shell.
+    Completions {
+        /// The shell to print completions for: bash, zsh, fish or powershell.
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Subcommand)]
@@ -967,6 +974,11 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
             .map(Some)
         }
         Command::Mcp => mcp::serve(dir).map(|_| None),
+        Command::Completions { shell } => {
+            let mut command = Cli::command();
+            clap_complete::generate(shell, &mut command, "marlin", &mut std::io::stdout());
+            Ok(None)
+        }
     }
 }
 
@@ -1112,6 +1124,26 @@ mod tests {
         assert_eq!(given, ["redis", "queue", "handlebars", "redis"]);
         let names = capability_names(&given, capabilities::check_name).unwrap();
         assert_eq!(names, ["redis", "queue", "handlebars"]);
+    }
+
+    #[test]
+    fn completions_name_marlin_and_its_commands_for_each_shell() {
+        for shell in [
+            clap_complete::Shell::Bash,
+            clap_complete::Shell::Zsh,
+            clap_complete::Shell::Fish,
+            clap_complete::Shell::PowerShell,
+        ] {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "marlin", &mut script);
+            let script = String::from_utf8(script).unwrap();
+            assert!(script.contains("marlin"), "{shell}: no marlin in the script");
+            assert!(script.contains("doctor"), "{shell}: no doctor command in the script");
+            assert!(script.contains("completions"), "{shell}: no completions command in the script");
+        }
+        // The shell is a positional value, and an unknown one is refused by clap.
+        assert!(Cli::try_parse_from(["marlin", "completions", "zsh"]).is_ok());
+        assert!(Cli::try_parse_from(["marlin", "completions", "tcsh"]).is_err());
     }
 
     #[test]
