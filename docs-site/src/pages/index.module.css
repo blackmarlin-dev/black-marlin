@@ -29,6 +29,8 @@
   --lp-lit: rgb(29 78 216 / 10%);
   --lp-lit-edge: #1d4ed8;
   --lp-danger: #b42318;
+  --lp-snow: rgb(29 78 216 / 30%);
+  --lp-bubble: rgb(29 78 216 / 45%);
 
   color: var(--lp-text);
   background: linear-gradient(
@@ -64,6 +66,8 @@
   --lp-lit: rgb(122 164 255 / 13%);
   --lp-lit-edge: #7aa4ff;
   --lp-danger: #ff8a80;
+  --lp-snow: rgb(170 198 245 / 50%);
+  --lp-bubble: rgb(170 205 255 / 65%);
 }
 
 .page :focus-visible {
@@ -103,6 +107,7 @@
 
 .hero {
   position: relative;
+  z-index: 1;
   overflow: hidden;
   padding: clamp(3.5rem, 8vw, 6.5rem) 0 clamp(4rem, 7vw, 5.5rem);
 }
@@ -128,6 +133,22 @@
   mask-image: linear-gradient(180deg, #000 0%, transparent 70%);
   opacity: 0.55;
   animation: rays 24s ease-in-out infinite alternate;
+}
+
+/* A second, fainter set of rays at another angle and pace, so the light never repeats exactly. */
+.light::after {
+  content: '';
+  position: absolute;
+  inset: -20% -30% 0;
+  background: repeating-linear-gradient(
+    80deg,
+    transparent 0 11%,
+    var(--lp-ray) 12% 12.6%,
+    transparent 14% 26%
+  );
+  mask-image: linear-gradient(180deg, #000 0%, transparent 55%);
+  opacity: 0.35;
+  animation: rays 37s ease-in-out -11s infinite alternate-reverse;
 }
 
 @keyframes rays {
@@ -183,9 +204,12 @@
 }
 
 .primary {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.5rem;
   min-height: 48px;
   padding: 0 1.5rem;
   border-radius: var(--marlin-radius);
@@ -204,6 +228,28 @@
 
 .primary:active {
   transform: translateY(1px);
+}
+
+/* The arrow moves ahead when the button is hovered or focused. */
+.primaryArrow {
+  transition: transform 200ms var(--marlin-ease);
+}
+
+.primary:focus-visible .primaryArrow {
+  transform: translateX(4px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .primary:hover .primaryArrow {
+    transform: translateX(4px);
+  }
+}
+
+.ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--lp-on-accent);
+  pointer-events: none;
 }
 
 .secondary {
@@ -260,12 +306,18 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease);
+  transition: border-color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease),
+    transform 120ms var(--marlin-ease);
 }
 
 .copy:hover {
   border-color: var(--lp-strong);
   background: var(--lp-line);
+}
+
+.copy:active,
+.partButton:active {
+  transform: scale(0.97);
 }
 
 .installMore {
@@ -280,68 +332,9 @@
   text-underline-offset: 3px;
 }
 
-/* The marlin leaps once when the page opens, then rides the swell. */
 .heroArt {
   display: flex;
   justify-content: center;
-}
-
-.marlin {
-  width: min(100%, 30rem);
-  height: auto;
-  overflow: visible;
-}
-
-.marlinFish {
-  fill: var(--lp-fish);
-  transform-box: fill-box;
-  transform-origin: 50% 80%;
-  animation: leap 1100ms cubic-bezier(0.22, 1, 0.36, 1) both, swell 7s ease-in-out 1100ms infinite;
-}
-
-.marlinEye {
-  fill: var(--lp-fish-eye);
-}
-
-.marlinWave {
-  fill: none;
-  stroke: var(--lp-wave);
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-dasharray: 260;
-  animation: draw 1200ms var(--marlin-ease) 200ms both;
-}
-
-.marlinWaveSmall {
-  stroke-width: 2.5;
-  opacity: 0.6;
-  animation-delay: 380ms;
-}
-
-@keyframes leap {
-  from {
-    opacity: 0;
-    transform: translate(-14%, 22%) rotate(14deg);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes swell {
-  50% {
-    transform: translateY(-3%) rotate(-1.5deg);
-  }
-}
-
-@keyframes draw {
-  from {
-    stroke-dashoffset: 260;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
 }
 
 /* The surface of the water, where the hero ends: one thin line, so no band shows. */
@@ -358,10 +351,51 @@
   vector-effect: non-scaling-stroke;
 }
 
+/* The surface moves: the wave is three periods long and slides by one, forever. */
+.surface path {
+  animation: swell-line 22s linear infinite;
+}
+
+@keyframes swell-line {
+  to {
+    transform: translateX(-720px);
+  }
+}
+
 /* ------------------------------------------------------------------------------ sections */
 
+/* Above the ocean's canvas (z-index 0), which draws what floats in the water. */
+.main {
+  position: relative;
+  z-index: 1;
+}
+
+/*
+ * Sections rise into place as they come up from below, tied to the scroll rather than a timer,
+ * so they move only as fast as the reader scrolls. Browsers without scroll-driven animations,
+ * and readers who prefer less motion, get them in place.
+ */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 30%;
+    }
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(2rem);
+  }
+}
+
+/* Glows and the build error's strike may reach past the screen's edge; they don't widen the page. */
 .section {
   padding: clamp(3rem, 5.5vw, 4.75rem) 0;
+  overflow-x: clip;
 }
 
 .depth {
@@ -466,7 +500,7 @@
   font-size: 0.875rem;
   cursor: pointer;
   transition: color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease),
-    border-color 150ms var(--marlin-ease);
+    border-color 150ms var(--marlin-ease), transform 120ms var(--marlin-ease);
 }
 
 .partButton:hover {
@@ -489,8 +523,33 @@
 
 .arrow {
   align-self: center;
-  color: var(--lp-accent);
-  font-size: 1.5rem;
+  width: 3rem;
+  height: 1rem;
+  overflow: visible;
+  fill: none;
+  stroke: var(--lp-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Each time the part changes, a pulse runs from the module to the wiring. */
+.pulse {
+  fill: var(--lp-accent);
+  stroke: none;
+  opacity: 0;
+  animation: pulse 520ms var(--marlin-ease);
+}
+
+@keyframes pulse {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(38px);
+  }
 }
 
 .pane {
@@ -541,6 +600,11 @@
 
 .dim {
   opacity: 0.55;
+}
+
+/* The wiring's lines light in order once the pulse arrives, 50ms apart. */
+.stagger .lit {
+  transition-delay: calc(160ms + var(--i) * 50ms);
 }
 
 .linked {
@@ -604,6 +668,22 @@
   transform: rotate(-45deg);
 }
 
+/* Hovering a refused item turns its cross a quarter, like a stamp coming down. */
+.refused li::before,
+.refused li::after {
+  transition: transform 250ms var(--marlin-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .refused li:hover::before {
+    transform: rotate(135deg);
+  }
+
+  .refused li:hover::after {
+    transform: rotate(45deg);
+  }
+}
+
 .errorPanel {
   position: relative;
   min-width: 0;
@@ -615,6 +695,12 @@
 
 .errorPanel :global(pre) {
   font-size: 0.78rem;
+  background-color: var(--lp-code-bg) !important;
+}
+
+/* Not the tint the page gives inline code. */
+.errorPanel :global(pre code) {
+  background: transparent;
 }
 
 .errorPanel::before {
@@ -626,8 +712,38 @@
   pointer-events: none;
 }
 
-.errorPanel :global(.theme-code-block) {
-  --prism-background-color: var(--lp-code-bg);
+/* Below the screen at first, the error waits without its glow; when it arrives it strikes. */
+.errorPanel::before {
+  transition: opacity 700ms var(--marlin-ease);
+}
+
+.errorPanel[data-state='waiting']::before {
+  opacity: 0;
+}
+
+.errorPanel[data-state='struck'] :global(.theme-code-block) {
+  animation: strike 480ms var(--marlin-ease);
+}
+
+@keyframes strike {
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(5px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(1.5px);
+  }
+}
+
+/* The code block sets its theme's colours inline, so only !important reaches past them; `.page`
+   outranks the site's dark-theme border rule for code blocks. */
+.page .errorPanel :global(.theme-code-block) {
+  --prism-background-color: var(--lp-code-bg) !important;
   position: relative;
   margin: 0;
   border: 1px solid var(--lp-line);
@@ -807,6 +923,20 @@
   text-underline-offset: 3px;
 }
 
+.page .battery code {
+  transition: transform 150ms var(--marlin-ease);
+}
+
+.page .battery:focus-visible code {
+  transform: translateX(3px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .page .battery:hover code {
+    transform: translateX(3px);
+  }
+}
+
 /* -------------------------------------------------------------------------------- open */
 
 .openTitle {
@@ -867,6 +997,8 @@
 /* -------------------------------------------------------------------------------- final */
 
 .final {
+  position: relative;
+  overflow: hidden;
   padding: clamp(4.5rem, 9vw, 7.5rem) 0 clamp(5rem, 10vw, 8rem);
   border-top: 1px solid var(--lp-line);
   text-align: center;
@@ -901,6 +1033,46 @@
   text-align: left;
 }
 
+/* A small marlin swims across the last section as you scroll to it, and back as you scroll up.
+   The section is at the end of the page, so it never passes half of its cover range. */
+.finalFish {
+  display: none;
+  position: absolute;
+  top: clamp(1.25rem, 3vw, 2rem);
+  left: 0;
+  width: clamp(3.5rem, 6vw, 5.5rem);
+  height: auto;
+  fill: var(--lp-fish);
+  opacity: 0.4;
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .final {
+      view-timeline-name: --final;
+    }
+
+    .finalFish {
+      display: block;
+      animation: swim-across linear both;
+      animation-timeline: --final;
+      animation-range: cover 0% cover 45%;
+    }
+  }
+}
+
+@keyframes swim-across {
+  from {
+    transform: translateX(-100%) translateY(0.75rem);
+  }
+  50% {
+    transform: translateX(45vw) translateY(-0.5rem);
+  }
+  to {
+    transform: translateX(100vw) translateY(0.5rem);
+  }
+}
+
 /* ---------------------------------------------------------------------------- responsive */
 
 @media (max-width: 996px) {
@@ -914,10 +1086,6 @@
   .heroArt {
     order: -1;
     justify-content: flex-start;
-  }
-
-  .marlin {
-    width: min(60%, 16rem);
   }
 
   .splitReverse > :first-child {
@@ -963,15 +1131,25 @@
 
 @media (prefers-reduced-motion: reduce) {
   .light::before,
-  .marlinFish,
-  .marlinWave,
+  .light::after,
+  .surface path,
+  .pulse,
   .caret {
     animation: none;
   }
 
   .line,
   .partButton,
-  .primary {
+  .primary,
+  .primaryArrow,
+  .copy,
+  .refused li::before,
+  .refused li::after,
+  .page .battery code {
     transition: none;
+  }
+
+  .stagger .lit {
+    transition-delay: 0ms;
   }
 }

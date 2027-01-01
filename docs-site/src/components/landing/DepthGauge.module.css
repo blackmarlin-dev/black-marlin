@@ -1,0 +1,78 @@
+/* Fixed at the right edge: the depth, a track with a mark that sinks as you scroll, and the
+   bottom of the scale. Only where the margin beside the content is wide enough for it. */
+.gauge {
+  position: fixed;
+  top: 50%;
+  right: 1.25rem;
+  width: 2.5rem;
+  z-index: 2;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  transform: translateY(-50%);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.6875rem;
+  color: var(--lp-faint);
+  opacity: 0;
+  transition: opacity 300ms var(--marlin-ease);
+  pointer-events: none;
+}
+
+.gauge[data-away='true'] {
+  opacity: 1;
+}
+
+/* From 1440px the margin beside the 1320px container is wide enough. */
+@media (min-width: 1440px) {
+  .gauge {
+    display: flex;
+  }
+}
+
+.label {
+  letter-spacing: 0.04em;
+}
+
+.track {
+  position: relative;
+  width: 1px;
+  height: 11rem;
+  container-type: size;
+  background: var(--lp-line-strong);
+}
+
+/* A tick every tenth of the way down. */
+.scale {
+  position: absolute;
+  inset: 0 -4px;
+  background: repeating-linear-gradient(
+    180deg,
+    var(--lp-line-strong) 0 1px,
+    transparent 1px 10%
+  );
+}
+
+.mark {
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 11px;
+  height: 0;
+}
+
+.mark::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 11px;
+  height: 2px;
+  background: var(--lp-accent);
+}
+
+.value {
+  color: var(--lp-accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -6,6 +6,9 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import {usePrismTheme} from '@docusaurus/theme-common';
 import {Highlight} from 'prism-react-renderer';
+import Marlin, {MarlinShape} from '../components/landing/Marlin';
+import Ocean from '../components/landing/Ocean';
+import DepthGauge from '../components/landing/DepthGauge';
 import styles from './index.module.css';
 
 // Everything shown on this page is real: the session, the files and the error were captured from
@@ -136,6 +139,33 @@ function useReducedMotion() {
   return reduced;
 }
 
+// For an element that plays each time it comes into view: `enter` runs when at least `share` of
+// it is on screen, and `leave` when it's gone again, ready for the next time. The page renders
+// the final state, which is what readers who prefer less motion keep.
+function useInView(ref, enter, leave, share = 0.5) {
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+      return undefined;
+    }
+    const node = ref.current;
+    let inside = false;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!inside && entry.intersectionRatio >= share) {
+        inside = true;
+        enter(node);
+      } else if (inside && !entry.isIntersecting) {
+        inside = false;
+        leave(node);
+      } else if (!inside && !entry.isIntersecting) {
+        leave(node);
+      }
+    }, {threshold: [0, share]});
+    observer.observe(node);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
 // The docs are their own site (docs.blackmarlin.dev); links to them open in the same tab.
 function Doc({to, ...props}) {
   const {siteConfig} = useDocusaurusContext();
@@ -144,11 +174,40 @@ function Doc({to, ...props}) {
 
 function Depth({metres, children, id}) {
   return (
-    <p className={styles.depth}>
+    <p className={styles.depth} data-metres={metres}>
       <span className={styles.depthValue}>{metres} m</span>
       <span className={styles.depthRule} aria-hidden="true" />
       <span id={id}>{children}</span>
     </p>
+  );
+}
+
+// The main call to action. Pressing it sends a ripple out from where it was pressed.
+function Primary({to, children}) {
+  const ripple = (event) => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const link = event.currentTarget;
+    const box = link.getBoundingClientRect();
+    const size = Math.max(box.width, box.height) * 2;
+    const wave = document.createElement('span');
+    wave.className = styles.ripple;
+    wave.style.width = `${size}px`;
+    wave.style.height = `${size}px`;
+    wave.style.left = `${event.clientX - box.left - size / 2}px`;
+    wave.style.top = `${event.clientY - box.top - size / 2}px`;
+    link.appendChild(wave);
+    wave.animate(
+      [{transform: 'scale(0.1)', opacity: 0.45}, {transform: 'scale(1)', opacity: 0}],
+      {duration: 600, easing: 'cubic-bezier(0.2, 0, 0, 1)'},
+    ).finished.then(() => wave.remove(), () => wave.remove());
+  };
+  return (
+    <Doc className={styles.primary} to={to} onPointerDown={ripple}>
+      {children}
+      <span className={styles.primaryArrow} aria-hidden="true">→</span>
+    </Doc>
   );
 }
 
@@ -160,6 +219,7 @@ function Install() {
     try {
       await navigator.clipboard.writeText(installCommand);
       setCopied(true);
+      window.dispatchEvent(new Event('marlin:leap'));
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
@@ -178,25 +238,9 @@ function Install() {
   );
 }
 
-// The logo's marlin and its waves, drawn inline so it takes the theme's colours and can leap.
-function Marlin() {
+const Hero = React.forwardRef(function Hero(props, ref) {
   return (
-    <svg className={styles.marlin} viewBox="0 0 260 170" aria-hidden="true" focusable="false">
-      <g className={styles.marlinFish}>
-        <g transform="translate(30 40) rotate(-20 106 48)">
-          <path d="M198 48 L150 46 C140 41 128 38 120 37 L113 13 C100 22 82 30 64 35 C52 38 44 42 38 45 L16 17 C20 30 24 40 26 50 C24 60 20 70 16 83 L38 55 C46 58 54 60 62 61 L66 70 L72 62 C90 63 108 62 122 60 L112 78 L130 58 C138 57 145 55 150 53 Z" />
-          <circle className={styles.marlinEye} cx="143" cy="48" r="2.6" />
-        </g>
-      </g>
-      <path className={styles.marlinWave} d="M10 152 Q130 120 250 152" />
-      <path className={`${styles.marlinWave} ${styles.marlinWaveSmall}`} d="M60 162 Q130 146 200 162" />
-    </svg>
-  );
-}
-
-function Hero() {
-  return (
-    <header className={styles.hero}>
+    <header ref={ref} className={styles.hero}>
       <div className={styles.light} aria-hidden="true" />
       <div className={`container ${styles.heroGrid}`}>
         <div className={styles.heroCopy}>
@@ -208,7 +252,7 @@ function Hero() {
             knows every route and module in your app.
           </p>
           <div className={styles.heroActions}>
-            <Doc className={styles.primary} to="/introduction/getting-started">Get started</Doc>
+            <Primary to="/introduction/getting-started">Get started</Primary>
             <Doc className={styles.secondary} to="/">What is Black Marlin?</Doc>
           </div>
           <Install />
@@ -221,18 +265,20 @@ function Hero() {
         </div>
       </div>
       <svg className={styles.surface} viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        <path d="M0 40 C240 10 480 70 720 40 C960 10 1200 70 1440 40" />
+        <path d="M0 40 C240 10 480 70 720 40 C960 10 1200 70 1440 40 C1680 10 1920 70 2160 40" />
       </svg>
     </header>
   );
-}
+});
 
 // One pane of code, with the lines of the active part lit and the rest dimmed.
-function Pane({title, source, lines, onLine, lineParts, note}) {
+// With `stagger`, the lit lines light one after another, the way the build writes them.
+function Pane({title, source, lines, onLine, lineParts, note, stagger}) {
   const theme = usePrismTheme();
   const lit = new Set(lines);
+  const order = new Map([...lines].sort((a, b) => a - b).map((line, i) => [line, i]));
   return (
-    <figure className={styles.pane}>
+    <figure className={`${styles.pane} ${stagger ? styles.stagger : ''}`}>
       <figcaption className={styles.paneTitle}>
         <span>{title}</span>
         {note && <span className={styles.paneNote}>{note}</span>}
@@ -248,6 +294,7 @@ function Pane({title, source, lines, onLine, lineParts, note}) {
                 <div
                   key={i}
                   {...rest}
+                  style={{...rest.style, '--i': order.get(i) ?? 0}}
                   className={`${className} ${styles.line} ${state} ${part ? styles.linked : ''}`}
                   onMouseEnter={part && onLine ? () => onLine(part) : undefined}>
                   {line.map((token, j) => <span key={j} {...getTokenProps({token})} />)}
@@ -274,7 +321,12 @@ function WiringExplorer() {
     if (!('IntersectionObserver' in window)) {
       return undefined;
     }
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {threshold: 0.35});
+    const observer = new IntersectionObserver(([entry]) => {
+      setVisible(entry.isIntersecting);
+      if (!entry.isIntersecting) {
+        setTouched(false); // back to stepping through the parts next time it's on screen
+      }
+    }, {threshold: 0.35});
     observer.observe(box.current);
     return () => observer.disconnect();
   }, []);
@@ -297,7 +349,7 @@ function WiringExplorer() {
   parts.forEach((p) => p.module.forEach((line) => { lineParts[line] = p.id; }));
 
   return (
-    <div ref={box} className={styles.explorer}>
+    <div ref={box} className={`${styles.explorer} ${styles.reveal}`}>
       <div className={styles.explorerBar} role="group" aria-label="Parts of the module">
         {parts.map((p) => (
           <button
@@ -319,12 +371,16 @@ function WiringExplorer() {
           lineParts={lineParts}
           onLine={pick}
         />
-        <span className={styles.arrow} aria-hidden="true">→</span>
+        <svg className={styles.arrow} viewBox="0 0 48 16" aria-hidden="true" focusable="false">
+          <path d="M3 8 H42 M35 2 L43 8 L35 14" />
+          <circle key={active} className={styles.pulse} cx="3" cy="8" r="3" />
+        </svg>
         <Pane
           title="OrdersModule_Wiring.java"
           note="the build writes"
           source={wiringSource}
           lines={part.wiring.length ? part.wiring : [-1]}
+          stagger
         />
       </div>
       <p className={styles.explain} aria-live="polite">
@@ -356,6 +412,49 @@ function nextFrame({step, chars, lines}) {
   return [step + 1 < session.length ? {step: step + 1, chars: 0, lines: 0} : FULL, PAUSE_MS];
 }
 
+// The build's error, which strikes each time it comes into view.
+function BuildError() {
+  const panel = useRef(null);
+  useInView(
+    panel,
+    (node) => { node.dataset.state = 'struck'; },
+    (node) => { node.dataset.state = 'waiting'; },
+  );
+  return (
+    <div ref={panel} className={`${styles.errorPanel} ${styles.reveal}`}>
+      <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
+    </div>
+  );
+}
+
+// A number that counts up from zero each time it comes into view. Screen readers get the number
+// itself.
+function CountUp({value}) {
+  const [shown, setShown] = useState(value);
+  const box = useRef(null);
+  const frame = useRef(0);
+  useInView(box, () => {
+    cancelAnimationFrame(frame.current);
+    const start = performance.now();
+    const tick = (now) => {
+      const t = Math.min((now - start) / 1400, 1);
+      setShown(Math.round(value * (1 - (1 - t) ** 4)));
+      frame.current = t < 1 ? requestAnimationFrame(tick) : 0;
+    };
+    frame.current = requestAnimationFrame(tick);
+  }, () => {
+    cancelAnimationFrame(frame.current);
+    setShown(0);
+  });
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  return (
+    <span ref={box}>
+      <span aria-hidden="true">{shown}</span>
+      <span className={styles.srOnly}>{value}</span>
+    </span>
+  );
+}
+
 function Terminal() {
   // Rendered whole first, so readers without JavaScript (and the first paint) get every line.
   const [frame, setFrame] = useState(FULL);
@@ -374,23 +473,9 @@ function Terminal() {
     setFrame(FULL);
   };
 
-  // Plays once when the terminal first comes into view, unless the reader prefers less motion.
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
-      return undefined;
-    }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        observer.disconnect();
-        play();
-      }
-    }, {threshold: 0.4});
-    observer.observe(body.current);
-    return () => {
-      observer.disconnect();
-      clearTimeout(timer.current);
-    };
-  }, []);
+  // Plays each time the terminal comes into view; out of view it shows the whole session again.
+  useInView(body, play, skip, 0.4);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   useEffect(() => {
     if (!playing) {
@@ -402,7 +487,7 @@ function Terminal() {
   }, [frame, playing]);
 
   return (
-    <figure className={styles.terminal}>
+    <figure className={`${styles.terminal} ${styles.reveal}`}>
       <figcaption className={styles.terminalBar}>
         <span className={styles.terminalTitle}>Terminal</span>
         <button type="button" className={styles.terminalButton} onClick={playing ? skip : play}>
@@ -443,6 +528,7 @@ function Terminal() {
 export default function Home() {
   const {siteConfig} = useDocusaurusContext();
   const decisions = siteConfig.customFields.adrCount;
+  const hero = useRef(null);
   return (
     <Layout
       title="A Java 25 framework with wiring you can read"
@@ -451,13 +537,15 @@ export default function Home() {
       <Head>
         <html className="marlin-landing" />
       </Head>
-      <Hero />
+      <Ocean surface={hero} />
+      <DepthGauge />
+      <Hero ref={hero} />
 
-      <main>
+      <main className={styles.main}>
         <section className={styles.section} aria-labelledby="wiring">
           <div className="container">
             <Depth metres={20}>The wiring</Depth>
-            <div className={styles.head}>
+            <div className={`${styles.head} ${styles.reveal}`}>
               <h2 id="wiring">You write the module. The build writes the wiring.</h2>
               <p>
                 An annotation processor turns each module into a class of plain Java when you compile: who gets
@@ -474,7 +562,7 @@ export default function Home() {
 
         <section className={styles.section} aria-labelledby="build">
           <div className={`container ${styles.split} ${styles.splitBuild}`}>
-            <div>
+            <div className={styles.reveal}>
               <Depth metres={45}>The build</Depth>
               <h2 id="build" className={styles.splitTitle}>Mistakes fail the build, with the fix</h2>
               <p className={styles.splitText}>
@@ -488,16 +576,14 @@ export default function Home() {
                 <Doc to="/security/access-rules">Authorization and the checks the build runs</Doc>
               </p>
             </div>
-            <div className={styles.errorPanel}>
-              <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
-            </div>
+            <BuildError />
           </div>
         </section>
 
         <section className={styles.section} aria-labelledby="cli">
           <div className={`container ${styles.split} ${styles.splitReverse}`}>
             <Terminal />
-            <div>
+            <div className={styles.reveal}>
               <Depth metres={80}>The CLI</Depth>
               <h2 id="cli" className={styles.splitTitle}>A CLI that knows your app</h2>
               <p className={styles.splitText}>
@@ -515,7 +601,7 @@ export default function Home() {
         <section className={styles.section} aria-labelledby="dev-ui">
           <div className="container">
             <Depth metres={120}>While it runs</Depth>
-            <div className={styles.head}>
+            <div className={`${styles.head} ${styles.reveal}`}>
               <h2 id="dev-ui">Your app, explained while it runs</h2>
               <p>
                 In development, the Dev UI at <code>/_marlin</code> shows what the build recorded: every route and
@@ -523,7 +609,7 @@ export default function Home() {
                 logs, health and typed config.
               </p>
             </div>
-            <figure className={styles.screenshot}>
+            <figure className={`${styles.screenshot} ${styles.reveal}`}>
               <img
                 src={useBaseUrl('img/dev-ui-routes.webp')}
                 width="1200"
@@ -542,7 +628,7 @@ export default function Home() {
         <section className={styles.section} aria-labelledby="batteries">
           <div className="container">
             <Depth metres={200}>Batteries</Depth>
-            <div className={styles.head}>
+            <div className={`${styles.head} ${styles.reveal}`}>
               <h2 id="batteries">One command for each capability</h2>
               <p>
                 <code>marlin add</code> adds the module, its config keys and the code to start from, and{' '}
@@ -551,7 +637,7 @@ export default function Home() {
             </div>
             <div className={styles.batteries}>
               {batteries.map((b) => (
-                <div key={b.group}>
+                <div key={b.group} className={styles.reveal}>
                   <h3 className={styles.batteryGroup}>{b.group}</h3>
                   <ul className={styles.batteryList}>
                     {b.items.map(([name, text, to]) => (
@@ -572,10 +658,10 @@ export default function Home() {
         <section className={styles.section} aria-labelledby="open">
           <div className="container">
             <Depth metres={400}>In the open</Depth>
-            <h2 id="open" className={styles.openTitle}>Open source, decided in the open</h2>
-            <dl className={styles.facts}>
+            <h2 id="open" className={`${styles.openTitle} ${styles.reveal}`}>Open source, decided in the open</h2>
+            <dl className={`${styles.facts} ${styles.reveal}`}>
               <div>
-                <dt>{decisions}</dt>
+                <dt><CountUp value={decisions} /></dt>
                 <dd>decisions written down before the code, each one open to question</dd>
               </div>
               <div>
@@ -602,12 +688,15 @@ export default function Home() {
         </section>
 
         <section className={styles.final} aria-labelledby="start">
+          <svg className={styles.finalFish} viewBox="10 8 194 80" aria-hidden="true" focusable="false">
+            <MarlinShape />
+          </svg>
           <div className="container">
             <h2 id="start" className={styles.finalTitle}>Start with one command</h2>
             <p className={styles.finalText}>Install the CLI, create an app and run it in a few minutes.</p>
             <div className={styles.finalActions}>
               <Install />
-              <Doc className={styles.primary} to="/introduction/getting-started">Get started</Doc>
+              <Primary to="/introduction/getting-started">Get started</Primary>
             </div>
           </div>
         </section>
