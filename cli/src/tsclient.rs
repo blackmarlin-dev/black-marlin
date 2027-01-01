@@ -776,6 +776,18 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// One field of a record's interface: `  name: type;`, or optional and nullable when not required.
+    fn field_ts(&self, f: &Value) -> String {
+        let field = f["name"].as_str().unwrap_or_default();
+        let ty = self.ts_in(f["type"].as_str().unwrap_or_default(), "");
+        if f["required"].as_bool().unwrap_or(false) {
+            format!("  {}: {ty};\n", key(field))
+        } else {
+            let ty = if ty.ends_with("| null") { ty } else { format!("{ty} | null") };
+            format!("  {}?: {ty};\n", key(field))
+        }
+    }
+
     // ----------------------------------------------------------------------------- schemas.ts
 
     fn schemas_ts(&self) -> String {
@@ -813,18 +825,28 @@ impl<'a> Gen<'a> {
             });
         }
         if types_too {
+            let notification_types = crate::metadata::notification_types(self.meta);
             for (fqn, fields) in &self.schemas {
                 let name = &self.names[fqn];
+                // The inbox's items (ADR 0101): `type` says which notification it is and narrows `data` to its record.
+                if fqn == "dev.blackmarlin.notifications.InboxItem" && !notification_types.is_empty() {
+                    out.push_str("\n/** Each notification type's data: the fields of its @Notification record. */\nexport interface NotificationData {\n");
+                    for n in &notification_types {
+                        out.push_str(&format!("  {}: {};\n", serde_json::to_string(&n.notification_type).unwrap_or_default(),
+                            self.ts_in(&n.record, "")));
+                    }
+                    out.push_str(&format!("}}\n\n/** {}'s fields besides its type and data. */\nexport interface {name}Fields {{\n", java_doc(fqn)));
+                    for f in fields.iter().filter(|f| f["name"] != "type" && f["name"] != "data") {
+                        out.push_str(&self.field_ts(f));
+                    }
+                    out.push_str(&format!("}}\n\n/** {}: check `type` to narrow `data` to that notification's fields. */\n\
+                                           export type {name} = {{ [K in keyof NotificationData]: {name}Fields & {{ type: K; data: NotificationData[K] }} }}[keyof NotificationData];\n",
+                        java_doc(fqn)));
+                    continue;
+                }
                 out.push_str(&format!("\n/** {} */\nexport interface {name} {{\n", java_doc(fqn)));
                 for f in fields {
-                    let field = f["name"].as_str().unwrap_or_default();
-                    let ty = self.ts_in(f["type"].as_str().unwrap_or_default(), "");
-                    if f["required"].as_bool().unwrap_or(false) {
-                        out.push_str(&format!("  {}: {ty};\n", key(field)));
-                    } else {
-                        let ty = if ty.ends_with("| null") { ty } else { format!("{ty} | null") };
-                        out.push_str(&format!("  {}?: {ty};\n", key(field)));
-                    }
+                    out.push_str(&self.field_ts(f));
                 }
                 out.push_str("}\n");
             }
@@ -2038,6 +2060,29 @@ mod tests {
         m["schemas"]["com.acme.shop.Problem"] = json!([{ "name": "code", "type": "java.lang.String" }]);
         let gen = Gen::new(&m);
         assert_eq!(gen.names["com.acme.shop.Problem"], "Problem_");
+    }
+
+    #[test]
+    fn an_inbox_item_is_typed_by_its_notification_type() {
+        let mut m = meta();
+        m["schemas"]["dev.blackmarlin.notifications.InboxItem"] = json!([
+            { "name": "id", "type": "java.util.UUID", "required": true },
+            { "name": "type", "type": "java.lang.String", "required": true },
+            { "name": "title", "type": "java.lang.String", "required": true },
+            { "name": "data", "type": "java.lang.Object", "required": true }]);
+        m["schemas"]["shop.OrderShipped"] = json!([{ "name": "orderNumber", "type": "java.lang.String", "required": true }]);
+        m["notifications"] = json!([{ "type": "order.shipped", "record": "shop.OrderShipped", "description": "",
+                                      "channels": ["PUSH"], "required": false, "urgent": false }]);
+        let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(schemas.contains("export interface NotificationData {\n  \"order.shipped\": OrderShipped;\n}"), "{schemas}");
+        assert!(schemas.contains("export interface InboxItemFields {\n  id: string;\n  title: string;\n}"), "{schemas}");
+        assert!(schemas.contains("export type InboxItem = { [K in keyof NotificationData]: InboxItemFields & { type: K; data: \
+                                  NotificationData[K] } }[keyof NotificationData];"), "{schemas}");
+
+        m["notifications"] = json!([]);
+        let schemas = file(&generate(&m, "shop", Bindings::default()).unwrap(), "schemas.ts").to_string();
+        assert!(schemas.contains("export interface InboxItem {\n  id: string;\n  type: string;\n  title: string;\n  data: unknown;\n}"),
+            "without types, data is unknown: {schemas}");
     }
 
     #[test]
