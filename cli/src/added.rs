@@ -41,6 +41,8 @@ pub fn owner<'a>(capability: &'a str, path: &Path) -> &'a str {
     match file.as_str() {
         "RedisModule.java" => "redis",
         "DatabaseModule.java" => "postgres",
+        // They need notifications and stay until `marlin remove notifications`, whichever add wrote them.
+        "ChatNotices.java" | "ChatMessageNotice.java" | "ChatMention.java" => "notifications",
         _ => capability,
     }
 }
