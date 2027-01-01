@@ -4,6 +4,7 @@ import dev.blackmarlin.annotations.Module;
 import dev.blackmarlin.annotations.Provides;
 import dev.blackmarlin.core.config.Config;
 import dev.blackmarlin.firebase.AppCheck;
+import dev.blackmarlin.firebase.FirebaseAuth;
 import dev.blackmarlin.firebase.FirebaseAuthenticator;
 import dev.blackmarlin.firebase.InMemoryPushTokens;
 import dev.blackmarlin.firebase.Push;
@@ -22,9 +23,15 @@ public final class FirebaseTestModule {
         return JwtAuthenticator.builder().secret(SECRET).build();
     }
 
+    /** As `marlin add firebase` writes it: check-revoked, when on, asks the app's own FirebaseAuth. */
     @Provides
-    static FirebaseAuthenticator firebase(Config config) {
-        return FirebaseAuthenticator.builder().fromConfig(config).build();
+    static FirebaseAuthenticator firebase(Config config, FirebaseAuth auth) {
+        return FirebaseAuthenticator.builder().fromConfig(config).users(auth.users()).build();
+    }
+
+    @Provides
+    static FirebaseAuth firebaseAuth(Config config) {
+        return FirebaseAuth.builder().fromConfig(config).build();
     }
 
     @Provides

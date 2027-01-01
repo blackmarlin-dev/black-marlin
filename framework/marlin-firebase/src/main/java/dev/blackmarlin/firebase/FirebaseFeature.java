@@ -30,7 +30,8 @@ public final class FirebaseFeature implements Feature {
         List<AppCheck> appChecks = provided(app, AppCheck.class);
         List<LimitedUseAppCheck> limited = provided(app, LimitedUseAppCheck.class);
         List<Push> pushes = provided(app, Push.class);
-        if (auth.isEmpty() && appChecks.isEmpty() && pushes.isEmpty()) {
+        List<FirebaseAuth> admins = provided(app, FirebaseAuth.class);
+        if (auth.isEmpty() && appChecks.isEmpty() && pushes.isEmpty() && admins.isEmpty()) {
             return;
         }
         if (!app.config().getBoolean("marlin.dev.enabled", app.config().hasProfile("dev"))) {
@@ -47,10 +48,13 @@ public final class FirebaseFeature implements Feature {
             status.put("appCheck", !appChecks.isEmpty());
             status.put("limitedUse", !limited.isEmpty());
             status.put("push", !pushes.isEmpty());
+            status.put("users", !admins.isEmpty());
+            status.put("checkRevoked", auth.stream().anyMatch(FirebaseAuthenticator::checksRevoked));
             List<FirebaseActivity.Check> checks = new ArrayList<>();
             auth.forEach(a -> checks.addAll(a.activity.recent()));
             appChecks.forEach(a -> checks.addAll(a.activity.recent()));
             pushes.forEach(p -> checks.addAll(p.activity.recent()));
+            admins.forEach(a -> checks.addAll(a.activity.recent()));
             checks.sort(Comparator.comparing(FirebaseActivity.Check::at).reversed());
             status.put("checks", checks.stream().limit(50).map(FirebaseActivity.Check::toJson).toList());
             ctx.json(status);

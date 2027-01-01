@@ -53,6 +53,8 @@ public final class FirebaseAuthenticator implements Authenticator {
     private final long leewaySeconds;
     private final Clock clock;
     private final AccountLink link;
+    private final FirebaseUsers revocations;
+    private final java.time.Duration revocationsCache;
     final FirebaseActivity activity;
 
     private FirebaseAuthenticator(Builder b) {
@@ -66,6 +68,8 @@ public final class FirebaseAuthenticator implements Authenticator {
         this.leewaySeconds = b.leewaySeconds;
         this.clock = b.clock;
         this.link = b.link;
+        this.revocations = b.revocations;
+        this.revocationsCache = b.revocationsCache;
         this.activity = new FirebaseActivity(b.clock);
         this.idTokens = verifier(b, idIssuer, ID_TOKEN_KEYS, "Firebase ID token");
         this.sessionCookies = b.cookieName == null ? null : verifier(b, sessionIssuer, SESSION_COOKIE_KEYS,
@@ -98,6 +102,11 @@ public final class FirebaseAuthenticator implements Authenticator {
     /** Whether tokens from the Auth emulator are accepted, in dev and test only. */
     public boolean emulator() {
         return emulatorHost != null;
+    }
+
+    /** Whether each sign-in also asks Firebase whether the user was disabled or their tokens revoked. */
+    public boolean checksRevoked() {
+        return revocations != null;
     }
 
     /** The session cookie's name, or null when session cookies aren't accepted. */
@@ -150,6 +159,19 @@ public final class FirebaseAuthenticator implements Authenticator {
         return verify(token, "id-token");
     }
 
+    /**
+     * Checks a session cookie's value as {@link #authenticate} does and returns its claims.
+     *
+     * @throws HttpStatusException 401 saying what's wrong with the cookie
+     */
+    public Map<String, Object> verifySessionCookie(String cookie) {
+        if (sessionCookies == null) {
+            throw new IllegalStateException("Session cookies aren't on: set marlin.firebase.auth.session-cookie to the"
+                + " cookie's name, such as __session.");
+        }
+        return verify(cookie, "session-cookie");
+    }
+
     private Map<String, Object> verify(String token, String kind) {
         boolean cookie = kind.equals("session-cookie");
         Map<String, Object> claims = emulatorHost != null && !cookie && unsigned(token)
@@ -167,7 +189,26 @@ public final class FirebaseAuthenticator implements Authenticator {
             throw HttpStatusException.unauthorized("Invalid " + name + ": " + (authTime == null ? "it has no auth_time claim"
                 : "its sign-in time (auth_time) is in the future. Check the server's clock") + ".");
         }
+        if (revocations != null) {
+            checkRevoked(claims.get("sub").toString(), authTime, name);
+        }
         return claims;
+    }
+
+    /** {@code check-revoked}: the user still exists, isn't disabled, and hasn't had their tokens revoked since. */
+    private void checkRevoked(String uid, long authTime, String name) {
+        FirebaseUsers.Status status = revocations.status(uid, revocationsCache);
+        if (!status.exists()) {
+            throw HttpStatusException.unauthorized("This " + name + " is for a Firebase user who was deleted.");
+        }
+        if (status.disabled()) {
+            throw HttpStatusException.unauthorized("This Firebase user is disabled, so their " + name + " isn't accepted."
+                + " Enable them in the Firebase console or with users().enable(uid).");
+        }
+        if (status.tokensValidAfter() != null && authTime < status.tokensValidAfter().getEpochSecond()) {
+            throw HttpStatusException.unauthorized("This " + name + " was revoked: the user's sessions were ended after"
+                + " they signed in. Sign in again.");
+        }
     }
 
     private static boolean unsigned(String token) {
@@ -234,6 +275,10 @@ public final class FirebaseAuthenticator implements Authenticator {
         private PublicKey publicKey;
         private HttpClient http;
         private AccountLink link;
+        private FirebaseUsers revocations;
+        private java.time.Duration revocationsCache = java.time.Duration.ofMinutes(1);
+        private Config config;
+        private FirebaseUsers users;
 
         private Builder() {
         }
@@ -301,9 +346,37 @@ public final class FirebaseAuthenticator implements Authenticator {
         }
 
         /**
+         * Also asks Firebase whether the user was deleted or disabled or their tokens revoked,
+         * remembering the answer for {@code cacheFor}. Changes made through these
+         * {@link FirebaseUsers} apply at once; changes elsewhere, such as in the Firebase console,
+         * within {@code cacheFor}. Each sign-in may then call Google, so it needs credentials.
+         */
+        public Builder checkRevoked(FirebaseUsers users, java.time.Duration cacheFor) {
+            this.revocations = users;
+            this.revocationsCache = cacheFor;
+            return this;
+        }
+
+        /**
+         * The users {@code marlin.firebase.auth.check-revoked} asks, when it's on: the app's own
+         * {@code firebaseAuth.users()}, so its changes apply at once. Without it, check-revoked makes
+         * its own from config.
+         */
+        public Builder users(FirebaseUsers users) {
+            this.users = users;
+            return this;
+        }
+
+        /** {@link #checkRevoked(FirebaseUsers, java.time.Duration)}, remembering answers for a minute. */
+        public Builder checkRevoked(FirebaseUsers users) {
+            return checkRevoked(users, java.time.Duration.ofMinutes(1));
+        }
+
+        /**
          * Reads {@code marlin.firebase.project-id}, {@code .auth.session-cookie},
          * {@code .auth.roles-claim} and {@code .auth.permissions-claim} (names separated by commas),
-         * and {@code .auth-emulator-host}, which is set from {@code FIREBASE_AUTH_EMULATOR_HOST}.
+         * {@code .auth-emulator-host}, which is set from {@code FIREBASE_AUTH_EMULATOR_HOST}, and
+         * {@code .auth.check-revoked} (true or false), which calls Firebase with the credentials.
          */
         public Builder fromConfig(Config config) {
             config.get("marlin.firebase.project-id").filter(v -> !v.isBlank()).ifPresent(this::projectId);
@@ -314,6 +387,9 @@ public final class FirebaseAuthenticator implements Authenticator {
                 .ifPresent(v -> permissionsClaim(split(v)));
             config.get("marlin.firebase.auth-emulator-host").filter(v -> !v.isBlank()).ifPresent(v -> emulatorHost = v);
             devOrTest = config.hasProfile("dev") || config.hasProfile("test");
+            if (config.get("marlin.firebase.auth.check-revoked").map(v -> v.trim().equals("true")).orElse(false)) {
+                this.config = config;
+            }
             return this;
         }
 
@@ -341,6 +417,9 @@ public final class FirebaseAuthenticator implements Authenticator {
             }
             if (rolesClaims.isEmpty() || permissionsClaims.isEmpty()) {
                 throw new IllegalStateException("rolesClaim and permissionsClaim need a claim name, such as \"roles\".");
+            }
+            if (config != null && revocations == null) {
+                revocations = users != null ? users : FirebaseAuth.builder().fromConfig(config).build().users();
             }
             return new FirebaseAuthenticator(this);
         }
