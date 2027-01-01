@@ -374,7 +374,7 @@ like the rest of the app's tests.
 | Cost | Per user per month | Your servers | Your servers |
 
 Not here yet: push notifications to phones that aren't connected, through the
-[notifications](../project/roadmap.md) battery, and reports in an admin screen. End-to-end
+[notifications](notifications.md) battery, and reports in an admin screen. End-to-end
 encryption is planned separately.
 
 ## When it fails

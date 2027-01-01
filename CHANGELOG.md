@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Notifications:** marlin-notifications (ADR 0101, phase 1). A `@Notification` record is a
+  type accounts can turn on and off; `Notifications.notify` keeps it in the account's inbox in
+  the caller's transaction and, after the commit, sends it by push through Firebase and by
+  email, on the queue when the app has one. Each account chooses channels per type, quiet
+  hours, a snooze and muted keys; `required` and `urgent` types get through. The inbox has
+  unread counts, read and read-all, and live updates over server-sent events.
+  `marlin add notifications` writes the migration, module, controller and an example type, and
+  `marlin ts-client` types each inbox item's data by its type. `record-only: true` records what
+  would be sent, for tests.
 - **Firebase:** `FirebaseAuth` (ADR 0063, phase 3) makes custom tokens, signed with the service
   account's key or on Google Cloud through IAM, and session cookies from fresh ID tokens.
   `users()` gets, disables, enables and deletes users, ends their sessions and sets their custom
