@@ -2104,6 +2104,56 @@ JAVA
     || { echo "error: the metadata doesn't list the announcement and chat.message types" >&2; exit 1; }
 )
 
+step "marlin g admin (ADR 0098): an admin screen of orders behind its role, adding marlin-admin"
+(
+  cd agent-api
+  "$marlin" g admin order --force | has "Registered OrderAdmin" \
+    || { echo "error: marlin g admin didn't register OrderAdmin" >&2; exit 1; }
+  grep -q 'implementation("dev.blackmarlin:marlin-admin") // marlin:admin' build.gradle.kts \
+    && grep -q 'enabled: ${ADMIN_ENABLED:false}' src/main/resources/application.yml \
+    || { echo "error: marlin g admin didn't add marlin-admin, off by default" >&2; exit 1; }
+  admin_class="$(find src/main/java -name OrderAdmin.java)"
+  grep -q '@Admin(entity = Order.class' "$admin_class" && grep -q '@Roles("admin")' "$admin_class" \
+    || { echo "error: OrderAdmin isn't an @Admin class under @Roles(\"admin\")" >&2; exit 1; }
+  grep -rq "OrderAdmin.class" "$(dirname "$admin_class")" \
+    || { echo "error: OrderAdmin isn't in its module's controllers" >&2; exit 1; }
+  mkdir -p src/test/java/com/example/agentapi/admin
+  cat > src/test/java/com/example/agentapi/admin/OrderAdminTest.java <<'JAVA'
+package com.example.agentapi.admin;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class OrderAdminTest {
+
+    @Test
+    void staffWithTheAdminRoleSeeOrdersAndOthersDont(TestClient client) {
+        var admin = client.as(TestUser.of("grace").roles("admin"));
+        var listing = admin.get("/admin/api/orders");
+        assertEquals(200, listing.status(), listing.body());
+        assertEquals("Orders", listing.json(Map.class).get("label"));
+        assertEquals(List.of(Map.of("name", "orders", "label", "Orders")),
+            admin.get("/admin/api").json(Map.class).get("screens"));
+        assertEquals(403, client.as(TestUser.of("ada")).get("/admin/api/orders").status());
+        assertEquals(200, client.get("/admin").status());
+    }
+}
+JAVA
+  ./gradlew --quiet build
+  grep -q 'testcase name="staffWithTheAdminRoleSeeOrdersAndOthersDont' build/test-results/test/*OrderAdminTest*.xml \
+    || { echo "error: OrderAdminTest didn't run" >&2; exit 1; }
+  grep -rq 'OrderAdmin_Screen.of(' build/generated \
+    || { echo "error: the generated wiring doesn't add OrderAdmin's screen" >&2; exit 1; }
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

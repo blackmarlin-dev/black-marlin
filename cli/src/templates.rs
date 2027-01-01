@@ -96,6 +96,7 @@ templates! {
     NOTIFICATIONS_TEST => "notifications/NotificationsControllerTest.java",
     NOTIFICATIONS_ANNOUNCEMENT => "notifications/Announcement.java",
     FLAGS_MODULE => "flags/FlagsModule.java",
+    ADMIN_CLASS => "admin/Admin.java",
     AUDIT_MODULE => "audit/AuditModule.java",
     FIREBASE_MODULE => "firebase/FirebaseModule.java",
     PUSH_MODULE => "firebase/PushModule.java",

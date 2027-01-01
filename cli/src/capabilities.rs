@@ -207,6 +207,21 @@ const CAPABILITIES: &[Capability] = &[
                about new messages and mentions.",
     },
     Capability {
+        name: "admin",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-admin\")"],
+        build_block: "",
+        config: "marlin:\n  admin:\n    # The admin at /admin is off until this is true: every /admin route answers 404 until then.\n    enabled: ${ADMIN_ENABLED:false}\n    # Where the admin's sign-in form posts email and password, for a session cookie. With\n    # marlin add accounts, that's /auth/session.\n    sign-in: /auth/session\n",
+        test_config: "marlin:\n  admin:\n    enabled: true\n",
+        env: "# true to serve the admin at /admin.\nADMIN_ENABLED=true\n",
+        note: "Run `marlin g admin Order` for a screen of a @Table record: it writes OrderAdmin beside the module that provides \
+               Order's repository and lists it in that module's controllers. Staff with the role on it (@Roles(\"admin\")) \
+               see the list, search, filters and each row at /admin, read through the repository, so tenants and soft \
+               deletes apply. @Encrypt values show as ******, @Mask values masked unless the caller has the permission. \
+               Staff sign in with a session cookie from marlin.admin.sign-in (`marlin add accounts` serves /auth/session). \
+               The JSON API is /admin/api/<table>.",
+    },
+    Capability {
         name: "notifications",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-notifications\")"],
@@ -725,6 +740,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     }
     if name == "chat" && !build.contains("// marlin:storage") {
         bail!("chat keeps the files sent in messages in storage. Run `marlin add storage` first, then `marlin add chat`.");
+    }
+    if name == "admin" && !build.contains("// marlin:postgres") {
+        bail!("the admin shows @Table records from the database. Run `marlin add postgres` first, then `marlin add admin`.");
+    }
+    if name == "admin" && !build.contains("// marlin:security") {
+        bail!("the admin is for signed-in staff, with roles. Run `marlin add security` first, then `marlin add admin`.");
     }
     if name == "notifications" && !build.contains("// marlin:postgres") {
         bail!("notifications are kept in the database, as each account's inbox. Run `marlin add postgres` first, then `marlin add notifications`.");
@@ -2703,6 +2724,23 @@ mod tests {
 
     fn read(project: &crate::project::Project, rel: &str) -> String {
         std::fs::read_to_string(project.root.join(rel)).unwrap_or_else(|_| panic!("{rel} wasn't written"))
+    }
+
+    #[test]
+    fn admin_needs_a_database_and_security_and_starts_off() {
+        let project = app("admin-early");
+        let Err(error) = super::add(&project, "admin", false) else { panic!("admin needs a database") };
+        assert!(error.to_string().contains("Run `marlin add postgres` first"), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+        let project = app_in("admin", None, ACCOUNTS_DEPS);
+        super::add(&project, "admin", false).unwrap();
+        assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-admin\") // marlin:admin"));
+        assert!(read(&project, "src/main/resources/application.yml").contains("enabled: ${ADMIN_ENABLED:false}"));
+        assert!(read(&project, "src/main/resources/application-test.yml").contains("admin:\n    enabled: true"));
+        super::remove(&project, "admin", false).unwrap();
+        assert!(!read(&project, "build.gradle.kts").contains("marlin-admin"));
+        assert!(!read(&project, "src/main/resources/application.yml").contains("admin"));
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
