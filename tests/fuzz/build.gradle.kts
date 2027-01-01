@@ -5,6 +5,7 @@ description = "Fuzz tests for the parsers Marlin has above the socket (ADR 0044)
 dependencies {
     testImplementation(project(":framework:marlin-core"))
     testImplementation(project(":framework:marlin-client"))
+    testImplementation(project(":framework:marlin-security"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.jazzer.junit)

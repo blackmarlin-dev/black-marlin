@@ -23,6 +23,7 @@ targets=(
   core.http.HttpParsersFuzzTest.forwardedFor
   core.json.JsonFuzzTest.requestBodies
   client.Http1ResponsesFuzzTest.responses
+  security.BearerTokenFuzzTest.bearerTokens
 )
 
 failed=()
