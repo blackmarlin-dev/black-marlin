@@ -20,6 +20,23 @@ const docLink = (label, path, extra = {}) =>
 const unprefixed = (path) => path.replace(/^\/docs(?=\/|$)/, '') || '/';
 const redirects = redirectsUnderDocs.map(({from, to}) => ({from: unprefixed(from), to: unprefixed(to)}));
 
+// robots.txt for whichever site is built, pointing search engines at its own sitemap.
+function robots() {
+  return {
+    name: 'marlin-robots',
+    async postBuild({siteConfig, outDir}) {
+      const text = `User-agent: *\nAllow: /\n\nSitemap: ${siteConfig.url}/sitemap.xml\n`;
+      require('fs').writeFileSync(require('path').join(outDir, 'robots.txt'), text);
+    },
+  };
+}
+
+// How many decisions are written down in docs/adr, counted at build time for the landing page.
+function adrCount() {
+  const dir = require('path').join(__dirname, '..', 'docs', 'adr');
+  return require('fs').readdirSync(dir).filter((f) => /^\d{4}-.*\.md$/.test(f)).length;
+}
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Black Marlin',
@@ -27,7 +44,7 @@ const config = {
   favicon: 'img/marlin-badge.svg',
   url: docs ? DOCS_URL : HOME_URL,
   baseUrl: '/',
-  customFields: {docsUrl: docs ? '' : DOCS_URL},
+  customFields: {docsUrl: docs ? '' : DOCS_URL, adrCount: adrCount()},
   organizationName: 'blackmarlin-dev',
   projectName: 'black-marlin',
   onBrokenLinks: 'throw',
@@ -41,7 +58,7 @@ const config = {
     ...(docs ? [['@easyops-cn/docusaurus-search-local', {hashed: true, indexBlog: false, docsRouteBasePath: '/',
       highlightSearchTermsOnTargetPage: true, explicitSearchResultPath: true}]] : []),
   ],
-  plugins: docs ? [['@docusaurus/plugin-client-redirects', {redirects}]] : [],
+  plugins: [robots, ...(docs ? [['@docusaurus/plugin-client-redirects', {redirects}]] : [])],
   clientModules: docs ? [require.resolve('./src/clientModules/searchWidth.js')] : [],
   i18n: {defaultLocale: 'en', locales: ['en']},
 

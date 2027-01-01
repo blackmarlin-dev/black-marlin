@@ -1,142 +1,93 @@
-/* Landing page. The hero is ink in both themes (the logo's ground); the rest follows the theme. */
+/*
+ * Landing page: "deep water". The page is a column of water, lit from above: sunlit blue at the
+ * top, darker as you scroll down, and each section is marked with how deep it is. Dark theme is
+ * the night sea; light theme is the same water by day. Every text pair meets WCAG AA (4.5:1) on
+ * the darkest and lightest point of the background it sits on.
+ */
 
-.hero {
-  background: var(--marlin-ink);
-  color: #e6ebf2;
-  padding: 4.5rem 0 4rem;
-  border-bottom: 1px solid #1f2a3d;
+.page {
+  --lp-water-0: #eaf2ff;
+  --lp-water-1: #f3f7fd;
+  --lp-water-2: #eef3fa;
+  --lp-water-3: #e3eaf4;
+  --lp-text: #0a0f1a;
+  --lp-strong: #050a14;
+  --lp-muted: #445066;
+  --lp-faint: #5b6678;
+  --lp-line: rgb(10 15 26 / 12%);
+  --lp-line-strong: rgb(10 15 26 / 22%);
+  --lp-accent: #1d4ed8;
+  --lp-accent-hover: #1942b8;
+  --lp-on-accent: #ffffff;
+  --lp-panel: rgb(255 255 255 / 78%);
+  --lp-code-bg: #ffffff;
+  --lp-fish: #0a0f1a;
+  --lp-fish-eye: #eaf2ff;
+  --lp-wave: #1d4ed8;
+  --lp-ray: rgb(255 255 255 / 70%);
+  --lp-glow: rgb(91 140 255 / 30%);
+  --lp-lit: rgb(29 78 216 / 10%);
+  --lp-lit-edge: #1d4ed8;
+  --lp-danger: #b42318;
+
+  color: var(--lp-text);
+  background: linear-gradient(
+    180deg,
+    var(--lp-water-0) 0,
+    var(--lp-water-1) 38%,
+    var(--lp-water-2) 72%,
+    var(--lp-water-3) 100%
+  );
 }
 
-.hero :focus-visible {
-  outline-color: #6e9bff;
+[data-theme='dark'] .page {
+  --lp-water-0: #0c2552;
+  --lp-water-1: #081a3c;
+  --lp-water-2: #050f26;
+  --lp-water-3: #02060f;
+  --lp-text: #e3eaf5;
+  --lp-strong: #ffffff;
+  --lp-muted: #a7b6cc;
+  --lp-faint: #8d9cb4;
+  --lp-line: rgb(255 255 255 / 10%);
+  --lp-line-strong: rgb(255 255 255 / 20%);
+  --lp-accent: #7aa4ff;
+  --lp-accent-hover: #9bbbff;
+  --lp-on-accent: #050a14;
+  --lp-panel: rgb(3 9 22 / 62%);
+  --lp-code-bg: #040b1a;
+  --lp-fish: #ffffff;
+  --lp-fish-eye: #0a0f1a;
+  --lp-wave: #5b8cff;
+  --lp-ray: rgb(140 180 255 / 22%);
+  --lp-glow: rgb(91 140 255 / 24%);
+  --lp-lit: rgb(122 164 255 / 13%);
+  --lp-lit-edge: #7aa4ff;
+  --lp-danger: #ff8a80;
 }
 
-.heroGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: 3.5rem;
-  align-items: center;
+.page :focus-visible {
+  outline: 2px solid var(--lp-accent);
+  outline-offset: 3px;
 }
 
-.heroLogo {
-  display: block;
-  margin-bottom: 1.25rem;
-}
-
-.heroTitle {
-  font-size: clamp(2.1rem, 4.2vw, 3.1rem);
-  line-height: 1.08;
-  letter-spacing: -0.025em;
-  font-weight: 650;
-  color: #ffffff;
-  margin: 0 0 1.25rem;
-  text-wrap: balance;
-}
-
-.heroLead {
-  font-size: 1.125rem;
-  line-height: 1.65;
-  color: #aab6c8;
-  max-width: 36rem;
-  margin-bottom: 2rem;
-}
-
-.heroLead code {
-  background: #1a2436;
-  color: #e6ebf2;
-}
-
-.heroActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1.5rem;
-  margin-bottom: 1.75rem;
-}
-
-.primary {
-  background: #6e9bff;
+.page code {
+  background: var(--lp-line);
+  color: var(--lp-strong);
   border: none;
-  color: var(--marlin-ink);
-  font-weight: 600;
-  min-height: 44px;
-  transition: background-color 150ms var(--marlin-ease);
 }
 
-.primary:hover {
-  background: #8daffe;
-  color: var(--marlin-ink);
+/* The navbar floats over the water on this page only, tinted like the water at the top. */
+:global(html.marlin-landing) :global(.navbar) {
+  background: rgb(234 242 255 / 78%);
+  backdrop-filter: saturate(140%) blur(10px);
+  box-shadow: none;
+  border-bottom: 1px solid rgb(10 15 26 / 8%);
 }
 
-.secondary {
-  color: #e6ebf2;
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-color: #5d6b82;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-}
-
-.secondary:hover {
-  color: #ffffff;
-  text-decoration-color: #e6ebf2;
-}
-
-.install {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  max-width: 30rem;
-  padding: 0.35rem 0.35rem 0.35rem 1rem;
-  border: 1px solid #2a3650;
-  border-radius: var(--marlin-radius);
-  background: #060a12;
-}
-
-.installCommand {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-  background: transparent;
-  color: #e6ebf2;
-  padding: 0;
-  font-size: 0.875rem;
-}
-
-.copy {
-  flex: none;
-  min-width: 4.5rem;
-  min-height: 36px;
-  padding: 0 0.85rem;
-  border: 1px solid #5d6b82;
-  border-radius: var(--marlin-radius);
-  background: transparent;
-  color: #e6ebf2;
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease);
-}
-
-.copy:hover {
-  border-color: #e6ebf2;
-  background: #111a2b;
-}
-
-.installMore {
-  margin: 0.75rem 0 0;
-  font-size: 0.875rem;
-  color: #aab6c8;
-}
-
-.installMore a {
-  color: #e6ebf2;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+:global(html.marlin-landing[data-theme='dark']) :global(.navbar) {
+  background: rgb(12 37 82 / 72%);
+  border-bottom-color: rgb(255 255 255 / 8%);
 }
 
 .srOnly {
@@ -148,14 +99,556 @@
   white-space: nowrap;
 }
 
-/* ------------------------------------------------------------------ terminal */
+/* ---------------------------------------------------------------------------------- hero */
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(3.5rem, 8vw, 6.5rem) 0 clamp(4rem, 7vw, 5.5rem);
+}
+
+/* Light from above: a glow at the surface and slow rays moving through the water. */
+.light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(70% 60% at 62% -8%, var(--lp-glow), transparent 70%);
+}
+
+.light::before {
+  content: '';
+  position: absolute;
+  inset: -20% -30% 0;
+  background: repeating-linear-gradient(
+    100deg,
+    transparent 0 7%,
+    var(--lp-ray) 9% 10%,
+    transparent 13% 21%
+  );
+  mask-image: linear-gradient(180deg, #000 0%, transparent 70%);
+  opacity: 0.55;
+  animation: rays 24s ease-in-out infinite alternate;
+}
+
+@keyframes rays {
+  from {
+    transform: translateX(-3%) skewX(-4deg);
+  }
+  to {
+    transform: translateX(3%) skewX(4deg);
+  }
+}
+
+.heroGrid {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
+  gap: 2rem;
+  align-items: center;
+}
+
+.kicker {
+  margin: 0 0 1.25rem;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  color: var(--lp-muted);
+}
+
+.heroTitle {
+  margin: 0 0 1.5rem;
+  max-width: 14ch;
+  font-size: clamp(2.6rem, 6.4vw, 5.4rem);
+  font-weight: 650;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  color: var(--lp-strong);
+  text-wrap: balance;
+}
+
+.heroLead {
+  max-width: 38rem;
+  margin: 0 0 2.25rem;
+  font-size: clamp(1.05rem, 1.4vw, 1.2rem);
+  line-height: 1.65;
+  color: var(--lp-muted);
+}
+
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.75rem;
+  margin-bottom: 1.75rem;
+}
+
+.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 1.5rem;
+  border-radius: var(--marlin-radius);
+  background: var(--lp-accent);
+  color: var(--lp-on-accent);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 150ms var(--marlin-ease), transform 150ms var(--marlin-ease);
+}
+
+.primary:hover {
+  background: var(--lp-accent-hover);
+  color: var(--lp-on-accent);
+  text-decoration: none;
+}
+
+.primary:active {
+  transform: translateY(1px);
+}
+
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--lp-strong);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--lp-line-strong);
+  text-underline-offset: 5px;
+  transition: text-decoration-color 150ms var(--marlin-ease);
+}
+
+.secondary:hover {
+  color: var(--lp-strong);
+  text-decoration-color: currentColor;
+}
+
+.install {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  max-width: 31rem;
+  padding: 0.35rem 0.35rem 0.35rem 1rem;
+  border: 1px solid var(--lp-line-strong);
+  border-radius: var(--marlin-radius);
+  background: var(--lp-panel);
+  backdrop-filter: blur(6px);
+}
+
+.page .installCommand {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--lp-strong);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.copy {
+  flex: none;
+  min-width: 4.75rem;
+  min-height: 40px;
+  padding: 0 0.85rem;
+  border: 1px solid var(--lp-line-strong);
+  border-radius: var(--marlin-radius);
+  background: transparent;
+  color: var(--lp-strong);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease);
+}
+
+.copy:hover {
+  border-color: var(--lp-strong);
+  background: var(--lp-line);
+}
+
+.installMore {
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+  color: var(--lp-muted);
+}
+
+.installMore a {
+  color: var(--lp-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The marlin leaps once when the page opens, then rides the swell. */
+.heroArt {
+  display: flex;
+  justify-content: center;
+}
+
+.marlin {
+  width: min(100%, 30rem);
+  height: auto;
+  overflow: visible;
+}
+
+.marlinFish {
+  fill: var(--lp-fish);
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: leap 1100ms cubic-bezier(0.22, 1, 0.36, 1) both, swell 7s ease-in-out 1100ms infinite;
+}
+
+.marlinEye {
+  fill: var(--lp-fish-eye);
+}
+
+.marlinWave {
+  fill: none;
+  stroke: var(--lp-wave);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 260;
+  animation: draw 1200ms var(--marlin-ease) 200ms both;
+}
+
+.marlinWaveSmall {
+  stroke-width: 2.5;
+  opacity: 0.6;
+  animation-delay: 380ms;
+}
+
+@keyframes leap {
+  from {
+    opacity: 0;
+    transform: translate(-14%, 22%) rotate(14deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes swell {
+  50% {
+    transform: translateY(-3%) rotate(-1.5deg);
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 260;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The surface of the water, where the hero ends: one thin line, so no band shows. */
+.surface {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: clamp(2.5rem, 5vw, 4.5rem);
+  fill: none;
+  stroke: var(--lp-line-strong);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/* ------------------------------------------------------------------------------ sections */
+
+.section {
+  padding: clamp(3rem, 5.5vw, 4.75rem) 0;
+}
+
+.depth {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0 0 1.25rem;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8125rem;
+  color: var(--lp-muted);
+}
+
+.depthValue {
+  color: var(--lp-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.depthRule {
+  width: 2.5rem;
+  height: 1px;
+  background: var(--lp-line-strong);
+}
+
+.head {
+  max-width: 46rem;
+  margin-bottom: 2.5rem;
+}
+
+.head h2,
+.splitTitle,
+.openTitle {
+  margin: 0 0 1rem;
+  font-size: clamp(1.75rem, 3.4vw, 2.6rem);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  color: var(--lp-strong);
+  text-wrap: balance;
+}
+
+.head p,
+.splitText {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  color: var(--lp-muted);
+}
+
+.more {
+  margin: 2rem 0 0;
+  font-weight: 500;
+}
+
+.more a {
+  color: var(--lp-accent);
+}
+
+.more a::after {
+  content: ' →';
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+}
+
+.splitReverse {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+}
+
+.splitText {
+  margin-bottom: 1.25rem;
+}
+
+/* ------------------------------------------------------------------------------ explorer */
+
+.explorer {
+  padding: clamp(1rem, 2vw, 1.5rem);
+  border: 1px solid var(--lp-line);
+  border-radius: calc(var(--marlin-radius) * 2);
+  background: var(--lp-panel);
+  backdrop-filter: blur(8px);
+}
+
+.explorerBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.partButton {
+  min-height: 40px;
+  padding: 0 1rem;
+  border: 1px solid var(--lp-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lp-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: color 150ms var(--marlin-ease), background-color 150ms var(--marlin-ease),
+    border-color 150ms var(--marlin-ease);
+}
+
+.partButton:hover {
+  color: var(--lp-strong);
+  border-color: var(--lp-strong);
+}
+
+.partButton[aria-pressed='true'] {
+  background: var(--lp-accent);
+  border-color: var(--lp-accent);
+  color: var(--lp-on-accent);
+}
+
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) auto minmax(0, 1.2fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.arrow {
+  align-self: center;
+  color: var(--lp-accent);
+  font-size: 1.5rem;
+}
+
+.pane {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--lp-line);
+  border-radius: var(--marlin-radius);
+  background: var(--lp-code-bg);
+  overflow: hidden;
+}
+
+.paneTitle {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--lp-line);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8125rem;
+  color: var(--lp-strong);
+}
+
+.paneNote {
+  color: var(--lp-faint);
+}
+
+.paneCode {
+  margin: 0;
+  padding: 0.9rem 0;
+  border-radius: 0;
+  font-size: 0.8125rem;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+
+.line {
+  display: block;
+  padding: 0 1rem;
+  border-left: 2px solid transparent;
+  transition: opacity 250ms var(--marlin-ease), background-color 250ms var(--marlin-ease),
+    border-color 250ms var(--marlin-ease);
+}
+
+.lit {
+  background: var(--lp-lit);
+  border-left-color: var(--lp-lit-edge);
+}
+
+.dim {
+  opacity: 0.55;
+}
+
+.linked {
+  cursor: pointer;
+}
+
+.explain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+  min-height: 3.4em;
+  margin: 1.25rem 0 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--lp-text);
+}
+
+.page .explainPart {
+  padding: 0;
+  background: transparent;
+  color: var(--lp-accent);
+  font-size: 0.9375rem;
+}
+
+.shortened {
+  margin: 0.5rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--lp-faint);
+}
+
+/* --------------------------------------------------------------------------------- build */
+
+.refused {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refused li {
+  position: relative;
+  padding: 0.55rem 0 0.55rem 1.75rem;
+  border-top: 1px solid var(--lp-line);
+  color: var(--lp-text);
+}
+
+/* A small cross before each item, drawn with two bars. */
+.refused li::before,
+.refused li::after {
+  content: '';
+  position: absolute;
+  left: 0.2rem;
+  top: 1.15rem;
+  width: 0.7rem;
+  height: 2px;
+  background: var(--lp-danger);
+  transform: rotate(45deg);
+}
+
+.refused li::after {
+  transform: rotate(-45deg);
+}
+
+.errorPanel {
+  position: relative;
+  min-width: 0;
+}
+
+.splitBuild {
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+}
+
+.errorPanel :global(pre) {
+  font-size: 0.78rem;
+}
+
+.errorPanel::before {
+  content: '';
+  position: absolute;
+  inset: 8% -4%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--lp-danger) 18%, transparent), transparent);
+  filter: blur(24px);
+  pointer-events: none;
+}
+
+.errorPanel :global(.theme-code-block) {
+  --prism-background-color: var(--lp-code-bg);
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--lp-line);
+  border-left: 3px solid var(--lp-danger);
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------------------------ terminal */
 
 .terminal {
   margin: 0;
+  min-width: 0;
   border: 1px solid #1f2a3d;
   border-radius: var(--marlin-radius);
   background: #060a12;
+  box-shadow: 0 30px 80px -40px var(--lp-glow);
   overflow: hidden;
+}
+
+.terminal :focus-visible {
+  outline-color: #7aa4ff;
 }
 
 .terminalBar {
@@ -164,21 +657,21 @@
   justify-content: space-between;
   padding: 0.3rem 0.5rem 0.3rem 1rem;
   border-bottom: 1px solid #1f2a3d;
+  font-family: var(--ifm-font-family-monospace);
   font-size: 0.8125rem;
   color: #9aa5b5;
-  font-family: var(--ifm-font-family-monospace);
 }
 
 .terminalButton {
-  min-height: 2.75rem;
   min-width: 2.75rem;
+  min-height: 2.75rem;
   padding: 0 0.75rem;
   border: none;
+  border-radius: var(--marlin-radius);
   background: transparent;
   color: #9aa5b5;
   font: inherit;
   cursor: pointer;
-  border-radius: var(--marlin-radius);
 }
 
 .terminalButton:hover {
@@ -192,7 +685,7 @@
   height: 1.1em;
   margin-left: 1px;
   vertical-align: text-bottom;
-  background: #6e9bff;
+  background: #7aa4ff;
   animation: blink 1s steps(1) infinite;
 }
 
@@ -205,19 +698,18 @@
 .terminalBody {
   box-sizing: border-box;
   margin: 0;
-  max-height: none;
   padding: 1.1rem 1.25rem 0.4rem;
-  background: transparent;
   border-radius: 0;
+  background: transparent;
+  color: #e6ebf2;
   font-size: 0.8125rem;
   line-height: 1.7;
-  color: #e6ebf2;
-  overflow-x: auto;
   white-space: pre;
+  overflow-x: auto;
 }
 
 .prompt {
-  color: #6e9bff;
+  color: #7aa4ff;
   user-select: none;
 }
 
@@ -230,130 +722,32 @@
   color: #9aa5b5;
 }
 
-/* ------------------------------------------------------------------ sections */
-
-.section {
-  padding: 4.5rem 0;
-}
-
-.sectionAlt {
-  background: var(--marlin-surface);
-  border-top: 1px solid var(--marlin-hairline);
-  border-bottom: 1px solid var(--marlin-hairline);
-}
-
-.sectionHead {
-  max-width: 44rem;
-  margin-bottom: 2rem;
-}
-
-.sectionHead h2 {
-  font-size: clamp(1.5rem, 2.6vw, 1.9rem);
-  line-height: 1.2;
-  margin-bottom: 0.75rem;
-  text-wrap: balance;
-}
-
-.sectionHead p {
-  color: var(--marlin-text-muted);
-  font-size: 1.0625rem;
-  margin: 0;
-}
-
-.pair {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  gap: 1.25rem;
-  align-items: start;
-}
-
-.pair :global(.theme-code-block) {
-  margin: 0;
-}
-
-.more {
-  margin: 1.25rem 0 0;
-  font-weight: 500;
-}
-
-.more a::after {
-  content: ' →';
-}
-
-/* ------------------------------------------------------------------ screenshot */
+/* ------------------------------------------------------------------------------- dev ui */
 
 .screenshot {
+  position: relative;
   margin: 0;
-  border: 1px solid var(--marlin-hairline);
-  border-radius: var(--marlin-radius);
-  overflow: hidden;
-  background: var(--marlin-surface);
+}
+
+.screenshot::before {
+  content: '';
+  position: absolute;
+  inset: 10% 6% -6%;
+  background: var(--lp-glow);
+  filter: blur(60px);
+  pointer-events: none;
 }
 
 .screenshot img {
+  position: relative;
   display: block;
   width: 100%;
   height: auto;
+  border: 1px solid var(--lp-line-strong);
+  border-radius: calc(var(--marlin-radius) * 2);
 }
 
-/* ------------------------------------------------------------------ open source */
-
-.open {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 3rem;
-  align-items: start;
-}
-
-.open h2 {
-  margin-bottom: 0.75rem;
-}
-
-.open p {
-  color: var(--marlin-text-muted);
-  margin: 0;
-  max-width: 34rem;
-}
-
-.openLinks {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--marlin-hairline);
-}
-
-.openLinks li {
-  border-bottom: 1px solid var(--marlin-hairline);
-}
-
-.openLinks a {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0.5rem 0;
-  font-weight: 500;
-  color: var(--marlin-text);
-}
-
-.openLinks a::after {
-  content: '→';
-  color: var(--ifm-color-primary);
-}
-
-.openLinks a:hover {
-  color: var(--ifm-color-primary);
-  text-decoration: none;
-}
-
-@media (max-width: 996px) {
-  .open {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
-  }
-}
-
-/* ------------------------------------------------------------------ batteries */
+/* ----------------------------------------------------------------------------- batteries */
 
 .batteries {
   display: grid;
@@ -362,49 +756,49 @@
 }
 
 .batteryGroup {
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  margin: 0 0 0.75rem;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--marlin-text-muted);
-  margin-bottom: 0.75rem;
+  color: var(--lp-muted);
 }
 
 .batteryList {
-  list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--marlin-hairline);
+  list-style: none;
 }
 
 .batteryList li {
-  border-bottom: 1px solid var(--marlin-hairline);
+  border-top: 1px solid var(--lp-line);
 }
 
 .battery {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.8rem 0;
-  min-height: 44px;
-  color: var(--marlin-text);
+  display: block;
+  padding: 0.9rem 0;
+  color: var(--lp-text);
   text-decoration: none;
 }
 
-.battery code {
-  align-self: flex-start;
-  font-size: 0.8125rem;
-  color: var(--ifm-color-primary);
-  background: transparent;
+.page .battery code {
+  display: block;
+  margin-bottom: 0.3rem;
   padding: 0;
+  background: transparent;
+  color: var(--lp-accent);
+  font-size: 0.875rem;
 }
 
 .battery span {
   font-size: 0.9375rem;
-  color: var(--marlin-text-muted);
+  line-height: 1.5;
+  color: var(--lp-muted);
 }
 
 .battery:hover {
+  color: var(--lp-text);
   text-decoration: none;
 }
 
@@ -413,69 +807,171 @@
   text-underline-offset: 3px;
 }
 
-/* ------------------------------------------------------------------ next */
+/* -------------------------------------------------------------------------------- open */
 
-.nextTitle {
-  font-size: 1.5rem;
-  margin-bottom: 1.25rem;
+.openTitle {
+  max-width: 40rem;
+  margin-bottom: 2.5rem;
 }
 
-.next {
-  list-style: none;
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2rem;
+  margin: 0 0 2.5rem;
+}
+
+.facts div {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--lp-line-strong);
+}
+
+.facts dt {
+  margin: 0 0 0.5rem;
+  font-size: clamp(2rem, 3.6vw, 2.9rem);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--lp-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--lp-muted);
+  line-height: 1.55;
+}
+
+.openLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2rem;
+  list-style: none;
 }
 
-.next li {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
+.openLinks a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--lp-accent);
+  font-weight: 500;
 }
 
-.next a {
-  font-weight: 600;
+.openLinks a::after {
+  content: ' →';
+  white-space: pre;
+}
+
+/* -------------------------------------------------------------------------------- final */
+
+.final {
+  padding: clamp(4.5rem, 9vw, 7.5rem) 0 clamp(5rem, 10vw, 8rem);
+  border-top: 1px solid var(--lp-line);
+  text-align: center;
+}
+
+.finalTitle {
+  margin: 0 0 0.75rem;
+  font-size: clamp(2rem, 4.6vw, 3.4rem);
+  font-weight: 650;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--lp-strong);
+}
+
+.finalText {
+  margin: 0 0 2rem;
   font-size: 1.0625rem;
+  color: var(--lp-muted);
 }
 
-.next span {
-  color: var(--marlin-text-muted);
+.finalActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 1rem;
 }
 
-/* ------------------------------------------------------------------ responsive */
+.finalActions .install {
+  flex: 1 1 24rem;
+  max-width: 31rem;
+  text-align: left;
+}
+
+/* ---------------------------------------------------------------------------- responsive */
 
 @media (max-width: 996px) {
   .heroGrid,
-  .pair {
+  .split,
+  .splitReverse,
+  .splitBuild {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .heroGrid {
-    gap: 2.5rem;
+  .heroArt {
+    order: -1;
+    justify-content: flex-start;
   }
 
-  .batteries {
+  .marlin {
+    width: min(60%, 16rem);
+  }
+
+  .splitReverse > :first-child {
+    order: 2;
+  }
+
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arrow {
+    justify-self: center;
+    transform: rotate(90deg);
+  }
+
+  .batteries,
+  .facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .next {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.25rem;
   }
 }
 
 @media (max-width: 600px) {
-  .hero {
-    padding: 3rem 0;
-  }
-
-  .section {
-    padding: 3rem 0;
-  }
-
-  .batteries {
+  .batteries,
+  .facts {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .install {
+    max-width: 100%;
+  }
+
+  .finalActions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .finalActions .install {
+    flex: none;
+    width: 100%;
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .light::before,
+  .marlinFish,
+  .marlinWave,
+  .caret {
+    animation: none;
+  }
+
+  .line,
+  .partButton,
+  .primary {
+    transition: none;
   }
 }
