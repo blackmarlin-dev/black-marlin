@@ -1,6 +1,6 @@
 # 0101. Notifications: one `notify`, every channel, the user's own settings
 
-**Status:** Accepted · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
+**Status:** In progress: phase 1 of 5 built · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
 
 ## Context
 ADR 0060 lists notifications as a battery in one paragraph: `notify(account, notification)`
@@ -328,3 +328,29 @@ so they're defined to work in both:
 - Every notification is a row, and every delivery another, which is fine for most apps; very
   high volumes need the keep period short.
 - The chat battery waits for this battery's phase 2 instead of calling Firebase itself.
+
+## As built (phase 1, 2027-01-01)
+- marlin-notifications holds `Notifications` and its records; `marlin add notifications` needs
+  postgres and security, and writes the migration, `NotificationsModule`, an `Announcement`
+  type, `NotificationsController` and its test. The library's tests render the controller from
+  the CLI's template, so what apps get is what's tested. The module sends push when the app
+  provides `Push`, email when it provides `Mailer`, and uses the queue when it has one; adding
+  those batteries later means adding `.push(push)`, `.mailer(mailer)` or `.queues(queues)`.
+- The processor writes `<Record>_Notification` for each `@Notification` record and lists it in
+  `META-INF/services`, which `Notifications` reads at startup, and adds a `notifications`
+  section to `marlin-metadata.json`. Its checks: a record, `implements Notifiable`, a
+  well-formed type, no two records with one type, and `emailTemplate` only with `EMAIL`.
+- `emailTemplate` names the template on the annotation: jte templates are compiled, so the
+  processor can't look for one by the type's name.
+- `notify` writes in the caller's transaction and returns the id; channels run after the
+  commit, on the queue (`marlin.notifications.queue`) or on a virtual thread. The inbox always
+  keeps a notification: `IN_APP` can't be turned off or given quiet hours.
+- Quiet hours and snoozes hold a delivery until they end and then send it; gathering held ones
+  into a digest is phase 2. Ending a snooze early doesn't bring held deliveries forward.
+- Live updates go to `notifications:<account>` through `EventChannels`: `notification.new`,
+  `notification.read`, and `notification.unread` when the stream opens.
+- `marlin.notifications.record-only: true`, allowed in the dev and test profiles only, keeps
+  notifications and records what each channel would send in `recorded()`, a `TestNotifications`.
+- `marlin ts-client` types `InboxItem` as a union on `type`, so `item.data` has the record's
+  fields. Not in phase 1: a live inbox helper in the client, one-click unsubscribe links, and
+  the Dev UI section (phase 4).

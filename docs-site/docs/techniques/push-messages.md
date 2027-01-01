@@ -169,11 +169,12 @@ void theBuyerHearsTheOrderShipped() {
 
 - Removing a device's push token when it's signed out remotely from
   [Devices and networks](../security/devices-and-networks.md).
-- Notifications through FCM beside mail, SMS and the in-app inbox, with each person's choices
-  (ADR 0101).
+- SMS and the other channels beside push and email in [Notifications](notifications.md)
+  (ADR 0101, phase 3).
 
 ## Related pages
 
 - [Firebase Auth and App Check](../security/firebase.md): sign-in and the credentials.
 - [Background jobs and queues](queues.md): the queue `queueToAccount` sends through.
 - [Mail](mail.md): the other way the app reaches people.
+- [Notifications](notifications.md): an inbox, push and email, with each account's settings.

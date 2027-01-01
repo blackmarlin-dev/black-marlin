@@ -373,3 +373,4 @@ the test above catches a missing one, because it checks the link.
 - [One-time codes](../security/one-time-codes.md): sign-in codes sent by email
 - [Files](files.md): links to large files instead of attachments
 - [Push messages (FCM)](push-messages.md): notifications to phones and browsers
+- [Notifications](notifications.md): email beside the inbox and push, with each account's settings
