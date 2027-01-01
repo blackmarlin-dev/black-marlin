@@ -1,6 +1,6 @@
 # 0098. An admin screen from entities
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0015](0015-security-deny-by-default.md), [0025](0025-encrypted-columns-and-masked-values.md), [0042](0042-dev-ui-data-section.md), [0060](0060-batteries.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0092](0092-audit-entries-written-by-the-app.md)
+**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-30 · **Builds on:** [0015](0015-security-deny-by-default.md), [0025](0025-encrypted-columns-and-masked-values.md), [0042](0042-dev-ui-data-section.md), [0060](0060-batteries.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0092](0092-audit-entries-written-by-the-app.md)
 
 ## Context
 Almost every app grows a back office: support looks up an account, fixes an order, refunds a
@@ -119,3 +119,39 @@ against that API.
 - Marlin maintains a UI product, with the design and accessibility work that comes with one.
 - An entity's admin class can fall behind its record. The build checks the names, so a renamed
   field fails the build, not the screen.
+
+## As built (phase 1, 2027-01-01)
+- **Modules carry no access rule** (ADR 0034 fails the build on one), so there is no
+  `AdminModule` under `@Roles("admin")`. Each admin class says who may open it, and `marlin g
+  admin` writes `@Roles("admin")` on it. A class without a rule, with `@Public`, or with a
+  `@Permission` rule (which needs a route's parameters) fails the build. `@SecondFactor` on the
+  class applies to its screen.
+- `marlin add admin` adds `marlin-admin` and its settings; it writes no files. `marlin g admin
+  Order` writes `OrderAdmin` beside the module that provides Order's repository and lists it in
+  that module's controllers, so no exports or imports change; `marlin g admin` adds the
+  capability when the app hasn't. It fills `list` with the first six components that show and
+  `search` with up to three `String` ones.
+- The processor checks `list` and `search` against the record's components, and writes
+  `<Admin>_Screen`, which builds an `AdminScreen` from the repository and the metamodel, plus two
+  routes per class: `GET /admin/api/<table>` and `/admin/api/<table>/{id}`. A search on a
+  component that isn't text, or is `@Encrypt`, fails the build. The index warning is left out:
+  search is `lower(column) like lower(?)` for any part of the text, which a btree index can't
+  serve. Dotted relation paths (`customer.email`) come with phase 3.
+- The admin's routes stay out of `marlin-metadata.json`, so OpenAPI and the TypeScript client
+  don't publish the staff API. `GET /admin` (the page) and `GET /admin/api` (the screens the
+  caller may open) are registered at startup.
+- Reads go through `repository.select()`, so tenants and soft deletes apply; the list pages by
+  keyset (`slice`) with no counts. Sorting is by components that are never null: the id,
+  `@CreatedAt`, primitives, and `NOT NULL` columns in `db/schema.json`. Enums and booleans
+  filter by equality. The default order is `@CreatedAt` descending, else the id.
+- Masking: `@Encrypt` values always show as `******` in this phase; revealing one, with an audit
+  entry, comes with phase 2. `@Mask` values show as `@Mask` shows them in responses, whole only
+  for a caller with its `unless` permission; `admin.reveal` comes with phase 2.
+- `marlin.admin.enabled` (false) turns every admin route into a 404 until it's true; `marlin.
+  admin.sign-in` (`/auth/session`) is where the page posts email and password for a session
+  cookie, then `<sign-in>/second-factor` when a challenge comes back. The path is fixed at
+  `/admin` for now; `marlin.admin.path` and `marlin.admin.port` come later. Seeing all tenants
+  comes later too.
+- The page is one HTML file with one script, in the Dev UI's colours, light and dark: sign-in,
+  a list with search, filters, sortable columns and Previous and Next, and a row's detail. Every
+  value goes in as text, under a content security policy, and the page is never cached.

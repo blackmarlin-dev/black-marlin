@@ -90,6 +90,7 @@ module.exports = {
       'techniques/mappers',
       'techniques/webhooks',
       'techniques/feature-flags',
+      'techniques/admin-panel',
       'techniques/money',
       'techniques/locks',
       'techniques/mail',
