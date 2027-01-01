@@ -1,6 +1,6 @@
 # 0101. Notifications: one `notify`, every channel, the user's own settings
 
-**Status:** Proposed, after launch · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
+**Status:** Accepted · **Date:** 2026-12-30 · **Builds on:** [0020](0020-queue-with-postgres-redis-and-memory-stores.md), [0022](0022-templates-jte-and-handlebars-behind-view.md), [0023](0023-mail-rendered-now-sent-by-smtp-or-the-queue.md), [0059](0059-devices-and-risk.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0064](0064-server-sent-events.md), [0089](0089-in-process-events.md), [0072](0072-mfa-and-one-time-codes-as-features.md), [0033](0033-typescript-client.md)
 
 ## Context
 ADR 0060 lists notifications as a battery in one paragraph: `notify(account, notification)`
@@ -136,9 +136,11 @@ Preferences are per type and channel, and say both whether and how often:
 - **Withdraw:** `notifications.withdraw(account, key)` marks them read in the inbox, and sends a
   silent push that clears them from the account's devices. The chat battery calls it when a
   conversation is read anywhere.
-- **Delay:** `notify(..., Delivery.after(Duration.ofSeconds(3)).unless(check))` waits, then runs
-  `check` before sending. Chat uses it to skip what was read in the meantime.
-- **Badge:** each push carries the account's unread count from the inbox.
+- **Delay:** `notify(..., Delivery.after(Duration.ofSeconds(3)))` waits before sending. If the
+  notification stops mattering meanwhile, the sender calls `withdraw(account, key)`, and one still
+  waiting is skipped as withdrawn. Chat uses it for messages read within seconds.
+- **Badge:** each push carries the account's unread count from the inbox, where a collapsed key
+  counts once.
 
 ### N5. Escalation and digests
 - A type can escalate: in-app and push first, then email if it's still unread after a time
@@ -235,14 +237,61 @@ await api.notifications.enableWebPush();   // asks the browser, then registers
 - **Contacts:** typed calls to add and verify an email, phone or WhatsApp number with a code,
   record consent, and link Telegram, for the screen where users choose where to be reached.
 
+### N9. One app or many services
+The same `notify` call works in a monolith and across services; configuration decides where
+notifications are kept and sent.
+
+**One app** (the default, `marlin.notifications.mode: local`). `marlin add notifications` puts
+the tables, the inbox and preferences routes, the channels and provider callbacks in the app.
+`notify` writes the notification in the caller's transaction, and the queue delivers it after
+the commit, as N1 describes.
+
+**A notifications service** (`mode: remote`). One app, such as `notifications-svc` in a
+workspace, owns the tables, preferences, contacts, push tokens, channels, provider callbacks
+and the live inbox. Other services keep calling `notify`, which then sends the notification to
+that service instead of storing it:
+- With Kafka (ADR 0036), `notify` writes to the outbox in the caller's transaction, so a
+  rolled-back order still sends nothing, and the service being down only delays delivery. The
+  service consumes the topic and drops a notification it has already seen, by id.
+- Without Kafka, `notify` puts a job on the caller's Postgres queue (ADR 0020), which posts to
+  the service by name after the commit and retries until it answers.
+- `marlin add notifications --remote notifications-svc` sets up a service this way; moving
+  from one app to a service later changes configuration, not the calls.
+
+**Notification types** live in a library the services share, such as
+`libs/notification-types` in the workspace. The senders and the notifications service depend on
+it, so the build still rejects two records with one type, and the preferences screen lists every
+type. Services that can't share a jar, in another language or repository, send the content
+rendered, with the data as JSON; the service's templates can still replace it by type.
+
+**What works the same in both.** Three things in N3 and N4 would only work in one process,
+so they're defined to work in both:
+
+| Instead of | Both modes use |
+| --- | --- |
+| A delay with an `unless(check)` lambda that queries the sender's tables | `Delivery.after(...)`, and the sender calling `withdraw(account, key)` when the notification stops mattering, such as a conversation read: one still waiting is skipped as withdrawn, one already sent is cleared from devices |
+| The notifications side asking presence whether the account is online | The sender checking before it calls `notify`: chat knows who's connected, and a separate service can't see another service's sockets |
+| The badge read from the sender's tables | The inbox's own unread count, where a collapsed key such as one conversation counts once |
+
+**Who owns what across services.**
+- Push tokens, contacts and consent are the notifications service's. Clients register tokens
+  with it through the gateway (ADR 0066), which routes `/notifications/**` to it, so the
+  TypeScript client's `api.notifications` is the same in both modes.
+- Verified emails come from the token's `email` claim, or from `AccountCreated` and
+  `EmailVerified` events the accounts service publishes; `AccountDeleted` removes an account's
+  notifications, contacts and deliveries.
+- N6's events (`NotificationRead`, `NotificationFailed`, ...) are app events (ADR 0089) in one
+  app, and a Kafka topic from the service, for the services that care.
+
 ## How it fits with the other batteries
 - **Firebase (ADR 0063)** delivers to devices and keeps tokens. It knows nothing about
   preferences.
 - **Chat (ADR 0099)** decides when a message deserves a notification, then calls `notify` with
-  the conversation as the key, a delay and an unread check. Muting, quiet hours, the badge and
-  withdrawing are this battery's.
-- **Presence (ADR 0096)** lets a type skip push for an account that's connected and looking:
-  `Delivery.unlessOnline()`.
+  the conversation as the key and a delay, and `withdraw` when the conversation is read. Muting,
+  quiet hours, the badge and withdrawing are this battery's.
+- **Presence (ADR 0096)** tells the sender whether an account is connected and looking, so it
+  can skip the push. The sender checks, not this battery, so the same code works when
+  notifications are a service of their own (N9).
 - **Accounts and second factors** keep sending codes through `CodeSender`. Codes need to arrive
   now, whatever the account's preferences say, so they don't go through this battery.
 - **The admin screen (ADR 0098)** can show an account's notifications and deliveries for
@@ -269,6 +318,8 @@ await api.notifications.enableWebPush();   // asks the browser, then registers
    calls.
 4. N5's escalation and N7: the Dev UI section, metrics and dashboards, email open and click
    tracking.
+5. N9's notifications service: `mode: remote` over the Kafka outbox or the queue,
+   `marlin add notifications --remote`, the shared types library, and the account events.
 
 ## Consequences
 - Features send notifications with one call, and users get one settings screen that covers
