@@ -161,51 +161,51 @@ templates! {
 }
 
 /// The marlin-access tables; the framework's copy, so the migration and DatabaseAccessSource agree.
-pub const ACCESS_MIGRATION: &str = include_str!("../../framework/marlin-access/src/main/resources/dev/blackmarlin/access/marlin_access.sql");
+pub const ACCESS_MIGRATION: &str = include_str!("../templates/migrations/marlin_access.sql");
 
 /// The marlin-accounts tables; the framework's copy, so the migration and the database stores agree.
-pub const ACCOUNTS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_accounts.sql");
+pub const ACCOUNTS_MIGRATION: &str = include_str!("../templates/migrations/marlin_accounts.sql");
 
 /// The second-factor tables `marlin add mfa` copies; the framework's copy, so the migration and DatabaseSecondFactorStore agree.
-pub const MFA_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_mfa.sql");
+pub const MFA_MIGRATION: &str = include_str!("../templates/migrations/marlin_mfa.sql");
 
 /// The marlin_one_time_codes table, for `marlin add otp`, `mfa` and `oauth2`; the framework's copy, so it and DatabaseOneTimeCodeStore agree.
-pub const ONE_TIME_CODES_MIGRATION: &str = include_str!("../../framework/marlin-otp/src/main/resources/dev/blackmarlin/otp/marlin_one_time_codes.sql");
+pub const ONE_TIME_CODES_MIGRATION: &str = include_str!("../templates/migrations/marlin_one_time_codes.sql");
 
 /// The marlin_sessions table for DatabaseSessionStore; its own migration so apps that added accounts earlier get it on rerun.
-pub const SESSIONS_MIGRATION: &str = include_str!("../../framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_sessions.sql");
+pub const SESSIONS_MIGRATION: &str = include_str!("../templates/migrations/marlin_sessions.sql");
 
 /// The marlin_external_identities table for DatabaseExternalIdentityStore; the framework's copy, so the two agree.
-pub const OAUTH2_MIGRATION: &str = include_str!("../../framework/marlin-oauth2/src/main/resources/dev/blackmarlin/oauth2/marlin_oauth2.sql");
+pub const OAUTH2_MIGRATION: &str = include_str!("../templates/migrations/marlin_oauth2.sql");
 
 /// The marlin_devices tables for DatabaseDeviceStore; the framework's copy, so the two agree.
-pub const DEVICES_MIGRATION: &str = include_str!("../../framework/marlin-devices/src/main/resources/dev/blackmarlin/devices/marlin_devices.sql");
+pub const DEVICES_MIGRATION: &str = include_str!("../templates/migrations/marlin_devices.sql");
 
 /// The marlin_network_sightings table for DatabaseSightingStore; the framework's copy, so the two agree.
-pub const NETWORK_MIGRATION: &str = include_str!("../../framework/marlin-network/src/main/resources/dev/blackmarlin/network/marlin_network.sql");
+pub const NETWORK_MIGRATION: &str = include_str!("../templates/migrations/marlin_network.sql");
 
 /// The marlin_webhook_* tables for DatabaseWebhookStore; the framework's copy, so the two agree.
-pub const WEBHOOKS_MIGRATION: &str = include_str!("../../framework/marlin-webhooks/src/main/resources/dev/blackmarlin/webhooks/marlin_webhooks.sql");
+pub const WEBHOOKS_MIGRATION: &str = include_str!("../templates/migrations/marlin_webhooks.sql");
 
 /// The marlin_flags table for DatabaseFlagStore; the framework's copy, so the two agree.
-pub const CHAT_MIGRATION: &str = include_str!("../../framework/marlin-chat/src/main/resources/dev/blackmarlin/chat/marlin_chat.sql");
-pub const PUSH_TOKENS_MIGRATION: &str = include_str!("../../framework/marlin-firebase/src/main/resources/dev/blackmarlin/firebase/marlin_push_tokens.sql");
-pub const FLAGS_MIGRATION: &str = include_str!("../../framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql");
+pub const CHAT_MIGRATION: &str = include_str!("../templates/migrations/marlin_chat.sql");
+pub const PUSH_TOKENS_MIGRATION: &str = include_str!("../templates/migrations/marlin_push_tokens.sql");
+pub const FLAGS_MIGRATION: &str = include_str!("../templates/migrations/marlin_flags.sql");
 
 /// The marlin_audit_log table that @Audited tables write to; the framework's copy, so the two agree.
-pub const AUDIT_MIGRATION: &str = include_str!("../../framework/marlin-audit/src/main/resources/dev/blackmarlin/audit/marlin_audit_log.sql");
+pub const AUDIT_MIGRATION: &str = include_str!("../templates/migrations/marlin_audit_log.sql");
 
 /// The marlin_job_runs table for DatabaseJobLock; the framework's copy, so the two agree.
-pub const SCHEDULER_MIGRATION: &str = include_str!("../../framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql");
-pub const LOCKS_MIGRATION: &str = include_str!("../../framework/marlin-locks/src/main/resources/dev/blackmarlin/locks/marlin_locks.sql");
+pub const SCHEDULER_MIGRATION: &str = include_str!("../templates/migrations/marlin_scheduler.sql");
+pub const LOCKS_MIGRATION: &str = include_str!("../templates/migrations/marlin_locks.sql");
 
 /// The marlin_queue_jobs table for DatabaseQueueStore; the framework's copy, so the two agree.
-pub const QUEUE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue.sql");
+pub const QUEUE_MIGRATION: &str = include_str!("../templates/migrations/marlin_queue.sql");
 /// The trace column marlin_queue_jobs gained with ADR 0076, for tables made before it.
-pub const QUEUE_TRACE_MIGRATION: &str = include_str!("../../framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue_trace.sql");
+pub const QUEUE_TRACE_MIGRATION: &str = include_str!("../templates/migrations/marlin_queue_trace.sql");
 
 /// The marlin_outbox table for DatabaseOutbox; the framework's copy, so the two agree.
-pub const KAFKA_MIGRATION: &str = include_str!("../../framework/marlin-kafka/src/main/resources/dev/blackmarlin/kafka/marlin_outbox.sql");
+pub const KAFKA_MIGRATION: &str = include_str!("../templates/migrations/marlin_outbox.sql");
 
 pub const GRADLE_WRAPPER_JAR: &[u8] = include_bytes!("../templates/gradle-wrapper.jar");
 
@@ -279,3 +279,45 @@ pub const OAUTH2_DTOS: &[(&str, &str)] = &[
     ("LinkStart", include_str!("../templates/oauth2/dto/LinkStart.java")),
     ("Providers", include_str!("../templates/oauth2/dto/Providers.java")),
 ];
+
+/// The framework's migrations, copied into the crate because `cargo publish` packages only
+/// `cli/`. A test keeps each copy equal to the framework's file.
+#[cfg(test)]
+mod migration_copies {
+    const COPIES: &[(&str, &str)] = &[
+        ("marlin_access.sql", "framework/marlin-access/src/main/resources/dev/blackmarlin/access/marlin_access.sql"),
+        ("marlin_accounts.sql", "framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_accounts.sql"),
+        ("marlin_mfa.sql", "framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_mfa.sql"),
+        ("marlin_one_time_codes.sql", "framework/marlin-otp/src/main/resources/dev/blackmarlin/otp/marlin_one_time_codes.sql"),
+        ("marlin_sessions.sql", "framework/marlin-accounts/src/main/resources/dev/blackmarlin/accounts/marlin_sessions.sql"),
+        ("marlin_oauth2.sql", "framework/marlin-oauth2/src/main/resources/dev/blackmarlin/oauth2/marlin_oauth2.sql"),
+        ("marlin_devices.sql", "framework/marlin-devices/src/main/resources/dev/blackmarlin/devices/marlin_devices.sql"),
+        ("marlin_network.sql", "framework/marlin-network/src/main/resources/dev/blackmarlin/network/marlin_network.sql"),
+        ("marlin_webhooks.sql", "framework/marlin-webhooks/src/main/resources/dev/blackmarlin/webhooks/marlin_webhooks.sql"),
+        ("marlin_chat.sql", "framework/marlin-chat/src/main/resources/dev/blackmarlin/chat/marlin_chat.sql"),
+        ("marlin_push_tokens.sql", "framework/marlin-firebase/src/main/resources/dev/blackmarlin/firebase/marlin_push_tokens.sql"),
+        ("marlin_flags.sql", "framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql"),
+        ("marlin_audit_log.sql", "framework/marlin-audit/src/main/resources/dev/blackmarlin/audit/marlin_audit_log.sql"),
+        ("marlin_scheduler.sql", "framework/marlin-scheduler/src/main/resources/dev/blackmarlin/scheduler/marlin_scheduler.sql"),
+        ("marlin_locks.sql", "framework/marlin-locks/src/main/resources/dev/blackmarlin/locks/marlin_locks.sql"),
+        ("marlin_queue.sql", "framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue.sql"),
+        ("marlin_queue_trace.sql", "framework/marlin-queue/src/main/resources/dev/blackmarlin/queue/marlin_queue_trace.sql"),
+        ("marlin_outbox.sql", "framework/marlin-kafka/src/main/resources/dev/blackmarlin/kafka/marlin_outbox.sql"),
+    ];
+
+    #[test]
+    fn each_copy_matches_the_frameworks_migration() {
+        let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(repo) = cli.parent().filter(|r| r.join("framework").is_dir()) else {
+            return; // a packaged crate has no framework folder beside it
+        };
+        for (copy, source) in COPIES {
+            let original = std::fs::read_to_string(repo.join(source)).unwrap();
+            let kept = std::fs::read_to_string(cli.join("templates/migrations").join(copy)).unwrap();
+            assert!(
+                kept == original,
+                "cli/templates/migrations/{copy} differs from {source}. Copy it again: cp {source} cli/templates/migrations/{copy}"
+            );
+        }
+    }
+}
