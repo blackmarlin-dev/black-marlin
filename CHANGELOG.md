@@ -14,6 +14,11 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `******` and `@Mask` values masked. Read only in this phase, and off until
   `marlin.admin.enabled: true`. `marlin g admin Order Account` writes the classes beside the
   modules that provide their repositories, adding marlin-admin the first time.
+- **CLI:** `marlin dev` lists its keys under the app's banner once the app is ready, one to a
+  line, and on one line after each restart; `o` and `d` show only when the app has the Dev UI and
+  the API docs. The app's output passes through marlin, which keeps it in colour with
+  `FORCE_COLOR`. A workspace lists the keys once every service is ready. An app with
+  marlin-devices no longer counts as having the Dev UI.
 - **Chat:** push notifications for members who aren't connected (ADR 0099, phase 2). After a
   message commits, chat calls the app's `ChatPush` for each member with no open connection,
   after `marlin.chat.push-delay` (3s); reading a conversation to the end withdraws what was

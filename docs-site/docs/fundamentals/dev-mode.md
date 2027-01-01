@@ -16,6 +16,32 @@ title: Dev mode, Swagger and the Dev UI
 | `h` | Show the keys |
 | `q` or Ctrl+C | Stop the app gracefully and quit; during a build, cancel it |
 
+The keys print under the app's banner once it's ready, listing `o` and `d` only when the app has
+the Dev UI and the API docs:
+
+```text
+  ◆ Black Marlin 0.1.0  ·  depot  ·  ready in 588 ms
+
+    listening  http://127.0.0.1:6275
+    docs       http://127.0.0.1:6275/docs
+    dev ui     http://127.0.0.1:6275/_marlin
+    profile    dev
+    routes     1 route · modules style · helidon engine on virtual threads
+
+  Press a key
+    r  rebuild and restart
+    o  open the Dev UI
+    d  open the API docs (Swagger UI)
+    c  clear the screen
+    h  show these keys
+    q  stop and quit (Ctrl+C does the same)
+```
+
+After a restart they fit on one line under the new banner:
+`r restart · o Dev UI · d docs · c clear · h keys · q quit`. To find the banner, `marlin dev`
+reads the app's output and passes it on, so it tells the app whether to use colour: `FORCE_COLOR`
+in a terminal with colour, `NO_COLOR` otherwise (`marlin.log.color` in the app still wins).
+
 `o` and `d` open `localhost` on the port the `dev` profile resolves to, with `.env` and
 environment variables applied as `marlin config dev` shows them. Keys work in a terminal; when
 `marlin dev` runs without one (an IDE task, CI), it just watches files. On Windows, type the key

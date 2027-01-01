@@ -11,7 +11,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context, Result};
 
-use crate::keys::{Key, Keys};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use crate::keys::{self, Key, Keys, Shown};
 use crate::project::Project;
 
 pub fn gradle_command(project: &Project) -> Command {
@@ -148,7 +151,7 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
     let port = moved.map(|p| p.to_string()).unwrap_or_else(|| app_port(project, profile));
     watch_stop_signals();
     if !watch {
-        let Spawned::Running(mut child) = spawn(project, &launcher, profile, None, &args, None)? else {
+        let Spawned::Running(mut child) = spawn(project, &launcher, profile, None, &args, None, None)? else {
             bail!("the build failed");
         };
         let status = loop {
@@ -167,8 +170,22 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
         return Ok(());
     }
     let keys = Keys::listen();
+    let shown = keys.as_ref().map(|k| Shown {
+        dev_ui: has_module(project, "marlin-dev"),
+        docs: has_module(project, "marlin-openapi"),
+        line_mode: k.line_mode,
+        workspace: false,
+    });
+    let color = crate::style::enabled(std::io::stdout().is_terminal());
+    // The keys go under the app's banner: in full the first time, on one line after a restart.
+    let ready: Option<Ready> = shown.map(|shown| {
+        let first = Arc::new(AtomicBool::new(true));
+        Arc::new(move || {
+            Some(if first.swap(false, Ordering::SeqCst) { keys::block(&shown, color) } else { keys::summary(&shown, color) })
+        }) as Ready
+    });
     let mut snapshot = newest_source_change(project);
-    let mut child = match spawn(project, &launcher, profile, keys.as_ref(), &args, None)? {
+    let mut child = match spawn(project, &launcher, profile, keys.as_ref(), &args, None, ready.clone())? {
         Spawned::Running(c) => Some(c),
         Spawned::BuildFailed => {
             build_failed(keys.is_some());
@@ -177,8 +194,7 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
         Spawned::Quit => return Ok(()),
     };
     match &keys {
-        Some(k) if k.line_mode => eprintln!("Watching src/ for changes. Type r and Enter to restart, h for more keys, q to quit."),
-        Some(_) => eprintln!("Watching src/ for changes. Press r to restart, o to open the Dev UI, h for more, q to quit."),
+        Some(_) => eprintln!("Watching src/ for changes. The keys show once the app is ready."),
         None => eprintln!("Watching src/ for changes. Press Ctrl+C to stop."),
     }
     loop {
@@ -204,7 +220,9 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
                 None
             }
             Some(Key::Help) => {
-                eprintln!("\n{}", crate::keys::HELP);
+                if let Some(shown) = &shown {
+                    eprint!("\n{}", keys::block(shown, color));
+                }
                 None
             }
             Some(Key::OpenDevUi) => {
@@ -239,7 +257,7 @@ pub fn start(project: &Project, profile: Option<&str>, watch: bool) -> Result<()
             if let Some(mut c) = child.take() {
                 stop_gracefully(&mut c);
             }
-            child = match spawn(project, &launcher, profile, keys.as_ref(), &args, None)? {
+            child = match spawn(project, &launcher, profile, keys.as_ref(), &args, None, ready.clone())? {
                 Spawned::Running(c) => Some(c),
                 Spawned::BuildFailed => {
                     build_failed(keys.is_some());
@@ -266,8 +284,7 @@ enum Spawned {
 
 /// Opens a page of the running app, or says which capability serves it.
 fn open_page(project: &Project, port: &str, module: &str, capability: &str, path: &str, what: &str) {
-    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
-    if !build.contains(module) {
+    if !has_module(project, module) {
         eprintln!("\nThis app has no {what}: run `marlin add {capability}`.");
         return;
     }
@@ -277,6 +294,17 @@ fn open_page(project: &Project, port: &str, module: &str, capability: &str, path
     } else {
         eprintln!("\nOpen {url} in your browser.");
     }
+}
+
+/// Whether build.gradle.kts depends on a Black Marlin module (`marlin-dev`, not `marlin-devices`).
+fn has_module(project: &Project, module: &str) -> bool {
+    let build = std::fs::read_to_string(project.root.join("build.gradle.kts")).unwrap_or_default();
+    depends_on(&build, module)
+}
+
+fn depends_on(build: &str, module: &str) -> bool {
+    let id = format!("dev.blackmarlin:{module}");
+    build.match_indices(&id).any(|(at, _)| matches!(build[at + id.len()..].chars().next(), Some('"' | ':')))
 }
 
 /// With the dev profile, when another program holds the app's port and it's in Marlin's range,
@@ -377,6 +405,7 @@ fn spawn(
     keys: Option<&Keys>,
     args: &[String],
     prefix: Option<&Prefix>,
+    ready: Option<Ready>,
 ) -> Result<Spawned> {
     let mut gradle = gradle_command(project);
     gradle.args(["-q", "installDist"]);
@@ -388,7 +417,7 @@ fn spawn(
     }
     let mut build = gradle.spawn().context("cannot run Gradle")?;
     if let Some(p) = prefix {
-        forward(&mut build, p);
+        forward(&mut build, Some(p), None);
     }
     let built = loop {
         if let Some(status) = build.try_wait().context("cannot run Gradle")? {
@@ -418,12 +447,19 @@ fn spawn(
         cmd.env("MARLIN_PROFILE", p).arg(format!("--profile={p}"));
     }
     cmd.args(args);
-    if prefix.is_some() {
+    let piped = prefix.is_some() || ready.is_some();
+    if piped {
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Through a pipe the app can't see the terminal, so it's told whether to use colour.
+        if crate::style::enabled(std::io::stdout().is_terminal()) {
+            cmd.env("FORCE_COLOR", "1");
+        } else {
+            cmd.env("NO_COLOR", "1");
+        }
     }
     let mut child = cmd.spawn().with_context(|| format!("cannot start {}", launcher.display()))?;
-    if let Some(p) = prefix {
-        forward(&mut child, p);
+    if piped {
+        forward(&mut child, prefix, ready);
     }
     Ok(Spawned::Running(child))
 }
@@ -558,15 +594,21 @@ fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()
 
     watch_stop_signals();
     let keys = Keys::listen();
+    let shown = keys.as_ref().map(|k| Shown { dev_ui: true, docs: false, line_mode: k.line_mode, workspace: true });
+    // The keys go under the last service's banner, once.
+    let total = runners.len();
+    let ready: Option<Ready> = shown.map(|shown| {
+        let started = Arc::new(AtomicUsize::new(0));
+        Arc::new(move || (started.fetch_add(1, Ordering::SeqCst) + 1 == total).then(|| keys::block(&shown, color))) as Ready
+    });
     for r in &mut runners {
-        if !restart(r, keys.as_ref())? {
+        if !restart(r, keys.as_ref(), ready.clone())? {
             stop_all(&mut runners);
             return Ok(());
         }
     }
     match &keys {
-        Some(k) if k.line_mode => eprintln!("Watching each service's src/. Type r and Enter to restart all, h for more keys, q to quit."),
-        Some(_) => eprintln!("Watching each service's src/. Press r to restart all, o for the Dev UIs, h for more, q to quit."),
+        Some(_) => eprintln!("Watching each service's src/. The keys show once the services are ready."),
         None => eprintln!("Watching each service's src/. Press Ctrl+C to stop."),
     }
     loop {
@@ -587,14 +629,18 @@ fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()
             Some(Key::Restart) => {
                 eprintln!("\nRestarting every service…");
                 for r in &mut runners {
-                    if !restart(r, keys.as_ref())? {
+                    if !restart(r, keys.as_ref(), ready.clone())? {
                         stop_all(&mut runners);
                         return Ok(());
                     }
                 }
             }
             Some(Key::Clear) => eprint!("\x1b[2J\x1b[3J\x1b[H"),
-            Some(Key::Help) => eprintln!("\n{}", crate::keys::HELP),
+            Some(Key::Help) => {
+                if let Some(shown) = &shown {
+                    eprint!("\n{}", keys::block(shown, color));
+                }
+            }
             Some(Key::OpenDevUi) | Some(Key::OpenDocs) => {
                 eprintln!();
                 for r in &runners {
@@ -606,7 +652,7 @@ fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()
                     let now = newest_source_change(&r.member.project);
                     if now > r.snapshot {
                         eprintln!("\n{}: change detected, rebuilding and restarting…", r.member.service);
-                        if !restart(r, keys.as_ref())? {
+                        if !restart(r, keys.as_ref(), ready.clone())? {
                             stop_all(&mut runners);
                             return Ok(());
                         }
@@ -627,12 +673,12 @@ fn start_members(members: Vec<crate::services::Member>, dir: &Path) -> Result<()
 const COLORS: [&str; 6] = ["36", "35", "33", "32", "34", "31"];
 
 /// Stops a service if it runs, then builds and starts it. False when q was pressed during the build.
-fn restart(r: &mut Runner, keys: Option<&Keys>) -> Result<bool> {
+fn restart(r: &mut Runner, keys: Option<&Keys>, ready: Option<Ready>) -> Result<bool> {
     r.snapshot = r.snapshot.max(newest_source_change(&r.member.project));
     if let Some(mut c) = r.child.take() {
         stop_gracefully(&mut c);
     }
-    match spawn(&r.member.project, &r.launcher, Some("dev"), keys, &r.args, Some(&r.prefix))? {
+    match spawn(&r.member.project, &r.launcher, Some("dev"), keys, &r.args, Some(&r.prefix), ready)? {
         Spawned::Running(c) => r.child = Some(c),
         Spawned::BuildFailed => eprintln!("{}: the build failed. Fix the error and save; marlin will try again.", r.member.service),
         Spawned::Quit => return Ok(false),
@@ -670,28 +716,155 @@ fn is_free(port: u16) -> bool {
 }
 
 /// Shows a child's output line by line after `prefix`, stdout to stdout and stderr to stderr.
-fn forward(child: &mut Child, prefix: &Prefix) {
-    use std::io::BufRead;
+fn forward(child: &mut Child, prefix: Option<&Prefix>, ready: Option<Ready>) {
     if let Some(out) = child.stdout.take() {
-        let p = prefix.0.clone();
-        std::thread::spawn(move || {
-            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-                println!("{p} {line}");
-            }
-        });
+        let (p, r) = (prefix.map(|p| p.0.clone()), ready.clone());
+        std::thread::spawn(move || pass(out, p, r, false));
     }
     if let Some(err) = child.stderr.take() {
-        let p = prefix.0.clone();
-        std::thread::spawn(move || {
-            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-                eprintln!("{p} {line}");
-            }
-        });
+        let p = prefix.map(|p| p.0.clone());
+        std::thread::spawn(move || pass(err, p, ready, true));
     }
+}
+
+/// Copies an app's output line by line, as bytes (a line that isn't UTF-8 still gets through),
+/// with the service's prefix in a workspace and the keys under the banner.
+fn pass(from: impl std::io::Read, prefix: Option<String>, ready: Option<Ready>, to_stderr: bool) {
+    use std::io::{BufRead, Write};
+    let mut reader = std::io::BufReader::new(from);
+    let mut watch = BannerWatch::default();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let place = match &ready {
+            Some(_) => watch.line(String::from_utf8_lossy(&line).trim_end()),
+            None => Place::Nowhere,
+        };
+        let keys = match place {
+            Place::Nowhere => None,
+            _ => ready.as_ref().and_then(|r| r()),
+        };
+        let mut out: Box<dyn Write> =
+            if to_stderr { Box::new(std::io::stderr().lock()) } else { Box::new(std::io::stdout().lock()) };
+        // Write errors (a closed terminal) are ignored: the pipe keeps draining, so the app never blocks.
+        if let (Place::Before, Some(k)) = (place, &keys) {
+            let _ = out.write_all(format!("{k}\n").as_bytes());
+        }
+        if let Some(p) = &prefix {
+            let _ = out.write_all(format!("{p} ").as_bytes());
+        }
+        let _ = out.write_all(&line);
+        if !line.ends_with(b"\n") {
+            let _ = out.write_all(b"\n");
+        }
+        if let (Place::After, Some(k)) = (place, &keys) {
+            let _ = out.write_all(format!("{k}\n").as_bytes());
+        }
+        let _ = out.flush();
+    }
+}
+
+/// What to print once the app is ready; None prints nothing.
+type Ready = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// Where the keys go, relative to the line just read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Nowhere,
+    /// Before this line: the banner ended without a blank line.
+    Before,
+    /// After this line, the blank one that ends the banner.
+    After,
+}
+
+/// Finds the end of the app's startup banner (`◆ Black Marlin 0.1.0 · shop · ready in 812 ms`,
+/// then its indented rows) in the app's output.
+#[derive(Default)]
+struct BannerWatch {
+    /// 0 before the banner, 1 after its first line, 2 in its rows.
+    state: u8,
+}
+
+impl BannerWatch {
+    fn line(&mut self, line: &str) -> Place {
+        let plain = strip_ansi(line);
+        let blank = plain.trim().is_empty();
+        let row = plain.starts_with("    ");
+        let (state, place) = match self.state {
+            0 if plain.contains("Black Marlin") && plain.contains("ready in") => (1, Place::Nowhere),
+            0 => (0, Place::Nowhere),
+            1 if blank => (1, Place::Nowhere),
+            1 | 2 if row => (2, Place::Nowhere),
+            2 if blank => (0, Place::After),
+            _ => (0, Place::Before),
+        };
+        self.state = state;
+        place
+    }
+}
+
+/// `line` without its colour codes (ESC [ ... letter).
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.next() == Some('[') {
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_keys_go_under_the_banner() {
+        use super::{BannerWatch, Place};
+        let mut watch = BannerWatch::default();
+        // The banner as marlin-logging paints it, then a request.
+        let lines = [
+            "18:34:08.731  INFO    marlin.migrations         Database is up to date at version 2",
+            "",
+            "  \x1b[1;36m◆\x1b[0m \x1b[1mBlack Marlin\x1b[0m \x1b[2m0.1.0\x1b[0m  ·  inventory  ·  \x1b[32mready in 2159 ms\x1b[0m",
+            "",
+            "    \x1b[2mlistening\x1b[0m  \x1b[36mhttp://127.0.0.1:6276\x1b[0m",
+            "    \x1b[2mroutes   \x1b[0m  5 routes",
+            "",
+            "18:34:23.145  GET     /_marlin                  200     43 ms",
+        ];
+        let places: Vec<Place> = lines.iter().map(|l| watch.line(l)).collect();
+        assert_eq!(places[6], Place::After, "after the blank line that ends the banner");
+        assert!(places.iter().enumerate().all(|(i, p)| i == 6 || *p == Place::Nowhere));
+        // Without marlin-logging the banner has no blank line after it.
+        let mut plain = BannerWatch::default();
+        assert_eq!(plain.line("  Black Marlin 0.1.0 - ready in 812 ms"), Place::Nowhere);
+        assert_eq!(plain.line(""), Place::Nowhere);
+        assert_eq!(plain.line("    listening  http://127.0.0.1:6275"), Place::Nowhere);
+        assert_eq!(plain.line("Jan 01, 2027 INFO Started"), Place::Before);
+        assert_eq!(plain.line("    indented, but no banner"), Place::Nowhere);
+    }
+
+    #[test]
+    fn the_dev_ui_module_is_not_marlin_devices() {
+        use super::depends_on;
+        let devices = "implementation(\"dev.blackmarlin:marlin-devices\")";
+        assert!(!depends_on(devices, "marlin-dev"));
+        assert!(depends_on("runtimeOnly(\"dev.blackmarlin:marlin-dev\")", "marlin-dev"));
+        assert!(depends_on("runtimeOnly(\"dev.blackmarlin:marlin-dev:0.1.0\")", "marlin-dev"));
+    }
 
     #[test]
     fn a_build_on_maven_central_only_is_told_how_to_use_maven_local() {

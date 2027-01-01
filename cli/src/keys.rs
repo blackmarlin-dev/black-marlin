@@ -34,12 +34,64 @@ pub fn key(byte: u8) -> Option<Key> {
     }
 }
 
-pub const HELP: &str = "  r  rebuild and restart now
-  o  open the Dev UI
-  d  open the API docs (Swagger UI)
-  c  clear the screen
-  h  show these keys
-  q  stop the app and quit (Ctrl+C does the same)";
+/// Which keys are worth listing: `o` and `d` only when the app serves those pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub dev_ui: bool,
+    pub docs: bool,
+    /// Keys need Enter after them (no cbreak mode on this platform).
+    pub line_mode: bool,
+    /// Several services run together: r restarts them all and o lists their Dev UIs.
+    pub workspace: bool,
+}
+
+impl Shown {
+    fn rows(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        let mut rows = Vec::new();
+        if self.workspace {
+            rows.push(("r", "rebuild and restart every service", "restart"));
+            rows.push(("o", "list each service's Dev UI", "Dev UIs"));
+        } else {
+            rows.push(("r", "rebuild and restart", "restart"));
+            if self.dev_ui {
+                rows.push(("o", "open the Dev UI", "Dev UI"));
+            }
+            if self.docs {
+                rows.push(("d", "open the API docs (Swagger UI)", "docs"));
+            }
+        }
+        rows.push(("c", "clear the screen", "clear"));
+        rows.push(("h", "show these keys", "keys"));
+        rows.push(("q", "stop and quit (Ctrl+C does the same)", "quit"));
+        rows
+    }
+}
+
+fn bold(text: &str, color: bool) -> String {
+    if color { format!("\x1b[1m{text}\x1b[0m") } else { text.to_string() }
+}
+
+fn dim(text: &str, color: bool) -> String {
+    if color { format!("\x1b[2m{text}\x1b[0m") } else { text.to_string() }
+}
+
+/// The key commands, one to a line, under the app's banner and when h is pressed.
+pub fn block(shown: &Shown, color: bool) -> String {
+    let heading = if shown.line_mode { "Type a key and press Enter" } else { "Press a key" };
+    let mut out = format!("  {}\n", dim(heading, color));
+    for (key, what, _) in shown.rows() {
+        out.push_str(&format!("    {}  {what}\n", bold(key, color)));
+    }
+    out
+}
+
+/// The keys on one line, under the banner after a restart.
+pub fn summary(shown: &Shown, color: bool) -> String {
+    let dot = dim(" · ", color);
+    let keys: Vec<String> =
+        shown.rows().into_iter().map(|(key, _, short)| format!("{} {}", bold(key, color), dim(short, color))).collect();
+    format!("  {}\n", keys.join(&dot))
+}
 
 /// Keys typed at the terminal, while it's in the mode that delivers them; dropping this puts the
 /// terminal back.
@@ -151,5 +203,20 @@ mod tests {
         assert_eq!(key(b'q'), Some(Key::Quit));
         assert_eq!(key(b'\n'), None);
         assert_eq!(key(b'x'), None);
+    }
+
+    #[test]
+    fn the_key_block_lists_only_the_pages_the_app_serves() {
+        let shown = Shown { dev_ui: true, docs: false, line_mode: false, workspace: false };
+        assert_eq!(
+            block(&shown, false),
+            "  Press a key\n    r  rebuild and restart\n    o  open the Dev UI\n    c  clear the screen\n    h  show these keys\n    q  stop and quit (Ctrl+C does the same)\n"
+        );
+        assert_eq!(summary(&shown, false), "  r restart · o Dev UI · c clear · h keys · q quit\n");
+        let typed = Shown { dev_ui: false, docs: true, line_mode: true, workspace: false };
+        assert!(block(&typed, false).starts_with("  Type a key and press Enter\n    r  rebuild and restart\n    d  open the API docs"));
+        let workspace = Shown { dev_ui: true, docs: true, line_mode: false, workspace: true };
+        assert!(block(&workspace, false).contains("r  rebuild and restart every service\n    o  list each service's Dev UI\n    c"));
+        assert!(block(&shown, true).contains("\x1b[1mr\x1b[0m  rebuild"), "keys are bold in colour");
     }
 }
