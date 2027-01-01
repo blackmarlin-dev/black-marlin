@@ -93,6 +93,7 @@ module.exports = {
       'techniques/money',
       'techniques/locks',
       'techniques/mail',
+      'techniques/push-messages',
       'techniques/templates',
       'techniques/files',
       'techniques/server-sent-events',

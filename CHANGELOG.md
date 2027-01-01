@@ -5,6 +5,16 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Firebase:** `FirebaseAuth` (ADR 0063, phase 3) makes custom tokens, signed with the service
+  account's key or on Google Cloud through IAM, and session cookies from fresh ID tokens.
+  `users()` gets, disables, enables and deletes users, ends their sessions and sets their custom
+  claims. `marlin.firebase.auth.check-revoked` refuses the tokens of deleted and disabled users,
+  and those from before their sessions were ended. `RoleClaims` copies the roles marlin-access
+  grants into each user's claims. `FakeFirebase.auth()` keeps users in tests.
+- **Access:** `DatabaseAccessSource.Builder.onRolesChanged` tells a listener the roles a subject
+  has after each `grantRole` and `revokeRole`.
+- **Docs:** push messages have their own page under Techniques.
+
 ## 0.1.0 (2027-01-01)
 
 The first public release.
