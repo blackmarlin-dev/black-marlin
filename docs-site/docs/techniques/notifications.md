@@ -378,4 +378,4 @@ that several services send to.
 - [Mail](mail.md): SMTP, templates and the mail queue
 - [Queues](queues.md): retries and backoff for each channel
 - [Server-sent events](server-sent-events.md): how the live inbox reaches every instance
-- [Chat](chat.md): conversations, which will notify through this battery
+- [Chat](chat.md#push-notifications-when-away): new messages for members who aren't connected
