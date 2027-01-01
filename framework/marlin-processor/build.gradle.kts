@@ -15,6 +15,7 @@ dependencies {
     testImplementation(project(":framework:marlin-locks"))
     testImplementation(project(":framework:marlin-cache"))
     testImplementation(project(":framework:marlin-kafka"))
+    testImplementation(project(":framework:marlin-notifications"))
     testImplementation(project(":framework:marlin-grpc"))
     testImplementation(project(":framework:marlin-sockets"))
     testImplementation(project(":framework:marlin-webhooks"))
