@@ -115,9 +115,11 @@ JDK 25, with Docker available for the Testcontainers tests. On the main branch, 
 has a Dockerfile, they also build the image and push it: to `ghcr.io/<owner>/<repo>` on GitHub, to
 the project's registry on GitLab.
 
-Until Black Marlin is on Maven Central, the pipeline builds it from source first. On GitHub, set
-the `MARLIN_REPOSITORY` variable to the black-marlin repository (`owner/name`) and `MARLIN_TOKEN`
-if it's private; on GitLab, set `MARLIN_REPOSITORY_URL` to a clone URL.
+The framework comes from Maven Central. For a version that isn't published, such as one built
+from main, the pipeline can build Black Marlin from source first: on GitHub, set the
+`MARLIN_REPOSITORY` variable to the black-marlin repository (`owner/name`) and `MARLIN_TOKEN` if
+it's private; on GitLab, set `MARLIN_REPOSITORY_URL` to a clone URL. Without them, that step is
+skipped.
 
 ## Coming from Spring Boot or NestJS
 

@@ -30,8 +30,6 @@ instead, with GraalVM; see [Native images](../../deployment/native-and-aot.md).
 # The app's image. It packages the distribution `marlin build` writes to build/install/shelf:
 #
 #   marlin build && docker build -t shelf .
-#
-# Building inside Docker needs Black Marlin from Maven Central, which 0.x isn't on yet.
 FROM eclipse-temurin:25-jre
 
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app

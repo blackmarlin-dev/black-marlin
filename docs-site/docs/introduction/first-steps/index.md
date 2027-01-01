@@ -34,9 +34,9 @@ the current framework.
 You don't need to know Java frameworks. If you know Spring Boot or NestJS, the boxes marked
 *Coming from* map their names to Marlin's.
 
-:::note While 0.x isn't on Maven Central
-Until Black Marlin is published, build it once from a clone and create projects against your local
-copy:
+:::note Trying changes from main
+Apps get Black Marlin from Maven Central. To try the framework as it is on main, build it once
+from a clone and create projects against your local copy:
 
 ```bash
 git clone https://github.com/blackmarlin-dev/black-marlin && cd black-marlin

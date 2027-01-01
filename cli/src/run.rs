@@ -45,17 +45,17 @@ pub fn gradle(project: &Project, tasks: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// When the app reads Maven Central only, a failed build may be its Black Marlin version not
-/// being on Maven Central yet: say how to use Maven Local.
+/// When the app reads Maven Central only, a failed build may be a Black Marlin version or module
+/// that isn't published, such as one built from main: say how to use Maven Local.
 fn maven_local_hint(project: &Project) -> String {
     match maven_local_advice(project.workspace.as_deref().unwrap_or(&project.root)) {
-        Some(advice) => format!(". If Gradle couldn't find dev.blackmarlin:marlin-bom: {advice}"),
+        Some(advice) => format!(". If Gradle couldn't find a dev.blackmarlin module: {advice}"),
         None => String::new(),
     }
 }
 
 /// How to build against Maven Local when the project's build reads Maven Central only, such as
-/// "Black Marlin 0.1.0 isn't on Maven Central yet, but it's in Maven Local: add ...". None when the
+/// "Black Marlin 0.1.0 is in Maven Local: add ...". None when the
 /// build already reads Maven Local or names no Black Marlin version. `root` is an app's folder
 /// or a workspace's root: a workspace lists its repositories in settings.gradle.kts and its
 /// version in gradle/libs.versions.toml; an app lists both in build.gradle.kts.
@@ -79,13 +79,12 @@ pub(crate) fn maven_local_advice(root: &std::path::Path) -> Option<String> {
     let local = home.map(|h| std::path::PathBuf::from(h).join(".m2/repository/dev/blackmarlin/marlin-bom").join(&version));
     Some(if local.is_some_and(|dir| dir.is_dir()) {
         format!(
-            "Black Marlin {version} isn't on Maven Central yet, but it's in Maven Local: add `mavenLocal()` above \
-             `mavenCentral()` in {file}"
+            "Black Marlin {version} is in Maven Local: add `mavenLocal()` above `mavenCentral()` in {file}"
         )
     } else {
         format!(
-            "Black Marlin {version} isn't on Maven Central yet. Run `./gradlew publishToMavenLocal` in the black-marlin \
-             repository, then add `mavenLocal()` above `mavenCentral()` in {file}"
+            "Black Marlin {version}, or one of its modules, isn't on Maven Central. Run `./gradlew publishToMavenLocal` \
+             in the black-marlin repository, then add `mavenLocal()` above `mavenCentral()` in {file}"
         )
     })
 }
@@ -875,7 +874,7 @@ mod tests {
         std::fs::write(root.join("ws/gradle/libs.versions.toml"), "[versions]\nmarlin = \"9.9.9-test\"\n").unwrap();
         std::fs::write(root.join("ws/settings.gradle.kts"), "dependencyResolutionManagement {\n    repositories {\n        mavenCentral()\n    }\n}\n").unwrap();
         let advice = super::maven_local_advice(&root.join("ws")).unwrap();
-        assert!(advice.starts_with("Black Marlin 9.9.9-test isn't on Maven Central yet. Run `./gradlew publishToMavenLocal`"), "{advice}");
+        assert!(advice.starts_with("Black Marlin 9.9.9-test, or one of its modules, isn't on Maven Central. Run `./gradlew publishToMavenLocal`"), "{advice}");
         assert!(advice.ends_with("in settings.gradle.kts"), "{advice}");
         std::fs::write(root.join("ws/settings.gradle.kts"), "repositories {\n    mavenLocal()\n    mavenCentral()\n}\n").unwrap();
         assert_eq!(super::maven_local_advice(&root.join("ws")), None, "it already reads Maven Local");

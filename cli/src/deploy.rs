@@ -228,12 +228,8 @@ pub(crate) fn add_in(project: &Project, target: &str, force: bool, dry_run: bool
              deploys to staging and prod from your pipeline.",
             image(project)
         ),
-        "gitlab-ci" => "Commit .gitlab-ci.yml. Until Black Marlin is on Maven Central, set the MARLIN_REPOSITORY_URL \
-              CI/CD variable so the pipeline can build it from source (see the comment in the file)."
-            .to_string(),
-        _ => "Commit .github/workflows/ci.yml. Until Black Marlin is on Maven Central, set the MARLIN_REPOSITORY \
-              variable so the pipeline can build it from source (see the comment in the file)."
-            .to_string(),
+        "gitlab-ci" => "Commit .gitlab-ci.yml.".to_string(),
+        _ => "Commit .github/workflows/ci.yml.".to_string(),
     };
     let mut text = report.text(dry_run);
     if !dev_settings_added.is_empty() {
@@ -285,11 +281,7 @@ pub fn add_to_workspace(root: &Path, target: &str, force: bool, dry_run: bool) -
         } else {
             format!("It publishes an image for {}; `marlin add docker` in another app adds that app's.", apps.join(", "))
         };
-        let next = format!(
-            "Commit {file}. {images} Until Black Marlin is on Maven Central, set the {} variable so the pipeline can \
-             build it from source (see the comment in the file).",
-            if target == "github-actions" { "MARLIN_REPOSITORY" } else { "MARLIN_REPOSITORY_URL CI/CD" }
-        );
+        let next = format!("Commit {file}. {images}");
         let mut text = report.text(dry_run);
         text.push_str(&format!("Next: {next}\n"));
         return Ok(Output::new(
@@ -579,8 +571,6 @@ fn docker(project: &Project, with_compose: bool) -> Vec<(PathBuf, String)> {
 const DOCKERFILE: &str = r#"# The app's image. It packages the distribution `marlin build` writes to build/install/{{name}}:
 #
 #   marlin build && docker build -t {{name}} .
-#
-# Building inside Docker needs Black Marlin from Maven Central, which 0.x isn't on yet.
 FROM eclipse-temurin:25-jre
 
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
@@ -1816,10 +1806,10 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v5
 
-      # Black Marlin 0.x isn't on Maven Central yet, so the build needs it in the local Maven
-      # repository. Set the MARLIN_REPOSITORY variable (owner/name of the black-marlin repository) in
-      # Settings > Secrets and variables > Actions, and MARLIN_TOKEN if that repository is private.
-      # Remove these two steps once Black Marlin is published.
+      # Only for a Black Marlin version that isn't on Maven Central, such as one built from main:
+      # set the MARLIN_REPOSITORY variable (owner/name of the black-marlin repository) in Settings >
+      # Secrets and variables > Actions, and MARLIN_TOKEN if that repository is private. Without it
+      # these two steps are skipped.
       - uses: actions/checkout@v5
         if: vars.MARLIN_REPOSITORY != ''
         with:
@@ -1943,9 +1933,9 @@ build:
     key: gradle
     paths: [.gradle/caches, .gradle/wrapper]
   script:
-    # Black Marlin 0.x isn't on Maven Central yet, so the build needs it in the local Maven
-    # repository. Set MARLIN_REPOSITORY_URL (a clone URL, with a token if it's private) in
-    # Settings > CI/CD > Variables. Remove this once Black Marlin is published.
+    # Only for a Black Marlin version that isn't on Maven Central, such as one built from main:
+    # set MARLIN_REPOSITORY_URL (a clone URL, with a token if it's private) in
+    # Settings > CI/CD > Variables. Without it this step is skipped.
     - |
       if [ -n "$MARLIN_REPOSITORY_URL" ]; then
         apt-get update -qq && apt-get install -y -qq git > /dev/null

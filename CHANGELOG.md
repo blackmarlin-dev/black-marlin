@@ -14,6 +14,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `******` and `@Mask` values masked. Read only in this phase, and off until
   `marlin.admin.enabled: true`. `marlin g admin Order Account` writes the classes beside the
   modules that provide their repositories, adding marlin-admin the first time.
+- **CLI:** `marlin new`, `marlin add docker` and the pipelines no longer say Black Marlin isn't on
+  Maven Central. The pipelines' build-from-source step stays, for versions built from main, and
+  is skipped unless you set its variable. A failed build that reads Maven Central only now says a
+  version or module may not be published, and how to use Maven Local.
 - **CLI:** `marlin dev` lists its keys under the app's banner once the app is ready, one to a
   line, and on one line after each restart; `o` and `d` show only when the app has the Dev UI and
   the API docs. The app's output passes through marlin, which keeps it in colour with

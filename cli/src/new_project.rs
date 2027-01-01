@@ -276,10 +276,9 @@ pub fn run(mut args: NewArgs) -> Result<Output> {
         if args.auth_default { "  Access:    signed in by default (@Authenticated on AppModule)\n" } else { "" },
         dir.display(),
         if maven_local.is_empty() {
-            "Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository,\n\
-             and add `mavenLocal()` above `mavenCentral()` in build.gradle.kts (`MARLIN_MAVEN_LOCAL=1 marlin new` writes it).\n"
+            ""
         } else {
-            "Black Marlin 0.x isn't on Maven Central yet: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n"
+            "The build reads Maven Local first: run `./gradlew publishToMavenLocal` in the black-marlin repository first.\n"
         }
     );
     Ok(Output::new(

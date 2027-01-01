@@ -266,7 +266,7 @@ apps that import the library use their own. `marlin test --project orders` runs 
 | --- | --- |
 | A command that needs one project, run at the root | `error: /path/to/acme is the acme workspace, not an app. Run this in one of its projects, or here with --project: apps/billing, apps/orders, libs/auth.` |
 | A connection added to a library | ``error: postgres is a connection each app keeps for itself (its own database or broker settings, health checks and secrets), so a library can't hold it. Add it to the apps instead: `marlin add postgres --project all` at the workspace's root, or `--project orders,payment` for some. Keep shared code here: records, clients and services.`` |
-| A Black Marlin version that isn't on Maven Central yet | `marlin build` says so, and to add `mavenLocal()` to the workspace's `settings.gradle.kts` |
+| A Black Marlin version or module that isn't on Maven Central, such as one built from main | `marlin build` says so, and to add `mavenLocal()` to the workspace's `settings.gradle.kts` |
 
 ## Related pages
 

@@ -15,9 +15,8 @@ marlin build && docker build -t shop .        # the image alone
 marlin build && docker compose up --build     # with the services it uses
 ```
 
-`marlin build` writes the app's distribution to `build/install/shop`, and the image packages it.
-Black Marlin 0.x isn't on Maven Central yet, so the image is built from your build rather than
-inside Docker.
+`marlin build` writes the app's distribution to `build/install/shop`, and the image packages it,
+so the image holds only the JRE and your app, and builds reuse Gradle's cache on your machine.
 
 ## The image
 

@@ -190,7 +190,7 @@ pub fn gradle(root: &Path, tasks: &[&str]) -> Result<()> {
     let status = cmd.args(tasks).current_dir(root).status().context("cannot run Gradle. Is the gradlew script present and executable?")?;
     if !status.success() {
         let hint = crate::run::maven_local_advice(root)
-            .map(|advice| format!(". If Gradle couldn't find dev.blackmarlin:marlin-bom: {advice}"))
+            .map(|advice| format!(". If Gradle couldn't find a dev.blackmarlin module: {advice}"))
             .unwrap_or_default();
         bail!("gradle {} failed in the {} workspace{hint}", tasks.join(" "), workspace_name(root));
     }
