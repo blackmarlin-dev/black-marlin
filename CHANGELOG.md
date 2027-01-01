@@ -5,6 +5,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Chat:** push notifications for members who aren't connected (ADR 0099, phase 2). After a
+  message commits, chat calls the app's `ChatPush` for each member with no open connection,
+  after `marlin.chat.push-delay` (3s); reading a conversation to the end withdraws what was
+  sent. `marlin add notifications` in an app with chat, or `marlin add chat` in one with
+  notifications, writes `chat/ChatNotices` with the `chat.message` and `chat.mention` types:
+  a conversation's messages group into one notification, muting `chat:<id>` mutes it, and
+  mentions still arrive.
 - **Notifications:** digests, grouping and delivery tracking (ADR 0101, phase 2). A notification
   with a key replaces the account's unread one with that key and stands for both, in the inbox
   and on devices; `withdraw(account, key)` takes them back, with a silent push, and

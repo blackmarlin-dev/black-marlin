@@ -279,6 +279,41 @@ presence room of its latest 500 conversations, `chat:<id>`, and gets who's onlin
 conversation's id to join its room too. When an account's last connection closes, its last seen
 time is saved, and `GET /chat/conversations/{id}/members` shows it.
 
+## Push notifications when away
+
+With [notifications](notifications.md) in the app, members who aren't connected hear about new
+messages. `marlin add notifications` writes `chat/ChatNotices` and two notification types,
+`chat.message` and `chat.mention`, and passes `ChatNotices` to chat (`marlin add chat` does the
+same when notifications came first):
+
+```java title="chat/ChatModule.java"
+@Provides
+static Chat chat(Db db, Sockets sockets, Storage storage,
+                 AppEvents events, Config config,
+                 Notifications notifications) {
+    return Chat.builder(db, sockets).storage(storage)
+        .events(events).fromConfig(config)
+        .push(new ChatNotices(notifications)).build();
+}
+```
+
+After a message commits, each member with no open connection gets a `chat.message`, or a
+`chat.mention` when a group message names them:
+
+- It waits `marlin.chat.push-delay` (3 seconds) before it's pushed, so a message read on another
+  device in the meantime never buzzes the phone. The inbox has it at once.
+- A conversation's messages share the key `chat:<id>`, so its unread messages are one
+  notification: "Ada" with "3 new messages".
+- Reading the conversation to the end withdraws them from the inbox and from every device.
+- Muting a conversation mutes its key: `PUT /notifications/mutes` with
+  `{"key": "chat:0195..."}`, and `until` for a time. Mentions have the key
+  `chat:<id>:mentions`, so they still arrive.
+- Accounts turn either type off, or choose a daily digest, in their notification settings.
+
+Notifications show the account id as the sender's name until you change `name(account)` in
+`ChatNotices` to return a display name. `ChatNotices` implements `ChatPush`; to send through
+something else, pass your own `ChatPush` to `Chat.builder(...).push(...)`.
+
 ## In the browser
 
 `marlin ts-client` types both sides: `api.chat` for the routes and `api.sockets.chat` for the
@@ -326,6 +361,7 @@ each reconnect.
 | `marlin.chat.purge-every` | `1h` | How often old messages and unsent files are deleted |
 | `marlin.chat.encrypt` | `false` | Keep message text encrypted in the database |
 | `marlin.chat.tenant-claim` | none | The claim naming the caller's tenant, such as `tenant` |
+| `marlin.chat.push-delay` | `3s` | How long a message waits before it's pushed, `0s` to `10m` |
 
 What changes from app to app is in the files `marlin add chat` wrote. `ChatController` is where
 you decide who may talk to whom, and `ChatModule` is where filters go.
@@ -371,11 +407,10 @@ like the rest of the app's tests.
 | Ordering and retries | Theirs | Yours to write | `seq` and `clientId` |
 | Delivered and read | Built in | Yours to write | Two numbers per member |
 | Offline catch-up | Their SDK | Yours to write | `GET /chat/sync` |
+| Push when away | Built in | Yours to write | Through [notifications](notifications.md) |
 | Cost | Per user per month | Your servers | Your servers |
 
-Not here yet: push notifications to phones that aren't connected, through the
-[notifications](notifications.md) battery, and reports in an admin screen. End-to-end
-encryption is planned separately.
+Not here yet: reports in an admin screen. End-to-end encryption is planned separately.
 
 ## When it fails
 
@@ -472,4 +507,5 @@ The sync cursor isn't one this app gave. Send the cursor from the last
 - [WebSockets](websockets.md): the socket chat runs on
 - [Presence](presence.md): who's online, and their status
 - [Files](files.md): the storage chat keeps files in
+- [Notifications](notifications.md): how chat's pushes are sent, muted and gathered
 - [The TypeScript client](../apis/typescript-client.md): `api.chat` and `api.sockets.chat`

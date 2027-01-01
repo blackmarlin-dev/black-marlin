@@ -1,6 +1,6 @@
 # 0099. A chat battery: conversations, history, delivered and read
 
-**Status:** In progress: phase 1 of 3 built · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
+**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
 
 ## Context
 Sockets (ADR 0069) carry messages while both sides are connected, and presence (ADR 0096) says
@@ -281,3 +281,29 @@ their devices have received and shown. They only go up.
   one conversation per tenant. Socket messages don't run in a request, so `Tenants` can't find
   the tenant there; the chat reads the claim from the socket's caller instead. Calls from the
   app's own code, outside a request, see every tenant.
+
+## As built (push and muting, 2027-01-01)
+- CH5's push is a `ChatPush` interface in marlin-chat, so chat doesn't depend on
+  marlin-notifications. `Chat.builder(...).push(...)` takes one; after a message commits, chat
+  calls `message(ChatPushMessage)` for each member with no presence (`Sockets.online`), with the
+  conversation's kind and group title, whether the message names the member, and
+  `marlin.chat.push-delay` (3s, 0s to 10m). Reading a conversation to the end calls
+  `read(member, conversationId)`. A `ChatPush` that fails is logged and doesn't fail the send.
+- `ChatPushFormatter` became app code: `marlin add notifications` in an app with chat, or
+  `marlin add chat` in an app with notifications, writes `chat/ChatNotices` (the `ChatPush`) and
+  two records, `ChatMessageNotice` (`chat.message`) and `ChatMention` (`chat.mention`), whose
+  `content(locale, count)` says what shows, such as "Ada" with "3 new messages". It edits
+  `ChatModule` to pass `new ChatNotices(notifications)` and import `NotificationsModule`; a
+  `ChatModule` the app has changed is left alone, with a note. `marlin remove notifications`
+  takes the wiring out again. `ChatNotices.name(account)` returns the account id until the app
+  returns a display name.
+- Keys: `chat:<id>` for messages and `chat:<id>:mentions` for group mentions. Muting a
+  conversation is muting `chat:<id>` through `PUT /notifications/mutes`, so mentions still
+  arrive unless their key is muted too; no chat table or route changed. A mention in a direct
+  conversation is a `chat.message`.
+- "Unless it has been read by then" is the delay plus ADR 0101's withdraw: reading to the end
+  withdraws both keys, which skips a push still waiting and clears one that was sent. Reading
+  part of the conversation withdraws nothing.
+- The record carries the conversation id and `seq`, and the notification links to
+  `/chat/<id>`. The badge is the account's unread notifications, as ADR 0101 sends it.
+  Encrypted conversations (ADR 0100) aren't built, so every notification has the text.

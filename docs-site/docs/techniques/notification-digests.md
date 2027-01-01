@@ -19,11 +19,12 @@ writes.
 
 ## Quick start
 
-A chat message is keyed by its conversation and waits three seconds before going out:
+In an app with chat, `marlin add notifications` writes `chat/ChatNotices`, which chat calls for
+each member who isn't connected. Each message is keyed by its conversation and waits three
+seconds before going out:
 
 ```java title="chat/ChatNotices.java"
-@Injectable
-public class ChatNotices {
+public final class ChatNotices implements ChatPush {
 
     private final Notifications notifications;
 
@@ -31,21 +32,27 @@ public class ChatNotices {
         this.notifications = notifications;
     }
 
-    public void received(String member, String conversation,
-                         String sender, String text) {
-        notifications.notify(member, new NewMessage(sender, text),
-            Delivery.key("conversation:" + conversation)
-                .withDelay(Duration.ofSeconds(3)));
+    @Override
+    public void message(ChatPushMessage push) {
+        UUID id = push.conversationId();
+        ChatMessage message = push.message();
+        notifications.notify(push.member(),
+            new ChatMessageNotice(id, message.seq(),
+                name(message.sender()), push.title(), text(message)),
+            Delivery.key("chat:" + id).withDelay(push.delay()));
     }
 
-    public void read(String member, String conversation) {
-        notifications.withdraw(member, "conversation:" + conversation);
+    @Override
+    public void read(String member, UUID conversationId) {
+        notifications.withdraw(member, "chat:" + conversationId);
     }
+
+    // Mentions, name(...) and text(...) are left out here.
 }
 ```
 
 - The inbox has each message at once. Three unread messages in the conversation are one row,
-  "Grace: 3 new messages", and count once for the badge.
+  "Grace" with "3 new messages", and count once for the badge.
 - Each push replaces the last on the phone, since they share the key.
 - If the member reads the conversation within three seconds, `read` withdraws it, and no push or
   email is sent. If they read it later, the push is cleared from their devices.
@@ -58,22 +65,26 @@ unread count counts it once. Reading it reads the ones it replaced.
 
 The record says what a group looks like by overriding `content(locale, count)`:
 
-```java title="chat/NewMessage.java"
-@Notification(type = "message.new",
-              description = "Messages sent to you",
-              channels = {Channel.PUSH, Channel.EMAIL})
-public record NewMessage(String from, String text)
+```java title="chat/ChatMessageNotice.java"
+@Notification(type = "chat.message",
+              description = "New messages in your conversations",
+              channels = Channel.PUSH)
+public record ChatMessageNotice(UUID conversation, long seq,
+        String sender, String title, String text)
     implements Notifiable {
 
     @Override
     public Content content(Locale locale) {
-        return Content.of(from).body(text);
+        return content(locale, 1);
     }
 
     @Override
     public Content content(Locale locale, int count) {
-        return count == 1 ? content(locale)
-            : Content.of(from + ": " + count + " new messages").body(text);
+        String heading = title == null ? sender
+            : sender + " in " + title;
+        return Content.of(heading)
+            .body(count == 1 ? text : count + " new messages")
+            .link("/chat/" + conversation);
     }
 }
 ```
@@ -98,7 +109,7 @@ tablet, with `notificationIds` in the silent push's data, and `all` after read-a
 
 | `Delivery` | Means |
 | --- | --- |
-| `Delivery.key("conversation:42")` | Groups, mutes and withdraws by the key |
+| `Delivery.key("chat:42")` | Groups, mutes and withdraws by the key |
 | `Delivery.after(Duration.ofSeconds(3))` | Each channel waits, up to a day; the inbox has it at once |
 | `.withKey(...)`, `.withDelay(...)` | The same, on a `Delivery` you have |
 | `.withTtl(Duration.ofHours(2))` | Not sent once it has waited longer, such as a sale ending today |
@@ -312,4 +323,4 @@ notifications.clearBounce(account, Channel.EMAIL).`
 - [Notifications](notifications.md): types, sending, the inbox and settings
 - [Push messages](push-messages.md): device tokens and Firebase Cloud Messaging
 - [Background jobs and queues](queues.md): the retries behind each channel
-- [Chat](chat.md): conversations, which notify through this battery
+- [Chat](chat.md#push-notifications-when-away): what chat sends, and muting a conversation
