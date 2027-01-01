@@ -166,5 +166,6 @@ privately, as the
 
 Read
 [`CONTRIBUTING.md`](https://github.com/blackmarlin-dev/black-marlin/blob/main/CONTRIBUTING.md).
-Small fixes can go straight to a pull request. For anything that changes behaviour or adds a
-feature, open an issue or a discussion first, or propose an ADR in `docs/adr`.
+Check in first, even for a small fix: comment on an issue, or open one, and wait for a
+maintainer to assign it to you. Then open a pull request that says `Closes #<issue>`. Pull
+requests without an assigned issue are closed with a note saying how to start.

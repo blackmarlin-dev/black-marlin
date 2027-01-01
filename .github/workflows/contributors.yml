@@ -1,0 +1,74 @@
+name: Contributors
+
+# New contributors check in first (CONTRIBUTING.md, "Before you start"). A pull request from
+# someone outside the project needs an issue assigned to its author that it closes, or the
+# author's name in .github/approved-contributors; otherwise this closes it with a note saying how
+# to start. Maintainers reopen it once the issue is assigned.
+#
+# pull_request_target runs this file from main with a write token, so it never checks out or runs
+# the pull request's code. It reads the author, the linked issues and the list, and passes them
+# through env, never into the script's text.
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  check:
+    name: Contributor checked in
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Check the author is assigned or approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          case "$ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR) echo "$AUTHOR is part of the project."; exit 0 ;;
+          esac
+          approved=$(gh api "repos/$REPO/contents/.github/approved-contributors?ref=$BASE" \
+            -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
+          if printf '%s\n' "$approved" | sed 's/#.*//' | tr -d ' \t\r' | grep -qixF -- "$AUTHOR"; then
+            echo "$AUTHOR is in .github/approved-contributors."; exit 0
+          fi
+          assigned=$(gh api graphql -f owner="${REPO%/*}" -f name="${REPO#*/}" -F pr="$PR" -f query='
+            query($owner: String!, $name: String!, $pr: Int!) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $pr) {
+                  closingIssuesReferences(first: 10) {
+                    nodes { number assignees(first: 20) { nodes { login } } }
+                  }
+                }
+              }
+            }' --jq '.data.repository.pullRequest.closingIssuesReferences.nodes[]
+              | select(any(.assignees.nodes[]; (.login | ascii_downcase) == (env.AUTHOR | ascii_downcase)))
+              | .number')
+          if [ -n "$assigned" ]; then
+            echo "$AUTHOR is assigned to #$(echo "$assigned" | paste -sd, -)."; exit 0
+          fi
+          echo "$AUTHOR isn't assigned to an issue this pull request closes; closing it with a note."
+          body="Thanks for the pull request, @$AUTHOR.
+
+          Black Marlin asks contributors to check in before they start, so nobody spends time on a change
+          that can't be merged:
+
+          1. Comment on the issue you'd like to work on, or open one that describes the change.
+          2. Wait for a maintainer to reply and assign the issue to you.
+          3. Then say \`Closes #<issue>\` in this pull request's description, and a maintainer will reopen
+             it.
+
+          [CONTRIBUTING.md](https://github.com/$REPO/blob/main/CONTRIBUTING.md#before-you-start) explains
+          why. We're glad you're here."
+          gh pr comment "$PR" --repo "$REPO" --body "$body"
+          gh pr close "$PR" --repo "$REPO"

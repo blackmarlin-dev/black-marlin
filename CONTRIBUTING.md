@@ -15,14 +15,21 @@ Thanks for helping build Black Marlin.
 
 ## Before you start
 
-- **Small fixes** (a bug, a typo, a missing test): open a pull request.
-- **Anything that changes behaviour or adds a feature:** open an issue or a discussion first, or
-  propose an ADR in `docs/adr`. A maintainer replies with whether it fits and how, so nobody
-  spends a week on a pull request that can't be merged.
-- **New here?** Issues labelled `good first issue` are small, self-contained and have a way to
-  check the result.
+Check in before you write code, even for a small fix. We'd like to know who's working on what,
+and nobody should spend a week on a pull request that can't be merged.
 
-We aim to reply to new issues and pull requests within two working days.
+1. Comment on the issue you'd like to work on, or open one that describes the change. For a
+   change in behaviour or a new feature, a maintainer may ask for an ADR in `docs/adr` first.
+2. Wait for a maintainer to reply and assign the issue to you. Until then, it isn't yours.
+3. Open the pull request with `Closes #<issue>` in its description.
+
+A pull request from someone outside the project without an assigned issue is closed
+automatically, with a note saying how to start; a maintainer reopens it once the issue is
+assigned. People who contribute regularly are added to `.github/approved-contributors` and can
+skip the wait.
+
+**New here?** Issues labelled `good first issue` are small, self-contained and have a way to
+check the result. We aim to reply to new issues and comments within two working days.
 
 ## Rules
 
