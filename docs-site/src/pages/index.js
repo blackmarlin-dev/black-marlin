@@ -1,13 +1,16 @@
 import React, {useEffect, useRef, useState} from 'react';
 import Layout from '@theme/Layout';
-import Link from '@docusaurus/Link';
+import Head from '@docusaurus/Head';
 import CodeBlock from '@theme/CodeBlock';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import {usePrismTheme} from '@docusaurus/theme-common';
+import {Highlight} from 'prism-react-renderer';
 import styles from './index.module.css';
 
 // Everything shown on this page is real: the session, the files and the error were captured from
-// `marlin new shop`, `marlin add postgres` and `marlin g res orders` with marlin 0.1.0.
+// `marlin new shop`, `marlin add postgres` and `marlin g res orders` with marlin 0.1.0. The wiring
+// is shortened from the generated file, and says so.
 
 const session = [
   {cmd: 'marlin new shop', out: ['Created shop in shop', '  Style:     modules (NestJS style)', '  Server:    helidon (Helidon WebServer)', '  Features:  openapi, dev-ui']},
@@ -34,6 +37,11 @@ public final class OrdersModule {
 }`;
 
 const wiringSource = `@Override
+public List<ModuleWiring> imports() {
+    return List.of(new DatabaseModule_Wiring());
+}
+
+@Override
 public void wire(Container c, MarlinApp app) {
     var ordersRepository = c.provide(OrdersRepository.class,
         () -> new OrdersRepository_Impl(c.get(Db.class)));
@@ -44,15 +52,52 @@ public void wire(Container c, MarlinApp app) {
 
     // GET /orders/{id} -> OrdersController.findOne (public)
     app.route(HttpMethod.GET, "/orders/{id}", List.of(), ctx -> {
-        var result = ordersController.findOne(ctx.pathParam("id", UUID.class));
+        var result = ordersController.findOne(
+            ctx.pathParam("id", UUID.class));
         ctx.json(result);
-    }, "com.example.shop.orders.controller.OrdersController#findOne");
+    }, "…OrdersController#findOne");
 }`;
+
+// Each part of the module, the lines it's on, and the lines of wiring the build writes for it.
+const parts = [
+  {
+    id: 'imports',
+    module: [1],
+    wiring: [0, 1, 2, 3, 8],
+    text: 'DatabaseModule’s wiring comes in first, so c.get(Db.class) finds the database it provides.',
+  },
+  {
+    id: 'providers',
+    module: [3, 4],
+    wiring: [7, 8, 9, 10],
+    text: 'Each provider becomes one call to its constructor, in the order they need each other: the repository, then the service that takes it.',
+  },
+  {
+    id: 'controllers',
+    module: [2],
+    wiring: [11, 12, 14, 15, 16, 17, 18, 19],
+    text: 'The controller is built the same way, and each route calls its method directly, with the path parameter already a UUID.',
+  },
+  {
+    id: 'exports',
+    module: [5],
+    wiring: [],
+    text: 'Checked when you compile: a module that imports OrdersModule may inject OrdersService, and nothing else. No code runs for it.',
+  },
+];
 
 const buildError = `OrdersController.java:31: error: GET /orders (OrdersController.findAll) doesn't say
 who may call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...)
 or @Permission(...) to the method or to OrdersController, or @Authenticated to the root
 module to make signed-in callers the app's default.`;
+
+const refused = [
+  'A route that doesn’t say who may call it',
+  'A provider nobody provides, or a cycle between them',
+  'A config key the app doesn’t declare',
+  'A path parameter the method doesn’t take',
+  'A query naming a column your migrations don’t create',
+];
 
 const batteries = [
   {group: 'Data', items: [
@@ -77,10 +122,34 @@ const batteries = [
   ]},
 ];
 
+const GITHUB = 'https://github.com/blackmarlin-dev/black-marlin';
+
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(true);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(query.matches);
+    const change = () => setReduced(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  return reduced;
+}
+
 // The docs are their own site (docs.blackmarlin.dev); links to them open in the same tab.
 function Doc({to, ...props}) {
   const {siteConfig} = useDocusaurusContext();
   return <a href={siteConfig.customFields.docsUrl + to} {...props} />;
+}
+
+function Depth({metres, children, id}) {
+  return (
+    <p className={styles.depth}>
+      <span className={styles.depthValue}>{metres} m</span>
+      <span className={styles.depthRule} aria-hidden="true" />
+      <span id={id}>{children}</span>
+    </p>
+  );
 }
 
 const installCommand = 'brew install blackmarlin-dev/tap/marlin';
@@ -105,6 +174,167 @@ function Install() {
         {copied ? 'Copied' : 'Copy'}
       </button>
       <span className={styles.srOnly} aria-live="polite">{copied ? 'Install command copied' : ''}</span>
+    </div>
+  );
+}
+
+// The logo's marlin and its waves, drawn inline so it takes the theme's colours and can leap.
+function Marlin() {
+  return (
+    <svg className={styles.marlin} viewBox="0 0 260 170" aria-hidden="true" focusable="false">
+      <g className={styles.marlinFish}>
+        <g transform="translate(30 40) rotate(-20 106 48)">
+          <path d="M198 48 L150 46 C140 41 128 38 120 37 L113 13 C100 22 82 30 64 35 C52 38 44 42 38 45 L16 17 C20 30 24 40 26 50 C24 60 20 70 16 83 L38 55 C46 58 54 60 62 61 L66 70 L72 62 C90 63 108 62 122 60 L112 78 L130 58 C138 57 145 55 150 53 Z" />
+          <circle className={styles.marlinEye} cx="143" cy="48" r="2.6" />
+        </g>
+      </g>
+      <path className={styles.marlinWave} d="M10 152 Q130 120 250 152" />
+      <path className={`${styles.marlinWave} ${styles.marlinWaveSmall}`} d="M60 162 Q130 146 200 162" />
+    </svg>
+  );
+}
+
+function Hero() {
+  return (
+    <header className={styles.hero}>
+      <div className={styles.light} aria-hidden="true" />
+      <div className={`container ${styles.heroGrid}`}>
+        <div className={styles.heroCopy}>
+          <p className={styles.kicker}>Java 25 · Open source · Apache 2.0</p>
+          <h1 className={styles.heroTitle}>Java backends with wiring you can read</h1>
+          <p className={styles.heroLead}>
+            Modules, controllers and providers in the NestJS style. The compiler writes the wiring as
+            plain Java, the build refuses mistakes before they ship, and the <code>marlin</code> CLI
+            knows every route and module in your app.
+          </p>
+          <div className={styles.heroActions}>
+            <Doc className={styles.primary} to="/introduction/getting-started">Get started</Doc>
+            <Doc className={styles.secondary} to="/">What is Black Marlin?</Doc>
+          </div>
+          <Install />
+          <p className={styles.installMore}>
+            Or with <Doc to="/introduction/getting-started#install-the-cli">curl or cargo</Doc>.
+          </p>
+        </div>
+        <div className={styles.heroArt}>
+          <Marlin />
+        </div>
+      </div>
+      <svg className={styles.surface} viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <path d="M0 40 C240 10 480 70 720 40 C960 10 1200 70 1440 40" />
+      </svg>
+    </header>
+  );
+}
+
+// One pane of code, with the lines of the active part lit and the rest dimmed.
+function Pane({title, source, lines, onLine, lineParts, note}) {
+  const theme = usePrismTheme();
+  const lit = new Set(lines);
+  return (
+    <figure className={styles.pane}>
+      <figcaption className={styles.paneTitle}>
+        <span>{title}</span>
+        {note && <span className={styles.paneNote}>{note}</span>}
+      </figcaption>
+      <Highlight theme={theme} code={source} language="java">
+        {({tokens, getLineProps, getTokenProps}) => (
+          <pre className={styles.paneCode} style={{background: 'transparent'}}>
+            {tokens.map((line, i) => {
+              const {className, ...rest} = getLineProps({line});
+              const part = lineParts?.[i];
+              const state = lines.length === 0 ? '' : lit.has(i) ? styles.lit : styles.dim;
+              return (
+                <div
+                  key={i}
+                  {...rest}
+                  className={`${className} ${styles.line} ${state} ${part ? styles.linked : ''}`}
+                  onMouseEnter={part && onLine ? () => onLine(part) : undefined}>
+                  {line.map((token, j) => <span key={j} {...getTokenProps({token})} />)}
+                  {'\n'}
+                </div>
+              );
+            })}
+          </pre>
+        )}
+      </Highlight>
+    </figure>
+  );
+}
+
+function WiringExplorer() {
+  const reduced = useReducedMotion();
+  const [active, setActive] = useState('providers');
+  const [touched, setTouched] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const box = useRef(null);
+
+  // Steps through the parts while it's on screen, until the reader picks one.
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) {
+      return undefined;
+    }
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {threshold: 0.35});
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (reduced || touched || !visible) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      setActive((id) => parts[(parts.findIndex((p) => p.id === id) + 1) % parts.length].id);
+    }, 4200);
+    return () => clearInterval(timer);
+  }, [reduced, touched, visible]);
+
+  const pick = (id) => {
+    setTouched(true);
+    setActive(id);
+  };
+  const part = parts.find((p) => p.id === active);
+  const lineParts = {};
+  parts.forEach((p) => p.module.forEach((line) => { lineParts[line] = p.id; }));
+
+  return (
+    <div ref={box} className={styles.explorer}>
+      <div className={styles.explorerBar} role="group" aria-label="Parts of the module">
+        {parts.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={styles.partButton}
+            aria-pressed={p.id === active}
+            onClick={() => pick(p.id)}>
+            {p.id}
+          </button>
+        ))}
+      </div>
+      <div className={styles.panes}>
+        <Pane
+          title="orders/OrdersModule.java"
+          note="you write"
+          source={moduleSource}
+          lines={part.module}
+          lineParts={lineParts}
+          onLine={pick}
+        />
+        <span className={styles.arrow} aria-hidden="true">→</span>
+        <Pane
+          title="OrdersModule_Wiring.java"
+          note="the build writes"
+          source={wiringSource}
+          lines={part.wiring.length ? part.wiring : [-1]}
+        />
+      </div>
+      <p className={styles.explain} aria-live="polite">
+        <code className={styles.explainPart}>{part.id}</code>
+        <span>{part.text}</span>
+      </p>
+      <p className={styles.shortened}>
+        Shortened from the generated file: package names are left out, and so is the audit wrapper around the
+        repository.
+      </p>
     </div>
   );
 }
@@ -211,79 +441,86 @@ function Terminal() {
 }
 
 export default function Home() {
+  const {siteConfig} = useDocusaurusContext();
+  const decisions = siteConfig.customFields.adrCount;
   return (
     <Layout
       title="A Java 25 framework with wiring you can read"
-      description="Black Marlin: NestJS-style modules for Java 25, wiring the compiler writes as plain Java, and a CLI that knows your app.">
-      <header className={styles.hero}>
-        <div className={`container ${styles.heroGrid}`}>
-          <div className={styles.heroCopy}>
-            <img className={styles.heroLogo} src={useBaseUrl('img/marlin-leap-dark.svg')} alt="" width="120" height="79" />
-            <h1 className={styles.heroTitle}>Java backends with wiring you can read</h1>
-            <p className={styles.heroLead}>
-              Black Marlin is a Java 25 framework in the NestJS style: modules, controllers and providers. The
-              compiler writes the wiring as plain Java, the build refuses mistakes before they ship, and
-              the <code>marlin</code> CLI knows every route and module in your app.
-            </p>
-            <div className={styles.heroActions}>
-              <Doc className={`button button--lg ${styles.primary}`} to="/introduction/getting-started">Get started</Doc>
-              <Doc className={styles.secondary} to="/">What is Black Marlin?</Doc>
-            </div>
-            <Install />
-            <p className={styles.installMore}>
-              Or with <Doc to="/introduction/getting-started#install-the-cli">curl or cargo</Doc>.
-            </p>
-          </div>
-          <Terminal />
-        </div>
-      </header>
+      description="Black Marlin: NestJS-style modules for Java 25, wiring the compiler writes as plain Java, and a CLI that knows your app."
+      wrapperClassName={styles.page}>
+      <Head>
+        <html className="marlin-landing" />
+      </Head>
+      <Hero />
 
       <main>
         <section className={styles.section} aria-labelledby="wiring">
           <div className="container">
-            <div className={styles.sectionHead}>
+            <Depth metres={20}>The wiring</Depth>
+            <div className={styles.head}>
               <h2 id="wiring">You write the module. The build writes the wiring.</h2>
               <p>
-                An annotation processor turns each module into a class of plain Java when you compile: who
-                gets which dependency, and which route calls which method. Nothing is scanned or proxied
-                at runtime, so you can read the wiring, search it and step into it with a debugger.
+                An annotation processor turns each module into a class of plain Java when you compile: who gets
+                which dependency, and which route calls which method. Nothing is scanned or proxied at runtime,
+                so you can read the wiring, search it and step into it with a debugger.
               </p>
             </div>
-            <div className={styles.pair}>
-              <CodeBlock language="java" title="orders/OrdersModule.java">{moduleSource}</CodeBlock>
-              <CodeBlock language="java" title="build/generated/…/OrdersModule_Wiring.java">{wiringSource}</CodeBlock>
-            </div>
+            <WiringExplorer />
             <p className={styles.more}>
               <Doc to="/fundamentals/compile-time-wiring">How compile-time wiring works</Doc>
             </p>
           </div>
         </section>
 
-        <section className={`${styles.section} ${styles.sectionAlt}`} aria-labelledby="build">
-          <div className="container">
-            <div className={styles.sectionHead}>
-              <h2 id="build">Mistakes fail the build, with the fix</h2>
-              <p>
+        <section className={styles.section} aria-labelledby="build">
+          <div className={`container ${styles.split} ${styles.splitBuild}`}>
+            <div>
+              <Depth metres={45}>The build</Depth>
+              <h2 id="build" className={styles.splitTitle}>Mistakes fail the build, with the fix</h2>
+              <p className={styles.splitText}>
                 Routes are denied by default, so a route that doesn&apos;t say who may call it never compiles.
-                Missing providers, dependency cycles, unknown config keys and invalid route parameters fail
-                the same way, and every message names the change that fixes it.
+                Every message names the change that fixes it. The build also refuses:
+              </p>
+              <ul className={styles.refused}>
+                {refused.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+              <p className={styles.more}>
+                <Doc to="/security/access-rules">Authorization and the checks the build runs</Doc>
               </p>
             </div>
-            <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
-            <p className={styles.more}>
-              <Doc to="/security/access-rules">Authorization and the checks the build runs</Doc>
-            </p>
+            <div className={styles.errorPanel}>
+              <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
+            </div>
+          </div>
+        </section>
+
+        <section className={styles.section} aria-labelledby="cli">
+          <div className={`container ${styles.split} ${styles.splitReverse}`}>
+            <Terminal />
+            <div>
+              <Depth metres={80}>The CLI</Depth>
+              <h2 id="cli" className={styles.splitTitle}>A CLI that knows your app</h2>
+              <p className={styles.splitText}>
+                <code>marlin</code> creates the app, generates resources in your layout, and reads what the build
+                recorded: every route with who may call it, every module and what it provides. It runs the app in
+                dev mode, syncs the schema, writes the TypeScript client and the deployment.
+              </p>
+              <p className={styles.more}>
+                <Doc to="/cli/overview">Every command in the CLI</Doc>
+              </p>
+            </div>
           </div>
         </section>
 
         <section className={styles.section} aria-labelledby="dev-ui">
           <div className="container">
-            <div className={styles.sectionHead}>
+            <Depth metres={120}>While it runs</Depth>
+            <div className={styles.head}>
               <h2 id="dev-ui">Your app, explained while it runs</h2>
               <p>
                 In development, the Dev UI at <code>/_marlin</code> shows what the build recorded: every route and
-                who may call it, the modules and what each provides, the SQL each request ran with loops
-                marked, logs, health and typed config.
+                who may call it, the modules and what each provides, the SQL each request ran with loops marked,
+                logs, health and typed config.
               </p>
             </div>
             <figure className={styles.screenshot}>
@@ -302,9 +539,10 @@ export default function Home() {
           </div>
         </section>
 
-        <section className={`${styles.section} ${styles.sectionAlt}`} aria-labelledby="batteries">
+        <section className={styles.section} aria-labelledby="batteries">
           <div className="container">
-            <div className={styles.sectionHead}>
+            <Depth metres={200}>Batteries</Depth>
+            <div className={styles.head}>
               <h2 id="batteries">One command for each capability</h2>
               <p>
                 <code>marlin add</code> adds the module, its config keys and the code to start from, and{' '}
@@ -328,48 +566,49 @@ export default function Home() {
                 </div>
               ))}
             </div>
-            <p className={styles.more}>
-              <Doc to="/cli/overview">Every command in the CLI</Doc>
-            </p>
           </div>
         </section>
 
         <section className={styles.section} aria-labelledby="open">
-          <div className={`container ${styles.open}`}>
-            <div>
-              <h2 id="open">Open source, decided in the open</h2>
-              <p>
-                Black Marlin is Apache 2.0. Every feature starts as a written decision you can read and
-                question before it&apos;s built, and the roadmap says what comes next.
-              </p>
-            </div>
+          <div className="container">
+            <Depth metres={400}>In the open</Depth>
+            <h2 id="open" className={styles.openTitle}>Open source, decided in the open</h2>
+            <dl className={styles.facts}>
+              <div>
+                <dt>{decisions}</dt>
+                <dd>decisions written down before the code, each one open to question</dd>
+              </div>
+              <div>
+                <dt>0</dt>
+                <dd>class-path scans, reflection or proxies in the wiring</dd>
+              </div>
+              <div>
+                <dt>Java 25</dt>
+                <dd>final features only, no preview APIs</dd>
+              </div>
+              <div>
+                <dt>Apache 2.0</dt>
+                <dd>free to use, change and ship, for any project</dd>
+              </div>
+            </dl>
             <ul className={styles.openLinks}>
-              <li><Link to="https://github.com/blackmarlin-dev/black-marlin">The code on GitHub</Link></li>
-              <li><Link to="https://github.com/blackmarlin-dev/black-marlin/tree/main/docs/adr">The decisions behind each feature</Link></li>
-              <li><Link to="https://github.com/blackmarlin-dev/black-marlin/blob/main/CONTRIBUTING.md">How to contribute</Link></li>
+              <li><a href={GITHUB}>The code on GitHub</a></li>
+              <li><a href={`${GITHUB}/tree/main/docs/adr`}>The decisions behind each feature</a></li>
+              <li><a href={`${GITHUB}/blob/main/CONTRIBUTING.md`}>How to contribute</a></li>
               <li><Doc to="/project/roadmap">The roadmap</Doc></li>
               <li><Doc to="/project/companies">Black Marlin for companies</Doc></li>
             </ul>
           </div>
         </section>
 
-        <section className={`${styles.section} ${styles.sectionAlt}`} aria-labelledby="next">
+        <section className={styles.final} aria-labelledby="start">
           <div className="container">
-            <h2 id="next" className={styles.nextTitle}>Where to start</h2>
-            <ul className={styles.next}>
-              <li>
-                <Doc to="/introduction/getting-started">Getting started</Doc>
-                <span>Install the CLI, create an app and run it.</span>
-              </li>
-              <li>
-                <Doc to="/overview/controllers">Overview</Doc>
-                <span>Controllers, providers, modules and the rest every app uses.</span>
-              </li>
-              <li>
-                <Doc to="/fundamentals/compile-time-wiring">Fundamentals</Doc>
-                <span>How Marlin works underneath, and the choices it makes.</span>
-              </li>
-            </ul>
+            <h2 id="start" className={styles.finalTitle}>Start with one command</h2>
+            <p className={styles.finalText}>Install the CLI, create an app and run it in a few minutes.</p>
+            <div className={styles.finalActions}>
+              <Install />
+              <Doc className={styles.primary} to="/introduction/getting-started">Get started</Doc>
+            </div>
           </div>
         </section>
       </main>
