@@ -194,7 +194,7 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-chat\")"],
         build_block: "",
-        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n    # How long after sending a sender can edit a message, or delete it for everyone.\n    edit-window: 15m\n    attachments:\n      # The largest file a message can carry. Files go to the app's storage, under chat/.\n      max-size: 25MB\n      # The types of file messages can carry.\n      types: image/*, video/*, audio/*, application/pdf, text/plain\n    # The most messages an account may send a minute; 0 for no limit.\n    rate: 60\n    # How long messages are kept, such as 365d. Without it, they're kept.\n    # retention: 365d\n    # How often old messages and unsent files are deleted.\n    purge-every: 1h\n    # Keep message text encrypted with marlin.encryption's keys. Search is off then.\n    encrypt: false\n    # The caller's claim naming its tenant; each tenant then sees only its own conversations.\n    # tenant-claim: tenant\n",
+        config: "marlin:\n  chat:\n    # The most characters a message's text may have.\n    max-length: 4000\n    # The most members a group may have.\n    max-members: 1000\n    # The most messages one GET /chat/sync answer holds; clients sync again for the rest.\n    sync-page: 500\n    # How long after sending a sender can edit a message, or delete it for everyone.\n    edit-window: 15m\n    attachments:\n      # The largest file a message can carry. Files go to the app's storage, under chat/.\n      max-size: 25MB\n      # The types of file messages can carry.\n      types: image/*, video/*, audio/*, application/pdf, text/plain\n    # The most messages an account may send a minute; 0 for no limit.\n    rate: 60\n    # How long messages are kept, such as 365d. Without it, they're kept.\n    # retention: 365d\n    # How often old messages and unsent files are deleted.\n    purge-every: 1h\n    # Keep message text encrypted with marlin.encryption's keys. Search is off then.\n    encrypt: false\n    # The caller's claim naming its tenant; each tenant then sees only its own conversations.\n    # tenant-claim: tenant\n    # With notifications: how long a message waits before it's pushed to a member who isn't\n    # connected, so reading it on another device first withdraws it. 0s to 10m.\n    push-delay: 3s\n",
         test_config: "",
         env: "",
         note: "chat/ChatModule provides Chat. ChatSocket at /chat takes send, delivered, read, typing and join messages and \
@@ -203,7 +203,8 @@ const CAPABILITIES: &[Capability] = &[
                GET /chat/sync, which catches up a client that was offline. Groups have one owner, any number of admins and \
                members. Messages can reply, mention, carry files, be edited and deleted, and get reactions. Decide in \
                ChatController who may talk to whom. `marlin ts-client` types both: api.chat and \
-               api.sockets.chat.",
+               api.sockets.chat. With `marlin add notifications`, chat/ChatNotices tells members who aren't connected \
+               about new messages and mentions.",
     },
     Capability {
         name: "notifications",
@@ -220,7 +221,8 @@ const CAPABILITIES: &[Capability] = &[
                .queues(queues) to the builder in NotificationsModule). Accounts turn channels off per type, and set \
                quiet hours, a snooze and mutes by key. NotificationsController under /notifications serves the inbox, \
                GET /notifications/live (server-sent events with the unread count) and the settings. Tests record what each \
-               channel would send: notifications.recorded().sent(Announcement.class).",
+               channel would send: notifications.recorded().sent(Announcement.class). In an app with chat, \
+               chat/ChatNotices sends chat.message and chat.mention to members who aren't connected.",
     },
     Capability {
         name: "firebase",
@@ -784,7 +786,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         writes.push((path, merged));
     }
 
-    let (files, lock_note, mail_note) = capability_files(project, name, &build)?;
+    let (files, lock_note, other_note) = capability_files(project, name, &build)?;
     writes.extend(files);
     // Templates fill imports in from several places; a new Java file gets them in order.
     for (path, text) in &mut writes {
@@ -848,7 +850,7 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if let Some(note) = &lock_note {
         text.push_str(&format!("{note}\n"));
     }
-    if let Some(note) = &mail_note {
+    if let Some(note) = &other_note {
         text.push_str(&format!("{note}\n"));
     }
     if let Some(note) = ops_token.as_ref().and_then(OpsDevToken::note) {
@@ -877,11 +879,11 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
 }
 
 /// The files `add` writes for `name` besides the build and config files, with its notes about the
-/// lock or queue it chose and about mail.
+/// lock or queue it chose, and about mail or chat's notifications.
 fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Writes, Option<String>, Option<String>)> {
     let mut writes: Writes = Vec::new();
     let mut lock_note = None;
-    let mut mail_note = None;
+    let mut other_note = None;
     // Security also needs an authenticator in the app, or protected routes would answer 401 to everyone.
     if name == "security" {
         writes.extend(auth_module(project)?);
@@ -922,6 +924,13 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     if name == "notifications" {
         let files = notifications_files(project, &build, &writes)?;
         writes.extend(files);
+    }
+    if name == "chat" || name == "notifications" {
+        let (files, note) = chat_notices_files(project, &writes)?;
+        // The ChatModule that passes ChatNotices replaces the one chat_files wrote.
+        writes.retain(|(p, _)| !files.iter().any(|(f, _)| f == p));
+        writes.extend(files);
+        other_note = note;
     }
     if name == "audit" {
         writes.extend(audit_files(project)?);
@@ -973,7 +982,7 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     if name == "mail" {
         let (files, note) = mail_files(project, build)?;
         writes.extend(files);
-        mail_note = note;
+        other_note = note;
     }
     if name == "ai" {
         writes.extend(module_file(project, "ai/AiModule.java", crate::templates::AI_MODULE, "AiModule", "ai")?);
@@ -987,7 +996,7 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
             writes.push((gitignore, format!("{}\n\n# Files kept by local storage (marlin add storage)\n/storage/\n", text.trim_end())));
         }
     }
-    Ok((writes, lock_note, mail_note))
+    Ok((writes, lock_note, other_note))
 }
 
 /// What `marlin add ops` does about a token for `marlin dev`.
@@ -1753,6 +1762,84 @@ fn chat_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     Ok(writes)
 }
 
+const CHAT_PROVIDER: &str = "static Chat chat(Db db, Sockets sockets, Storage storage, AppEvents events, Config config) {";
+const CHAT_PROVIDER_NOTIFYING: &str =
+    "static Chat chat(Db db, Sockets sockets, Storage storage, AppEvents events, Config config,\n                     Notifications notifications) {";
+const CHAT_BUILT: &str = ".fromConfig(config).build();";
+const CHAT_BUILT_NOTIFYING: &str = ".fromConfig(config)\n            .push(new ChatNotices(notifications)).build();";
+
+/// When the app has chat and notifications, whichever came first: `ChatNotices` with the
+/// `chat.message` and `chat.mention` types next to ChatModule, and ChatModule passing it to
+/// `Chat.builder(...).push(...)` with NotificationsModule in its imports. A ChatModule the app
+/// has changed is left alone, with a note saying what to add.
+fn chat_notices_files(project: &Project, pending: &Writes) -> Result<(Writes, Option<String>)> {
+    let mut writes = Vec::new();
+    let named = |file: &str| pending.iter().rev().find(|(p, _)| p.file_name().is_some_and(|f| f == file)).cloned();
+    let Some((module_path, text)) = named("ChatModule.java")
+        .or_else(|| existing_class(project, "ChatModule").and_then(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t))))
+    else {
+        return Ok((writes, None));
+    };
+    let Some(notifications_fqn) = named("NotificationsModule.java")
+        .and_then(|(_, t)| package_of(&t))
+        .map(|pkg| format!("{pkg}.NotificationsModule"))
+        .or_else(|| existing_class(project, "NotificationsModule").map(|p| class_fqn(&p, "NotificationsModule")))
+    else {
+        return Ok((writes, None));
+    };
+    if text.contains("ChatNotices") {
+        return Ok((writes, None));
+    }
+    let Some(pkg) = package_of(&text) else { return Ok((writes, None)) };
+    let Some(wired) = wire_chat_notices(&text) else {
+        return Ok((writes, Some(format!(
+            "{} has changed, so it doesn't send notifications yet: add a Notifications parameter to its Chat provider and \
+             .push(new ChatNotices(notifications)) to the builder, and NotificationsModule to its imports.",
+            project.relative(&module_path)))));
+    };
+    let wired = crate::generate::register(&wired, "imports", "NotificationsModule", &notifications_fqn, &pkg)?.unwrap_or(wired);
+    let dir = module_path.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let channels = if module_providing(project, "Push.builder(").is_some() { "Channel.PUSH" } else { "{}" };
+    let values = [("basePkg", project.base_package.as_str())];
+    for (class, template) in [
+        ("ChatNotices", crate::templates::CHAT_NOTICES),
+        ("ChatMessageNotice", crate::templates::CHAT_MESSAGE_NOTICE),
+        ("ChatMention", crate::templates::CHAT_MENTION),
+    ] {
+        if existing_class(project, class).is_none() {
+            let source = crate::templates::fill(template, &values).replace("{{pkg}}", &pkg).replace("{{channels}}", channels);
+            writes.push((dir.join(format!("{class}.java")), source));
+        }
+    }
+    writes.push((module_path, crate::generate::sort_imports(&wired)));
+    Ok((writes, None))
+}
+
+/// ChatModule as `marlin add chat` writes it, with ChatNotices passed to the builder.
+fn wire_chat_notices(text: &str) -> Option<String> {
+    if text.matches(CHAT_PROVIDER).count() != 1 || text.matches(CHAT_BUILT).count() != 1 {
+        return None;
+    }
+    let wired = text.replacen(CHAT_PROVIDER, CHAT_PROVIDER_NOTIFYING, 1).replacen(CHAT_BUILT, CHAT_BUILT_NOTIFYING, 1);
+    Some(crate::generate::add_import(&wired, "dev.blackmarlin.notifications.Notifications"))
+}
+
+/// ChatModule without ChatNotices, for `marlin remove notifications`; None when it doesn't pass it
+/// as `marlin add` wrote it.
+fn unwire_chat_notices(text: &str, notifications_fqn: &str) -> Option<String> {
+    if !text.contains(CHAT_PROVIDER_NOTIFYING) || !text.contains(CHAT_BUILT_NOTIFYING) {
+        return None;
+    }
+    let plain = text.replacen(CHAT_PROVIDER_NOTIFYING, CHAT_PROVIDER, 1).replacen(CHAT_BUILT_NOTIFYING, CHAT_BUILT, 1)
+        .replace("import dev.blackmarlin.notifications.Notifications;\n", "");
+    Some(crate::generate::unregister(&plain, "imports", "NotificationsModule", notifications_fqn).unwrap_or(plain))
+}
+
+/// The package a Java source declares.
+fn package_of(text: &str) -> Option<String> {
+    text.lines().find_map(|l| l.trim().strip_prefix("package ").map(|p| p.trim_end_matches(';').trim().to_string()))
+}
+
 fn audit_files(project: &Project) -> Result<Vec<(std::path::PathBuf, String)>> {
     let mut writes = Vec::new();
     migration_once(project, "marlin_audit_log", crate::templates::AUDIT_MIGRATION, &mut writes);
@@ -2274,8 +2361,18 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
         }
     }
     let build_after = updates.iter().find(|(p, _)| *p == build_path).map(|(_, t)| t.clone()).unwrap_or_else(|| build_before.clone());
+    // ChatModule stops passing ChatNotices, so ChatNotices and its types can go too.
+    if name == "notifications" {
+        let chat = find_class(project, "ChatModule").zip(find_class(project, "NotificationsModule"));
+        if let Some((chat_module, notifications_module)) = chat {
+            let text = std::fs::read_to_string(&chat_module).unwrap_or_default();
+            if let Some(plain) = unwire_chat_notices(&text, &class_fqn(&notifications_module, "NotificationsModule")) {
+                updates.push((chat_module, plain));
+            }
+        }
+    }
     let mut record = crate::added::load(project);
-    let plan = removal_plan(project, name, &build_before, &mut record);
+    let plan = removal_plan(project, name, &build_before, &mut record, &updates);
     if updates.is_empty() && plan.delete.is_empty() && plan.edited.is_empty() && plan.used.is_empty() {
         return Ok(Output::new(json!({ "capability": name, "changed": [] }), format!("{name} isn't added; nothing to remove.")));
     }
@@ -2296,7 +2393,7 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             updates.push((app_module.clone(), text));
         }
     }
-    let still_uses = usages(project, name, &build_before, &build_after, &plan);
+    let still_uses = usages(project, name, &build_before, &build_after, &plan, &updates);
     let migrations = kept_migrations(project, name);
 
     if !dry_run {
@@ -2384,7 +2481,8 @@ struct Removal {
     used: Vec<(std::path::PathBuf, std::path::PathBuf)>,
 }
 
-fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::added::Record) -> Removal {
+/// `updates` are files remove changes, as they'll be: a class only they used can go.
+fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::added::Record, updates: &Writes) -> Removal {
     let app_module = project.root_module_file();
     let mut plan = Removal::default();
     let mut seen = std::collections::HashSet::new();
@@ -2414,7 +2512,10 @@ fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::
     let others: Vec<(std::path::PathBuf, String)> = java_files(project)
         .into_iter()
         .filter(|p| *p != app_module)
-        .filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)))
+        .filter_map(|p| match updates.iter().find(|(u, _)| *u == p) {
+            Some((_, text)) => Some((p, text.clone())),
+            None => std::fs::read_to_string(&p).ok().map(|t| (p, t)),
+        })
         .collect();
     loop {
         let staying = |p: &std::path::PathBuf| !plan.delete.contains(p);
@@ -2450,7 +2551,7 @@ pub(crate) fn java_files(project: &Project) -> Vec<std::path::PathBuf> {
 
 /// The lines of code that stays which use a Black Marlin module this removal takes out of the
 /// build: `file`, line number, the line.
-fn usages(project: &Project, name: &str, before: &str, after: &str, plan: &Removal) -> Vec<(String, usize, String)> {
+fn usages(project: &Project, name: &str, before: &str, after: &str, plan: &Removal, updates: &Writes) -> Vec<(String, usize, String)> {
     let tag = format!("// marlin:{name}");
     let packages: Vec<String> = before
         .lines()
@@ -2473,7 +2574,8 @@ fn usages(project: &Project, name: &str, before: &str, after: &str, plan: &Remov
         if plan.delete.contains(&path) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let updated = updates.iter().find(|(p, _)| *p == path).map(|(_, t)| t.clone());
+        let Some(text) = updated.or_else(|| std::fs::read_to_string(&path).ok()) else { continue };
         for (i, line) in text.lines().enumerate() {
             if packages.iter().any(|p| line.contains(p.as_str())) {
                 lines.push((project.relative(&path), i + 1, line.trim().to_string()));
@@ -2948,6 +3050,60 @@ mod tests {
         assert!(read(&project, &format!("{main}/notifications/Announcement.java")).contains("channels = {Channel.PUSH, Channel.EMAIL})"));
         let controller = read(&project, &format!("{main}/notifications/controller/NotificationsController.java"));
         assert!(controller.starts_with("package com.acme.shop.notifications.controller;"), "{controller}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn chat_and_notifications_in_either_order_tell_members_who_arent_connected() {
+        let main = "src/main/java/com/acme/shop";
+        for order in [["chat", "notifications"], ["notifications", "chat"]] {
+            let project = app_in(&format!("chat-notices-{}", order[0]), Some("layer"),
+                "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+            for name in ["websockets", "storage", order[0], order[1]] {
+                super::add(&project, name, false).unwrap();
+            }
+            let module = read(&project, &format!("{main}/chat/ChatModule.java"));
+            assert!(module.contains("AppEvents events, Config config,\n                     Notifications notifications) {")
+                && module.contains(".fromConfig(config)\n            .push(new ChatNotices(notifications)).build();")
+                && module.contains("import dev.blackmarlin.notifications.Notifications;")
+                && module.contains("import com.acme.shop.notifications.NotificationsModule;")
+                && module.contains("imports = {DatabaseModule.class, StorageModule.class, NotificationsModule.class}"),
+                "{order:?}: {module}");
+            let notices = read(&project, &format!("{main}/chat/ChatNotices.java"));
+            assert!(notices.starts_with("package com.acme.shop.chat;") && notices.contains("implements ChatPush"), "{notices}");
+            let message = read(&project, &format!("{main}/chat/ChatMessageNotice.java"));
+            assert!(message.contains("@Notification(type = \"chat.message\"") && message.contains("channels = {})"), "{message}");
+            assert!(read(&project, &format!("{main}/chat/ChatMention.java")).contains("type = \"chat.mention\""));
+
+            // Adding either again changes nothing.
+            let again = super::add(&project, order[1], false).unwrap();
+            assert!(!again.text.contains("ChatModule.java"), "{}", again.text);
+
+            let out = super::remove(&project, "notifications", false).unwrap();
+            let module = read(&project, &format!("{main}/chat/ChatModule.java"));
+            assert!(module.contains("AppEvents events, Config config) {") && module.contains(".fromConfig(config).build();")
+                && !module.contains("otifications"), "{}\n{module}", out.text);
+            for class in ["ChatNotices", "ChatMessageNotice", "ChatMention"] {
+                assert!(!project.root.join(format!("{main}/chat/{class}.java")).exists(), "{class}: {}", out.text);
+            }
+            assert!(!out.text.contains("still uses"), "{}", out.text);
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
+
+        // A ChatModule the app has changed is left alone, with a note.
+        let project = app_in("chat-notices-edited", Some("layer"),
+            "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+        for name in ["websockets", "storage", "chat"] {
+            super::add(&project, name, false).unwrap();
+        }
+        let path = project.root.join(format!("{main}/chat/ChatModule.java"));
+        let edited = read(&project, &format!("{main}/chat/ChatModule.java")).replace(".fromConfig(config).build();",
+            ".fromConfig(config).filter(Filters::check).build();");
+        std::fs::write(&path, &edited).unwrap();
+        let out = super::add(&project, "notifications", false).unwrap();
+        assert_eq!(read(&project, &format!("{main}/chat/ChatModule.java")), edited);
+        assert!(out.text.contains("has changed, so it doesn't send notifications yet: add a Notifications parameter"), "{}", out.text);
+        assert!(!project.root.join(format!("{main}/chat/ChatNotices.java")).exists());
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 

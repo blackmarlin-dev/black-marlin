@@ -2046,13 +2046,62 @@ step "marlin add notifications: an announcement in the inbox and read, sent by e
     || { echo "error: marlin add notifications didn't follow the layer layout (notifications/controller/)" >&2; exit 1; }
   grep -q "record-only: true" src/main/resources/application-test.yml \
     || { echo "error: marlin add notifications didn't record notifications in tests" >&2; exit 1; }
+  # The app has chat, so members who aren't connected hear about new messages.
+  grep -q ".push(new ChatNotices(notifications))" src/main/java/com/example/agentapi/chat/ChatModule.java \
+    && [ -f src/main/java/com/example/agentapi/chat/ChatMessageNotice.java ] \
+    && [ -f src/main/java/com/example/agentapi/chat/ChatMention.java ] \
+    || { echo "error: marlin add notifications didn't pass ChatNotices to chat:" >&2; \
+         cat src/main/java/com/example/agentapi/chat/ChatModule.java >&2; exit 1; }
+  mkdir -p src/test/java/com/example/agentapi/chat
+  cat > src/test/java/com/example/agentapi/chat/ChatNoticesTest.java <<'JAVA'
+package com.example.agentapi.chat;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.example.agentapi.AppModule;
+import dev.blackmarlin.chat.Conversation;
+import dev.blackmarlin.notifications.Inbox;
+import dev.blackmarlin.testing.MarlinTest;
+import dev.blackmarlin.testing.TestClient;
+import dev.blackmarlin.testing.TestUser;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+@MarlinTest(AppModule.class)
+class ChatNoticesTest {
+
+    @Test
+    void aMemberWhoIsntConnectedFindsTheMessagesInOneNotification(TestClient client) {
+        var ada = TestUser.of("ada-" + UUID.randomUUID());
+        var bob = TestUser.of("bob-" + UUID.randomUUID());
+        var id = client.as(ada).post("/chat/conversations/direct", Map.of("with", bob.subject()))
+            .json(Conversation.class).id();
+        for (var text : List.of("Lunch?", "At 1?")) {
+            var sent = client.as(ada).post("/chat/conversations/" + id + "/messages", Map.of("clientId", text, "text", text));
+            assertEquals(201, sent.status(), sent.body());
+        }
+        var inbox = client.as(bob).get("/notifications").json(Inbox.class);
+        assertEquals(1, inbox.unread(), inbox.toString());
+        var item = inbox.items().getFirst();
+        assertEquals("chat.message", item.type());
+        assertEquals("chat:" + id, item.key());
+        assertEquals(2, item.count());
+        assertEquals("2 new messages", item.body());
+    }
+}
+JAVA
   ./gradlew --quiet build
   grep -q 'testcase name="aNotificationIsInTheInboxUntilRead' build/test-results/test/*NotificationsControllerTest*.xml \
     || { echo "error: the generated NotificationsControllerTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="aMemberWhoIsntConnectedFindsTheMessagesInOneNotification' build/test-results/test/*ChatNoticesTest*.xml \
+    || { echo "error: ChatNoticesTest didn't run" >&2; exit 1; }
   "$marlin" routes | has "/notifications/preferences" \
     || { echo "error: marlin routes doesn't list the notifications routes" >&2; exit 1; }
-  grep -q '"notifications": \[{"type":"announcement"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
-    || { echo "error: the metadata doesn't list the announcement type" >&2; exit 1; }
+  grep -q '{"type":"announcement"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
+    && grep -q '{"type":"chat.message"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
+    || { echo "error: the metadata doesn't list the announcement and chat.message types" >&2; exit 1; }
 )
 
 step "marlin add redis: shared stores, tested against Redis in Docker"
