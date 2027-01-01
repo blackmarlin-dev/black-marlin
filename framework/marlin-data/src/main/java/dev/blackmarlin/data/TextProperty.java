@@ -35,6 +35,11 @@ public class TextProperty<E> extends Property<E, String> {
         return compare("like", Repositories.like(part, true, true));
     }
 
+    /** Contains {@code part}, taken literally and ignoring case, such as for a search box. */
+    public Condition<E> containsIgnoreCase(String part) {
+        return Condition.of(List.of("lower(", col(), ") like lower(?)"), List.of(Repositories.like(part, true, true)));
+    }
+
     /** Equal, ignoring case. */
     public Condition<E> eqIgnoreCase(String value) {
         if (value == null) {

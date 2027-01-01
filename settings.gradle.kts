@@ -29,6 +29,7 @@ include(
     "framework:marlin-flyway",
     "framework:marlin-security",
     "framework:marlin-access",
+    "framework:marlin-admin",
     "framework:marlin-accounts",
     "framework:marlin-devices",
     "framework:marlin-otp",

@@ -48,8 +48,16 @@ public final class MaskSerializer extends ValueSerializer<Object> {
     }
 
     static String mask(String value, Mask mask) {
-        return switch (mask.style()) {
-            case FULL -> keep(value, mask.keepFirst(), mask.keepLast());
+        return mask(value, mask.style(), mask.keepFirst(), mask.keepLast());
+    }
+
+    /**
+     * {@code value} as {@code @Mask(style = style, keepFirst = ..., keepLast = ...)} shows it, for
+     * code that writes values out itself, such as the admin screens (ADR 0098).
+     */
+    public static String mask(String value, Mask.Style style, int keepFirst, int keepLast) {
+        return switch (style) {
+            case FULL -> keep(value, keepFirst, keepLast);
             case EMAIL -> {
                 int at = value.lastIndexOf('@');
                 yield at <= 0 ? STARS : value.charAt(0) + STARS + value.substring(at);

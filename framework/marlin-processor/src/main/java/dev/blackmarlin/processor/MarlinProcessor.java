@@ -353,6 +353,7 @@ public final class MarlinProcessor extends AbstractProcessor {
     private static final String ERRORS_MARK = "\u0000errors:";
 
     private RepositoryGenerator repositories;
+    private AdminClasses admins;
     private MongoRepositoryGenerator mongoRepositories;
     private MongoMigrationProcessor mongoMigrations;
     private final Set<String> listedRepositories = new HashSet<>();
@@ -724,6 +725,13 @@ public final class MarlinProcessor extends AbstractProcessor {
         return clients;
     }
 
+    private AdminClasses admins() {
+        if (admins == null) {
+            admins = new AdminClasses(processingEnv);
+        }
+        return admins;
+    }
+
     private RepositoryGenerator repositories() {
         if (repositories == null) {
             repositories = new RepositoryGenerator(processingEnv);
@@ -992,6 +1000,12 @@ public final class MarlinProcessor extends AbstractProcessor {
                 }
             }
         }
+        TypeElement adminAnnotation = processingEnv.getElementUtils().getTypeElement(AdminClasses.ADMIN);
+        if (adminAnnotation != null) {
+            for (Element element : round.getElementsAnnotatedWith(adminAnnotation)) {
+                seenControllers.put(qualified(element), element);
+            }
+        }
         TypeElement socketAnnotation = processingEnv.getElementUtils().getTypeElement(SocketClasses.SOCKET);
         if (socketAnnotation != null) {
             for (Element element : round.getElementsAnnotatedWith(socketAnnotation)) {
@@ -1249,6 +1263,8 @@ public final class MarlinProcessor extends AbstractProcessor {
                             ? " is a @GrpcService but no @Module lists it in controllers, so its rpcs won't be served."
                             : SocketClasses.isSocket(element)
                             ? " is a @Socket but no @Module lists it in controllers, so clients can't connect to it."
+                            : AdminClasses.isAdmin(element)
+                            ? " is @Admin but no @Module lists it in controllers, so staff won't see its screen."
                             : " is a @Controller but no @Module lists it in controllers, so its routes won't be served."),
                         RoundElements.current(processingEnv, element));
                 }
@@ -1616,6 +1632,15 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             Map<String, Node> controllerNodes = new LinkedHashMap<>();
             for (TypeElement controller : controllers) {
+                if (AdminClasses.isAdmin(controller)) {
+                    // A description the processor reads, not an instance: nothing to construct.
+                    if (annotation(controller, A + "Controller") != null || GrpcServices.isService(controller)
+                        || SocketClasses.isSocket(controller)) {
+                        fail(controller, controller.getSimpleName() + " is @Admin and also serves requests of its own."
+                            + " Describe the admin screen in a class of its own, listed in controllers.");
+                    }
+                    continue;
+                }
                 boolean isGrpc = GrpcServices.isService(controller);
                 boolean isSocket = SocketClasses.isSocket(controller);
                 if (isSocket && (isGrpc || annotation(controller, A + "Controller") != null)) {
@@ -1720,6 +1745,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                 Node node = controllerNodes.get(controller.getQualifiedName().toString());
                 if (node != null) {
                     routes(controller, node, provided, external, routeCode);
+                }
+            }
+            for (TypeElement controller : controllers) {
+                if (AdminClasses.isAdmin(controller)) {
+                    adminCode(controller, provided, external, routeCode);
                 }
             }
             List<String> jobCode = new ArrayList<>();
@@ -1999,6 +2029,11 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         private Node classNode(TypeElement type, Set<String> usedVars, String list) {
             String name = type.getQualifiedName().toString();
+            if (AdminClasses.isAdmin(type)) {
+                fail(module, type.getSimpleName() + " is @Admin, so it goes in controllers, not " + list + ".");
+                broken.add(name);
+                return null;
+            }
             if (ConfigRecordGenerator.applies(type)) {
                 fail(module, type.getSimpleName() + " is a @Config record: it's read from config wherever a constructor asks for it,"
                     + " so it isn't a provider. Remove it from " + list + ", or move it to config to scope it to "
@@ -2828,6 +2863,103 @@ public final class MarlinProcessor extends AbstractProcessor {
                 + ",\"rpcs\":[" + String.join(",", rpcJson) + "]}");
             return "        dev.blackmarlin.grpc.GrpcServices.of(" + containerVar + ").service(" + grpcClass + ".getServiceDescriptor(), " + q(source)
                 + (calls.isEmpty() ? "" : ",\n" + String.join(",\n", calls)) + ");";
+        }
+
+        /**
+         * The wiring of an {@code @Admin} class (ADR 0098): its screen, built from the entity's
+         * repository, and the screen's list and detail routes behind the class's access rule.
+         */
+        private void adminCode(TypeElement admin, Map<String, Node> provided, Set<String> external, List<String> code) {
+            String name = admin.getSimpleName().toString();
+            TypeElement entity = admins().entity(admin);
+            if (entity == null) {
+                fail(admin, "@Admin(entity = ...) on " + name + " isn't a record. Name the record a repository reads, such as"
+                    + " @Admin(entity = Order.class).");
+                return;
+            }
+            // Modules carry no access rule (ADR 0034), so each admin class says who may open it.
+            Access access = accessOn(admin);
+            if (access == INVALID) {
+                return;
+            }
+            if (access == null) {
+                fail(admin, name + " doesn't say which staff may open it, and admin screens are denied by default. Add"
+                    + " @Roles(\"admin\") or @Permission(...) to " + name + ".");
+                return;
+            }
+            if (access.isPublic()) {
+                fail(admin, name + " is @Public, but it shows stored rows, so staff must sign in. Replace @Public with"
+                    + " @Roles(\"admin\") or @Permission(...).");
+                return;
+            }
+            if (!access.rules().isEmpty()) {
+                fail(admin, "@Permission(rule = ...) on " + name + " needs a route's parameters, and an admin screen has"
+                    + " none to give it. Name roles or permissions instead, such as @Permission(\"orders.read\").");
+                return;
+            }
+            AnnotationMirror secondFactor = annotation(admin, A + "SecondFactor");
+            if (secondFactor != null) {
+                String within = string(secondFactor, "within").strip();
+                java.time.Duration parsed = null;
+                try {
+                    parsed = within.isEmpty() ? java.time.Duration.ofSeconds(1) : java.time.Duration.parse(within);
+                } catch (java.time.format.DateTimeParseException e) {
+                    // reported below
+                }
+                if (parsed == null || parsed.isNegative() || parsed.isZero() || parsed.toNanos() % 1_000_000_000L != 0) {
+                    fail(admin, "@SecondFactor(within = " + q(within) + ") on " + name + " isn't a positive ISO-8601"
+                        + " duration in whole seconds. Use one such as \"PT10M\" (10 minutes), or leave it out for any time.");
+                    return;
+                }
+                access = access.withSecondFactor(within);
+            }
+
+            String entityName = entity.getQualifiedName().toString();
+            String repository = null;
+            TypeElement repositoryType = null;
+            List<String> reachable = new ArrayList<>(provided.keySet());
+            external.stream().sorted().forEach(reachable::add);
+            for (String type : reachable) {
+                TypeElement candidate = processingEnv.getElementUtils().getTypeElement(type);
+                if (candidate != null && RepositoryGenerator.applies(candidate)) {
+                    TypeElement of = repositories().entityOf(candidate);
+                    if (of != null && of.getQualifiedName().contentEquals(entityName)) {
+                        repositoryType = candidate;
+                        repository = provided.containsKey(type) ? provided.get(type).var()
+                            : containerVar + ".get(" + type + ".class)";
+                        break;
+                    }
+                }
+            }
+            if (repositoryType == null) {
+                fail(admin, name + " shows " + entity.getSimpleName() + ", but " + module.getSimpleName() + " has no"
+                    + " repository of " + entity.getSimpleName() + " to read it through. Add its @Repository to "
+                    + module.getSimpleName() + "'s providers, or import the module that exports it.");
+                return;
+            }
+            if (broken.contains(repositoryType.getQualifiedName().toString())
+                || repositories().ensure(repositoryType, this::fail).isEmpty()) {
+                return;   // the repository's own errors are already reported
+            }
+            var view = repositories().adminEntity(entity);
+            if (view.isEmpty()) {
+                return;
+            }
+            AdminClasses.Screen screen = admins().screen(admin, entity, view.get(), this::fail);
+            if (screen == null) {
+                return;
+            }
+            String local = uniqueVar(Character.toLowerCase(name.charAt(0)) + name.substring(1) + "Screen", usedVars,
+                packageRoots);
+            String path = "/admin/api/" + screen.name();
+            String source = admin.getQualifiedName().toString();
+            code.add("        // GET " + path + " and " + path + "/{id} -> " + name + " (" + access.summary() + ")\n"
+                + "        var " + local + " = " + AdminClasses.SCREENS + ".of(" + appVar + ").add(" + screen.factory() + ".of("
+                + repository + "),\n            " + appVar + ".access(" + access.ruleExpression() + "));\n"
+                + "        " + appVar + ".route(HttpMethod.GET, " + q(path) + ", java.util.List.of(" + local + ".access()), "
+                + local + "::list, " + q(source + "#list") + ");\n"
+                + "        " + appVar + ".route(HttpMethod.GET, " + q(path + "/{id}") + ", java.util.List.of(" + local
+                + ".access()), " + local + "::detail, " + q(source + "#detail") + ");\n");
         }
 
         /**
