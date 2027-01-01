@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::output::Output;
 use crate::project::Project;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Status {
     Ok,
     Warn,
@@ -97,14 +97,10 @@ pub fn run(project: &Project) -> Result<Output> {
         add("root module", Status::Warn, format!("No AppModule.java in {}; generators fall back to the nearest module.", project.base_package));
     }
 
-    let env_tracked = Command::new("git")
-        .args(["ls-files", "--error-unmatch", ".env"])
-        .current_dir(&project.root)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if env_tracked {
-        add(".env", Status::Fail, ".env is tracked by git and may leak secrets. Run `git rm --cached .env` and keep it in .gitignore.".into());
+    let tracked_env = tracked_env_files(&project.root);
+    if !tracked_env.is_empty() {
+        let (status, detail) = tracked_env_check(&tracked_env);
+        add(".env", status, detail);
     } else if project.root.join(".env.example").is_file() {
         add(".env", Status::Ok, ".env not tracked; .env.example present".into());
     } else {
@@ -234,6 +230,56 @@ fn old_encryption_name(resources: &std::path::Path) -> Option<String> {
     })
 }
 
+/// The `.env` check for tracked env files: a failure with the exact remove commands.
+fn tracked_env_check(tracked: &[String]) -> (Status, String) {
+    let files = tracked.join(", ");
+    let commands = tracked
+        .iter()
+        .map(|f| format!("git rm --cached -- {}", shell_quote(f)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let (keep, secrets) = if tracked.len() == 1 {
+        ("keep it", "the secrets it held")
+    } else {
+        ("keep them", "the secrets they held")
+    };
+    (
+        Status::Fail,
+        format!("{files} tracked by git and may leak secrets. Run `{commands}` and {keep} in .gitignore, then rotate {secrets}."),
+    )
+}
+
+/// Quote a path for a POSIX shell, so a name with spaces or shell syntax is safe to copy.
+fn shell_quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+/// `.env` files in the git index: `.env` and `.env.*` except `.env.example`.
+fn tracked_env_files(root: &std::path::Path) -> Vec<String> {
+    let Ok(output) = Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let mut files: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            let name = s.rsplit('/').next().unwrap_or(s);
+            name == ".env" || (name.starts_with(".env.") && name != ".env.example")
+        })
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
 /// Push through FCM needs credentials (ADR 0063): a warning when the app builds a `Push` and `.env`
 /// sets no `FIREBASE_CREDENTIALS`. Only whether it's set is read, never its value.
 fn push_without_credentials(root: &std::path::Path, build: &str) -> Option<String> {
@@ -262,6 +308,42 @@ fn java_contains(dir: &std::path::Path, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_env_files_are_found_but_env_example_is_allowed() {
+        let root = std::env::temp_dir().join(format!("marlin-doctor-env-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let git = |args: &[&str]| {
+            assert!(Command::new("git").args(args).current_dir(&root).output().unwrap().status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join(".env.example"), "APP_KEY=\n").unwrap();
+        std::fs::write(root.join(".env.local"), "APP_KEY=secret\n").unwrap();
+        std::fs::write(root.join("config/.env.prod"), "APP_KEY=secret\n").unwrap();
+        git(&["add", "-f", ".env.example", ".env.local", "config/.env.prod"]);
+        assert_eq!(tracked_env_files(&root), vec![".env.local", "config/.env.prod"]);
+        std::fs::write(root.join(".env"), "APP_KEY=secret\n").unwrap();
+        git(&["add", "-f", ".env"]);
+        assert_eq!(tracked_env_files(&root), vec![".env", ".env.local", "config/.env.prod"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tracked_env_check_fails_and_quotes_each_path() {
+        let (status, detail) = tracked_env_check(&[".env".into(), ".env.x'; rm -rf ~ #".into()]);
+        assert_eq!(status, Status::Fail);
+        assert!(
+            detail.contains("Run `git rm --cached -- '.env'; git rm --cached -- '.env.x'\\''; rm -rf ~ #'`"),
+            "{detail}"
+        );
+        assert!(detail.contains("keep them in .gitignore"), "{detail}");
+        assert!(detail.contains("the secrets they held"), "{detail}");
+        let (status, detail) = tracked_env_check(&[".env.local".into()]);
+        assert_eq!(status, Status::Fail);
+        assert!(detail.contains("git rm --cached -- '.env.local'"), "{detail}");
+        assert!(detail.contains("keep it in .gitignore"), "{detail}");
+        assert!(detail.contains("the secrets it held"), "{detail}");
+    }
 
     #[test]
     fn push_without_credentials_is_a_warning_until_env_sets_them() {
