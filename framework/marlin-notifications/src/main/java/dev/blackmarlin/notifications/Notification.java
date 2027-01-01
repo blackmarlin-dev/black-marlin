@@ -26,7 +26,7 @@ import java.lang.annotation.Target;
  * }</pre>
  *
  * <p>Every notification is kept in the account's inbox; {@code channels} says where else it goes
- * unless the account turns a channel off.
+ * unless the account turns a channel off, and {@code frequency} how often accounts may get it.
  */
 @Retention(RetentionPolicy.CLASS)
 @Target(ElementType.TYPE)
@@ -44,8 +44,15 @@ public @interface Notification {
     /** Whether accounts may not turn it off, such as a security alert. */
     boolean required() default false;
 
-    /** Whether it's sent during the account's quiet hours and snooze too. */
+    /** Whether it's sent during the account's quiet hours, snooze and caps too. */
     boolean urgent() default false;
+
+    /**
+     * How often accounts may get it on each channel; the first is the default. The settings screen
+     * offers these, such as {@code {INSTANT, DAILY}} for comments; an urgent type starts with
+     * {@code INSTANT}.
+     */
+    Frequency[] frequency() default {Frequency.INSTANT, Frequency.DAILY};
 
     /**
      * A template (ADR 0022) for the email's HTML instead of {@link Notifiable#content}, such as

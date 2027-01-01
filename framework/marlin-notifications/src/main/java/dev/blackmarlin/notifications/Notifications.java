@@ -7,16 +7,24 @@ import dev.blackmarlin.core.http.HttpStatusException;
 import dev.blackmarlin.core.json.Json;
 import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Ids;
+import dev.blackmarlin.notifications.NotificationStore.Choice;
+import dev.blackmarlin.notifications.NotificationStore.Due;
+import dev.blackmarlin.notifications.NotificationStore.DueDigest;
+import dev.blackmarlin.notifications.NotificationStore.Gathered;
 import dev.blackmarlin.notifications.NotificationStore.Settings;
 import dev.blackmarlin.notifications.NotificationStore.Stored;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.DateTimeException;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
@@ -27,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -45,12 +54,13 @@ import java.util.function.Function;
  * <p>{@code notify} stores the notification in the caller's transaction and returns. Each channel
  * is sent after the commit, on the queue when the builder has one, so a rolled-back order sends
  * nothing and a slow provider never holds up a request. When it's sent, the account's settings
- * decide: a channel turned off for the type or a muted key skips it, and quiet hours or a snooze
- * hold it until they end, unless the type is urgent.
+ * decide: a channel turned off for the type or a muted key skips it; quiet hours, a snooze, a cap
+ * or a chosen frequency gather it into a digest, unless the type is urgent.
  *
- * <p>The inbox keeps every notification. An account's open apps get {@code notification.new} and
- * {@code notification.read} on the server-sent events stream {@link #live} subscribes, with the
- * unread count for a badge.
+ * <p>A newer unread notification with the same key replaces the last in the inbox, standing for
+ * both, and {@link #withdraw} takes notifications back by key. An account's open apps get
+ * {@code notification.new} and {@code notification.read} on the server-sent events stream
+ * {@link #live} subscribes, with the unread count for a badge, which each push carries too.
  */
 public final class Notifications {
 
@@ -61,8 +71,10 @@ public final class Notifications {
     private static final int PAGE = 20;
     private static final int PAGE_MAX = 100;
     private static final Duration SNOOZE_MAX = Duration.ofDays(30);
-    private static final List<String> BEFORE_DELIVERED = List.of("SENT");
-    private static final List<String> BEFORE_READ = List.of("SENT", "DELIVERED");
+    private static final LocalTime DIGEST_AT = LocalTime.of(8, 0);
+    private static final DayOfWeek DIGEST_DAY = DayOfWeek.MONDAY;
+    private static final List<DeliveryState> BEFORE_DELIVERED = List.of(DeliveryState.SENT);
+    private static final List<DeliveryState> BEFORE_READ = List.of(DeliveryState.SENT, DeliveryState.DELIVERED);
 
     private final Db db;
     private final NotificationStore store;
@@ -71,6 +83,8 @@ public final class Notifications {
     private final Map<String, NotificationType> byName = new LinkedHashMap<>();
     private final Map<Channel, NotificationChannel> channels = new EnumMap<>(Channel.class);
     private final Function<String, Locale> locales;
+    private final Function<Digest, Content> digests;
+    private final int ratePerHour;
     private final EventChannels live;
     private final TestNotifications recorded;
     private final NotificationQueue queue;
@@ -81,6 +95,8 @@ public final class Notifications {
         this.store = new NotificationStore(builder.db);
         this.clock = builder.clock;
         this.locales = builder.locales;
+        this.digests = builder.digests;
+        this.ratePerHour = builder.ratePerHour;
         this.live = builder.live;
         this.recorded = builder.recordOnly ? new TestNotifications() : null;
         List<NotificationType> types = builder.types != null ? builder.types : discovered();
@@ -98,7 +114,7 @@ public final class Notifications {
             channels.put(Channel.EMAIL, recorded.channel(Channel.EMAIL));
         } else {
             if (builder.push != null) {
-                channels.put(Channel.PUSH, new PushChannel(builder.push));
+                channels.put(Channel.PUSH, new PushChannel(builder.push, builder.clock));
             }
             if (builder.mailer != null) {
                 channels.put(Channel.EMAIL, new EmailChannel(builder.mailer, builder.emails));
@@ -138,6 +154,10 @@ public final class Notifications {
         };
     }
 
+    Instant now() {
+        return clock.instant();
+    }
+
     // Sending
 
     /** Sends {@code notification} to {@code account} with its type's defaults, and returns its id. */
@@ -147,7 +167,8 @@ public final class Notifications {
 
     /**
      * Stores {@code notification} in {@code account}'s inbox, in the caller's transaction, and
-     * sends it on each of its type's channels after the commit.
+     * sends it on each of its type's channels after the commit. With a key, it replaces the
+     * account's unread notification with that key, and stands for both.
      *
      * @return the notification's id
      * @throws IllegalArgumentException when the record isn't a {@link Notification} type
@@ -155,29 +176,56 @@ public final class Notifications {
     public UUID notify(String account, Notifiable notification, Delivery delivery) {
         Objects.requireNonNull(account, "notify needs the account to send to");
         Objects.requireNonNull(notification, "notify needs a notification");
+        Delivery how = delivery == null ? Delivery.defaults() : delivery;
         NotificationType type = typeOf(notification);
-        Content content = Objects.requireNonNull(notification.content(locales.apply(account)),
-            () -> notification.getClass().getSimpleName() + ".content(...) returned null; return Content.of(\"...\").");
+        Locale locale = locales.apply(account);
         UUID id = Ids.uuidV7();
-        String key = delivery == null ? null : delivery.key();
+        String key = how.key();
+        Instant now = clock.instant();
+        Instant expiresAt = how.ttl() == null ? null : now.plus(how.ttl());
+        Instant sendAt = how.delay() == null || how.delay().isZero() ? null : now.plus(how.delay());
         db.inTransaction(() -> {
-            store.insert(new Stored(id, account, type.type(), key, content, null, clock.instant(), null), notification);
-            db.afterCommit(() -> {
-                if (recorded != null) {
-                    recorded.kept(id, account, type, key, content, notification);
+            int count = 1;
+            UUID replaces = null;
+            if (key != null) {
+                store.lock(account + ":" + key);
+                Optional<Stored> last = store.unreadWithKey(account, key);
+                if (last.isPresent()) {
+                    count = last.get().count() + 1;
+                    replaces = last.get().id();
                 }
-                publish(account, "notification.new", Map.of("item", item(new Stored(id, account, type.type(), key, content,
-                    Json.write(notification), clock.instant(), null)), "unread", store.unread(account)));
+            }
+            int total = count;
+            Content content = Objects.requireNonNull(notification.content(locale, total),
+                () -> notification.getClass().getSimpleName() + ".content(...) returned null; return Content.of(\"...\").");
+            Stored stored = new Stored(id, account, type.type(), key, content, Json.write(notification), total, now, null, null, null,
+                expiresAt);
+            store.insert(stored, notification);
+            if (replaces != null) {
+                store.replace(account, key, id);
+            }
+            store.delivery(deliveryId(id, Channel.IN_APP), stored, Channel.IN_APP, DeliveryState.SENT, null, null, null, false, now);
+            UUID replaced = replaces;
+            db.afterCommit(() -> {
+                long unread = store.unread(account);
+                if (recorded != null) {
+                    recorded.kept(id, account, type, key, content, notification, total, unread);
+                }
+                Map<String, Object> event = new LinkedHashMap<>();
+                event.put("item", item(stored));
+                event.put("replaces", replaced);
+                event.put("unread", unread);
+                publish(account, "notification.new", event);
             });
             for (Channel channel : type.channels()) {
                 if (channel == Channel.IN_APP) {
                     continue;
                 }
-                if (queue != null) {
-                    queue.add(id, channel, null);
-                } else {
-                    db.afterCommit(() -> later(id, channel, null));
+                if (sendAt != null) {
+                    record(deliveryId(id, channel), stored, channel, DeliveryState.QUEUED, "delayed until " + sendAt, null, sendAt,
+                        false, now);
                 }
+                schedule(id, channel, sendAt);
             }
             return null;
         });
@@ -200,6 +248,68 @@ public final class Notifications {
     }
 
     /**
+     * Withdraws {@code account}'s notifications with {@code key}, such as a conversation read on
+     * another device: they're read in the inbox, what's still waiting to send is skipped, and a
+     * silent push clears them from the account's devices.
+     *
+     * @return how many were withdrawn
+     */
+    public int withdraw(String account, String key) {
+        Objects.requireNonNull(key, "withdraw needs the key the notifications were sent with");
+        Instant now = clock.instant();
+        return db.inTransaction(() -> {
+            List<UUID> ids = store.withdraw(account, key, now);
+            if (!ids.isEmpty()) {
+                boolean pushed = store.pushed(ids);
+                db.afterCommit(() -> {
+                    long unread = store.unread(account);
+                    publish(account, "notification.read", readEvent(null, key, ids, unread));
+                    if (pushed) {
+                        clear(new Withdrawal(account, key, List.of(), unread));
+                    }
+                });
+            }
+            return ids.size();
+        });
+    }
+
+    /**
+     * Sends what's due at the clock's time: deliveries whose delay is over, and digests. The queue,
+     * or a timer without one, does this on time; tests call it after moving the clock, since
+     * {@code record-only} schedules nothing. Returns how many deliveries and digests it ran.
+     */
+    public int sendDue() {
+        Instant now = clock.instant();
+        int ran = 0;
+        for (Due due : store.dueDelayed(now)) {
+            try {
+                deliver(due.notification(), due.channel());
+            } catch (NotificationChannel.Failed e) {
+                LOG.log(System.Logger.Level.WARNING, "Couldn't send notification " + due.notification() + " on " + due.channel() + ": "
+                    + e.getMessage());
+            }
+            ran++;
+        }
+        for (DueDigest due : store.dueDigests(now)) {
+            try {
+                sendDigest(due.account(), due.channel());
+            } catch (NotificationChannel.Failed e) {
+                LOG.log(System.Logger.Level.WARNING, "Couldn't send a digest on " + due.channel() + ": " + e.getMessage());
+            }
+            ran++;
+        }
+        return ran;
+    }
+
+    /** Where one delivery stands, or why it shouldn't go. */
+    private record Verdict(DeliveryState state, String reason) {
+    }
+
+    /** Sends later, in a digest at {@code until}. */
+    private record Gather(Instant until, String reason) {
+    }
+
+    /**
      * Sends one stored notification on one channel, as the account's settings allow. The queue's
      * worker calls it; a retryable failure is thrown, so the queue tries again.
      */
@@ -208,52 +318,218 @@ public final class Notifications {
         if (n == null) {
             return;
         }
-        UUID delivery = UUID.nameUUIDFromBytes((id + ":" + channel).getBytes(StandardCharsets.UTF_8));
+        UUID delivery = deliveryId(id, channel);
         Instant now = clock.instant();
         NotificationType type = byName.get(n.type());
-        String skip = type == null ? "the app no longer has type " + n.type()
-            : !enabled(n.account(), type, channel, null) ? "turned off for " + type.type()
-            : n.key() != null && !type.required() && store.muted(n.account(), n.key(), now) ? "muted: " + n.key()
-            : n.readAt() != null ? "read already"
-            : !channels.containsKey(channel) ? channel + " isn't set up. " + setUp(channel)
-            : null;
-        if (skip != null) {
-            record(delivery, n, channel, "SKIPPED", skip, null, now);
+        Verdict verdict = check(n, type, channel, now, true);
+        if (verdict != null) {
+            record(delivery, n, channel, verdict.state(), verdict.reason(), null, null, false, now);
             return;
         }
         if (!type.urgent()) {
-            Hold hold = held(n.account(), channel, now);
-            if (hold != null) {
-                record(delivery, n, channel, "QUEUED", hold.reason(), null, now);
-                if (queue != null) {
-                    queue.add(id, channel, hold.until());
-                } else {
-                    later(id, channel, hold.until());
-                }
+            Gather gather = gather(n, type, channel, now);
+            if (gather != null) {
+                record(delivery, n, channel, DeliveryState.QUEUED, gather.reason(), null, gather.until(), true, now);
+                scheduleDigest(n.account(), channel, gather.until());
                 return;
             }
         }
+        transmit(channel, single(n, type, store.unread(n.account())), List.of(new Gathered(delivery, n)), null);
+    }
+
+    /** Why {@code n} shouldn't go on {@code channel} now, or null when it should. */
+    private Verdict check(Stored n, NotificationType type, Channel channel, Instant now, boolean rateLimited) {
+        String account = n.account();
+        if (type == null) {
+            return skipped("the app no longer has type " + n.type());
+        }
+        if (n.withdrawnAt() != null) {
+            return skipped("withdrawn");
+        }
+        if (n.replacedBy() != null) {
+            return skipped("replaced by a newer notification with key " + n.key());
+        }
+        if (n.readAt() != null) {
+            return skipped("read already");
+        }
+        if (n.expiresAt() != null && !now.isBefore(n.expiresAt())) {
+            return new Verdict(DeliveryState.EXPIRED, "its time to live ended at " + n.expiresAt());
+        }
+        Choice choice = choice(account, type, channel);
+        if (!enabled(type, channel, choice)) {
+            return skipped("turned off for " + type.type());
+        }
+        if (n.key() != null && !type.required() && store.muted(account, n.key(), now)) {
+            return skipped("muted: " + n.key());
+        }
+        if (!channels.containsKey(channel)) {
+            return skipped(channel + " isn't set up. " + setUp(channel));
+        }
+        Optional<String> bounced = store.bounced(account, channel);
+        if (bounced.isPresent()) {
+            return skipped("the account's " + channel + " address bounced at " + bounced.get() + ". Fix it, then call"
+                + " notifications.clearBounce(account, Channel." + channel + ").");
+        }
+        if (rateLimited && ratePerHour > 0
+                && store.sentOfType(account, type.type(), channel, now.minus(Duration.ofHours(1))) >= ratePerHour) {
+            return skipped("over the rate limit of " + ratePerHour + " an hour for " + type.type() + " on " + channel
+                + " (marlin.notifications.rate.per-hour)");
+        }
+        return null;
+    }
+
+    private static Verdict skipped(String reason) {
+        return new Verdict(DeliveryState.SKIPPED, reason);
+    }
+
+    /** When {@code n} waits for a digest: held by a snooze or quiet hours, a chosen frequency, or a cap. */
+    private Gather gather(Stored n, NotificationType type, Channel channel, Instant now) {
+        String account = n.account();
+        Settings settings = store.settings(account);
+        Gather hold = held(account, channel, now, settings);
+        if (hold != null) {
+            return hold;
+        }
+        Frequency frequency = frequency(type, channel, choice(account, type, channel));
+        if (frequency != Frequency.INSTANT) {
+            return new Gather(nextDigest(frequency, settings, now), "in the " + frequency.name().toLowerCase(Locale.ROOT) + " digest");
+        }
+        for (Cap cap : store.caps(account)) {
+            if (cap.channel() == channel) {
+                ZonedDateTime local = now.atZone(zone(settings.timeZone()));
+                Instant today = local.toLocalDate().atStartOfDay(local.getZone()).toInstant();
+                if (store.sentSince(account, channel, today) >= cap.perDay()) {
+                    ZonedDateTime tomorrow = local.toLocalDate().plusDays(1).atTime(digestAt(settings)).atZone(local.getZone());
+                    return new Gather(tomorrow.toInstant(), "over the cap of " + cap.perDay() + " a day");
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Sends the account's digest on {@code channel}: what's gathered and due, less what's since been
+     * read, withdrawn, replaced or turned off. One notification left goes as itself. The queue's
+     * worker calls it; a retryable failure is thrown, so the queue tries again.
+     */
+    void sendDigest(String account, Channel channel) {
+        db.inTransaction(() -> {
+            store.lock("digest:" + account + ":" + channel);
+            Instant now = clock.instant();
+            List<Gathered> due = store.gathered(account, channel, now);
+            if (due.isEmpty()) {
+                return null;
+            }
+            Settings settings = store.settings(account);
+            Gather hold = held(account, channel, now, settings);
+            if (hold != null) {
+                store.redue(due.stream().map(Gathered::delivery).toList(), hold.until(), hold.reason(), now);
+                scheduleDigest(account, channel, hold.until());
+                return null;
+            }
+            List<Gathered> keep = new ArrayList<>();
+            for (Gathered g : due) {
+                Verdict verdict = check(g.notification(), byName.get(g.notification().type()), channel, now, false);
+                if (verdict != null) {
+                    record(g.delivery(), g.notification(), channel, verdict.state(), verdict.reason(), null, null, false, now);
+                } else {
+                    keep.add(g);
+                }
+            }
+            if (keep.isEmpty()) {
+                return null;
+            }
+            long unread = store.unread(account);
+            if (keep.size() == 1) {
+                Stored n = keep.getFirst().notification();
+                transmit(channel, single(n, byName.get(n.type()), unread), keep, null);
+            } else {
+                List<InboxItem> items = keep.stream().map(g -> item(g.notification())).toList();
+                Content content = digests.apply(new Digest(account, channel, locales.apply(account), items));
+                transmit(channel, new NotificationChannel.Outgoing(Ids.uuidV7(), account, null, null, content, null, 1, unread, null,
+                    items), keep, "in a digest of " + keep.size());
+            }
+            return null;
+        });
+    }
+
+    private static NotificationChannel.Outgoing single(Stored n, NotificationType type, long unread) {
+        return new NotificationChannel.Outgoing(n.id(), n.account(), type, n.key(), n.content(), n.data(), n.count(), unread,
+            n.expiresAt(), List.of());
+    }
+
+    /** Sends {@code message} on {@code channel}, and records the outcome on each of {@code deliveries}. */
+    private void transmit(Channel channel, NotificationChannel.Outgoing message, List<Gathered> deliveries, String sentReason) {
         try {
-            String providerId = channels.get(channel).send(new NotificationChannel.Outgoing(id, n.account(), type, n.key(),
-                n.content(), n.data()));
-            record(delivery, n, channel, "SENT", null, providerId, clock.instant());
+            String providerId = channels.get(channel).send(message);
+            Instant at = clock.instant();
+            for (Gathered d : deliveries) {
+                record(d.delivery(), d.notification(), channel, DeliveryState.SENT, sentReason, providerId, null, false, at);
+            }
         } catch (NotificationChannel.Skipped e) {
-            record(delivery, n, channel, "SKIPPED", e.getMessage(), null, clock.instant());
+            recordAll(deliveries, channel, DeliveryState.SKIPPED, e.getMessage());
+        } catch (NotificationChannel.Bounced e) {
+            store.bounce(message.account(), channel, String.valueOf(e.getMessage()), clock.instant());
+            recordAll(deliveries, channel, DeliveryState.BOUNCED, e.getMessage());
         } catch (NotificationChannel.Failed e) {
-            record(delivery, n, channel, "FAILED", e.getMessage(), null, clock.instant());
+            recordAll(deliveries, channel, DeliveryState.FAILED, e.getMessage());
             throw e;
         } catch (RuntimeException e) {
-            record(delivery, n, channel, "FAILED", String.valueOf(e.getMessage()), null, clock.instant());
+            recordAll(deliveries, channel, DeliveryState.FAILED, String.valueOf(e.getMessage()));
             throw new NotificationChannel.Failed(String.valueOf(e.getMessage()), true, e);
         }
     }
 
-    private void record(UUID delivery, Stored n, Channel channel, String status, String reason, String providerId, Instant at) {
-        String shortReason = reason == null || reason.length() <= 500 ? reason : reason.substring(0, 497) + "...";
-        store.delivery(delivery, n.id(), channel, status, shortReason, providerId, at);
-        if (recorded != null && !status.equals("SENT")) {
-            recorded.notSent(n.id(), channel, n.account(), n.type(), status.equals("QUEUED") ? "held: " + reason : reason);
+    private void recordAll(List<Gathered> deliveries, Channel channel, DeliveryState state, String reason) {
+        Instant at = clock.instant();
+        for (Gathered d : deliveries) {
+            record(d.delivery(), d.notification(), channel, state, reason, null, null, false, at);
         }
+    }
+
+    private void record(UUID delivery, Stored n, Channel channel, DeliveryState status, String reason, String providerId,
+                        Instant dueAt, boolean gathered, Instant at) {
+        store.delivery(delivery, n, channel, status, reason, providerId, dueAt, gathered, at);
+        if (recorded != null && status != DeliveryState.SENT) {
+            recorded.notSent(n.id(), channel, n.account(), n.type(), status == DeliveryState.QUEUED ? "held: " + reason : reason);
+        }
+    }
+
+    private static UUID deliveryId(UUID notification, Channel channel) {
+        return UUID.nameUUIDFromBytes((notification + ":" + channel).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Sends {@code id} on {@code channel} at {@code at}, or after the commit: on the queue, or a virtual thread. */
+    private void schedule(UUID id, Channel channel, Instant at) {
+        if (recorded != null) {
+            if (at == null) {
+                db.afterCommit(() -> later(id, channel, null));
+            }
+        } else if (queue != null) {
+            queue.add(id, channel, at);
+        } else {
+            db.afterCommit(() -> later(id, channel, at));
+        }
+    }
+
+    private void scheduleDigest(String account, Channel channel, Instant at) {
+        if (recorded != null) {
+            return;
+        }
+        if (queue != null) {
+            queue.digest(account, channel, at);
+            return;
+        }
+        Runnable send = () -> {
+            try {
+                sendDigest(account, channel);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "Couldn't send a digest on " + channel + ": " + e.getMessage()
+                    + ". Add marlin-queue (`marlin add queue`) and build Notifications with .queues(queues) to retry.");
+            }
+        };
+        db.afterCommit(() -> scheduler().schedule(send, Math.max(0, Duration.between(clock.instant(), at).toMillis()),
+            TimeUnit.MILLISECONDS));
     }
 
     /** Without a queue: at once after the commit on a virtual thread, or later; in tests, at once on this thread. */
@@ -288,27 +564,64 @@ public final class Notifications {
         return s;
     }
 
-    /** Why and until when a channel holds the account's notifications now, or null. */
-    private record Hold(Instant until, String reason) {
+    /** Clears notifications from the account's devices, after the commit, where the push channel can. */
+    private void clear(Withdrawal withdrawal) {
+        NotificationChannel push = channels.get(Channel.PUSH);
+        if (push == null) {
+            return;
+        }
+        Runnable send = () -> {
+            try {
+                push.withdraw(withdrawal);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "Couldn't clear notifications from the account's devices: " + e.getMessage());
+            }
+        };
+        if (recorded != null) {
+            send.run();
+        } else {
+            Thread.ofVirtual().name("marlin-notifications-withdraw").start(send);
+        }
     }
 
-    private Hold held(String account, Channel channel, Instant now) {
-        Settings settings = store.settings(account);
+    private Gather held(String account, Channel channel, Instant now, Settings settings) {
         if (settings.snoozedUntil() != null && settings.snoozedUntil().isAfter(now)) {
-            return new Hold(settings.snoozedUntil(), "snoozed until " + settings.snoozedUntil());
+            return new Gather(settings.snoozedUntil(), "snoozed until " + settings.snoozedUntil());
         }
-        ZoneId zone = zone(settings.timeZone());
-        ZonedDateTime local = now.atZone(zone);
+        ZonedDateTime local = now.atZone(zone(settings.timeZone()));
         for (QuietHours hours : store.quietHours(account)) {
             if (hours.channel() == channel && hours.covers(local.toLocalTime())) {
                 ZonedDateTime end = local.with(hours.to());
                 if (!end.isAfter(local)) {
                     end = end.plusDays(1);
                 }
-                return new Hold(end.toInstant(), "quiet hours until " + hours.to());
+                return new Gather(end.toInstant(), "quiet hours until " + hours.to());
             }
         }
         return null;
+    }
+
+    /** When the next digest of {@code frequency} goes, in the account's time zone. */
+    private static Instant nextDigest(Frequency frequency, Settings settings, Instant now) {
+        ZonedDateTime local = now.atZone(zone(settings.timeZone()));
+        ZonedDateTime next = switch (frequency) {
+            case INSTANT -> local;
+            case HOURLY -> local.truncatedTo(ChronoUnit.HOURS).plusHours(1);
+            case DAILY -> {
+                ZonedDateTime at = local.with(digestAt(settings));
+                yield at.isAfter(local) ? at : at.plusDays(1);
+            }
+            case WEEKLY -> {
+                DayOfWeek day = settings.digestDay() == null ? DIGEST_DAY : settings.digestDay();
+                ZonedDateTime at = local.with(TemporalAdjusters.nextOrSame(day)).with(digestAt(settings));
+                yield at.isAfter(local) ? at : at.plusWeeks(1);
+            }
+        };
+        return next.toInstant();
+    }
+
+    private static LocalTime digestAt(Settings settings) {
+        return settings.digestAt() == null ? DIGEST_AT : settings.digestAt();
     }
 
     private static ZoneId zone(String name) {
@@ -319,19 +632,28 @@ public final class Notifications {
         }
     }
 
-    /** Whether {@code channel} is on for the account and type: the account's choice, else the type's channels. */
-    private boolean enabled(String account, NotificationType type, Channel channel, Map<String, Boolean> chosen) {
-        if (!type.channels().contains(channel)) {
+    private Choice choice(String account, NotificationType type, Channel channel) {
+        return store.choices(account, type.type()).stream().filter(c -> c.channel() == channel).findFirst().orElse(null);
+    }
+
+    /** Whether {@code channel} is on for the type: the account's choice, else the type's channels. */
+    private static boolean enabled(NotificationType type, Channel channel, Choice choice) {
+        if (!type.channels().contains(channel) && channel != Channel.IN_APP) {
             return false;
         }
         if (type.required() || channel == Channel.IN_APP) {
             return true;
         }
-        if (chosen != null) {
-            return chosen.getOrDefault(type.type() + "/" + channel, true);
+        return choice == null || choice.enabled() == null || choice.enabled();
+    }
+
+    /** How often the account gets the type on {@code channel}: its choice, if the type still offers it, else the default. */
+    private static Frequency frequency(NotificationType type, Channel channel, Choice choice) {
+        if (type.urgent() || channel == Channel.IN_APP) {
+            return Frequency.INSTANT;
         }
-        return store.channelSettings(account, type.type()).stream().filter(s -> s.channel() == channel).findFirst()
-            .map(ChannelSetting::on).orElse(true);
+        return choice != null && choice.frequency() != null && type.frequencies().contains(choice.frequency())
+            ? choice.frequency() : type.defaultFrequency();
     }
 
     // The inbox
@@ -342,7 +664,8 @@ public final class Notifications {
     }
 
     /**
-     * A page of {@code account}'s inbox, newest first.
+     * A page of {@code account}'s inbox, newest first. A notification with a key stands for the
+     * older unread ones it replaced; its {@code count} says how many.
      *
      * @param before the {@code next} cursor of the page before, or null for the newest
      * @param limit  how many, up to 100
@@ -377,42 +700,86 @@ public final class Notifications {
         return store.unread(account);
     }
 
-    /** Marks one of {@code account}'s notifications read, and tells its open apps. */
+    /**
+     * Marks one of {@code account}'s notifications read, with the older ones its key replaced,
+     * tells its open apps, and clears it from devices a push reached.
+     */
     public void read(String account, UUID id) {
         owned(account, id);
-        if (store.read(account, id, clock.instant())) {
-            db.afterCommit(() -> publish(account, "notification.read", readEvent(id, account)));
-        }
+        Instant now = clock.instant();
+        db.inTransaction(() -> {
+            List<UUID> ids = store.read(account, id, now);
+            if (!ids.isEmpty()) {
+                boolean pushed = store.pushed(ids);
+                db.afterCommit(() -> {
+                    long unread = store.unread(account);
+                    publish(account, "notification.read", readEvent(id, null, ids, unread));
+                    if (pushed) {
+                        clear(new Withdrawal(account, null, ids, unread));
+                    }
+                });
+            }
+            return null;
+        });
     }
 
     /** Marks all of {@code account}'s notifications read, and returns how many were unread. */
     public int readAll(String account) {
-        int count = store.readAll(account, clock.instant());
-        if (count > 0) {
-            db.afterCommit(() -> publish(account, "notification.read", readEvent(null, account)));
-        }
-        return count;
+        Instant now = clock.instant();
+        return db.inTransaction(() -> {
+            int count = store.readAll(account, now);
+            if (count > 0) {
+                db.afterCommit(() -> {
+                    long unread = store.unread(account);
+                    publish(account, "notification.read", readEvent(null, null, List.of(), unread));
+                    clear(new Withdrawal(account, null, List.of(), unread));
+                });
+            }
+            return count;
+        });
+    }
+
+    /** Records what a client reports about a push: delivered to the device, or opened. */
+    public void report(String account, UUID id, Receipt receipt) {
+        report(account, id, receipt, Channel.PUSH);
     }
 
     /**
-     * Records what a client reports about a push: delivered to the device, or opened, which also
-     * marks the notification read.
+     * Records what a client reports about a notification on {@code channel}: delivered, to the
+     * device or the open app, or opened, which also marks it read everywhere.
      */
-    public void report(String account, UUID id, Receipt receipt) {
+    public void report(String account, UUID id, Receipt receipt, Channel channel) {
         owned(account, id);
+        if (channel == Channel.EMAIL) {
+            throw HttpStatusException.badRequest("Clients report receipts for PUSH and IN_APP; email doesn't say when it arrives or"
+                + " is read.");
+        }
         Instant now = clock.instant();
         switch (receipt) {
-            case DELIVERED -> store.receipt(id, Channel.PUSH, "DELIVERED", BEFORE_DELIVERED, now);
+            case DELIVERED -> store.receipt(id, channel, DeliveryState.DELIVERED, BEFORE_DELIVERED, now);
             case OPENED -> {
-                store.receipt(id, Channel.PUSH, "READ", BEFORE_READ, now);
+                store.receipt(id, channel, DeliveryState.READ, BEFORE_READ, now);
                 read(account, id);
             }
         }
     }
 
-    /** How far a notification got on each channel, oldest first. */
+    /** How far a notification got on each channel, the inbox included. */
     public List<DeliveryStatus> deliveries(UUID id) {
         return store.deliveries(id);
+    }
+
+    /** The furthest any of the notification's deliveries got, or empty when there's no such notification. */
+    public Optional<DeliveryState> status(UUID id) {
+        return store.deliveries(id).stream().map(DeliveryStatus::status).max(Comparator.comparingInt(DeliveryState::rank));
+    }
+
+    /**
+     * Sends to the account's address on {@code channel} again after it bounced, such as once the
+     * account has changed its email. Returns whether it had bounced.
+     */
+    public boolean clearBounce(String account, Channel channel) {
+        return store.clearBounce(account, channel);
     }
 
     /**
@@ -430,10 +797,12 @@ public final class Notifications {
         }
     }
 
-    private Map<String, Object> readEvent(UUID id, String account) {
+    private static Map<String, Object> readEvent(UUID id, String key, List<UUID> ids, long unread) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("id", id);
-        event.put("unread", store.unread(account));
+        event.put("key", key);
+        event.put("ids", ids);
+        event.put("unread", unread);
         return event;
     }
 
@@ -446,29 +815,34 @@ public final class Notifications {
     private static InboxItem item(Stored n) {
         Content c = n.content();
         return new InboxItem(n.id(), n.type(), n.key(), c.title(), c.body(), c.link() == null ? null : c.link().toString(),
-            c.image() == null ? null : c.image().toString(), n.data() == null ? null : Json.parse(n.data()), n.createdAt(),
-            n.readAt());
+            c.image() == null ? null : c.image().toString(), n.data() == null ? null : Json.parse(n.data()), n.count(),
+            n.createdAt(), n.readAt());
     }
 
     // Settings
 
-    /** {@code account}'s settings: every type with its channels, quiet hours, snooze and mutes. */
+    /** {@code account}'s settings: every type with its channels, quiet hours, snooze, mutes, caps and digest time. */
     public Preferences preferences(String account) {
-        Map<String, Boolean> chosen = new HashMap<>();
-        for (Object[] row : store.allChannelSettings(account)) {
-            chosen.put(row[0] + "/" + row[1], (Boolean) row[2]);
+        Map<String, Choice> chosen = new HashMap<>();
+        for (Choice choice : store.choices(account)) {
+            chosen.put(choice.type() + "/" + choice.channel(), choice);
         }
         List<TypeSetting> types = byName.values().stream()
             .sorted(Comparator.comparing(NotificationType::type))
             .map(type -> new TypeSetting(type.type(), type.description(), type.required(), type.urgent(),
+                type.urgent() ? List.of(Frequency.INSTANT) : type.frequencies(),
                 type.channels().stream().filter(c -> c != Channel.IN_APP)
-                    .map(c -> new ChannelSetting(c, enabled(account, type, c, chosen))).toList()))
+                    .map(c -> {
+                        Choice choice = chosen.get(type.type() + "/" + c);
+                        return new ChannelSetting(c, enabled(type, c, choice), frequency(type, c, choice));
+                    }).toList()))
             .toList();
         Settings settings = store.settings(account);
         Instant now = clock.instant();
         Instant snoozed = settings.snoozedUntil() != null && settings.snoozedUntil().isAfter(now) ? settings.snoozedUntil() : null;
         return new Preferences(types, store.quietHours(account), settings.timeZone() == null ? "UTC" : settings.timeZone(), snoozed,
-            store.mutes(account, now));
+            store.mutes(account, now), store.caps(account), digestAt(settings),
+            settings.digestDay() == null ? DIGEST_DAY : settings.digestDay());
     }
 
     /** Changes {@code account}'s settings, and returns them. What {@code changes} leaves out stays. */
@@ -483,19 +857,7 @@ public final class Notifications {
                 }
             }
             for (ChannelChange change : changes.channels() == null ? List.<ChannelChange>of() : changes.channels()) {
-                NotificationType type = byName.get(change.type());
-                if (type == null) {
-                    throw HttpStatusException.badRequest("There's no notification type " + change.type() + ". The app's types are: "
-                        + String.join(", ", byName.keySet()) + ".");
-                }
-                if (change.channel() == Channel.IN_APP || !type.channels().contains(change.channel())) {
-                    throw HttpStatusException.badRequest(type.type() + " isn't sent by " + change.channel() + ". Its channels are: "
-                        + type.channels().stream().filter(c -> c != Channel.IN_APP).map(Enum::name).toList() + ".");
-                }
-                if (type.required() && !change.on()) {
-                    throw HttpStatusException.badRequest(type.type() + " can't be turned off: the app needs every account to get it.");
-                }
-                store.channelSetting(account, type.type(), change.channel(), change.on());
+                change(account, change);
             }
             if (changes.quietHours() != null) {
                 for (QuietHours hours : changes.quietHours()) {
@@ -513,9 +875,54 @@ public final class Notifications {
                 }
                 store.replaceQuietHours(account, changes.quietHours());
             }
+            if (changes.caps() != null) {
+                for (Cap cap : changes.caps()) {
+                    if (cap.channel() == Channel.IN_APP) {
+                        throw HttpStatusException.badRequest("The inbox has no cap: it keeps every notification. Cap PUSH or EMAIL.");
+                    }
+                    if (cap.perDay() < 1) {
+                        throw HttpStatusException.badRequest("A cap of " + cap.perDay() + " a day on " + cap.channel()
+                            + " would send nothing. Give 1 or more, or turn the channel off for the types instead.");
+                    }
+                }
+                if (changes.caps().stream().map(Cap::channel).distinct().count() != changes.caps().size()) {
+                    throw HttpStatusException.badRequest("Caps list a channel twice. Give each channel one cap.");
+                }
+                store.replaceCaps(account, changes.caps());
+            }
+            if (changes.digestAt() != null || changes.digestDay() != null) {
+                store.digestTime(account, changes.digestAt(), changes.digestDay());
+            }
             return null;
         });
         return preferences(account);
+    }
+
+    private void change(String account, ChannelChange change) {
+        NotificationType type = byName.get(change.type());
+        if (type == null) {
+            throw HttpStatusException.badRequest("There's no notification type " + change.type() + ". The app's types are: "
+                + String.join(", ", byName.keySet()) + ".");
+        }
+        if (change.channel() == Channel.IN_APP || !type.channels().contains(change.channel())) {
+            throw HttpStatusException.badRequest(type.type() + " isn't sent by " + change.channel() + ". Its channels are: "
+                + type.channels().stream().filter(c -> c != Channel.IN_APP).map(Enum::name).toList() + ".");
+        }
+        if (change.on() == null && change.frequency() == null) {
+            throw HttpStatusException.badRequest("The change to " + type.type() + " on " + change.channel() + " says neither on nor"
+                + " frequency. Give one or both.");
+        }
+        if (type.required() && Boolean.FALSE.equals(change.on())) {
+            throw HttpStatusException.badRequest(type.type() + " can't be turned off: the app needs every account to get it.");
+        }
+        if (change.frequency() != null) {
+            List<Frequency> offered = type.urgent() ? List.of(Frequency.INSTANT) : type.frequencies();
+            if (!offered.contains(change.frequency())) {
+                throw HttpStatusException.badRequest(type.type() + " can be sent " + String.join(" or ",
+                    offered.stream().map(Enum::name).toList()) + ", not " + change.frequency() + ".");
+            }
+        }
+        store.choose(account, type.type(), change.channel(), change.on(), change.frequency());
     }
 
     /** Holds every notification but urgent ones until {@code snooze.until()}, up to 30 days away. */
@@ -568,6 +975,8 @@ public final class Notifications {
         private final Db db;
         private Clock clock = Clock.systemUTC();
         private Function<String, Locale> locales = account -> Locale.ENGLISH;
+        private Function<Digest, Content> digests = Digest::standard;
+        private int ratePerHour = 100;
         private EventChannels live;
         private Object push;
         private Object mailer;
@@ -583,13 +992,14 @@ public final class Notifications {
         }
 
         /**
-         * {@code marlin.notifications.*}: {@code locale} (en), {@code queue} (notifications) and
-         * {@code record-only}, for the dev and test profiles.
+         * {@code marlin.notifications.*}: {@code locale} (en), {@code queue} (notifications),
+         * {@code rate.per-hour} (100) and {@code record-only}, for the dev and test profiles.
          */
         public Builder fromConfig(Config config) {
             String locale = config.getString("marlin.notifications.locale", "en");
             locales = account -> Locale.forLanguageTag(locale);
             queueName = config.getString("marlin.notifications.queue", queueName);
+            ratePerHour = config.getInt("marlin.notifications.rate.per-hour", ratePerHour);
             recordOnly = config.getBoolean("marlin.notifications.record-only", false);
             if (recordOnly && !config.hasProfile("test") && !config.hasProfile("dev")) {
                 throw new IllegalStateException("marlin.notifications.record-only is on outside the dev and test profiles, so no"
@@ -616,9 +1026,15 @@ public final class Notifications {
             return this;
         }
 
-        /** Sends each channel on the queue, retried. */
+        /** Sends each channel and digest on the queue, retried. */
         public Builder queues(dev.blackmarlin.queue.Queues queues) {
             this.queues = queues;
+            return this;
+        }
+
+        /** The queue's name, {@code marlin.notifications.queue} (notifications) by default. */
+        public Builder queue(String name) {
+            this.queueName = Objects.requireNonNull(name);
             return this;
         }
 
@@ -631,6 +1047,25 @@ public final class Notifications {
         /** The language of each account's notifications; {@code marlin.notifications.locale} by default. */
         public Builder locale(Function<String, Locale> locales) {
             this.locales = Objects.requireNonNull(locales);
+            return this;
+        }
+
+        /** What a digest says, such as in the account's language; by default the count, then each title. */
+        public Builder digests(Function<Digest, Content> digests) {
+            this.digests = Objects.requireNonNull(digests);
+            return this;
+        }
+
+        /**
+         * The most notifications of one type an account gets on one channel in an hour, so a bug
+         * can't send a thousand pushes; the rest stay in the inbox. 0 for no limit.
+         */
+        public Builder ratePerHour(int ratePerHour) {
+            if (ratePerHour < 0) {
+                throw new IllegalArgumentException("marlin.notifications.rate.per-hour is " + ratePerHour
+                    + "; give 0 for no limit, or the most an hour.");
+            }
+            this.ratePerHour = ratePerHour;
             return this;
         }
 

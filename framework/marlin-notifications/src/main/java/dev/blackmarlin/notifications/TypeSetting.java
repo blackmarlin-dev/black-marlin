@@ -8,8 +8,10 @@ import java.util.List;
  * @param type        the type, such as {@code order.shipped}
  * @param description what it's about
  * @param required    whether it can't be turned off
- * @param urgent      whether it's sent during quiet hours and snoozes
- * @param channels    each channel the type goes to besides the inbox, and whether it's on
+ * @param urgent      whether it's sent during quiet hours, snoozes and caps
+ * @param frequencies how often the account may choose to get it
+ * @param channels    each channel the type goes to besides the inbox, whether it's on, and how often
  */
-public record TypeSetting(String type, String description, boolean required, boolean urgent, List<ChannelSetting> channels) {
+public record TypeSetting(String type, String description, boolean required, boolean urgent, List<Frequency> frequencies,
+                          List<ChannelSetting> channels) {
 }

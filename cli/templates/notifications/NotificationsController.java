@@ -68,11 +68,11 @@ public class NotificationsController {
         return new Unread(0);
     }
 
-    /** A push reached the caller's device, or was opened. */
+    /** A push, or the live inbox, brought a notification to the caller, or the caller opened it. */
     @Post("/{id}/events")
     @Status(204)
     public void report(@CurrentUser Principal caller, @Param UUID id, @Body ReceiptReport report) {
-        notifications.report(caller.subject(), id, report.receipt());
+        notifications.report(caller.subject(), id, report.receipt(), report.channelOrPush());
     }
 
     /** Every notification type with its channels, and the quiet hours, snooze and mutes. */

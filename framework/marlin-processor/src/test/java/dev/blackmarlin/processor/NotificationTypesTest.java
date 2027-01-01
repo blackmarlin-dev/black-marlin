@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.notifications.Channel;
+import dev.blackmarlin.notifications.Frequency;
 import dev.blackmarlin.notifications.GeneratedNotification;
 import dev.blackmarlin.notifications.NotificationType;
 import java.util.LinkedHashMap;
@@ -60,14 +61,43 @@ class NotificationTypesTest {
         assertEquals("order.shipped", type.type());
         assertEquals("When an order leaves the warehouse", type.description());
         assertEquals(List.of(Channel.PUSH, Channel.EMAIL), type.channels());
+        assertEquals(List.of(Frequency.INSTANT, Frequency.DAILY), type.frequencies(), "the default choices");
         assertEquals("notifications/order-shipped", type.emailTemplate());
         assertEquals(c.load("shop.OrderShipped"), type.javaType());
 
         String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
         assertTrue(metadata.contains("\"notifications\": [{\"type\":\"order.shipped\",\"record\":\"shop.OrderShipped\","
-            + "\"description\":\"When an order leaves the warehouse\",\"channels\":[\"PUSH\",\"EMAIL\"],\"required\":false,"
+            + "\"description\":\"When an order leaves the warehouse\",\"channels\":[\"PUSH\",\"EMAIL\"],"
+            + "\"frequencies\":[\"INSTANT\",\"DAILY\"],\"required\":false,"
             + "\"urgent\":false}]"), metadata);
         assertTrue(metadata.contains("\"shop.OrderShipped\":"), "the record's schema, for the TypeScript client: " + metadata);
+    }
+
+    @Test
+    void aTypeOffersTheFrequenciesItNamesAndAnUrgentOneGoesAtOnce() throws Exception {
+        Compilation c = compile("Comment", notification("@Notification(type = \"comment.new\", channels = Channel.EMAIL,"
+                + " frequency = {Frequency.DAILY, Frequency.WEEKLY, Frequency.DAILY})", "Comment"),
+            "Alert", notification("@Notification(type = \"security.alert\", urgent = true)", "Alert"), "AppModule", APP);
+        c.assertSucceeded();
+        NotificationType comment = ((GeneratedNotification) c.load("shop.Comment_Notification").getConstructor().newInstance()).type();
+        assertEquals(List.of(Frequency.DAILY, Frequency.WEEKLY), comment.frequencies());
+        assertEquals(Frequency.DAILY, comment.defaultFrequency());
+        NotificationType alert = ((GeneratedNotification) c.load("shop.Alert_Notification").getConstructor().newInstance()).type();
+        assertEquals(List.of(Frequency.INSTANT), alert.frequencies());
+    }
+
+    @Test
+    void aTypeOffersAFrequency() {
+        compile("Comment", notification("@Notification(type = \"comment.new\", frequency = {})", "Comment"), "AppModule", APP)
+            .assertError("@Notification on Comment offers no frequency. Give one or more, the default first");
+    }
+
+    @Test
+    void anUrgentTypeIsntGathered() {
+        compile("Alert", notification("@Notification(type = \"security.alert\", urgent = true,"
+                + " frequency = {Frequency.INSTANT, Frequency.DAILY})", "Alert"), "AppModule", APP)
+            .assertError("@Notification on Alert is urgent, so it goes out at once, but its frequency offers DAILY. Give"
+                + " frequency = Frequency.INSTANT, or remove urgent = true.");
     }
 
     @Test

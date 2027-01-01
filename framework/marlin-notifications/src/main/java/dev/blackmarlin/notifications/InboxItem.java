@@ -14,9 +14,10 @@ import java.util.UUID;
  * @param link      what it opens, or null
  * @param image     an image, or null
  * @param data      the notification's record, as JSON: its fields depend on the type
+ * @param count     how many notifications with its key it stands for, itself included
  * @param createdAt when it was sent
  * @param readAt    when the account read it, or null while unread
  */
 public record InboxItem(UUID id, String type, String key, String title, String body, String link, String image,
-                        Object data, Instant createdAt, Instant readAt) {
+                        Object data, int count, Instant createdAt, Instant readAt) {
 }

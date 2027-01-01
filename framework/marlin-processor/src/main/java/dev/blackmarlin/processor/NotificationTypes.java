@@ -31,8 +31,8 @@ final class NotificationTypes {
     private static final String TYPE = "[a-z0-9]+([._-][a-z0-9]+)*";
 
     /** A checked type. */
-    record Info(TypeElement record, String type, String description, List<String> channels, boolean required, boolean urgent,
-                String emailTemplate, String generated) {
+    record Info(TypeElement record, String type, String description, List<String> channels, List<String> frequencies,
+                boolean required, boolean urgent, String emailTemplate, String generated) {
     }
 
     private final ProcessingEnvironment env;
@@ -102,6 +102,30 @@ final class NotificationTypes {
                 }
             }
         }
+        boolean urgent = Boolean.TRUE.equals(value(mirror, "urgent"));
+        Object chosen = explicit(mirror, "frequency");
+        List<String> frequencies = new ArrayList<>();
+        if (chosen instanceof List<?> values) {
+            for (Object v : values) {
+                if (v instanceof AnnotationValue av && av.getValue() instanceof VariableElement constant
+                        && !frequencies.contains(constant.getSimpleName().toString())) {
+                    frequencies.add(constant.getSimpleName().toString());
+                }
+            }
+            if (frequencies.isEmpty()) {
+                fail.accept(record, "@Notification on " + simple + " offers no frequency. Give one or more, the default first,"
+                    + " such as frequency = Frequency.INSTANT.");
+                return null;
+            }
+            if (urgent && !frequencies.equals(List.of("INSTANT"))) {
+                fail.accept(record, "@Notification on " + simple + " is urgent, so it goes out at once, but its frequency offers "
+                    + String.join(" and ", frequencies.stream().filter(f -> !f.equals("INSTANT")).toList())
+                    + ". Give frequency = Frequency.INSTANT, or remove urgent = true.");
+                return null;
+            }
+        } else {
+            frequencies.addAll(urgent ? List.of("INSTANT") : List.of("INSTANT", "DAILY"));
+        }
         String template = String.valueOf(value(mirror, "emailTemplate")).strip();
         if (!template.isEmpty() && !channels.contains("EMAIL")) {
             fail.accept(record, "@Notification on " + simple + " has emailTemplate \"" + template + "\" but isn't sent by email. Add"
@@ -111,7 +135,7 @@ final class NotificationTypes {
         String pkg = env.getElementUtils().getPackageOf(record).getQualifiedName().toString();
         String flat = record.getQualifiedName().toString().substring(pkg.isEmpty() ? 0 : pkg.length() + 1).replace('.', '_');
         return new Info(record, type, String.valueOf(value(mirror, "description")).strip(), List.copyOf(channels),
-            Boolean.TRUE.equals(value(mirror, "required")), Boolean.TRUE.equals(value(mirror, "urgent")), template,
+            List.copyOf(frequencies), Boolean.TRUE.equals(value(mirror, "required")), urgent, template,
             (pkg.isEmpty() ? "" : pkg + ".") + flat + "_Notification");
     }
 
@@ -126,6 +150,7 @@ final class NotificationTypes {
             s.append("package ").append(pkg).append(";\n\n");
         }
         s.append("import dev.blackmarlin.notifications.Channel;\n");
+        s.append("import dev.blackmarlin.notifications.Frequency;\n");
         s.append("import dev.blackmarlin.notifications.NotificationType;\n");
         s.append("import java.util.List;\n");
         s.append("import javax.annotation.processing.Generated;\n\n");
@@ -135,8 +160,9 @@ final class NotificationTypes {
         s.append("public final class ").append(simple).append(" implements dev.blackmarlin.notifications.GeneratedNotification {\n\n");
         s.append("    public static final NotificationType TYPE = new NotificationType(").append(record).append(".class,\n");
         s.append("        ").append(MarlinProcessor.q(info.type())).append(", ").append(MarlinProcessor.q(info.description())).append(",\n");
-        s.append("        List.of(").append(String.join(", ", info.channels().stream().map(c -> "Channel." + c).toList())).append("), ")
-            .append(info.required()).append(", ").append(info.urgent()).append(", ").append(MarlinProcessor.q(info.emailTemplate()))
+        s.append("        List.of(").append(String.join(", ", info.channels().stream().map(c -> "Channel." + c).toList())).append("),\n");
+        s.append("        List.of(").append(String.join(", ", info.frequencies().stream().map(f -> "Frequency." + f).toList()))
+            .append("),\n        ").append(info.required()).append(", ").append(info.urgent()).append(", ").append(MarlinProcessor.q(info.emailTemplate()))
             .append(");\n\n");
         s.append("    /** For java.util.ServiceLoader; use {@link #TYPE}. */\n");
         s.append("    public ").append(simple).append("() {\n    }\n\n");
@@ -169,10 +195,21 @@ final class NotificationTypes {
         for (Info info : byRecord.values()) {
             out.add("{\"type\":" + MarlinProcessor.q(info.type()) + ",\"record\":" + MarlinProcessor.q(info.record().getQualifiedName().toString())
                 + ",\"description\":" + MarlinProcessor.q(info.description()) + ",\"channels\":["
-                + String.join(",", info.channels().stream().map(MarlinProcessor::q).toList()) + "],\"required\":" + info.required()
+                + String.join(",", info.channels().stream().map(MarlinProcessor::q).toList()) + "],\"frequencies\":["
+                + String.join(",", info.frequencies().stream().map(MarlinProcessor::q).toList()) + "],\"required\":" + info.required()
                 + ",\"urgent\":" + info.urgent() + "}");
         }
         return out;
+    }
+
+    /** The value written on the annotation, or null when it's left at its default. */
+    private static Object explicit(AnnotationMirror mirror, String key) {
+        for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry : mirror.getElementValues().entrySet()) {
+            if (entry.getKey().getSimpleName().contentEquals(key)) {
+                return entry.getValue().getValue();
+            }
+        }
+        return null;
     }
 
     private Object value(AnnotationMirror mirror, String key) {
