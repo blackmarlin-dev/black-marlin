@@ -34,7 +34,9 @@ pub(super) fn wants_record(kind: Kind, args: &GenerateArgs) -> bool {
 /// Fails for fields and flags on a kind that doesn't take them.
 pub(super) fn check_flags(kind: Kind, args: &GenerateArgs) -> Result<()> {
     let name = if args.name.is_empty() { "Order" } else { args.name.as_str() };
-    let takes_fields = matches!(kind, Kind::Entity | Kind::Dto | Kind::Event | Kind::Config | Kind::Resource | Kind::Enum);
+    // An admin takes more records: `marlin g admin Order Account`.
+    let takes_fields = matches!(kind, Kind::Entity | Kind::Dto | Kind::Event | Kind::Config | Kind::Resource | Kind::Enum
+        | Kind::Admin);
     if let (Some(extra), false) = (args.fields.first(), takes_fields) {
         bail!(
             "unexpected '{extra}': `marlin g {}` takes one name. Fields, such as amount:decimal, are for entity, dto, \

@@ -26,6 +26,7 @@ use crate::output::Output;
 use crate::project::Project;
 use crate::templates::{self as t, fill};
 
+mod admin;
 mod fieldedit;
 mod mapper;
 mod records;
@@ -38,7 +39,8 @@ pub struct GenerateArgs {
     /// middleware (mi), entity (en), enum, dto, exception (ex), validator (va), SQL migration (mig),
     /// Mongo migration (mongo-migration), resource (res),
     /// client (cl), event (ev), consumer (cons), grpc, grpc-client, config (a @Config record),
-    /// mapper (`marlin g mapper order --from Order --to OrderView`), or test:
+    /// mapper (`marlin g mapper order --from Order --to OrderView`), admin (ad, an admin screen for
+    /// @Table records: `marlin g admin Order Account`), or test:
     /// `marlin g test c|s|res <Class>`.
     /// builder or with: put @Builder or @With on a record that exists (`marlin g builder Order --with`).
     /// In a workspace: app or library (lib), a project in apps/ or libs/.
@@ -50,7 +52,8 @@ pub struct GenerateArgs {
 
     /// For entity, dto, event, config and res: the fields, such as `amount:decimal! note:text?`
     /// (`marlin g entity --types` lists the types and modifiers). For enum: its constants. For
-    /// `test`: the class to write tests for, after its kind (`marlin g test c OrdersController`).
+    /// `test`: the class to write tests for, after its kind (`marlin g test c OrdersController`). For
+    /// admin: more records, each with a screen of its own.
     #[arg(value_name = "FIELDS")]
     pub fields: Vec<String>,
 
@@ -182,6 +185,7 @@ pub enum Kind {
     Seed,
     Config,
     Mapper,
+    Admin,
 }
 
 impl Kind {
@@ -210,10 +214,11 @@ impl Kind {
             "seed" | "seeder" => Kind::Seed,
             "config" | "cfg" => Kind::Config,
             "mapper" | "map" => Kind::Mapper,
+            "admin" | "ad" => Kind::Admin,
             other => bail!(
                 "unknown kind '{other}'. Use module (m), controller (co, c), service (s), repository (repo), guard (gu), \
                  interceptor (itc), middleware (mi), entity (en), enum, dto, exception (ex), validator (va), \
-                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed, config, mapper or test."
+                 migration (mig), mongo-migration, resource (res), client (cl), event (ev), consumer (cons), grpc, grpc-client, seed, config, mapper, admin (ad) or test."
             ),
         })
     }
@@ -269,6 +274,8 @@ impl Kind {
             Kind::Seed => Role::Service,
             // Written beside the record it maps from, whatever the layout.
             Kind::Mapper => Role::Service,
+            // Written beside the module that provides the record's repository.
+            Kind::Admin => Role::Controller,
         }
     }
 }
@@ -363,6 +370,9 @@ pub fn run(project: &Project, args: &GenerateArgs) -> Result<Output> {
     }
     if kind == Kind::MongoMigration && !uses_mongo(project) {
         added = Some(("mongo", crate::capabilities::add(project, "mongo", args.dry_run)?));
+    }
+    if kind == Kind::Admin && !uses_admin(project) {
+        added = Some(("admin", crate::capabilities::add(project, "admin", args.dry_run)?));
     }
     if kind == Kind::Seed && !has_postgres(project) {
         bail!("a seeder writes rows with Db, from marlin-data. Run `marlin add postgres` first, then `marlin g seed {}`.", args.name);
@@ -477,6 +487,9 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
     let base_pkg = project.base_package.clone();
     if kind == Kind::Mapper {
         return mapper::plan(project, args, plan);
+    }
+    if kind == Kind::Admin {
+        return admin::plan(project, args, plan);
     }
 
     if kind == Kind::Migration {
@@ -614,7 +627,7 @@ fn plan(project: &Project, kind: Kind, args: &GenerateArgs) -> Result<Plan> {
         Kind::Client => t::CLIENT,
         Kind::Seed => t::SEEDER,
         Kind::Migration | Kind::MongoMigration | Kind::Resource | Kind::Event | Kind::Consumer | Kind::Grpc | Kind::GrpcClient
-        | Kind::Config | Kind::Mapper => unreachable!(),
+        | Kind::Config | Kind::Mapper | Kind::Admin => unreachable!(),
     };
     let secured = has_security(project);
     // With marlin-data, entities are @Table records and repositories @Repository interfaces, as
@@ -781,6 +794,10 @@ fn table_record(java_root: &Path, name: &str) -> Option<(String, String)> {
 }
 
 /// Whether `marlin add kafka` has run.
+fn uses_admin(project: &Project) -> bool {
+    std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("// marlin:admin"))
+}
+
 fn uses_kafka(project: &Project) -> bool {
     std::fs::read_to_string(project.root.join("build.gradle.kts")).is_ok_and(|b| b.contains("dev.blackmarlin:marlin-kafka"))
 }
@@ -2444,6 +2461,40 @@ mod tests {
         assert!(super::plan(&p, Kind::Mapper, &missing).err().unwrap().to_string().contains("no record named Receipt"));
         missing.to = Some("Order".into());
         assert!(super::plan(&p, Kind::Mapper, &missing).err().unwrap().to_string().contains("--from and --to are both Order"));
+    }
+
+    #[test]
+    fn an_admin_screen_sits_with_the_module_that_provides_the_repository() {
+        let p = project_in("layer", "-admin");
+        let orders = p.java_main().join("com/acme/shop/orders");
+        std::fs::create_dir_all(orders.join("entity")).unwrap();
+        std::fs::create_dir_all(orders.join("repository")).unwrap();
+        std::fs::write(orders.join("OrdersModule.java"),
+            "package com.acme.shop.orders;\n\n@Module(providers = OrdersRepository.class)\npublic final class OrdersModule {}\n").unwrap();
+        std::fs::write(orders.join("entity/Order.java"), "package com.acme.shop.orders.entity;\n\n@Table(\"orders\")\n\
+            public record Order(@Id UUID id, String number, @Mask(style = Mask.Style.EMAIL) String email,\n\
+            Status status, @Json Address shipTo, @Encrypt String taxId, BigDecimal total, @Version long version, @CreatedAt Instant createdAt) {\n}\n").unwrap();
+        std::fs::write(orders.join("repository/OrdersRepository.java"), "package com.acme.shop.orders.repository;\n\n\
+            @Repository\npublic interface OrdersRepository extends CrudRepository<Order, UUID> {\n}\n").unwrap();
+        std::fs::write(orders.join("entity/Note.java"), "package com.acme.shop.orders.entity;\n\npublic record Note(String text) {}\n").unwrap();
+        std::fs::write(orders.join("entity/Refund.java"), "package com.acme.shop.orders.entity;\n\n@Table(\"refunds\")\n\
+            public record Refund(@Id long id, String reason) {}\n").unwrap();
+
+        let planned = super::plan(&p, Kind::Admin, &args("order", None)).unwrap();
+        let admin = file(&planned, &p, "orders/OrderAdmin.java");
+        assert!(admin.starts_with("package com.acme.shop.orders;\n\nimport com.acme.shop.orders.entity.Order;\n\
+            import dev.blackmarlin.admin.Admin;\nimport dev.blackmarlin.annotations.Roles;\n\n/**\n"), "{admin}");
+        assert!(admin.contains("@Admin(entity = Order.class,\n       list = {\"id\", \"number\", \"email\", \"status\", \"total\", \
+            \"createdAt\"},\n       search = {\"number\", \"email\"})\n@Roles(\"admin\")\npublic class OrderAdmin {\n}\n"), "{admin}");
+        assert!(admin.lines().all(|l| l.len() <= 100), "{admin}");
+        let r = &planned.registrations[0];
+        assert_eq!((r.key, r.class_simple.as_str(), r.class_fqn.as_str()), ("controllers", "OrderAdmin", "com.acme.shop.orders.OrderAdmin"));
+        assert!(r.module_file.ends_with("orders/OrdersModule.java"));
+
+        let error = |name: &str| super::plan(&p, Kind::Admin, &args(name, None)).err().unwrap().to_string();
+        assert!(error("note").contains("Note isn't a @Table record"), "{}", error("note"));
+        assert!(error("refund").contains("Run `marlin g repo refunds` first"), "{}", error("refund"));
+        assert!(error("receipt").contains("no record named Receipt"), "{}", error("receipt"));
     }
 
     #[test]
