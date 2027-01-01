@@ -210,7 +210,7 @@ const CAPABILITIES: &[Capability] = &[
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-firebase\")"],
         build_block: "",
-        config: "marlin:\n  firebase:\n    # The Firebase project, from the Firebase console's project settings.\n    project-id: ${FIREBASE_PROJECT_ID:}\n    # The project number, for App Check.\n    project-number: ${FIREBASE_PROJECT_NUMBER:}\n    # A service account key's JSON, or the path to its file, for what calls Google, such as\n    # limited-use App Check tokens. Empty on Google Cloud, which has its own.\n    credentials: ${FIREBASE_CREDENTIALS:}\n    # Set by `firebase emulators:start`: the Auth emulator's unsigned tokens are accepted, in\n    # the dev and test profiles only.\n    auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}\n    auth:\n      # Also sign in with this session cookie, for server-rendered pages. Firebase Hosting\n      # passes only __session to the backend.\n      # session-cookie: __session\n      # The custom claims with roles and permissions; a dotted name reads a nested claim.\n      roles-claim: roles\n      permissions-claim: permissions\n    push:\n      # How many devices one push.sendToAccount(...) sends to at once.\n      concurrency: 16\n",
+        config: "marlin:\n  firebase:\n    # The Firebase project, from the Firebase console's project settings.\n    project-id: ${FIREBASE_PROJECT_ID:}\n    # The project number, for App Check.\n    project-number: ${FIREBASE_PROJECT_NUMBER:}\n    # A service account key's JSON, or the path to its file, for what calls Google, such as\n    # limited-use App Check tokens, push, custom tokens and users. Empty on Google Cloud,\n    # which has its own.\n    credentials: ${FIREBASE_CREDENTIALS:}\n    # Set by `firebase emulators:start`: the Auth emulator's unsigned tokens are accepted, in\n    # the dev and test profiles only.\n    auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}\n    auth:\n      # Also sign in with this session cookie, for server-rendered pages. Firebase Hosting\n      # passes only __session to the backend.\n      # session-cookie: __session\n      # The custom claims with roles and permissions; a dotted name reads a nested claim.\n      roles-claim: roles\n      permissions-claim: permissions\n      # Also ask Firebase whether the user was disabled or their tokens revoked (remembered\n      # for a minute). Needs the credentials.\n      check-revoked: false\n    push:\n      # How many devices one push.sendToAccount(...) sends to at once.\n      concurrency: 16\n",
         test_config: "marlin:\n  firebase:\n    project-id: demo-test\n    project-number: \"1\"\n",
         env: "# From the Firebase console's project settings.\nFIREBASE_PROJECT_ID=\nFIREBASE_PROJECT_NUMBER=\n# A service account key's JSON or file path (Service accounts, Generate new private key). Keep it out of git.\nFIREBASE_CREDENTIALS=\n",
         note: "firebase/FirebaseModule provides FirebaseAuthenticator: callers sign in with the ID token from the Firebase \
@@ -221,7 +221,9 @@ const CAPABILITIES: &[Capability] = &[
                FIREBASE_PROJECT_NUMBER in .env. Tests sign in with FakeFirebase, which never calls Google. With a database, \
                firebase/PushModule provides Push: clients register their FCM token at POST /me/push-tokens, and \
                push.sendToAccount(accountId, message) reaches each of the account's devices (queueToAccount with \
-               `marlin add queue`, retried when FCM is busy). Sending needs FIREBASE_CREDENTIALS, or Google Cloud's own.",
+               `marlin add queue`, retried when FCM is busy). Sending needs FIREBASE_CREDENTIALS, or Google Cloud's own. \
+               Inject FirebaseAuth for custom tokens, session cookies and users: disable, revoke sessions, set claims; \
+               RoleClaims.mirror(firebaseAuth.users()) on DatabaseAccessSource copies granted roles into claims.",
     },
     Capability {
         name: "money",
@@ -2795,12 +2797,14 @@ mod tests {
         super::add(&project, "firebase", false).unwrap();
         let main = "src/main/java/com/acme/shop";
         let module = read(&project, &format!("{main}/firebase/FirebaseModule.java"));
-        assert!(module.contains("FirebaseAuthenticator.builder().fromConfig(config).build()"), "{module}");
+        assert!(module.contains("FirebaseAuthenticator.builder().fromConfig(config).users(auth.users()).build()"), "{module}");
+        assert!(module.contains("FirebaseAuth.builder().fromConfig(config).build()"), "{module}");
         assert_eq!(module, crate::generate::sort_imports(&module), "a new file's imports are in order");
         assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.firebase.FirebaseModule;"));
         assert!(read(&project, "build.gradle.kts").contains("implementation(\"dev.blackmarlin:marlin-firebase\") // marlin:firebase"));
         let yml = read(&project, "src/main/resources/application.yml");
         assert!(yml.contains("project-id: ${FIREBASE_PROJECT_ID:}") && yml.contains("auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}"), "{yml}");
+        assert!(yml.contains("check-revoked: false"), "{yml}");
         assert!(read(&project, "src/main/resources/application-test.yml").contains("project-id: demo-test"));
         let env = read(&project, ".env.example");
         assert!(env.contains("FIREBASE_CREDENTIALS=\n"), "{env}");
