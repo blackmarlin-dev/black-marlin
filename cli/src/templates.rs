@@ -88,6 +88,10 @@ templates! {
     CHAT_SOCKET => "chat/ChatSocket.java",
     CHAT_CONTROLLER => "chat/ChatController.java",
     CHAT_TEST => "chat/ChatControllerTest.java",
+    NOTIFICATIONS_MODULE => "notifications/NotificationsModule.java",
+    NOTIFICATIONS_CONTROLLER => "notifications/NotificationsController.java",
+    NOTIFICATIONS_TEST => "notifications/NotificationsControllerTest.java",
+    NOTIFICATIONS_ANNOUNCEMENT => "notifications/Announcement.java",
     FLAGS_MODULE => "flags/FlagsModule.java",
     AUDIT_MODULE => "audit/AuditModule.java",
     FIREBASE_MODULE => "firebase/FirebaseModule.java",
@@ -189,6 +193,7 @@ pub const WEBHOOKS_MIGRATION: &str = include_str!("../templates/migrations/marli
 
 /// The marlin_flags table for DatabaseFlagStore; the framework's copy, so the two agree.
 pub const CHAT_MIGRATION: &str = include_str!("../templates/migrations/marlin_chat.sql");
+pub const NOTIFICATIONS_MIGRATION: &str = include_str!("../templates/migrations/marlin_notifications.sql");
 pub const PUSH_TOKENS_MIGRATION: &str = include_str!("../templates/migrations/marlin_push_tokens.sql");
 pub const FLAGS_MIGRATION: &str = include_str!("../templates/migrations/marlin_flags.sql");
 
@@ -295,6 +300,8 @@ mod migration_copies {
         ("marlin_network.sql", "framework/marlin-network/src/main/resources/dev/blackmarlin/network/marlin_network.sql"),
         ("marlin_webhooks.sql", "framework/marlin-webhooks/src/main/resources/dev/blackmarlin/webhooks/marlin_webhooks.sql"),
         ("marlin_chat.sql", "framework/marlin-chat/src/main/resources/dev/blackmarlin/chat/marlin_chat.sql"),
+        ("marlin_notifications.sql",
+            "framework/marlin-notifications/src/main/resources/dev/blackmarlin/notifications/marlin_notifications.sql"),
         ("marlin_push_tokens.sql", "framework/marlin-firebase/src/main/resources/dev/blackmarlin/firebase/marlin_push_tokens.sql"),
         ("marlin_flags.sql", "framework/marlin-flags/src/main/resources/dev/blackmarlin/flags/marlin_flags.sql"),
         ("marlin_audit_log.sql", "framework/marlin-audit/src/main/resources/dev/blackmarlin/audit/marlin_audit_log.sql"),

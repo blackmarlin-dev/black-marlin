@@ -2027,6 +2027,34 @@ JAVA
     || { echo "error: SignupsControllerTest didn't run" >&2; exit 1; }
 )
 
+step "marlin add notifications: an announcement in the inbox and read, sent by email on the queue"
+(
+  cd agent-api
+  "$marlin" add notifications | has "notifications.recorded().sent(Announcement.class)" \
+    || { echo "error: marlin add notifications didn't say how tests see what was sent" >&2; exit 1; }
+  ls src/main/resources/db/migration/*__marlin_notifications.sql >/dev/null \
+    || { echo "error: marlin add notifications didn't write the migration" >&2; exit 1; }
+  grep -q "NotificationsModule.class" src/main/java/com/example/agentapi/AppModule.java \
+    || { echo "error: NotificationsModule isn't in AppModule's imports" >&2; exit 1; }
+  module=src/main/java/com/example/agentapi/notifications/NotificationsModule.java
+  grep -q ".mailer(mailer)" "$module" && grep -q ".queues(queues)" "$module" \
+    || { echo "error: NotificationsModule doesn't send email on the queue:" >&2; cat "$module" >&2; exit 1; }
+  grep -q "channels = Channel.EMAIL" src/main/java/com/example/agentapi/notifications/Announcement.java \
+    || { echo "error: Announcement doesn't go by email, the channel this app has" >&2; exit 1; }
+  [ -f src/main/java/com/example/agentapi/notifications/controller/NotificationsController.java ] \
+    && [ -f src/test/java/com/example/agentapi/notifications/controller/NotificationsControllerTest.java ] \
+    || { echo "error: marlin add notifications didn't follow the layer layout (notifications/controller/)" >&2; exit 1; }
+  grep -q "record-only: true" src/main/resources/application-test.yml \
+    || { echo "error: marlin add notifications didn't record notifications in tests" >&2; exit 1; }
+  ./gradlew --quiet build
+  grep -q 'testcase name="aNotificationIsInTheInboxUntilRead' build/test-results/test/*NotificationsControllerTest*.xml \
+    || { echo "error: the generated NotificationsControllerTest didn't run" >&2; exit 1; }
+  "$marlin" routes | has "/notifications/preferences" \
+    || { echo "error: marlin routes doesn't list the notifications routes" >&2; exit 1; }
+  grep -q '"notifications": \[{"type":"announcement"' build/classes/java/main/META-INF/marlin/marlin-metadata.json \
+    || { echo "error: the metadata doesn't list the announcement type" >&2; exit 1; }
+)
+
 step "marlin add redis: shared stores, tested against Redis in Docker"
 (
   cd agent-api

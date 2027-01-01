@@ -404,6 +404,22 @@ fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     text
 }
 
+/// A `@Notification` record from `notifications` in the metadata (ADR 0101): its type, such as
+/// `order.shipped`, and the record's class.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotificationType {
+    pub notification_type: String,
+    pub record: String,
+}
+
+/// The `notifications` section; empty for apps without marlin-notifications or built before it.
+pub fn notification_types(value: &Value) -> Vec<NotificationType> {
+    value["notifications"].as_array().into_iter().flatten().map(|n| NotificationType {
+        notification_type: n["type"].as_str().unwrap_or_default().to_string(),
+        record: n["record"].as_str().unwrap_or_default().to_string(),
+    }).collect()
+}
+
 /// An `@OnEvent` method from `appEvents` in the metadata (ADR 0089): `source` is
 /// `com.acme.Receipts#send`; `when` is `NOW` or `AFTER_COMMIT`.
 #[derive(Debug, Clone, PartialEq)]

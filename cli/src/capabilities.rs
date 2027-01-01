@@ -206,6 +206,23 @@ const CAPABILITIES: &[Capability] = &[
                api.sockets.chat.",
     },
     Capability {
+        name: "notifications",
+        plugins: &[],
+        dependencies: &["implementation(\"dev.blackmarlin:marlin-notifications\")"],
+        build_block: "",
+        config: "marlin:\n  notifications:\n    # The language notifications are written in, for Notifiable.content(locale).\n    locale: en\n    # The queue each channel is sent on, with retries, when the app has marlin-queue.\n    queue: notifications\n",
+        test_config: "marlin:\n  notifications:\n    # Kept in the inbox and recorded per channel (notifications.recorded()), not sent.\n    record-only: true\n",
+        env: "",
+        note: "notifications/NotificationsModule provides Notifications: call notifications.notify(accountId, record) with a \
+               @Notification record, such as notifications/Announcement. It's kept in the account's inbox and sent on the \
+               type's channels after the transaction commits: push with `marlin add firebase`, email with `marlin add mail`, \
+               retried with `marlin add queue` (if you add one later, also add .push(push), .mailer(mailer) or \
+               .queues(queues) to the builder in NotificationsModule). Accounts turn channels off per type, and set \
+               quiet hours, a snooze and mutes by key. NotificationsController under /notifications serves the inbox, \
+               GET /notifications/live (server-sent events with the unread count) and the settings. Tests record what each \
+               channel would send: notifications.recorded().sent(Announcement.class).",
+    },
+    Capability {
         name: "firebase",
         plugins: &[],
         dependencies: &["implementation(\"dev.blackmarlin:marlin-firebase\")"],
@@ -707,6 +724,12 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
     if name == "chat" && !build.contains("// marlin:storage") {
         bail!("chat keeps the files sent in messages in storage. Run `marlin add storage` first, then `marlin add chat`.");
     }
+    if name == "notifications" && !build.contains("// marlin:postgres") {
+        bail!("notifications are kept in the database, as each account's inbox. Run `marlin add postgres` first, then `marlin add notifications`.");
+    }
+    if name == "notifications" && !build.contains("// marlin:security") {
+        bail!("notifications go to signed-in accounts, which read their own inbox. Run `marlin add security` first, then `marlin add notifications`.");
+    }
     if name == "mfa" && !build.contains("// marlin:accounts") {
         bail!("second factors protect marlin-accounts sign-in. Run `marlin add accounts` first, then `marlin add mfa`.");
     }
@@ -895,6 +918,10 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
     }
     if name == "chat" {
         writes.extend(chat_files(project)?);
+    }
+    if name == "notifications" {
+        let files = notifications_files(project, &build, &writes)?;
+        writes.extend(files);
     }
     if name == "audit" {
         writes.extend(audit_files(project)?);
@@ -1585,6 +1612,95 @@ fn push_files(project: &Project, build: &str, pending: &Writes) -> Result<Writes
     if let Some(text) = current {
         let fqn = format!("{}.firebase.PushModule", project.base_package);
         if let Some(updated) = crate::generate::register(&text, "imports", "PushModule", &fqn, &project.base_package)? {
+            writes.push((app_module, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// The notifications tables, `notifications/NotificationsModule`, an example type, the controller
+/// and its test. The module sends push, email and the queue when the app has them, and takes
+/// email addresses from marlin-accounts when it's there.
+fn notifications_files(project: &Project, build: &str, pending: &Writes) -> Result<Writes> {
+    let mut writes = Vec::new();
+    let base = project.java_main().join(project.base_package.replace('.', "/"));
+    if on_disk(&base.join("notifications/NotificationsModule.java")) {
+        return Ok(writes);
+    }
+    migration_once(project, "marlin_notifications", crate::templates::NOTIFICATIONS_MIGRATION, &mut writes);
+    let values = [("basePkg", project.base_package.as_str())];
+    let (db_module, db_import) = database_module(project, &mut writes);
+    let mut imports = db_import;
+    let mut modules = vec![format!("{db_module}.class")];
+    let mut params = vec!["Db db".to_string(), "EventChannels live".to_string(), "Config config".to_string()];
+    let mut calls = String::new();
+    let mut channels = Vec::new();
+    if let Some((pkg, class)) = module_providing(project, "Push.builder(") {
+        imports.push_str(&format!("import {pkg}.{class};\nimport dev.blackmarlin.firebase.Push;\n"));
+        modules.push(format!("{class}.class"));
+        params.push("Push push".into());
+        calls.push_str("\n            .push(push)");
+        channels.push("Channel.PUSH");
+    }
+    if let Some((pkg, class)) = module_providing(project, "Mailer.builder(") {
+        imports.push_str(&format!("import {pkg}.{class};\nimport dev.blackmarlin.mail.Mailer;\n"));
+        modules.push(format!("{class}.class"));
+        params.push("Mailer mailer".into());
+        calls.push_str("\n            .mailer(mailer)");
+        if build.contains("// marlin:accounts") {
+            imports.push_str("import dev.blackmarlin.accounts.Account;\nimport dev.blackmarlin.accounts.DatabaseAccountStore;\n");
+            calls.push_str("\n            // Each account's email is the address it signs in with.\n            \
+                .emails(account -> new DatabaseAccountStore(db).findById(account).map(Account::email))");
+        } else {
+            imports.push_str("import java.util.Optional;\n");
+            calls.push_str("\n            // Where each account's email goes, such as the address saved from its token; empty skips it.\n            \
+                .emails(account -> Optional.empty())");
+        }
+        channels.push("Channel.EMAIL");
+    }
+    if let Some((pkg, class)) = module_providing(project, "Queues.builder(").filter(|_| build.contains("// marlin:queue")) {
+        imports.push_str(&format!("import {pkg}.{class};\nimport dev.blackmarlin.queue.Queues;\n"));
+        modules.push(format!("{class}.class"));
+        params.push("Queues queues".into());
+        calls.push_str("\n            .queues(queues)");
+    }
+    let module_imports = match modules.len() {
+        1 => format!("imports = {}, ", modules[0]),
+        _ => format!("imports = {{{}}}, ", modules.join(", ")),
+    };
+    let (dir, pkg) = placed(project, "notifications", Role::Controller);
+    let mut source = crate::templates::fill(crate::templates::NOTIFICATIONS_MODULE, &values)
+        .replace("{{imports}}\n", &imports)
+        .replace("{{moduleImports}}", &module_imports)
+        .replace("{{params}}", &params.join(", "))
+        .replace("{{calls}}", &calls);
+    if pkg != format!("{}.notifications", project.base_package) {
+        source = crate::generate::add_import(&source, &format!("{pkg}.NotificationsController"));
+    }
+    source = crate::generate::sort_imports(&source);
+    if existing_class(project, "NotificationsController").is_none() {
+        writes.push((dir.join("NotificationsController.java"),
+            crate::templates::fill(crate::templates::NOTIFICATIONS_CONTROLLER, &values).replace("{{pkg}}", &pkg)));
+    }
+    if existing_test(project, "NotificationsControllerTest").is_none() {
+        writes.push((project.test_dir_for(&dir).join("NotificationsControllerTest.java"),
+            crate::templates::fill(crate::templates::NOTIFICATIONS_TEST, &values).replace("{{pkg}}", &pkg)));
+    }
+    if existing_class(project, "Announcement").is_none() {
+        let listed = match channels.len() {
+            1 => channels[0].to_string(),
+            _ => format!("{{{}}}", channels.join(", ")),
+        };
+        writes.push((base.join("notifications/Announcement.java"),
+            crate::templates::fill(crate::templates::NOTIFICATIONS_ANNOUNCEMENT, &values).replace("{{channels}}", &listed)));
+    }
+    writes.push((base.join("notifications/NotificationsModule.java"), source));
+    let app_module = project.root_module_file();
+    let current = pending.iter().rev().find(|(p, _)| *p == app_module).map(|(_, t)| t.clone())
+        .or_else(|| std::fs::read_to_string(&app_module).ok());
+    if let Some(text) = current {
+        let fqn = format!("{}.notifications.NotificationsModule", project.base_package);
+        if let Some(updated) = crate::generate::register(&text, "imports", "NotificationsModule", &fqn, &project.base_package)? {
             writes.push((app_module, updated));
         }
     }
@@ -2380,6 +2496,7 @@ fn kept_migrations(project: &Project, name: &str) -> Vec<String> {
         "webhooks" => &["marlin_webhooks"],
         "flags" => &["marlin_flags"],
         "chat" => &["marlin_chat"],
+        "notifications" => &["marlin_notifications"],
         "audit" => &["marlin_audit_log"],
         "firebase" => &["marlin_push_tokens"],
         "queue" => &["marlin_queue", "marlin_queue_trace"],
@@ -2789,6 +2906,49 @@ mod tests {
                 || project.resources().join("db/migration").join(m).exists()), "the migration stays");
             std::fs::remove_dir_all(&project.root).unwrap();
         }
+    }
+
+    #[test]
+    fn notifications_need_a_database_and_security_then_send_on_what_the_app_has() {
+        let project = app_in("notifications-early", Some("layer"), "    implementation(\"x\") // marlin:postgres\n");
+        let Err(error) = super::add(&project, "notifications", false) else { panic!("notifications need security") };
+        assert!(error.to_string().contains("Run `marlin add security` first, then `marlin add notifications`."), "{error}");
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        // Inbox only: no push, mail or queue yet.
+        let project = app_in("notifications-inbox", Some("feature"),
+            "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+        let out = super::add(&project, "notifications", false).unwrap();
+        let main = "src/main/java/com/acme/shop";
+        let module = read(&project, &format!("{main}/notifications/NotificationsModule.java"));
+        assert!(module.contains("@Module(imports = DatabaseModule.class, controllers = NotificationsController.class")
+            && module.contains("static Notifications notifications(Db db, EventChannels live, Config config) {")
+            && module.contains("return Notifications.builder(db).live(live).fromConfig(config)\n            .build();"), "{module}");
+        assert!(read(&project, &format!("{main}/notifications/Announcement.java")).contains("channels = {})"));
+        assert!(read(&project, &format!("{main}/notifications/NotificationsController.java")).contains("@Controller(\"/notifications\")"));
+        assert!(project.root.join("src/test/java/com/acme/shop/notifications/NotificationsControllerTest.java").exists());
+        assert!(read(&project, &format!("{main}/AppModule.java")).contains("import com.acme.shop.notifications.NotificationsModule;"));
+        assert!(out.text.contains("notifications.recorded().sent(Announcement.class)"), "{}", out.text);
+        let out = super::remove(&project, "notifications", false).unwrap();
+        assert!(!project.root.join(format!("{main}/notifications/NotificationsModule.java")).exists(), "{}", out.text);
+        assert!(!read(&project, "build.gradle.kts").contains("marlin-notifications"));
+        std::fs::remove_dir_all(&project.root).unwrap();
+
+        // Push, email and the queue, with emails from marlin-accounts.
+        let project = app_in("notifications-all", Some("layer"),
+            "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+        for name in ["queue", "mail", "firebase", "accounts", "notifications"] {
+            super::add(&project, name, false).unwrap();
+        }
+        let module = read(&project, &format!("{main}/notifications/NotificationsModule.java"));
+        assert!(module.contains("Db db, EventChannels live, Config config, Push push, Mailer mailer, Queues queues)"), "{module}");
+        assert!(module.contains(".push(push)\n            .mailer(mailer)\n            // Each account's email is the address it signs in with.\n            \
+            .emails(account -> new DatabaseAccountStore(db).findById(account).map(Account::email))\n            .queues(queues)\n"), "{module}");
+        assert!(module.contains("import com.acme.shop.firebase.PushModule;"), "{module}");
+        assert!(read(&project, &format!("{main}/notifications/Announcement.java")).contains("channels = {Channel.PUSH, Channel.EMAIL})"));
+        let controller = read(&project, &format!("{main}/notifications/controller/NotificationsController.java"));
+        assert!(controller.starts_with("package com.acme.shop.notifications.controller;"), "{controller}");
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]
