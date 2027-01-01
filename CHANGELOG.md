@@ -5,6 +5,15 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Admin:** marlin-admin, an admin panel from entities (ADR 0098, phase 1). An `@Admin` class
+  names a `@Table` record, its list's columns and the text columns to search, under its own
+  `@Roles` or `@Permission`; the build checks each name and writes the screen and its
+  `/admin/api/<table>` routes. Staff sign in at `/admin` with a session cookie and get a list
+  with search, enum and boolean filters, sorting and cursor paging, and each row's details,
+  read through the repository so tenants and soft deletes apply. `@Encrypt` values show as
+  `******` and `@Mask` values masked. Read only in this phase, and off until
+  `marlin.admin.enabled: true`. `marlin g admin Order Account` writes the classes beside the
+  modules that provide their repositories, adding marlin-admin the first time.
 - **Chat:** push notifications for members who aren't connected (ADR 0099, phase 2). After a
   message commits, chat calls the app's `ChatPush` for each member with no open connection,
   after `marlin.chat.push-delay` (3s); reading a conversation to the end withdraws what was
