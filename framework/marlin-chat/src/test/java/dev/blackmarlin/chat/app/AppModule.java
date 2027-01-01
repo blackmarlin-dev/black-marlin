@@ -17,6 +17,9 @@ public final class AppModule {
     /** Tests move it forward to pass the edit window. */
     public static final TestClock CLOCK = new TestClock();
 
+    /** What chat asked to push to members who aren't connected. */
+    public static final RecordingPush PUSH = new RecordingPush();
+
     @Provides
     static Db db(Config config) {
         return Db.builder().fromConfig(config, "db").build();
@@ -30,7 +33,7 @@ public final class AppModule {
     @Provides
     static Chat chat(Db db, Sockets sockets, Storage storage, AppEvents events, Config config) {
         return Chat.builder(db, sockets).storage(storage).events(events).clock(CLOCK).fromConfig(config)
-            .filter(AppModule::filter).build();
+            .filter(AppModule::filter).push(PUSH).build();
     }
 
     /** Refuses one link and masks one word, for the filter test. */

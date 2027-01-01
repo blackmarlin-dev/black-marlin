@@ -99,6 +99,8 @@ public final class Chat implements Lifecycle {
     private final AppEvents events;
     private final String tenantClaim;
     private final boolean encrypt;
+    private final ChatPush push;
+    private final Duration pushDelay;
     private final Map<String, Long> typedAt = new ConcurrentHashMap<>();
     private volatile ScheduledExecutorService purger;
 
@@ -121,6 +123,8 @@ public final class Chat implements Lifecycle {
         this.events = builder.events;
         this.tenantClaim = builder.tenantClaim;
         this.encrypt = builder.encrypt;
+        this.push = builder.push;
+        this.pushDelay = builder.pushDelay;
         sockets.onOffline(account -> {
             try {
                 store.lastSeen(account, clock.instant());
@@ -427,9 +431,32 @@ public final class Chat implements Lifecycle {
                     members = members.except(session);
                 }
                 members.send("message.new", stored);
+                pushToAway(id, me.kind(), account, stored);
             });
             return stored;
         });
+    }
+
+    /** After a message commits: each member with no open connection gets it through {@link ChatPush}. */
+    private void pushToAway(UUID id, Kind kind, String sender, ChatMessage message) {
+        if (push == null) {
+            return;
+        }
+        try {
+            String title = null;
+            for (String member : store.accounts(id)) {
+                if (member.equals(sender) || sockets.online(member)) {
+                    continue;
+                }
+                if (kind == Kind.GROUP && title == null) {
+                    title = summary(sender, id).title();
+                }
+                push.message(new ChatPushMessage(member, id, kind, title, message, message.mentions().contains(member), pushDelay));
+            }
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Couldn't notify the members who aren't connected of message " + message.id()
+                + ": " + e.getMessage());
+        }
     }
 
     /**
@@ -733,6 +760,16 @@ public final class Chat implements Lifecycle {
                 }
                 long unread = store.unread(id, readTo);
                 sends.add(() -> sockets.user(account).send("conversation.read", new ConversationRead(id, readTo, unread)));
+                if (unread == 0 && push != null) {
+                    sends.add(() -> {
+                        try {
+                            push.read(account, id);
+                        } catch (RuntimeException e) {
+                            LOG.log(System.Logger.Level.WARNING, "Couldn't withdraw the notifications of conversation " + id
+                                + ": " + e.getMessage());
+                        }
+                    });
+                }
                 emit(new ChatEvent.MessageRead(id, account, readTo, null));
             }
             if (delivered > me.deliveredUpTo()) {
@@ -1602,6 +1639,8 @@ public final class Chat implements Lifecycle {
         private AppEvents events;
         private String tenantClaim;
         private boolean encrypt;
+        private ChatPush push;
+        private Duration pushDelay = Duration.ofSeconds(3);
 
         private Builder(Db db, Sockets sockets) {
             this.db = Objects.requireNonNull(db);
@@ -1725,6 +1764,24 @@ public final class Chat implements Lifecycle {
             return this;
         }
 
+        /**
+         * Tells members who aren't connected about new messages, such as {@code chat/ChatNotices},
+         * which `marlin add notifications` writes. Off by default.
+         */
+        public Builder push(ChatPush push) {
+            this.push = Objects.requireNonNull(push);
+            return this;
+        }
+
+        /** How long a push for a new message waits, so reading it elsewhere first withdraws it: 3s by default. */
+        public Builder pushDelay(Duration delay) {
+            if (delay == null || delay.isNegative() || delay.compareTo(Duration.ofMinutes(10)) > 0) {
+                throw new IllegalArgumentException("marlin.chat.push-delay is " + delay + ". Use 0s to 10m, such as 3s.");
+            }
+            this.pushDelay = delay;
+            return this;
+        }
+
         /** The clock messages are stamped with; for tests. */
         public Builder clock(Clock clock) {
             this.clock = Objects.requireNonNull(clock);
@@ -1734,7 +1791,8 @@ public final class Chat implements Lifecycle {
         /**
          * Reads {@code marlin.chat.max-length}, {@code max-members}, {@code sync-page}, {@code
          * edit-window}, {@code attachments.max-size}, {@code attachments.types}, {@code rate},
-         * {@code retention}, {@code purge-every}, {@code tenant-claim} and {@code encrypt}.
+         * {@code retention}, {@code purge-every}, {@code tenant-claim}, {@code encrypt} and
+         * {@code push-delay}.
          */
         public Builder fromConfig(Config config) {
             maxLength(config.getInt("marlin.chat.max-length", maxLength));
@@ -1751,6 +1809,7 @@ public final class Chat implements Lifecycle {
             purgeEvery(config.getDuration("marlin.chat.purge-every", purgeEvery));
             tenantClaim(config.getString("marlin.chat.tenant-claim", tenantClaim));
             encrypt(config.getBoolean("marlin.chat.encrypt", encrypt));
+            pushDelay(config.getDuration("marlin.chat.push-delay", pushDelay));
             return this;
         }
 
