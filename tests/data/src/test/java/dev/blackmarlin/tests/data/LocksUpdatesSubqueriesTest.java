@@ -133,6 +133,26 @@ class LocksUpdatesSubqueriesTest {
     }
 
     @Test
+    void aPartialUpdateWritesOnlyItsColumnsAndCanCheckTheVersion(Orders orders) {
+        Order read = orders.select().where(Order_.reference.eq("B")).first().orElseThrow();
+        QueryLog log = QueryLog.capture(() -> assertEquals(1, orders.update()
+            .set(Order_.customerEmail, "new@example.com")
+            .where(Order_.id.eq(read.id()).and(Order_.version.eq(read.version())))
+            .execute()));
+        assertEquals("update orders set customer_email = ?, updated_at = now(), version = version + 1"
+            + " where (id = ?) and (version = ?)", log.statements().getFirst().sql());
+        Order after = orders.findById(read.id()).orElseThrow();
+        assertEquals("new@example.com", after.customerEmail());
+        assertEquals(read.status(), after.status(), "columns it doesn't set are left alone");
+
+        assertEquals(0, orders.update()
+            .set(Order_.customerEmail, "stale@example.com")
+            .where(Order_.id.eq(read.id()).and(Order_.version.eq(read.version())))
+            .execute(), "a writer holding the old version changes nothing");
+        assertEquals("new@example.com", orders.findById(read.id()).orElseThrow().customerEmail());
+    }
+
+    @Test
     void anUpdateOfASoftDeletedEntityChangesLiveRowsAndHardDeleteRemoves(Db db, Memos memos) {
         UUID live = UUID.randomUUID();
         UUID gone = UUID.randomUUID();

@@ -7,7 +7,8 @@ sidebar_label: Locks and bulk updates
 
 A typed [`select()`](queries.md#typed-queries) can lock the rows it returns, as
 `select ... for update` does, and a repository's `update()` changes the rows a condition picks in
-one statement. Together they're a job queue: each worker claims rows no other worker holds.
+one statement. Together they're a job queue: each worker claims rows no other worker holds. The
+same `update()` [changes only some columns](#change-only-some-columns-dynamicupdate) of one row.
 
 ```java
 @Injectable
@@ -88,12 +89,42 @@ long purged = memos.select()
     .hardDelete();
 ```
 
+## Change only some columns (`@DynamicUpdate`)
+
+`update(row)` writes every column, in one statement per entity. To write only what changed, such
+as a customer's phone and address, name those columns and pick the row by id:
+
+```java
+long changed = orders.update()
+    .set(Order_.customerEmail, "new@example.com")
+    .where(Order_.id.eq(read.id()).and(Order_.version.eq(read.version())))
+    .execute();
+if (changed == 0) {
+    throw HttpStatusException.conflict("The order changed since you read it. Reload it.");
+}
+```
+
+```sql
+update orders set customer_email = ?, updated_at = now(), version = version + 1
+  where (id = ?) and (version = ?)
+```
+
+This is what Hibernate's `@DynamicUpdate` does, without the dirty checking: records aren't
+tracked, so you say which columns change, and there's no read before the write.
+
+- **One SQL shape per call site.** Each `update()` you write has its own statement, so the number
+  of shapes is in your code, not one per combination of changed fields.
+- **Lost updates.** The builder adds one to the `@Version` but doesn't check it. The condition
+  on `version` does: a writer holding an older version changes no row, and `execute()` returns 0.
+  `update(row)` checks the version itself and answers 409.
+
 ## Coming from Spring Boot or NestJS
 
 | Spring Data | TypeORM | Black Marlin |
 | --- | --- | --- |
 | `@Lock(PESSIMISTIC_WRITE)` and a `SKIP_LOCKED` hint | `setLock("pessimistic_write")` and `setOnLocked("skip_locked")` | `forUpdate().skipLocked()` |
 | `@Modifying @Query("update ...")` | `createQueryBuilder().update().set({...}).where(...)` | `update().set(...).where(...).execute()` |
+| `@DynamicUpdate` on the entity | `update(id, { phone, address })` | `update().set(...).where(id and version)` |
 | `deleteAllInBatch` past a soft delete | `delete()` past `softDelete()` | `hardDelete()` |
 
 ## When it fails

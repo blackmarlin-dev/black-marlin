@@ -83,7 +83,7 @@ public final class OrdersModule {
 | `findAllById(ids)`, `findAll()`, `findAll(Sort)`, `findAll(PageRequest)` | Lists, sorted by property name, or a `Page` with the total. |
 | `count()`, `existsById(id)` | |
 | `insert(row)`, `insertAll(rows)` | Returns the stored row (with id, timestamps, version). `insertAll` sends multi-row inserts, as many rows per statement as Postgres's parameter limit allows. |
-| `update(row)` | Writes every column but the id, tenant and creation time. A stale `@Version` is a 409; a missing row is a 404. |
+| `update(row)` | Writes every column but the id, tenant and creation time. A stale `@Version` is a 409; a missing row is a 404. To write [only some columns](locks-and-updates.md#change-only-some-columns-dynamicupdate), use `update().set(...)`. |
 | `upsert(row)` | Insert, or update when the id exists. |
 | `deleteById(id)` | `true` when a row was deleted. |
 
