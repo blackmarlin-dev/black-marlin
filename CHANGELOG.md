@@ -22,6 +22,13 @@ All notable changes to Black Marlin are recorded here. Versions follow
   as buttons, asking for a reason when one is needed and to confirm destructive ones, and posts
   to `/admin/api/<name>/{id}/<action>` with the session's CSRF token. The admin checks filter
   values, page sizes, reasons and that the row offers the action before the section sees them.
+- **Chat:** reported messages in the admin (ADR 0099, now built). `marlin add admin` in an app
+  with chat, or `marlin add chat` in one with admin, writes `chat/ChatReportsAdmin`, a "Chat
+  reports" section at `/admin` for staff with the `admin` role. It opens on the open reports,
+  oldest first. A report shows the message as it was reported, as it is now and its earlier
+  texts; moderators dismiss it or delete the message for everyone, and the reason they give is
+  kept as its resolution. `Chat.reportPage` pages reports by cursor and `Chat.reportById` reads
+  one.
 - **CLI:** `marlin new`, `marlin add docker` and the pipelines no longer say Black Marlin isn't on
   Maven Central. The pipelines' build-from-source step stays, for versions built from main, and
   is skipped unless you set its variable. A failed build that reads Maven Central only now says a

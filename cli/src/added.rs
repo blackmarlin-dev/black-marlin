@@ -43,6 +43,8 @@ pub fn owner<'a>(capability: &'a str, path: &Path) -> &'a str {
         "DatabaseModule.java" => "postgres",
         // They need notifications and stay until `marlin remove notifications`, whichever add wrote them.
         "ChatNotices.java" | "ChatMessageNotice.java" | "ChatMention.java" => "notifications",
+        // It needs admin; `marlin remove chat` takes it too.
+        "ChatReportsAdmin.java" => "admin",
         _ => capability,
     }
 }
@@ -75,6 +77,18 @@ impl Record {
                 Some((path, v.get("fingerprint")?.as_str()?.to_string()))
             })
             .collect()
+    }
+
+    /// Keeps a recorded file's fingerprint current when the CLI itself changes it, such as `marlin
+    /// add admin` listing ChatReportsAdmin in ChatModule. A file the developer edited (`before`
+    /// isn't what was recorded) keeps its old fingerprint, so `remove` still keeps it.
+    pub fn follow(&mut self, project: &Project, path: &Path, before: &str, after: &str) {
+        let recorded = fingerprint(project, before);
+        if let Some(entry) = self.files.get_mut(&key(project, path)) {
+            if entry.get("fingerprint").and_then(Value::as_str) == Some(recorded.as_str()) {
+                entry["fingerprint"] = json!(fingerprint(project, after));
+            }
+        }
     }
 
     pub fn forget(&mut self, project: &Project, path: &Path) {

@@ -71,6 +71,26 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" \
 
 `?open=false` lists closed reports too.
 
+### In the admin screen
+
+With [marlin-admin](./admin-panel.md), moderators work through reports at `/admin` instead of
+calling the routes. `marlin add admin` in an app with chat, or `marlin add chat` in one with
+admin, writes `chat/ChatReportsAdmin` and lists it in ChatModule's controllers:
+
+```text
+Created src/main/java/com/example/shelf/chat/ChatReportsAdmin.java
+```
+
+"Chat reports" opens on the open reports, oldest first, with who reported what and why. A
+report shows the message as it was reported, as it is now and its earlier texts. Moderators
+dismiss it or delete the message for everyone, and say why; the reason is kept as the report's
+resolution, such as `Deleted for everyone: spam`. Staff with the `admin` role see it; change
+`@Roles` on `ChatReportsAdmin` for a moderator role of your own.
+
+`ChatReportsAdmin` is your code: show display names instead of account ids, or link the
+sender to their account. For your own pages, `chat.reportPage(open, limit, after)` pages
+through reports with a cursor, and `chat.reportById(id)` reads one.
+
 ## Rate limits and filters
 
 `marlin.chat.rate` (60 by default) is the most messages an account sends a minute. It counts
@@ -229,12 +249,10 @@ retention without waiting for the schedule.
 | | Stream, Sendbird | Your own socket.io | Marlin |
 | --- | --- | --- | --- |
 | Blocking | Built in | Yours to write | Built in, both ways |
-| Reports | Their dashboard | Yours to write | Routes, with the text kept |
+| Reports | Their dashboard | Yours to write | Routes and an admin screen, with the text kept |
 | Filters | Their word lists | Yours to write | `MessageFilter` in your code |
 | Retention | Their setting | Yours to write | `marlin.chat.retention` |
 | Encryption at rest | Theirs | Yours to write | `marlin.chat.encrypt` |
-
-Not here yet: reports in an admin screen. Until then, moderators use the routes.
 
 ## When it fails
 

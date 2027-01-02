@@ -204,7 +204,8 @@ const CAPABILITIES: &[Capability] = &[
                members. Messages can reply, mention, carry files, be edited and deleted, and get reactions. Decide in \
                ChatController who may talk to whom. `marlin ts-client` types both: api.chat and \
                api.sockets.chat. With `marlin add notifications`, chat/ChatNotices tells members who aren't connected \
-               about new messages and mentions.",
+               about new messages and mentions. With `marlin add admin`, chat/ChatReportsAdmin puts reported messages in \
+               the admin at /admin, where moderators dismiss them or delete the message for everyone.",
     },
     Capability {
         name: "admin",
@@ -219,7 +220,8 @@ const CAPABILITIES: &[Capability] = &[
                see the list, search, filters and each row at /admin, read through the repository, so tenants and soft \
                deletes apply. @Encrypt values show as ******, @Mask values masked unless the caller has the permission. \
                Staff sign in with a session cookie from marlin.admin.sign-in (`marlin add accounts` serves /auth/session). \
-               The JSON API is /admin/api/<table>.",
+               The JSON API is /admin/api/<table>. In an app with chat, chat/ChatReportsAdmin adds \"Chat reports\": \
+               reported messages, dismissed or deleted for everyone with a reason.",
     },
     Capability {
         name: "notifications",
@@ -836,12 +838,15 @@ pub fn add(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
                 continue;
             }
             let created = !path.exists();
+            let before = if created { String::new() } else { std::fs::read_to_string(path).unwrap_or_default() };
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             std::fs::write(path, text)?;
             if created && crate::added::recorded_kind(path) {
                 record.put(project, name, path, text);
+            } else if !created {
+                record.follow(project, path, &before, text);
             }
         }
         record.save(project)?;
@@ -952,6 +957,16 @@ fn capability_files(project: &Project, name: &str, build: &str) -> Result<(Write
         writes.retain(|(p, _)| !files.iter().any(|(f, _)| f == p));
         writes.extend(files);
         other_note = note;
+    }
+    if name == "chat" || name == "admin" {
+        let admin = name == "admin" || build.contains("dev.blackmarlin:marlin-admin");
+        let (files, note) = chat_reports_files(project, &writes, admin)?;
+        // The ChatModule that lists ChatReportsAdmin replaces the one written above.
+        writes.retain(|(p, _)| !files.iter().any(|(f, _)| f == p));
+        writes.extend(files);
+        if note.is_some() {
+            other_note = note;
+        }
     }
     if name == "audit" {
         writes.extend(audit_files(project)?);
@@ -1836,6 +1851,39 @@ fn chat_notices_files(project: &Project, pending: &Writes) -> Result<(Writes, Op
     Ok((writes, None))
 }
 
+/// When the app has chat and admin, whichever came first: `ChatReportsAdmin` next to ChatModule,
+/// listed in its controllers, so moderators see reported messages at /admin. A ChatModule
+/// without an @Module this CLI can edit is left alone, with a note saying what to add.
+fn chat_reports_files(project: &Project, pending: &Writes, admin: bool) -> Result<(Writes, Option<String>)> {
+    let mut writes = Vec::new();
+    if !admin || existing_class(project, "ChatReportsAdmin").is_some() {
+        return Ok((writes, None));
+    }
+    let named = |file: &str| pending.iter().rev().find(|(p, _)| p.file_name().is_some_and(|f| f == file)).cloned();
+    let Some((module_path, text)) = named("ChatModule.java")
+        .or_else(|| existing_class(project, "ChatModule").and_then(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t))))
+    else {
+        return Ok((writes, None));
+    };
+    let Some(pkg) = package_of(&text) else { return Ok((writes, None)) };
+    // None when ChatModule lists it already.
+    let Ok(listed) = crate::generate::register(&text, "controllers", "ChatReportsAdmin", &format!("{pkg}.ChatReportsAdmin"), &pkg)
+    else {
+        return Ok((writes, Some(format!(
+            "{} has no @Module this CLI can edit, so chat reports aren't in the admin yet: list ChatReportsAdmin in \
+             its controllers.",
+            project.relative(&module_path)))));
+    };
+    let dir = module_path.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let values = [("basePkg", project.base_package.as_str())];
+    let source = crate::templates::fill(crate::templates::CHAT_REPORTS_ADMIN, &values).replace("{{pkg}}", &pkg);
+    writes.push((dir.join("ChatReportsAdmin.java"), source));
+    if let Some(listed) = listed {
+        writes.push((module_path, listed));
+    }
+    Ok((writes, None))
+}
+
 /// ChatModule as `marlin add chat` writes it, with ChatNotices passed to the builder.
 fn wire_chat_notices(text: &str) -> Option<String> {
     if text.matches(CHAT_PROVIDER).count() != 1 || text.matches(CHAT_BUILT).count() != 1 {
@@ -2392,6 +2440,18 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
             }
         }
     }
+    // ChatModule stops listing ChatReportsAdmin, so it can go with admin.
+    if name == "admin" {
+        if let Some(chat_module) = find_class(project, "ChatModule") {
+            let text = updates.iter().find(|(p, _)| *p == chat_module).map(|(_, t)| t.clone())
+                .unwrap_or_else(|| std::fs::read_to_string(&chat_module).unwrap_or_default());
+            let fqn = format!("{}.ChatReportsAdmin", package_of(&text).unwrap_or_default());
+            if let Some(plain) = crate::generate::unregister(&text, "controllers", "ChatReportsAdmin", &fqn) {
+                updates.retain(|(p, _)| *p != chat_module);
+                updates.push((chat_module, plain));
+            }
+        }
+    }
     let mut record = crate::added::load(project);
     let plan = removal_plan(project, name, &build_before, &mut record, &updates);
     if updates.is_empty() && plan.delete.is_empty() && plan.edited.is_empty() && plan.used.is_empty() {
@@ -2419,7 +2479,9 @@ pub fn remove(project: &Project, name: &str, dry_run: bool) -> Result<Output> {
 
     if !dry_run {
         for (path, text) in &updates {
+            let before = std::fs::read_to_string(path).unwrap_or_default();
             std::fs::write(path, text)?;
+            record.follow(project, path, &before, text);
         }
         for path in &plan.delete {
             std::fs::remove_file(path).with_context(|| format!("cannot delete {}", project.relative(path)))?;
@@ -2515,6 +2577,16 @@ fn removal_plan(project: &Project, name: &str, build: &str, record: &mut crate::
             continue;
         };
         if crate::added::fingerprint(project, &current) == fingerprint { plan.delete.push(path) } else { plan.edited.push(path) }
+    }
+    // ChatReportsAdmin is admin's, but it needs chat too, so it goes with either.
+    if name == "chat" {
+        for (path, fingerprint) in record.files_of(project, "admin") {
+            if path.file_name().is_none_or(|f| f != "ChatReportsAdmin.java") || !seen.insert(path.clone()) {
+                continue;
+            }
+            let Ok(current) = std::fs::read_to_string(&path) else { continue };
+            if crate::added::fingerprint(project, &current) == fingerprint { plan.delete.push(path) } else { plan.edited.push(path) }
+        }
     }
     // Apps from before the record: compared with what this CLI's `add` would write.
     let mut expected = fresh_files(project, name, build);
@@ -3143,6 +3215,41 @@ mod tests {
         assert!(out.text.contains("has changed, so it doesn't send notifications yet: add a Notifications parameter"), "{}", out.text);
         assert!(!project.root.join(format!("{main}/chat/ChatNotices.java")).exists());
         std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn chat_and_admin_in_either_order_put_chat_reports_in_the_admin() {
+        let main = "src/main/java/com/acme/shop";
+        for order in [["chat", "admin"], ["admin", "chat"]] {
+            let project = app_in(&format!("chat-reports-{}", order[0]), Some("layer"),
+                "    implementation(\"x\") // marlin:postgres\n    implementation(\"z\") // marlin:security\n");
+            for name in ["websockets", "storage", order[0], order[1]] {
+                super::add(&project, name, false).unwrap();
+            }
+            let module = read(&project, &format!("{main}/chat/ChatModule.java"));
+            assert!(module.contains("controllers = {ChatSocket.class, ChatController.class, ChatReportsAdmin.class}"),
+                "{order:?}: {module}");
+            let admin = read(&project, &format!("{main}/chat/ChatReportsAdmin.java"));
+            assert!(admin.starts_with("package com.acme.shop.chat;") && admin.contains("@Admin(label = \"Chat reports\")")
+                && admin.contains("implements AdminSection"), "{admin}");
+
+            // Adding either again changes nothing.
+            let again = super::add(&project, order[1], false).unwrap();
+            assert!(!again.text.contains("ChatModule.java"), "{}", again.text);
+
+            let out = super::remove(&project, "admin", false).unwrap();
+            let module = read(&project, &format!("{main}/chat/ChatModule.java"));
+            assert!(module.contains("controllers = {ChatSocket.class, ChatController.class}"), "{}\n{module}", out.text);
+            assert!(!project.root.join(format!("{main}/chat/ChatReportsAdmin.java")).exists(), "{}", out.text);
+            assert!(!out.text.contains("still uses"), "{}", out.text);
+
+            super::add(&project, "admin", false).unwrap();
+            assert!(project.root.join(format!("{main}/chat/ChatReportsAdmin.java")).exists());
+            let out = super::remove(&project, "chat", false).unwrap();
+            assert!(!project.root.join(format!("{main}/chat/ChatReportsAdmin.java")).exists(), "{}", out.text);
+            assert!(!project.root.join(format!("{main}/chat/ChatModule.java")).exists(), "{}", out.text);
+            std::fs::remove_dir_all(&project.root).unwrap();
+        }
     }
 
     #[test]

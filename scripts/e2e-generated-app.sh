@@ -2117,6 +2117,10 @@ step "marlin g admin (ADR 0098): an admin screen of orders behind its role, addi
     || { echo "error: OrderAdmin isn't an @Admin class under @Roles(\"admin\")" >&2; exit 1; }
   grep -rq "OrderAdmin.class" "$(dirname "$admin_class")" \
     || { echo "error: OrderAdmin isn't in its module's controllers" >&2; exit 1; }
+  # The app has chat, so adding admin puts chat's reports in it.
+  grep -q 'implements AdminSection' src/main/java/com/example/agentapi/chat/ChatReportsAdmin.java \
+    && grep -q 'ChatReportsAdmin.class' src/main/java/com/example/agentapi/chat/ChatModule.java \
+    || { echo "error: marlin g admin didn't put chat reports in the admin" >&2; exit 1; }
   mkdir -p src/test/java/com/example/agentapi/admin
   cat > src/test/java/com/example/agentapi/admin/OrderAdminTest.java <<'JAVA'
 package com.example.agentapi.admin;
@@ -2129,6 +2133,7 @@ import dev.blackmarlin.testing.TestClient;
 import dev.blackmarlin.testing.TestUser;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 @MarlinTest(AppModule.class)
@@ -2140,16 +2145,48 @@ class OrderAdminTest {
         var listing = admin.get("/admin/api/orders");
         assertEquals(200, listing.status(), listing.body());
         assertEquals("Orders", listing.json(Map.class).get("label"));
-        assertEquals(List.of(Map.of("name", "orders", "label", "Orders")),
-            admin.get("/admin/api").json(Map.class).get("screens"));
+        assertEquals(Set.of(Map.of("name", "orders", "label", "Orders"),
+                Map.of("name", "chat-reports", "label", "Chat reports")),
+            Set.copyOf((List<?>) admin.get("/admin/api").json(Map.class).get("screens")));
         assertEquals(403, client.as(TestUser.of("ada")).get("/admin/api/orders").status());
         assertEquals(200, client.get("/admin").status());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void moderatorsSeeAReportedMessageAndDeleteItForEveryone(TestClient client) {
+        var nia = client.as(TestUser.of("nia"));
+        var omar = client.as(TestUser.of("omar"));
+        var id = nia.post("/chat/conversations/direct", Map.of("with", "omar")).json(Map.class).get("id");
+        var message = nia.post("/chat/conversations/" + id + "/messages", Map.of("clientId", "r-1", "text", "buy now"));
+        assertEquals(201, message.status(), message.body());
+        var messageId = message.json(Map.class).get("id");
+        var report = omar.post("/chat/conversations/" + id + "/messages/" + messageId + "/report",
+            Map.of("reason", "spam"));
+        assertEquals(201, report.status(), report.body());
+        var reportId = report.json(Map.class).get("id");
+
+        var admin = client.as(TestUser.of("grace").roles("admin"));
+        var open = admin.get("/admin/api/chat-reports");
+        assertEquals(200, open.status(), open.body());
+        var rows = (List<Map<String, Object>>) open.json(Map.class).get("rows");
+        assertEquals(List.of(reportId), rows.stream().map(r -> r.get("id")).toList());
+        var detail = admin.get("/admin/api/chat-reports/" + reportId).json(Map.class);
+        assertEquals(2, ((List<?>) detail.get("actions")).size(), detail.toString());
+        var path = "/admin/api/chat-reports/" + reportId + "/delete-message";
+        assertEquals(400, admin.post(path, Map.of()).status());
+        var deleted = admin.post(path, Map.of("reason", "Spam"));
+        assertEquals(200, deleted.status(), deleted.body());
+        assertEquals(List.of(), deleted.json(Map.class).get("actions"));
+        assertEquals(403, omar.get("/admin/api/chat-reports").status());
     }
 }
 JAVA
   ./gradlew --quiet build
   grep -q 'testcase name="staffWithTheAdminRoleSeeOrdersAndOthersDont' build/test-results/test/*OrderAdminTest*.xml \
     || { echo "error: OrderAdminTest didn't run" >&2; exit 1; }
+  grep -q 'testcase name="moderatorsSeeAReportedMessageAndDeleteItForEveryone' build/test-results/test/*OrderAdminTest*.xml \
+    || { echo "error: the chat reports admin test didn't run" >&2; exit 1; }
   grep -rq 'OrderAdmin_Screen.of(' build/generated \
     || { echo "error: the generated wiring doesn't add OrderAdmin's screen" >&2; exit 1; }
 )

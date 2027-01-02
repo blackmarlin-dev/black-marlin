@@ -155,3 +155,25 @@ against that API.
 - The page is one HTML file with one script, in the Dev UI's colours, light and dark: sign-in,
   a list with search, filters, sortable columns and Previous and Next, and a row's detail. Every
   value goes in as text, under a content security policy, and the page is never cached.
+
+## As built (sections and actions, 2027-01-02)
+- Part of phase 2, for chat's reports (ADR 0099): a screen whose rows come from code. An `@Admin`
+  class without `entity` (now optional) implements `AdminSection`: `columns()`, `filters()`,
+  `searchable()`, `list(Query)` and `find(caller, id)`, and `act(...)` for its actions. The
+  processor builds it like a controller, with its constructor's dependencies, and wires
+  `GET /admin/api/<name>`, `/{id}` and `POST /{id}/{action}` behind its access rule, the same
+  checks as an entity's class. `<name>` is the class's name without `Admin`, in kebab case. A
+  section that doesn't implement `AdminSection`, one that also names an entity, or one with
+  `list` or `search` fails the build.
+- A row offers `AdminAction`s (name, label, destructive, reason), which ride on `Detail` as
+  `actions`; entity screens offer none yet. The admin checks that the row still offers the
+  action, that a needed reason is there (at most 500 characters), filter values against their
+  options and `size` against 1 to 200, before the section sees them. The body is read as a map,
+  so native images need no record metadata.
+- Filters take a `preset`, the option a list opens on; the page then leaves out "Any".
+- The page shows actions as buttons under the detail, with a short form: a reason box (required
+  or optional), a confirmation line for destructive ones, and Cancel. It fetches the session's
+  CSRF token from `GET <sign-in>` before posting, since `Sessions` checks `X-CSRF-Token` on
+  every request that changes things. Success redraws the row with a notice.
+- Not yet: create, edit and delete of entities, audit entries for actions, and reasons and a
+  second factor for writes in general.

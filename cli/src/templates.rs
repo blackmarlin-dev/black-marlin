@@ -89,6 +89,7 @@ templates! {
     CHAT_CONTROLLER => "chat/ChatController.java",
     CHAT_TEST => "chat/ChatControllerTest.java",
     CHAT_NOTICES => "chat/ChatNotices.java",
+    CHAT_REPORTS_ADMIN => "chat/ChatReportsAdmin.java",
     CHAT_MESSAGE_NOTICE => "chat/ChatMessageNotice.java",
     CHAT_MENTION => "chat/ChatMention.java",
     NOTIFICATIONS_MODULE => "notifications/NotificationsModule.java",

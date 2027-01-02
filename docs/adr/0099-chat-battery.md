@@ -1,6 +1,6 @@
 # 0099. A chat battery: conversations, history, delivered and read
 
-**Status:** In progress: phase 2 of 3 built · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
+**Status:** Built · **Date:** 2026-12-30 · **Builds on:** [0021](0021-files-streamed-bodies-uploads-and-storage.md), [0060](0060-batteries.md), [0063](0063-firebase.md), [0069](0069-websockets.md), [0089](0089-in-process-events.md), [0096](0096-socket-presence.md), [0098](0098-admin-screen.md), [0101](0101-notifications-battery.md)
 
 ## Context
 Sockets (ADR 0069) carry messages while both sides are connected, and presence (ADR 0096) says
@@ -307,3 +307,20 @@ their devices have received and shown. They only go up.
 - The record carries the conversation id and `seq`, and the notification links to
   `/chat/<id>`. The badge is the account's unread notifications, as ADR 0101 sends it.
   Encrypted conversations (ADR 0100) aren't built, so every notification has the text.
+
+## As built (reports in the admin screen, 2027-01-02)
+- The admin screen of ADR 0098 shows entities' tables, so it gained sections: an `@Admin` class
+  without `entity` implements `AdminSection` and gives its own rows and actions (ADR 0098's
+  notes). Chat's is app code, `chat/ChatReportsAdmin`, which `marlin add admin` writes in an app
+  with chat and `marlin add chat` in one with admin, listed in ChatModule's controllers, under
+  `@Roles("admin")`. `marlin remove` of either takes it out again.
+- "Chat reports" opens on open reports, oldest first; a report shows the message as reported, as
+  it is now and its earlier texts. "Dismiss report" and "Delete message for everyone" both need a
+  reason, kept as the resolution (`Dismissed: ...`, `Deleted for everyone: ...`). Delete is only
+  offered while the message is there and not deleted.
+- `Chat.reportPage(open, limit, after)` pages reports by a `(created_at, id)` cursor: open ones
+  oldest first, resolved ones or every one newest first. `Chat.reportById(id)` reads one. The
+  existing `reports(open, limit)` is unchanged, since marlin-chat shipped in 0.1.0.
+- `marlin add` used to leave a file's recorded fingerprint alone when another capability edited
+  it, so `marlin remove chat` kept a ChatModule that `marlin add admin` or `add notifications`
+  had changed, as if the developer had. The record now follows the CLI's own edits.
