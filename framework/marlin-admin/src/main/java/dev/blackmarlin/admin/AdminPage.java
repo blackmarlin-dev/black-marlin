@@ -138,7 +138,7 @@ final class AdminPage {
                 dl > :nth-last-child(-n+2) { border-bottom: 0; }
                 dd pre { margin: 0; font: 12px/1.6 var(--mono); white-space: pre-wrap; }
                 dd.kind-text { white-space: pre-wrap; }
-                .notice { margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--green); border-radius: 8px; background: var(--green-bg);
+                .notice { max-width: 960px; margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--green); border-radius: 8px; background: var(--green-bg);
                           color: var(--green); }
                 .actions { max-width: 960px; margin-top: 16px; padding: 16px; }
                 .actions h3 { margin: 0 0 12px; font-size: 14px; }
@@ -154,9 +154,9 @@ final class AdminPage {
                 .signin form { display: flex; flex-direction: column; gap: 14px; }
                 .signin input { width: 100%; }
                 @media (max-width: 760px) {
-                  .shell { grid-template-columns: minmax(0, 1fr); }
+                  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
                   .side { position: static; height: auto; }
-                  .side nav { flex-direction: row; flex-wrap: wrap; }
+                  .side nav { flex: none; flex-direction: row; flex-wrap: wrap; }
                   .who { flex-direction: row; flex-wrap: wrap; align-items: center; }
                   .who p { flex-basis: 100%; }
                   .side .link { width: auto; }
