@@ -90,6 +90,14 @@ marlin ops profile --url https://payments.example.com  # a 30 s profile from pro
 marlin mcp                         # the same tools for Claude Code, Cursor and other agents
 ```
 
+Using Claude Code? The Marlin skill teaches it the framework's rules and commands, and starts
+`marlin mcp` for you:
+
+```bash
+claude plugin marketplace add blackmarlin-dev/skills
+claude plugin install marlin@blackmarlin
+```
+
 ## Repository
 
 | Folder | Contents |
