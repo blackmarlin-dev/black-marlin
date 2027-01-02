@@ -48,6 +48,7 @@ final class AdminPage {
                   --hover: light-dark(#F3F5F9, #162033); --tint: light-dark(#EEF3FF, #16223D);
                   --blue: light-dark(#1D4ED8, #6E9BFF); --on-blue: light-dark(#FFFFFF, #0A0F1A);
                   --red: light-dark(#B91C1C, #FCA5A5); --red-bg: light-dark(#FEF2F2, #2A1215); --amber: light-dark(#92400E, #FCD34D);
+                  --green: light-dark(#166534, #86EFAC); --green-bg: light-dark(#F0FDF4, #0F2418);
                   --side: light-dark(#0A0F1A, #060A12); --side-text: #C7D2FE; --side-hover: #172036; --side-current: #1E2A4A; --side-line: #222B3D;
                   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
                 :root[data-theme="light"] { color-scheme: light; }
@@ -84,16 +85,22 @@ final class AdminPage {
                 .tools { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin-bottom: 14px; }
                 .field { display: flex; flex-direction: column; gap: 4px; }
                 .field span { font-size: 12px; color: var(--muted); }
-                input, select, button { font: inherit; color: var(--ink); }
+                input, select, button, textarea { font: inherit; color: var(--ink); }
                 #main:focus { outline: none; }
                 input[type="search"], input[type="email"], input[type="password"], input[type="text"], select {
                   min-height: 40px; padding: 0 12px; border: 1px solid var(--control); border-radius: 8px; background: var(--surface); }
                 input[type="search"] { width: min(340px, 100%); }
+                textarea { width: 100%; min-height: 88px; padding: 10px 12px; border: 1px solid var(--control); border-radius: 8px;
+                           background: var(--surface); resize: vertical; }
                 button { min-height: 40px; padding: 0 14px; border: 1px solid var(--control); border-radius: 8px; background: var(--surface); cursor: pointer; }
                 button:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
                 button:disabled { color: var(--muted); cursor: default; }
                 button.primary { border-color: var(--blue); background: var(--blue); color: var(--on-blue); font-weight: 600; }
                 button.primary:hover:not(:disabled) { color: var(--on-blue); filter: brightness(1.08); }
+                button.danger { border-color: var(--red); color: var(--red); }
+                button.danger:hover:not(:disabled) { border-color: var(--red); background: var(--red-bg); color: var(--red); }
+                button.danger.primary { background: var(--red); color: light-dark(#FFFFFF, #0A0F1A); }
+                button.danger.primary:hover:not(:disabled) { background: var(--red); color: light-dark(#FFFFFF, #0A0F1A); filter: brightness(1.08); }
                 .card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
                 .table { overflow-x: auto; }
                 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -130,6 +137,15 @@ final class AdminPage {
                 dd { overflow-wrap: anywhere; }
                 dl > :nth-last-child(-n+2) { border-bottom: 0; }
                 dd pre { margin: 0; font: 12px/1.6 var(--mono); white-space: pre-wrap; }
+                dd.kind-text { white-space: pre-wrap; }
+                .notice { margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--green); border-radius: 8px; background: var(--green-bg);
+                          color: var(--green); }
+                .actions { max-width: 960px; margin-top: 16px; padding: 16px; }
+                .actions h3 { margin: 0 0 12px; font-size: 14px; }
+                .actions .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+                .actions form { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+                .actions form p { margin: 0; color: var(--muted); }
+                .actions .field span b { color: var(--ink); font-weight: 600; }
                 .note { margin-left: 8px; color: var(--muted); font-size: 12px; letter-spacing: 0; }
                 .signin { display: grid; place-items: center; min-height: 100vh; padding: 24px; }
                 .signin .card { width: min(380px, 100%); padding: 28px; }
@@ -338,13 +354,15 @@ final class AdminPage {
                   el("label", { class: "field", for: "q" }, el("span", {}, "Search"), search)));
               }
               for (const filter of page.filters) {
+                const chosen = params.get(filter.name) || filter.preset;
                 const select = el("select", { id: "f-" + filter.name, onchange: (event) => go({ [filter.name]: event.target.value }) },
-                  el("option", { value: "" }, "Any"),
-                  filter.options.map((o) => el("option", { value: o, selected: params.get(filter.name) === o },
+                  filter.preset ? null : el("option", { value: "" }, "Any"),
+                  filter.options.map((o) => el("option", { value: o, selected: chosen === o },
                     filter.options.length === 2 && o === "true" ? "Yes" : filter.options.length === 2 && o === "false" ? "No" : o)));
                 tools.push(el("label", { class: "field", for: "f-" + filter.name }, el("span", {}, filter.label), select));
               }
-              const filtered = params.get("q") || page.filters.some((f) => params.get(f.name));
+              const filtered = params.get("q") || page.filters.some((f) => params.get(f.name) && params.get(f.name) !== f.preset);
+              const narrowed = page.filters.find((f) => f.preset && !params.get(f.name));
               const head = el("tr", {}, page.columns.map((c) => {
                 const sorted = page.sort === c.name;
                 const sortState = sorted ? (page.dir === "desc" ? "descending" : "ascending") : null;
@@ -356,8 +374,9 @@ final class AdminPage {
               let body;
               if (!page.rows.length) {
                 body = el("div", { class: "state" },
-                  el("strong", {}, filtered ? "Nothing matches" : "No " + page.label.toLowerCase() + " yet"),
-                  filtered ? "Try another search, or clear the filters." : "Rows appear here as the app creates them.",
+                  el("strong", {}, filtered ? "Nothing matches" : narrowed ? "Nothing " + narrowed.preset : "No " + page.label.toLowerCase() + " yet"),
+                  filtered ? "Try another search, or clear the filters." : narrowed ? "Choose another " + narrowed.label.toLowerCase() + " to see the rest."
+                    : "Rows appear here as the app creates them.",
                   filtered ? el("div", {}, el("button", { type: "button", onclick: () => { location.hash = "#/" + name; } }, "Clear filters")) : null);
               } else {
                 body = el("div", { class: "table" }, el("table", {},
@@ -391,7 +410,7 @@ final class AdminPage {
             }
 
             // ------------------------------------------------------------------ one row
-            async function detail(name, id) {
+            async function detail(name, id, done) {
               shell(name, [el("p", { class: "crumbs" }, el("a", { href: "#/" + name }, labelOf(name))),
                 el("div", { class: "card state", "aria-busy": "true" }, "Loading…")]);
               let row;
@@ -406,13 +425,53 @@ final class AdminPage {
               shell(name, [
                 el("p", { class: "crumbs" }, el("a", { href: "#/" + name }, row.label), " / ", row.title),
                 el("div", { class: "head" }, el("h2", {}, row.title)),
+                done ? el("p", { class: "notice", role: "status" }, done) : null,
                 el("div", { class: "card detail" }, el("dl", {}, row.values.flatMap((v) => [
                   el("dt", {}, v.label),
                   el("dd", { class: "kind-" + v.kind },
                     v.value === null ? value(null) : v.kind === "json" ? el("pre", {}, v.value)
                       : v.masked ? el("span", { class: "masked" }, v.value, el("span", { class: "note" }, "masked")) : value(v.value, v.kind))
-                ])))]);
-              say(row.label + ": " + row.title);
+                ]))),
+                row.actions && row.actions.length ? actions(name, row) : null]);
+              say(done || row.label + ": " + row.title);
+            }
+
+            // What staff can do to the row now: a button each, then a short form to confirm it.
+            function actions(name, row) {
+              const panel = el("section", { class: "card actions", "aria-labelledby": "actions-title" });
+              const buttons = () => {
+                panel.replaceChildren(el("h3", { id: "actions-title" }, "Actions"), el("div", { class: "buttons" },
+                  row.actions.map((a) => el("button", { type: "button", class: a.destructive ? "danger" : null, onclick: () => confirm(a) }, a.label))));
+              };
+              const confirm = (action) => {
+                const error = el("p", { class: "error", role: "alert", hidden: true });
+                const reason = el("textarea", { id: "reason", name: "reason", maxlength: "500", required: action.reason,
+                  "aria-describedby": "reason-hint" });
+                const submit = el("button", { type: "submit", class: action.destructive ? "danger primary" : "primary" }, action.label);
+                const form = el("form", { onsubmit: async (event) => {
+                  event.preventDefault();
+                  if (action.reason && !reason.value.trim()) { error.textContent = "Say why, so the next person can see it."; error.hidden = false; reason.focus(); return; }
+                  submit.disabled = true; submit.textContent = "Working…"; error.hidden = true;
+                  try {
+                    const session = await get(SIGN_IN);
+                    await send("POST", API + "/" + encodeURIComponent(name) + "/" + encodeURIComponent(row.id) + "/" + encodeURIComponent(action.name),
+                      { reason: reason.value.trim() || null }, session.csrfToken);
+                    await detail(name, row.id, "Done: " + action.label + ".");
+                  } catch (e) {
+                    if (e.status === 401) { index = null; signIn(); return; }
+                    error.textContent = e.message; error.hidden = false; submit.disabled = false; submit.textContent = action.label;
+                  }
+                } },
+                  error,
+                  action.destructive ? el("p", {}, "This can't be undone.") : null,
+                  el("label", { class: "field", for: "reason" }, el("span", {}, el("b", {}, "Reason"), action.reason ? " (required)" : " (optional)"), reason),
+                  el("span", { id: "reason-hint", class: "sr" }, "Up to 500 characters."),
+                  el("div", { class: "buttons" }, submit, el("button", { type: "button", onclick: () => { buttons(); panel.querySelector("button").focus(); } }, "Cancel")));
+                panel.replaceChildren(el("h3", { id: "actions-title" }, action.label), form);
+                reason.focus();
+              };
+              buttons();
+              return panel;
             }
 
             function labelOf(name) {

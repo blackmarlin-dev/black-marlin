@@ -1,6 +1,5 @@
 package dev.blackmarlin.admin;
 
-import dev.blackmarlin.core.access.AccessCheck;
 import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.http.Context;
 import dev.blackmarlin.core.http.HttpStatusException;
@@ -31,7 +30,7 @@ import java.util.function.Function;
  * @param <E>  the entity
  * @param <ID> its id
  */
-public final class AdminScreen<E, ID> {
+public final class AdminScreen<E, ID> implements AdminScreens.Screen {
 
     /** Rows per page of a list unless the request asks for another size. */
     static final int PAGE = 50;
@@ -40,8 +39,19 @@ public final class AdminScreen<E, ID> {
     public record Column(String name, String label, String kind, boolean sortable) {
     }
 
-    /** A filter above the list: an enum's constants, or true and false. */
-    public record Filter(String name, String label, List<String> options) {
+    /**
+     * A filter above the list: an enum's constants, true and false, or a section's choices.
+     * {@code preset} is the option the list uses until staff choose one, or null for any.
+     */
+    public record Filter(String name, String label, List<String> options, String preset) {
+
+        public Filter {
+            options = List.copyOf(options);
+            if (preset != null && !options.contains(preset)) {
+                throw new IllegalArgumentException("Filter " + name + " presets '" + preset + "', which isn't one of its"
+                    + " options: " + options + ".");
+            }
+        }
     }
 
     /** A row of the list: its id, and the listed columns' values as staff see them. */
@@ -63,9 +73,11 @@ public final class AdminScreen<E, ID> {
 
     /**
      * One row, every field the screen shows. {@code title} names the row for staff: the value of
-     * the list's first column, such as an order's number, as the caller may see it.
+     * the list's first column, such as an order's number, as the caller may see it. {@code
+     * actions} are what staff can do to it now, which an {@link AdminSection} offers.
      */
-    public record Detail(String name, String label, String id, String title, List<Value> values) {
+    public record Detail(String name, String label, String id, String title, List<Value> values,
+                         List<AdminAction> actions) {
     }
 
     private final String name;
@@ -160,10 +172,12 @@ public final class AdminScreen<E, ID> {
         }
     }
 
+    @Override
     public String name() {
         return name;
     }
 
+    @Override
     public String label() {
         return label;
     }
@@ -173,11 +187,13 @@ public final class AdminScreen<E, ID> {
     }
 
     /** The access check of the screen's routes, set when the screen is added. */
+    @Override
     public Middleware access() {
         return access;
     }
 
-    void added(AdminScreens screens, Middleware access) {
+    @Override
+    public void added(AdminScreens screens, Middleware access) {
         if (this.screens != null) {
             throw new IllegalStateException("The admin screen " + name + " is added twice. Add it once.");
         }
@@ -185,10 +201,6 @@ public final class AdminScreen<E, ID> {
         this.access = access;
     }
 
-    /** Whether {@code caller} may open the screen, for the admin's index. */
-    boolean allows(Principal caller) throws Exception {
-        return access instanceof AccessCheck check ? check.allows(caller) : caller != null;
-    }
 
     /** {@code GET /admin/api/<name>}: one page of the list, searched, filtered and sorted. */
     public void list(Context ctx) {
@@ -233,14 +245,7 @@ public final class AdminScreen<E, ID> {
             Ordering<E> order = dir.equals("desc") ? field.sort().desc() : field.sort().asc();
             select.orderBy(order);
         }
-        int size = ctx.query("size").map(text -> {
-            try {
-                return Integer.parseInt(text);
-            } catch (NumberFormatException e) {
-                throw HttpStatusException.badRequest("size is a number of rows, 1 to " + PageRequest.MAX_SIZE + ", not '" + text
-                    + "'.");
-            }
-        }).orElse(PAGE);
+        int size = size(ctx, PageRequest.MAX_SIZE);
         Slice<E> slice = select.slice(size, ctx.query("after").filter(s -> !s.isEmpty()).orElse(null));
 
         List<Row> rows = new ArrayList<>();
@@ -254,7 +259,7 @@ public final class AdminScreen<E, ID> {
         ctx.json(new Listing(name, label,
             listed.stream().map(f -> new Column(f.name(), f.label(), kind(f), f.sortable())).toList(),
             fields.stream().filter(AdminField::filterable).map(f -> new Filter(f.name(), f.label(),
-                f.kind() == AdminField.Kind.BOOLEAN ? List.of("true", "false") : f.options())).toList(),
+                f.kind() == AdminField.Kind.BOOLEAN ? List.of("true", "false") : f.options(), null)).toList(),
             fields.stream().anyMatch(AdminField::searchable), sortName.isEmpty() ? null : sortName, dir, rows, slice.next()));
     }
 
@@ -277,7 +282,23 @@ public final class AdminScreen<E, ID> {
         }
         String rowId = String.valueOf(idOf.apply(row));
         String title = listed.isEmpty() ? null : listed.getFirst().show(row, caller);
-        ctx.json(new Detail(name, label, rowId, title == null ? rowId : title, values));
+        ctx.json(new Detail(name, label, rowId, title == null ? rowId : title, values, List.of()));
+    }
+
+    /** {@code ?size=}, the rows a page holds: {@link #PAGE} unless the request asks for 1 to {@code max}. */
+    static int size(Context ctx, int max) {
+        int size = ctx.query("size").map(text -> {
+            try {
+                return Integer.parseInt(text);
+            } catch (NumberFormatException e) {
+                return -1;
+            }
+        }).orElse(Math.min(PAGE, max));
+        if (size < 1 || size > max) {
+            throw HttpStatusException.badRequest("size is a number of rows, 1 to " + max + ", not '"
+                + ctx.query("size").orElse("") + "'.");
+        }
+        return size;
     }
 
     private static String kind(AdminField<?> field) {

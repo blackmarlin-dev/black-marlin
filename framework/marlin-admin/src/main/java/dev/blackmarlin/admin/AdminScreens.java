@@ -1,6 +1,7 @@
 package dev.blackmarlin.admin;
 
 import dev.blackmarlin.core.MarlinApp;
+import dev.blackmarlin.core.access.AccessCheck;
 import dev.blackmarlin.core.access.AccessRule;
 import dev.blackmarlin.core.access.Principal;
 import dev.blackmarlin.core.config.Config;
@@ -32,10 +33,26 @@ public final class AdminScreens {
     public record Entry(String name, String label) {
     }
 
+    /** A screen of the admin: an entity's, or a section's whose rows come from code. */
+    public sealed interface Screen permits AdminScreen, AdminSectionScreen {
+
+        /** Its path under {@code /admin/api}. */
+        String name();
+
+        /** Its name for staff. */
+        String label();
+
+        /** The access check of its routes, set when it's added. */
+        Middleware access();
+
+        /** Called once, by {@link AdminScreens#add}. */
+        void added(AdminScreens screens, Middleware access);
+    }
+
     private final boolean enabled;
     private final String title;
     private final String signIn;
-    private final List<AdminScreen<?, ?>> screens = new CopyOnWriteArrayList<>();
+    private final List<Screen> screens = new CopyOnWriteArrayList<>();
 
     private AdminScreens(Config config) {
         this.enabled = config.getBoolean("marlin.admin.enabled", false);
@@ -59,24 +76,38 @@ public final class AdminScreens {
     }
 
     /**
-     * Adds a screen, whose routes check {@code access}.
+     * Adds an entity's screen, whose routes check {@code access}.
      *
      * @return the screen, for its routes
      */
     public <E, ID> AdminScreen<E, ID> add(AdminScreen<E, ID> screen, Middleware access) {
-        for (AdminScreen<?, ?> other : screens) {
+        register(screen, access);
+        return screen;
+    }
+
+    /**
+     * Adds a section's screen, whose routes check {@code access}.
+     *
+     * @return the screen, for its routes
+     */
+    public AdminSectionScreen add(AdminSectionScreen screen, Middleware access) {
+        register(screen, access);
+        return screen;
+    }
+
+    private void register(Screen screen, Middleware access) {
+        for (Screen other : screens) {
             if (other.name().equals(screen.name())) {
                 throw new IllegalStateException("Two admin classes show " + screen.name() + ". Keep one @Admin class per"
-                    + " entity.");
+                    + " entity, and give sections names no table has.");
             }
         }
         screen.added(this, access);
         screens.add(screen);
-        return screen;
     }
 
     /** The screens added so far, in order. */
-    public List<AdminScreen<?, ?>> screens() {
+    public List<Screen> screens() {
         return List.copyOf(screens);
     }
 
@@ -107,16 +138,21 @@ public final class AdminScreens {
         requireEnabled();
         Principal caller = Principal.current(ctx).orElse(null);
         List<Entry> open = new ArrayList<>();
-        for (AdminScreen<?, ?> screen : screens) {
-            if (screen.allows(caller)) {
+        for (Screen screen : screens) {
+            if (allows(screen, caller)) {
                 open.add(new Entry(screen.name(), screen.label()));
             }
         }
         ctx.json(new Index(title, caller == null ? null : caller.subject(), open));
     }
 
+    /** Whether {@code caller} may open {@code screen}, for the index. */
+    private static boolean allows(Screen screen, Principal caller) throws Exception {
+        return screen.access() instanceof AccessCheck check ? check.allows(caller) : caller != null;
+    }
+
     @Override
     public String toString() {
-        return "AdminScreens" + Map.of("enabled", enabled, "screens", screens.stream().map(AdminScreen::name).toList());
+        return "AdminScreens" + Map.of("enabled", enabled, "screens", screens.stream().map(Screen::name).toList());
     }
 }

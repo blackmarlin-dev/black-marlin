@@ -14,6 +14,14 @@ All notable changes to Black Marlin are recorded here. Versions follow
   `******` and `@Mask` values masked. Read only in this phase, and off until
   `marlin.admin.enabled: true`. `marlin g admin Order Account` writes the classes beside the
   modules that provide their repositories, adding marlin-admin the first time.
+- **Admin:** sections, screens whose rows come from code rather than a table. An `@Admin` class
+  without `entity` implements `AdminSection`: its columns, filters (with a `preset` the list
+  opens on), one page of rows and one row. It's built like a controller, with what its
+  constructor asks for, and served at `/admin/api/<name>`, the class's name without `Admin`
+  (`ChatReportsAdmin` is `chat-reports`). A row can offer `AdminAction`s, which the page shows
+  as buttons, asking for a reason when one is needed and to confirm destructive ones, and posts
+  to `/admin/api/<name>/{id}/<action>` with the session's CSRF token. The admin checks filter
+  values, page sizes, reasons and that the row offers the action before the section sees them.
 - **CLI:** `marlin new`, `marlin add docker` and the pipelines no longer say Black Marlin isn't on
   Maven Central. The pipelines' build-from-source step stays, for versions built from main, and
   is skipped unless you set its variable. A failed build that reads Maven Central only now says a

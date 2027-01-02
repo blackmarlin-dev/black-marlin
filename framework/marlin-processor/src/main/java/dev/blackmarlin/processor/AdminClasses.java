@@ -50,6 +50,56 @@ final class AdminClasses {
         return ScheduledJobs.annotation(element, ADMIN) != null;
     }
 
+    static final String SECTION = "dev.blackmarlin.admin.AdminSection";
+    static final String SECTION_SCREEN = "dev.blackmarlin.admin.AdminSectionScreen";
+
+    /** A section the wiring builds: its path name and its name for staff. */
+    record Section(String name, String label) {
+    }
+
+    /** Whether {@code @Admin} leaves {@code entity} out, so the class's own code gives the rows. */
+    boolean namesNoEntity(TypeElement admin) {
+        Object value = value(ScheduledJobs.annotation(admin, ADMIN), "entity");
+        return value == null || value instanceof TypeMirror type && type.getKind() == javax.lang.model.type.TypeKind.VOID;
+    }
+
+    /** Whether {@code admin} implements {@code AdminSection}. */
+    boolean implementsSection(TypeElement admin) {
+        TypeElement section = env.getElementUtils().getTypeElement(SECTION);
+        return section != null && env.getTypeUtils().isAssignable(admin.asType(), env.getTypeUtils().erasure(section.asType()));
+    }
+
+    /**
+     * Checks a section class: it implements {@code AdminSection}, and names no entity columns.
+     *
+     * @return its name and label, or null after reporting what's wrong through {@code fail}
+     */
+    Section section(TypeElement admin, BiConsumer<Element, String> fail) {
+        String simple = admin.getSimpleName().toString();
+        AnnotationMirror mirror = ScheduledJobs.annotation(admin, ADMIN);
+        boolean ok = true;
+        if (!implementsSection(admin)) {
+            fail.accept(admin, "@Admin on " + simple + " names no entity, so " + simple + " must give the rows itself."
+                + " Name the record it shows, such as @Admin(entity = Order.class), or implement AdminSection.");
+            return null;
+        }
+        for (String key : List.of("list", "search")) {
+            if (!strings(mirror, key).isEmpty()) {
+                fail.accept(admin, "@Admin(" + key + " = ...) on " + simple + " names an entity's components, but " + simple
+                    + " is an AdminSection, whose columns() and searchable() say what the list shows. Remove " + key + ".");
+                ok = false;
+            }
+        }
+        String base = simple.endsWith("Admin") && simple.length() > "Admin".length()
+            ? simple.substring(0, simple.length() - "Admin".length()) : simple;
+        String name = words(base).toLowerCase(Locale.ROOT).replace(' ', '-');
+        String label = string(mirror, "label");
+        if (label.isEmpty()) {
+            label = humanize(words(base));
+        }
+        return ok ? new Section(name, label) : null;
+    }
+
     /** The entity {@code @Admin(entity = ...)} names, or null when it isn't a record. */
     TypeElement entity(TypeElement admin) {
         AnnotationMirror mirror = ScheduledJobs.annotation(admin, ADMIN);

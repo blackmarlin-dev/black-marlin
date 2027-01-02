@@ -220,6 +220,85 @@ class AdminClassesTest {
             + " record a repository reads, such as @Admin(entity = Order.class).");
     }
 
+    /** A section over a moderation queue, with what its constructor asks for. */
+    private static final String SECTION_BODY = """
+        public class FlaggedPostsAdmin implements dev.blackmarlin.admin.AdminSection {
+            private final Moderation moderation;
+
+            public FlaggedPostsAdmin(Moderation moderation) {
+                this.moderation = moderation;
+            }
+
+            public List<dev.blackmarlin.admin.AdminScreen.Column> columns() {
+                return List.of();
+            }
+
+            public Page list(Query query) {
+                return new Page(List.of(), null);
+            }
+
+            public Optional<Item> find(Principal caller, String id) {
+                return Optional.empty();
+            }
+        }
+        """;
+
+    private static Compilation section(String annotations, String body) {
+        return compile("Moderation", "public class Moderation {}",
+            "FlaggedPostsAdmin", annotations + "\n" + body,
+            "AdminModule", "@Module(providers = Moderation.class, controllers = FlaggedPostsAdmin.class)"
+                + " public final class AdminModule {}");
+    }
+
+    @Test
+    void aSectionIsBuiltLikeAControllerAndGetsThreeRoutes() {
+        Compilation c = section("@Admin @Roles(\"moderator\")", SECTION_BODY);
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AdminModule_Wiring");
+        assertTrue(wiring.contains("// GET /admin/api/flagged-posts, /admin/api/flagged-posts/{id} and POST"
+            + " /admin/api/flagged-posts/{id}/{action} -> FlaggedPostsAdmin (role moderator)\n"), wiring);
+        assertTrue(wiring.contains("new shop.FlaggedPostsAdmin("), "built with its constructor:\n" + wiring);
+        assertTrue(wiring.contains("dev.blackmarlin.admin.AdminScreens.of(app).add(new dev.blackmarlin.admin.AdminSectionScreen("
+            + "\"flagged-posts\", \"Flagged posts\", "), wiring);
+        assertTrue(wiring.contains("app.route(HttpMethod.POST, \"/admin/api/flagged-posts/{id}/{action}\", java.util.List.of("
+            + "flaggedPostsAdminScreen.access()), flaggedPostsAdminScreen::act, \"shop.FlaggedPostsAdmin#act\");"), wiring);
+        assertTrue(wiring.contains("flaggedPostsAdminScreen::list") && wiring.contains("flaggedPostsAdminScreen::detail"), wiring);
+
+        Compilation labelled = section("@Admin(label = \"Reported posts\") @Roles(\"moderator\")", SECTION_BODY);
+        labelled.assertSucceeded();
+        assertTrue(labelled.generatedSource("shop.AdminModule_Wiring").contains("\"flagged-posts\", \"Reported posts\", "));
+    }
+
+    @Test
+    void aSectionThatGivesNoRowsFailsTheBuild() {
+        section("@Admin @Roles(\"moderator\")", "public class FlaggedPostsAdmin {}").assertError("@Admin on FlaggedPostsAdmin"
+            + " names no entity, so FlaggedPostsAdmin must give the rows itself. Name the record it shows, such as"
+            + " @Admin(entity = Order.class), or implement AdminSection.");
+    }
+
+    @Test
+    void entityColumnsOnASectionFailTheBuild() {
+        section("@Admin(list = {\"title\"}, search = {\"title\"}) @Roles(\"moderator\")", SECTION_BODY)
+            .assertError("@Admin(list = ...) on FlaggedPostsAdmin names an entity's components, but FlaggedPostsAdmin is an"
+                + " AdminSection, whose columns() and searchable() say what the list shows. Remove list.");
+    }
+
+    @Test
+    void aSectionThatAlsoNamesAnEntityFailsTheBuild() {
+        compile("OrderAdmin", "@Admin(entity = Order.class) @Roles(\"admin\")\n" + SECTION_BODY.replace("FlaggedPostsAdmin",
+                "OrderAdmin").replace("Moderation moderation", "Orders orders").replace("this.moderation = moderation",
+                "this.orders = orders").replace("private final Orders orders;", "private final Orders orders;"),
+            "AdminModule", "@Module(imports = DataModule.class, controllers = OrderAdmin.class) public final class AdminModule {}")
+            .assertError("OrderAdmin implements AdminSection, which gives its own rows, and also names entity = Order. Remove"
+                + " entity to keep the section, or stop implementing AdminSection to show Order's table.");
+    }
+
+    @Test
+    void aSectionWithoutARuleFailsTheBuild() {
+        section("@Admin", SECTION_BODY).assertError("FlaggedPostsAdmin doesn't say which staff may open it, and admin screens"
+            + " are denied by default. Add @Roles(\"admin\") or @Permission(...) to FlaggedPostsAdmin.");
+    }
+
     @Test
     void labelsReadAsWords() {
         assertEquals("created at", AdminClasses.words("createdAt"));

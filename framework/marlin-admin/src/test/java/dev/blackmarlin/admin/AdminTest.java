@@ -87,8 +87,8 @@ class AdminTest {
         Map<String, Object> admin = json(app.client().as(ADMIN).get("/admin/api"));
         assertEquals("Harbour Supply", admin.get("title"));
         assertEquals("grace", admin.get("user"));
-        assertEquals(List.of(Map.of("name", "tickets", "label", "Tickets"), Map.of("name", "refunds", "label", "Refunds")),
-            admin.get("screens"));
+        assertEquals(List.of(Map.of("name", "tickets", "label", "Tickets"), Map.of("name", "refunds", "label", "Refunds"),
+            Map.of("name", "flagged-reviews", "label", "Flagged reviews")), admin.get("screens"));
         assertEquals(List.of(Map.of("name", "tickets", "label", "Tickets")),
             json(app.client().as(SUPPORT).get("/admin/api")).get("screens"));
         assertEquals(List.of(), json(app.client().as(CUSTOMER).get("/admin/api")).get("screens"));
@@ -104,6 +104,63 @@ class AdminTest {
         TestResponse refunds = app.client().as(ADMIN).get("/admin/api/refunds");
         assertEquals(200, refunds.status(), refunds.body());
         assertEquals("Damaged in transit", cells(rows(json(refunds)).getFirst()).get(1));
+    }
+
+    @Test
+    void aSectionListsRowsFromCodeWithItsPresetFilter() {
+        assertEquals(403, app.client().as(SUPPORT).get("/admin/api/flagged-reviews").status());
+        Map<String, Object> page = json(app.client().as(ADMIN).get("/admin/api/flagged-reviews?size=3"));
+        assertEquals("Flagged reviews", page.get("label"));
+        assertEquals(List.of(Map.of("name", "status", "label", "Status", "options", List.of("open", "closed"), "preset", "open")),
+            page.get("filters"));
+        assertEquals(List.of("r1", "r2", "r3"), rows(page).stream().map(r -> r.get("id")).toList());
+        assertEquals(List.of("customer1", "Review 1 says\nsomething rude"), cells(rows(page).getFirst()));
+        assertEquals("r3", page.get("next"));
+        Map<String, Object> next = json(app.client().as(ADMIN).get("/admin/api/flagged-reviews?size=3&after=r3"));
+        assertEquals(List.of("r4", "r5", "r6"), rows(next).stream().map(r -> r.get("id")).toList());
+
+        TestResponse bad = app.client().as(ADMIN).get("/admin/api/flagged-reviews?status=spam");
+        assertEquals(400, bad.status());
+        assertTrue(bad.body().contains("Filter 'status' can't be 'spam'. Use one of: open, closed."), bad.body());
+        TestResponse big = app.client().as(ADMIN).get("/admin/api/flagged-reviews?size=500");
+        assertEquals(400, big.status());
+        assertTrue(big.body().contains("size is a number of rows, 1 to 200, not '500'."), big.body());
+        TestResponse search = app.client().as(ADMIN).get("/admin/api/flagged-reviews?q=rude");
+        assertEquals(400, search.status());
+        assertTrue(search.body().contains("Flagged reviews has no search. Leave out ?q=."), search.body());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aSectionsActionsNeedTheirReasonAndCloseTheRow() {
+        assertEquals(404, app.client().as(ADMIN).get("/admin/api/flagged-reviews/r99").status());
+        Map<String, Object> review = json(app.client().as(ADMIN).get("/admin/api/flagged-reviews/r7"));
+        assertEquals("Review by customer7", review.get("title"));
+        assertEquals(List.of(Map.of("name", "keep", "label", "Keep", "destructive", false, "reason", false),
+            Map.of("name", "remove", "label", "Remove review", "destructive", true, "reason", true)), review.get("actions"));
+
+        assertEquals(403, app.client().as(SUPPORT).post("/admin/api/flagged-reviews/r7/remove", Map.of("reason", "x")).status());
+        TestResponse noReason = app.client().as(ADMIN).post("/admin/api/flagged-reviews/r7/remove", Map.of("reason", "  "));
+        assertEquals(400, noReason.status());
+        assertTrue(noReason.body().contains("Remove review needs a reason. Send {\\\"reason\\\": \\\"...\\\"} saying why."),
+            noReason.body());
+        TestResponse unknown = app.client().as(ADMIN).post("/admin/api/flagged-reviews/r7/ban", Map.of());
+        assertEquals(409, unknown.status());
+        assertTrue(unknown.body().contains("Review by customer7 can't be 'ban' now. It offers: keep, remove."), unknown.body());
+
+        TestResponse removed = app.client().as(ADMIN).post("/admin/api/flagged-reviews/r7/remove", Map.of("reason", "Abuse"));
+        assertEquals(200, removed.status(), removed.body());
+        Map<String, Object> after = json(removed);
+        assertEquals(List.of(), after.get("actions"));
+        List<Map<String, Object>> values = (List<Map<String, Object>>) after.get("values");
+        assertEquals("removed", values.get(1).get("value"));
+        assertEquals("grace: Abuse", values.get(2).get("value"));
+        assertEquals(List.of("r7"), rows(json(app.client().as(ADMIN).get("/admin/api/flagged-reviews?status=closed")))
+            .stream().map(r -> r.get("id")).toList());
+
+        TestResponse again = app.client().as(ADMIN).post("/admin/api/flagged-reviews/r7/keep", null);
+        assertEquals(409, again.status());
+        assertTrue(again.body().contains("Review by customer7 can't be 'keep' now. Nothing is left to do to it."), again.body());
     }
 
     @Test

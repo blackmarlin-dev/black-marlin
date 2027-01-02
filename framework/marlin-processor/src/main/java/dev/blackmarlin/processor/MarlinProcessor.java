@@ -1633,11 +1633,18 @@ public final class MarlinProcessor extends AbstractProcessor {
             Map<String, Node> controllerNodes = new LinkedHashMap<>();
             for (TypeElement controller : controllers) {
                 if (AdminClasses.isAdmin(controller)) {
-                    // A description the processor reads, not an instance: nothing to construct.
                     if (annotation(controller, A + "Controller") != null || GrpcServices.isService(controller)
                         || SocketClasses.isSocket(controller)) {
                         fail(controller, controller.getSimpleName() + " is @Admin and also serves requests of its own."
                             + " Describe the admin screen in a class of its own, listed in controllers.");
+                    }
+                    // An entity's screen is a description the processor reads, with nothing to construct;
+                    // a section gives its rows itself, so it's built like a controller.
+                    if (admins().namesNoEntity(controller) && admins().implementsSection(controller)) {
+                        Node node = classNode(controller, usedVars, "controllers");
+                        if (node != null) {
+                            controllerNodes.put(node.type(), node);
+                        }
                     }
                     continue;
                 }
@@ -1749,7 +1756,8 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
             for (TypeElement controller : controllers) {
                 if (AdminClasses.isAdmin(controller)) {
-                    adminCode(controller, provided, external, routeCode);
+                    adminCode(controller, controllerNodes.get(controller.getQualifiedName().toString()), provided, external,
+                        routeCode);
                 }
             }
             List<String> jobCode = new ArrayList<>();
@@ -2029,7 +2037,7 @@ public final class MarlinProcessor extends AbstractProcessor {
 
         private Node classNode(TypeElement type, Set<String> usedVars, String list) {
             String name = type.getQualifiedName().toString();
-            if (AdminClasses.isAdmin(type)) {
+            if (AdminClasses.isAdmin(type) && !list.equals("controllers")) {
                 fail(module, type.getSimpleName() + " is @Admin, so it goes in controllers, not " + list + ".");
                 broken.add(name);
                 return null;
@@ -2869,12 +2877,20 @@ public final class MarlinProcessor extends AbstractProcessor {
          * The wiring of an {@code @Admin} class (ADR 0098): its screen, built from the entity's
          * repository, and the screen's list and detail routes behind the class's access rule.
          */
-        private void adminCode(TypeElement admin, Map<String, Node> provided, Set<String> external, List<String> code) {
+        private void adminCode(TypeElement admin, Node node, Map<String, Node> provided, Set<String> external,
+                               List<String> code) {
             String name = admin.getSimpleName().toString();
-            TypeElement entity = admins().entity(admin);
-            if (entity == null) {
+            boolean section = admins().namesNoEntity(admin);
+            TypeElement entity = section ? null : admins().entity(admin);
+            if (!section && entity == null) {
                 fail(admin, "@Admin(entity = ...) on " + name + " isn't a record. Name the record a repository reads, such as"
                     + " @Admin(entity = Order.class).");
+                return;
+            }
+            if (!section && admins().implementsSection(admin)) {
+                fail(admin, name + " implements AdminSection, which gives its own rows, and also names entity = "
+                    + entity.getSimpleName() + ". Remove entity to keep the section, or stop implementing AdminSection to"
+                    + " show " + entity.getSimpleName() + "'s table.");
                 return;
             }
             // Modules carry no access rule (ADR 0034), so each admin class says who may open it.
@@ -2912,6 +2928,29 @@ public final class MarlinProcessor extends AbstractProcessor {
                     return;
                 }
                 access = access.withSecondFactor(within);
+            }
+
+            if (section) {
+                AdminClasses.Section described = admins().section(admin, this::fail);
+                if (described == null || node == null) {
+                    return;
+                }
+                String local = uniqueVar(Character.toLowerCase(name.charAt(0)) + name.substring(1) + "Screen", usedVars,
+                    packageRoots);
+                String path = "/admin/api/" + described.name();
+                String source = admin.getQualifiedName().toString();
+                code.add("        // GET " + path + ", " + path + "/{id} and POST " + path + "/{id}/{action} -> " + name + " ("
+                    + access.summary() + ")\n"
+                    + "        var " + local + " = " + AdminClasses.SCREENS + ".of(" + appVar + ").add(new "
+                    + AdminClasses.SECTION_SCREEN + "(" + q(described.name()) + ", " + q(described.label()) + ", " + node.var()
+                    + "),\n            " + appVar + ".access(" + access.ruleExpression() + "));\n"
+                    + "        " + appVar + ".route(HttpMethod.GET, " + q(path) + ", java.util.List.of(" + local + ".access()), "
+                    + local + "::list, " + q(source + "#list") + ");\n"
+                    + "        " + appVar + ".route(HttpMethod.GET, " + q(path + "/{id}") + ", java.util.List.of(" + local
+                    + ".access()), " + local + "::detail, " + q(source + "#detail") + ");\n"
+                    + "        " + appVar + ".route(HttpMethod.POST, " + q(path + "/{id}/{action}") + ", java.util.List.of(" + local
+                    + ".access()), " + local + "::act, " + q(source + "#act") + ");\n");
+                return;
             }
 
             String entityName = entity.getQualifiedName().toString();

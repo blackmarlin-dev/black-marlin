@@ -20,6 +20,11 @@ import java.lang.annotation.Target;
  * }
  * }</pre>
  *
+ * <p>A screen whose rows come from code, such as chat's reports, leaves {@code entity} out and
+ * implements {@link AdminSection}; it's built like a controller, with what its constructor asks
+ * for, and its name in the admin's paths comes from the class's name ({@code ChatReportsAdmin}
+ * is {@code chat-reports}).
+ *
  * <p>Nothing is in the admin until a class like this exists, so a new table never shows up there
  * by surprise. Staff see rows through the entity's repository: the current tenant's, without
  * soft-deleted rows. {@code @Encrypt} components show masked, and {@code @Mask} components as
@@ -29,8 +34,11 @@ import java.lang.annotation.Target;
 @Target(ElementType.TYPE)
 public @interface Admin {
 
-    /** The {@code @Table} record the screen shows. */
-    Class<?> entity();
+    /**
+     * The {@code @Table} record the screen shows; left out by a class that implements
+     * {@link AdminSection}.
+     */
+    Class<?> entity() default void.class;
 
     /** The screen's name for staff, such as "Orders"; the table's name in words by default. */
     String label() default "";
