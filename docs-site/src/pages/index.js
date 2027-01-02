@@ -1,32 +1,174 @@
 import React, {useEffect, useRef, useState} from 'react';
 import Layout from '@theme/Layout';
 import Head from '@docusaurus/Head';
-import CodeBlock from '@theme/CodeBlock';
-import useBaseUrl from '@docusaurus/useBaseUrl';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import {usePrismTheme} from '@docusaurus/theme-common';
 import {Highlight} from 'prism-react-renderer';
 import Marlin, {MarlinShape} from '../components/landing/Marlin';
 import Ocean from '../components/landing/Ocean';
 import DepthGauge from '../components/landing/DepthGauge';
+import {Browser, Checks, Chips, Cmd, Code, Next, Pair, Routes, Schedules, Screens, TourMap} from '../components/landing/Tour';
 import styles from './index.module.css';
 
-// Everything shown on this page is real: the session, the files and the error were captured from
-// `marlin new shop`, `marlin add postgres` and `marlin g res orders` with marlin 0.1.0. The wiring
-// is shortened from the generated file, and says so.
+// Everything shown on this page is real and in Black Marlin 0.1.0, unless it's marked "next
+// release": the commands, the code (checked against the docs and the 0.1.0 source), the build
+// and test messages (captured from real runs) and the screenshots. The wiring is shortened from
+// the generated file, and says so.
 
-const session = [
-  {cmd: 'marlin new shop', out: ['Created shop in shop', '  Style:     modules (NestJS style)', '  Server:    helidon (Helidon WebServer)', '  Features:  openapi, dev-ui']},
-  {cmd: 'marlin add postgres', out: ['Updated build.gradle.kts', 'Updated src/main/resources/application.yml']},
-  {cmd: 'marlin g res orders', out: ['Created src/main/java/…/orders/OrdersModule.java', 'Created src/main/java/…/orders/controller/OrdersController.java', '…and the entity, requests, repository, service, test and migration']},
-  {cmd: 'marlin routes', out: [
-    'METHOD  PATH          ACCESS  HANDLER',
-    'GET     /orders       PUBLIC  OrdersController.findAll',
-    'GET     /orders/{id}  PUBLIC  OrdersController.findOne',
-    'POST    /orders       PUBLIC  OrdersController.create',
-    'PUT     /orders/{id}  PUBLIC  OrdersController.update',
-    'DELETE  /orders/{id}  PUBLIC  OrdersController.delete',
-  ]},
+// The tour's stops, in order: each one's anchor, the command that adds it and what that gives.
+const stops = [
+  {id: 'code', cmd: 'marlin new shop', what: 'an API with docs, tests and a Dev UI'},
+  {id: 'sign-in', cmd: 'marlin add security accounts', what: 'sign-up, sign-in, sessions'},
+  {id: 'real-time', cmd: 'marlin add websockets storage chat', what: 'chat and sockets'},
+  {id: 'background', cmd: 'marlin add queue scheduler locks', what: 'background work'},
+  {id: 'data', cmd: 'marlin add postgres', what: 'repositories written at build time'},
+  {id: 'admin', cmd: 'marlin g admin Ticket Refund', what: 'staff screens', next: true},
+  {id: 'frontend', cmd: 'marlin ts-client --react', what: 'a typed React client'},
+  {id: 'build', cmd: 'marlin build', what: 'mistakes stop here'},
+  {id: 'dev-ui', cmd: 'marlin dev', what: 'your app, explained while it runs'},
+  {id: 'batteries', cmd: 'marlin add docker kubernetes', what: 'and the rest, up to shipping'},
+];
+
+const accountRoutes = [
+  ['POST', '/auth/register', 'An account from email and password'],
+  ['POST', '/auth/sign-in', 'Access and refresh tokens'],
+  ['POST', '/auth/refresh', 'A new pair for a refresh token'],
+  ['POST', '/auth/session', 'A browser session with a CSRF token'],
+  ['GET', '/auth/me', 'The signed-in account'],
+  ['POST', '/auth/me/password', 'A new password, and every device signed out'],
+];
+
+const accessSource = `// then each route says who may call it
+@Delete("/{id}")
+@Roles({"ADMIN", "SUPPORT"})
+public void delete(@Param UUID id) { ... }`;
+
+const socketSource = `@Authenticated
+@Socket("/reading-room")
+public class ReadingRoomSocket {
+
+    @OnOpen
+    public void entered(SocketSession session,
+                        @Query("topic") String topic) {
+        session.join("topic:" + topic);
+    }
+
+    @OnMessage("share")
+    public void share(SocketSession session, ShareRequest link) {
+        sockets.to(session.rooms()).send("shared", link);
+    }
+}`;
+
+const schedules = [
+  ['@Every(value = "1w", on = {"MON", "THU"}, at = "09:00")', 'Mondays and Thursdays at 09:00', 'in cron: 0 0 9 * * MON,THU'],
+  ['@Every(value = "1mo", on = "last", at = "23:00")', 'The last day of every month, at 23:00'],
+  ['@Every(value = "1mo", on = "first MON", at = "10:00")', 'The first Monday of every month, at 10:00'],
+  ['@Every(value = "3 months", on = "last FRI", at = "18:00")', 'Every quarter, on its last Friday, at 18:00'],
+];
+
+const queueSource = `queues.of("imports", ImportJob.class)
+    .add(new ImportJob(ownerId, rows));
+
+@Worker("imports")
+public void run(ImportJob job) {
+    // runs at least once, retried when it fails
+}`;
+
+const dataSource = `@Table("customers")
+public record Customer(@Id UUID id, String name,
+        @Encrypt(searchable = true) String taxId) {}
+
+@Repository
+public interface Customers
+        extends CrudRepository<Customer, UUID> {
+    List<Customer> findByName(String name);
+}
+
+customers.select()
+    .where(Customer_.name.contains("harbour"))
+    .list();`;
+
+const clientSetup = `import { createCache, createClient } from "./api";
+import { createHooks } from "./api/react";
+
+const cache = createCache();
+export const api = createClient({ baseUrl: "/api", cache });
+export const { useQuery, useMutation } = createHooks(cache);`;
+
+const javaRoutes = `@Controller("/orders")
+public class OrdersController {
+
+    @Get("/{id}")
+    public Order findOne(@Param UUID id) { ... }
+
+    @Put("/{id}")
+    public Order update(@Param UUID id,
+                        @Body Rename body) { ... }
+}`;
+
+const reactCalls = `function OrderPage({ id }: Props) {
+  const order = useQuery(api.orders.findOne, { id });
+
+  const rename = useMutation(api.orders.update);
+  const save = (name: string) =>
+    rename.mutate({ id, body: { name } });
+
+  return <h1>{order.data?.name}</h1>;
+}`;
+
+const routeLinks = {
+  findOne: {java: [3, 4], tsx: [1]},
+  update: {java: [6, 7, 8], tsx: [3, 4, 5]},
+};
+
+const checks = [
+  {
+    title: 'An endpoint nobody secured',
+    where: 'when you compile',
+    message: `OrdersController.java:31: error: GET /orders (OrdersController.findAll) doesn't say who may call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...) or @Permission(...) to the method or to OrdersController, or @Authenticated to the root module to make signed-in callers the app's default.`,
+  },
+  {
+    title: 'A dependency nothing provides',
+    where: 'when you compile',
+    message: `error: Greeter needs Tone, but HelloModule doesn't provide it and none of its imports export it. Add Tone to providers, or import a module that exports it.`,
+  },
+  {
+    title: 'A column the table doesn’t have',
+    where: 'when you compile',
+    message: `Order.java:18: error: Order.customerEmail maps to column customer_email, which orders doesn't have. Did you mean customer_mail? Name the column with @Column("..."), or add it in a new migration and run \`marlin db sync\`.`,
+  },
+  {
+    title: 'A query that runs once per row',
+    where: 'in your tests',
+    message: `GET /books/authors ran 12 SQL statements, over its @QueryBudget(4). This one ran 5 times: select id, name from authors where id = any(?) order by id.`,
+  },
+];
+
+const devUiViews = [
+  {
+    name: 'Routes',
+    src: 'img/dev-ui-routes.webp',
+    width: 1200,
+    height: 603,
+    caption: 'Every route, its handler and who may call it, as the build recorded them.',
+    alt: 'The Dev UI\'s Routes view for a shop app: each route with its handler and who may call it, from public and signed in to role ADMIN, or roles ADMIN or SUPPORT.',
+  },
+  {
+    name: 'Database',
+    src: 'img/docs/dev-ui-sql.webp',
+    width: 2536,
+    height: 840,
+    caption: 'The tables, their rows and a read-only SQL editor, next to the entity each table maps to.',
+    alt: 'The Dev UI\'s database view: the bookmarks table of a Postgres database open read-only, with its id, url, title and note columns, three rows, and a link to the Bookmark entity.',
+  },
+  {
+    name: 'Modules',
+    src: 'img/docs/dev-ui-modules.webp',
+    width: 1736,
+    height: 600,
+    caption: 'The modules the processor found: what each imports, provides, serves and exports.',
+    alt: 'The Dev UI\'s Modules view: AppModule imports HelloModule, and HelloModule serves HelloController.',
+  },
 ];
 
 const moduleSource = `@Module(
@@ -89,39 +231,36 @@ const parts = [
   },
 ];
 
-const buildError = `OrdersController.java:31: error: GET /orders (OrdersController.findAll) doesn't say
-who may call it, and routes are denied by default. Add @Public, @Authenticated, @Roles(...)
-or @Permission(...) to the method or to OrdersController, or @Authenticated to the root
-module to make signed-in callers the app's default.`;
-
-const refused = [
-  'A route that doesn’t say who may call it',
-  'A provider nobody provides, or a cycle between them',
-  'A config key the app doesn’t declare',
-  'A path parameter the method doesn’t take',
-  'A query naming a column your migrations don’t create',
-];
-
 const batteries = [
   {group: 'Data', items: [
-    ['postgres', 'Repositories generated as plain JDBC', '/data/repositories'],
-    ['mongo', 'Documents and generated codecs', '/data/mongodb'],
-    ['redis', 'One shared store for every instance', '/data/redis'],
+    ['marlin add postgres', 'Repositories generated as plain JDBC', '/data/repositories'],
+    ['marlin add mongo', 'Documents and generated codecs', '/data/mongodb'],
+    ['marlin add redis', 'One shared store for every instance', '/data/redis'],
   ]},
   {group: 'Security', items: [
-    ['security', 'JWT, identity providers and API keys', '/security/sign-in'],
-    ['accounts', 'Users, passwords, tokens and sessions', '/security/accounts'],
-    ['mfa', 'MFA with authenticator apps, recovery codes, step-up', '/security/second-factors'],
+    ['marlin add oauth2', 'Sign-in with Google, Microsoft, GitHub, GitLab', '/security/sign-in'],
+    ['marlin add mfa', 'Authenticator apps, email and SMS codes, step-up', '/security/second-factors'],
+    ['marlin add audit', 'Who did what, kept where you can query it', '/security/audit-events'],
   ]},
   {group: 'Messaging', items: [
-    ['kafka', 'Events as records, consumers checked at build', '/microservices/kafka'],
-    ['grpc', 'Services from .proto files, checked at build', '/microservices/grpc'],
-    ['webhooks', 'Signed and retried out, verified in', '/techniques/webhooks'],
+    ['marlin add kafka', 'Events as records, consumers checked at build', '/microservices/kafka'],
+    ['marlin add grpc', 'Services from .proto files, checked at build', '/microservices/grpc'],
+    ['marlin add webhooks', 'Signed and retried out, verified in', '/techniques/webhooks'],
+  ]},
+  {group: 'Product', items: [
+    ['marlin add mail', 'Templated email, sent after the commit', '/techniques/mail'],
+    ['marlin add storage', 'Uploads on disk or S3, with signed links', '/techniques/files'],
+    ['marlin add flags', 'Feature flags per role, changed at runtime', '/techniques/feature-flags'],
   ]},
   {group: 'Shipping', items: [
-    ['docker', 'A Dockerfile with a trained AOT cache', '/deployment/docker'],
-    ['deployment', 'A pipeline with an environment per branch', '/deployment/pipelines'],
-    ['native', 'A native executable with GraalVM', '/deployment/native-and-aot'],
+    ['marlin add docker', 'A Dockerfile with a trained AOT cache', '/deployment/docker'],
+    ['marlin add deployment', 'A pipeline with an environment per branch', '/deployment/pipelines'],
+    ['marlin add native', 'A native executable with GraalVM', '/deployment/native-and-aot'],
+  ]},
+  {group: 'Coding agents', items: [
+    ['marlin mcp', 'Routes, modules and config as MCP tools', '/ai/coding-agents'],
+    ['claude plugin install marlin@blackmarlin', 'A Claude Code skill for Black Marlin apps', '/ai/coding-agents#quick-start'],
+    ['marlin add ai', 'Models, tool calling and MCP servers in your app', '/ai/agentic'],
   ]},
 ];
 
@@ -172,13 +311,27 @@ function Doc({to, ...props}) {
   return <a href={siteConfig.customFields.docsUrl + to} {...props} />;
 }
 
-function Depth({metres, children, id}) {
+function Depth({metres, children, id, stop}) {
   return (
     <p className={styles.depth} data-metres={metres}>
       <span className={styles.depthValue}>{metres} m</span>
       <span className={styles.depthRule} aria-hidden="true" />
       <span id={id}>{children}</span>
+      {stop && <span className={styles.depthStop}>{stop} of {stops.length}</span>}
     </p>
+  );
+}
+
+// One stop of the tour: its depth, its place in the tour and its content.
+function Stop({id, metres, label, children}) {
+  const stop = stops.findIndex((s) => s.id === id) + 1;
+  return (
+    <section id={id} className={`${styles.section} ${styles.stop}`} aria-labelledby={`${id}-title`}>
+      <div className="container">
+        <Depth metres={metres} stop={stop || undefined}>{label}</Depth>
+        {children}
+      </div>
+    </section>
   );
 }
 
@@ -245,15 +398,15 @@ const Hero = React.forwardRef(function Hero(props, ref) {
       <div className={`container ${styles.heroGrid}`}>
         <div className={styles.heroCopy}>
           <p className={styles.kicker}>Java 25 · Open source · Apache 2.0</p>
-          <h1 className={styles.heroTitle}>Java backends with wiring you can read</h1>
+          <h1 className={styles.heroTitle}>Your whole backend, one command at a time</h1>
           <p className={styles.heroLead}>
-            Modules, controllers and providers in the NestJS style. The compiler writes the wiring as
-            plain Java, the build refuses mistakes before they ship, and the <code>marlin</code> CLI
-            knows every route and module in your app.
+            NestJS-style modules for Java 25, wired at compile time as plain Java. The <code>marlin</code> CLI
+            adds the parts every backend needs, from sign-in and chat to background jobs, a typed client for
+            your frontend and the deployment.
           </p>
           <div className={styles.heroActions}>
             <Primary to="/introduction/getting-started">Get started</Primary>
-            <Doc className={styles.secondary} to="/">What is Black Marlin?</Doc>
+            <a className={styles.secondary} href="#tour">Take the tour</a>
           </div>
           <Install />
           <p className={styles.installMore}>
@@ -395,38 +548,6 @@ function WiringExplorer() {
   );
 }
 
-// The session's frames: how much of each command is typed, and how many of its lines are shown.
-const FULL = {step: session.length, chars: 0, lines: 0};
-const TYPE_MS = 45;
-const LINE_MS = 70;
-const PAUSE_MS = 550;
-
-function nextFrame({step, chars, lines}) {
-  const current = session[step];
-  if (chars < current.cmd.length) {
-    return [{step, chars: chars + 1, lines}, TYPE_MS];
-  }
-  if (lines < current.out.length) {
-    return [{step, chars, lines: lines + 1}, lines === 0 ? PAUSE_MS / 2 : LINE_MS];
-  }
-  return [step + 1 < session.length ? {step: step + 1, chars: 0, lines: 0} : FULL, PAUSE_MS];
-}
-
-// The build's error, which strikes each time it comes into view.
-function BuildError() {
-  const panel = useRef(null);
-  useInView(
-    panel,
-    (node) => { node.dataset.state = 'struck'; },
-    (node) => { node.dataset.state = 'waiting'; },
-  );
-  return (
-    <div ref={panel} className={`${styles.errorPanel} ${styles.reveal}`}>
-      <CodeBlock language="text" title="./gradlew build">{buildError}</CodeBlock>
-    </div>
-  );
-}
-
 // A number that counts up from zero each time it comes into view. Screen readers get the number
 // itself.
 function CountUp({value}) {
@@ -455,76 +576,6 @@ function CountUp({value}) {
   );
 }
 
-function Terminal() {
-  // Rendered whole first, so readers without JavaScript (and the first paint) get every line.
-  const [frame, setFrame] = useState(FULL);
-  const [height, setHeight] = useState(undefined);
-  const body = useRef(null);
-  const timer = useRef(null);
-  const playing = frame.step < session.length;
-
-  const play = () => {
-    clearTimeout(timer.current);
-    setHeight(body.current?.offsetHeight); // keep the box its full size while lines appear
-    setFrame({step: 0, chars: 0, lines: 0});
-  };
-  const skip = () => {
-    clearTimeout(timer.current);
-    setFrame(FULL);
-  };
-
-  // Plays each time the terminal comes into view; out of view it shows the whole session again.
-  useInView(body, play, skip, 0.4);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  useEffect(() => {
-    if (!playing) {
-      return undefined;
-    }
-    const [next, delay] = nextFrame(frame);
-    timer.current = setTimeout(() => setFrame(next), delay);
-    return () => clearTimeout(timer.current);
-  }, [frame, playing]);
-
-  return (
-    <figure className={`${styles.terminal} ${styles.reveal}`}>
-      <figcaption className={styles.terminalBar}>
-        <span className={styles.terminalTitle}>Terminal</span>
-        <button type="button" className={styles.terminalButton} onClick={playing ? skip : play}>
-          {playing ? 'Skip' : 'Replay'}
-        </button>
-      </figcaption>
-      <pre ref={body} className={styles.terminalBody} style={playing ? {height} : undefined} aria-hidden="true">
-        {session.map((step, i) => {
-          if (i > frame.step) {
-            return null;
-          }
-          const current = i === frame.step;
-          const typed = current ? step.cmd.slice(0, frame.chars) : step.cmd;
-          const shown = current ? step.out.slice(0, frame.lines) : step.out;
-          const typing = current && frame.chars < step.cmd.length;
-          return (
-            <React.Fragment key={step.cmd}>
-              <span className={styles.prompt}>$ </span>
-              <span className={styles.command}>{typed}</span>
-              {typing && <span className={styles.caret} />}
-              {'\n'}
-              {shown.map((line) => (
-                <span key={line} className={styles.output}>{line}{'\n'}</span>
-              ))}
-              {!current && '\n'}
-            </React.Fragment>
-          );
-        })}
-      </pre>
-      <div className={styles.srOnly}>
-        A terminal session:{' '}
-        {session.map((step) => `${step.cmd}, which prints: ${step.out.join('; ')}.`).join(' ')}
-      </div>
-    </figure>
-  );
-}
-
 export default function Home() {
   const {siteConfig} = useDocusaurusContext();
   const decisions = siteConfig.customFields.adrCount;
@@ -542,118 +593,221 @@ export default function Home() {
       <Hero ref={hero} />
 
       <main className={styles.main}>
-        <section className={styles.section} aria-labelledby="wiring">
-          <div className="container">
-            <Depth metres={20}>The wiring</Depth>
-            <div className={`${styles.head} ${styles.reveal}`}>
-              <h2 id="wiring">You write the module. The build writes the wiring.</h2>
-              <p>
-                An annotation processor turns each module into a class of plain Java when you compile: who gets
-                which dependency, and which route calls which method. Nothing is scanned or proxied at runtime,
-                so you can read the wiring, search it and step into it with a debugger.
+        <section id="tour" className={`${styles.section} ${styles.stop}`} aria-labelledby="tour-title">
+          <div className={`container ${styles.split} ${styles.splitTour}`}>
+            <div className={styles.reveal}>
+              <Depth metres={10}>The tour</Depth>
+              <h2 id="tour-title" className={styles.splitTitle}>Ten stops, one command each</h2>
+              <p className={styles.splitText}>
+                Each command writes real code into your project: modules you can read, change and test. Pick a
+                stop, or read on from the top.
               </p>
             </div>
-            <WiringExplorer />
-            <p className={styles.more}>
-              <Doc to="/fundamentals/compile-time-wiring">How compile-time wiring works</Doc>
+            <div className={styles.mapPanel}>
+              <TourMap stops={stops} />
+            </div>
+          </div>
+        </section>
+
+        <Stop id="code" metres={30} label="The code">
+          <div className={`${styles.head} ${styles.reveal}`}>
+            <h2 id="code-title">If you know NestJS, you already know it</h2>
+            <p>
+              Modules, controllers, providers and guards, in Java. An annotation processor turns each module
+              into plain Java when you compile: who gets which dependency, and which route calls which method.
+              Nothing is scanned or proxied at runtime, so you can read the wiring and step into it with a
+              debugger.
             </p>
           </div>
-        </section>
+          <WiringExplorer />
+          <p className={styles.more}>
+            <Doc to="/fundamentals/compile-time-wiring">How compile-time wiring works</Doc>
+          </p>
+        </Stop>
 
-        <section className={styles.section} aria-labelledby="build">
-          <div className={`container ${styles.split} ${styles.splitBuild}`}>
+        <Stop id="sign-in" metres={60} label="Sign-in">
+          <div className={styles.split}>
             <div className={styles.reveal}>
-              <Depth metres={45}>The build</Depth>
-              <h2 id="build" className={styles.splitTitle}>Mistakes fail the build, with the fix</h2>
+              <h2 id="sign-in-title" className={styles.splitTitle}>Accounts in one command</h2>
               <p className={styles.splitText}>
-                Routes are denied by default, so a route that doesn&apos;t say who may call it never compiles.
-                Every message names the change that fixes it. The build also refuses:
+                Registration, passwords, tokens and browser sessions, written into your project as a controller
+                you own. Then every route says who may call it, or it doesn&apos;t compile.
               </p>
-              <ul className={styles.refused}>
-                {refused.map((item) => <li key={item}>{item}</li>)}
-              </ul>
-              <p className={styles.more}>
-                <Doc to="/security/access-rules">Authorization and the checks the build runs</Doc>
-              </p>
-            </div>
-            <BuildError />
-          </div>
-        </section>
-
-        <section className={styles.section} aria-labelledby="cli">
-          <div className={`container ${styles.split} ${styles.splitReverse}`}>
-            <Terminal />
-            <div className={styles.reveal}>
-              <Depth metres={80}>The CLI</Depth>
-              <h2 id="cli" className={styles.splitTitle}>A CLI that knows your app</h2>
-              <p className={styles.splitText}>
-                <code>marlin</code> creates the app, generates resources in your layout, and reads what the build
-                recorded: every route with who may call it, every module and what it provides. It runs the app in
-                dev mode, syncs the schema, writes the TypeScript client and the deployment.
-              </p>
-              <p className={styles.more}>
-                <Doc to="/cli/overview">Every command in the CLI</Doc>
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section className={styles.section} aria-labelledby="dev-ui">
-          <div className="container">
-            <Depth metres={120}>While it runs</Depth>
-            <div className={`${styles.head} ${styles.reveal}`}>
-              <h2 id="dev-ui">Your app, explained while it runs</h2>
-              <p>
-                In development, the Dev UI at <code>/_marlin</code> shows what the build recorded: every route and
-                who may call it, the modules and what each provides, the SQL each request ran with loops marked,
-                logs, health and typed config.
-              </p>
-            </div>
-            <figure className={`${styles.screenshot} ${styles.reveal}`}>
-              <img
-                src={useBaseUrl('img/dev-ui-routes.webp')}
-                width="1200"
-                height="603"
-                loading="lazy"
-                decoding="async"
-                alt="The Dev UI's Routes view for a shop app: each route with its handler and who may call it, from public and signed in to role ADMIN, or roles ADMIN or SUPPORT."
+              <Cmd>marlin add security accounts</Cmd>
+              <Chips
+                label="Also in sign-in"
+                items={['Argon2id passwords', 'Authenticator apps, email and SMS codes', 'Google, Microsoft, GitHub, GitLab', 'Any OIDC provider', 'API keys', 'Firebase Auth']}
               />
-            </figure>
-            <p className={styles.more}>
-              <Doc to="/fundamentals/dev-mode">What the Dev UI shows</Doc>
+              <p className={styles.more}><Doc to="/security/accounts">Accounts, sessions and tokens</Doc></p>
+            </div>
+            <div className={`${styles.stack} ${styles.reveal}`}>
+              <Routes title="Routes it adds" routes={accountRoutes} />
+              <Code source={accessSource} />
+            </div>
+          </div>
+        </Stop>
+
+        <Stop id="real-time" metres={90} label="Real time">
+          <div className={`${styles.split} ${styles.splitReverse}`}>
+            <div className={styles.reveal}>
+              <Code title="ReadingRoomSocket.java" source={socketSource} />
+            </div>
+            <div className={styles.reveal}>
+              <h2 id="real-time-title" className={styles.splitTitle}>A chat backend, and sockets of your own</h2>
+              <p className={styles.splitText}>
+                Direct and group conversations over one WebSocket, with receipts, and a sync that catches up a
+                phone that was offline. Or write your own socket with rooms and presence; server-sent events need
+                no setup at all.
+              </p>
+              <Cmd>marlin add websockets storage chat</Cmd>
+              <Chips
+                label="In chat"
+                items={['Direct and group chats', 'Read receipts', 'Replies and reactions', 'Attachments', 'Typing and presence', 'Blocking and reports', 'Search']}
+              />
+              <p className={styles.more}><Doc to="/techniques/chat">The chat battery</Doc></p>
+            </div>
+          </div>
+        </Stop>
+
+        <Stop id="background" metres={120} label="Background work">
+          <div className={`${styles.head} ${styles.reveal}`}>
+            <h2 id="background-title">Schedules in plain words, not cron puzzles</h2>
+            <p>
+              Say when a job runs the way you would say it aloud, and hand slow work to a queue that retries it.
+              With locks, each run happens on one instance, however many you deploy.
             </p>
           </div>
-        </section>
-
-        <section className={styles.section} aria-labelledby="batteries">
-          <div className="container">
-            <Depth metres={200}>Batteries</Depth>
-            <div className={`${styles.head} ${styles.reveal}`}>
-              <h2 id="batteries">One command for each capability</h2>
-              <p>
-                <code>marlin add</code> adds the module, its config keys and the code to start from, and{' '}
-                <code>marlin remove</code> takes them out again. These are some of them.
-              </p>
+          <div className={styles.duo}>
+            <div className={styles.reveal}>
+              <Schedules items={schedules} />
             </div>
-            <div className={styles.batteries}>
-              {batteries.map((b) => (
-                <div key={b.group} className={styles.reveal}>
-                  <h3 className={styles.batteryGroup}>{b.group}</h3>
-                  <ul className={styles.batteryList}>
-                    {b.items.map(([name, text, to]) => (
-                      <li key={name}>
-                        <Doc to={to} className={styles.battery}>
-                          <code>marlin add {name}</code>
-                          <span>{text}</span>
-                        </Doc>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+            <div className={styles.reveal}>
+              <Code title="imports/Imports.java" source={queueSource} />
+              <Cmd>marlin add queue scheduler locks</Cmd>
+              <Chips label="In background work" items={['Postgres or Redis queues', 'Retries and delays', 'Priorities', 'Locks and leader election']} />
             </div>
           </div>
-        </section>
+          <p className={styles.more}><Doc to="/techniques/scheduler">Schedules, queues and locks</Doc></p>
+        </Stop>
+
+        <Stop id="data" metres={160} label="Data">
+          <div className={styles.split}>
+            <div className={styles.reveal}>
+              <h2 id="data-title" className={styles.splitTitle}>A record and an interface. The SQL is written for you.</h2>
+              <p className={styles.splitText}>
+                Repositories are generated as plain JDBC when you compile, checked against your migrations, and
+                shown beside each request in the Dev UI. When you need SQL, it stays SQL, and the build checks it
+                against the database.
+              </p>
+              <Cmd>marlin add postgres</Cmd>
+              <Chips
+                label="In data"
+                items={['Encrypted columns', 'Typed query builder', 'Relations without N+1', 'Tenants', 'Soft deletes', 'Flyway migrations', 'MongoDB']}
+              />
+              <p className={styles.more}><Doc to="/data/repositories">Entities and repositories</Doc></p>
+            </div>
+            <div className={styles.reveal}>
+              <Code title="customers/Customers.java" source={dataSource} />
+            </div>
+          </div>
+        </Stop>
+
+        <Stop id="admin" metres={200} label="Admin">
+          <div className={`${styles.split} ${styles.splitWide}`}>
+            <div className={styles.reveal}>
+              <h2 id="admin-title" className={styles.splitTitle}>
+                Staff screens from your entities <Next>next release</Next>
+              </h2>
+              <p className={styles.splitText}>
+                One command writes a screen for each table: search, filters and every row, read through your
+                repositories so tenants and masking apply. Screens whose rows come from your own code can act on
+                them, like moderating reported chat messages.
+              </p>
+              <Cmd>marlin g admin Ticket Refund</Cmd>
+              <p className={styles.note}>On main today; it ships in the release after 0.1.0.</p>
+            </div>
+            <div className={styles.reveal}>
+              <Browser
+                src="img/docs/admin-tickets.webp"
+                width={1280}
+                height={760}
+                address="localhost:6275/admin/tickets"
+                alt="The admin screen's Tickets list for Harbour Supply: search, status and urgent filters, and rows with masked emails, statuses, totals and creation times."
+              />
+            </div>
+          </div>
+        </Stop>
+
+        <Stop id="frontend" metres={240} label="Your frontend">
+          <div className={`${styles.head} ${styles.reveal}`}>
+            <h2 id="frontend-title">Write the route in Java. Call it, typed, from React.</h2>
+            <p>
+              <code>marlin ts-client</code> writes a typed client from your routes, with React hooks over a query
+              cache. Change the Java, and the frontend&apos;s build shows every call that broke.
+            </p>
+          </div>
+          <div className={`${styles.setup} ${styles.reveal}`}>
+            <Cmd>marlin ts-client --out ../web/src/api --react</Cmd>
+            <Code title="web/src/client.ts" note="once" source={clientSetup} language="tsx" />
+          </div>
+          <div className={styles.reveal}>
+            <Pair java={javaRoutes} tsx={reactCalls} links={routeLinks} />
+          </div>
+          <p className={styles.more}><Doc to="/apis/typescript-client">The TypeScript client</Doc></p>
+        </Stop>
+
+        <Stop id="build" metres={280} label="The build">
+          <div className={`${styles.head} ${styles.reveal}`}>
+            <h2 id="build-title">Mistakes fail the build, not production</h2>
+            <p>
+              The build checks what other frameworks find at runtime, and every message names the fix. These are
+              the messages as the build and the tests print them.
+            </p>
+          </div>
+          <Checks items={checks} />
+          <p className={styles.more}><Doc to="/security/access-rules">Access rules and the checks the build runs</Doc></p>
+        </Stop>
+
+        <Stop id="dev-ui" metres={320} label="While it runs">
+          <div className={`${styles.head} ${styles.reveal}`}>
+            <h2 id="dev-ui-title">Your app, explained while it runs</h2>
+            <p>
+              In development, the Dev UI at <code>/_marlin</code> shows what the build recorded, and what each
+              request did: the SQL it ran with loops marked, logs, health and typed config.
+            </p>
+          </div>
+          <div className={styles.reveal}>
+            <Screens views={devUiViews} />
+          </div>
+          <p className={styles.more}><Doc to="/fundamentals/dev-mode">What the Dev UI shows</Doc></p>
+        </Stop>
+
+        <Stop id="batteries" metres={360} label="And the rest">
+          <div className={`${styles.head} ${styles.reveal}`}>
+            <h2 id="batteries-title">Batteries for the whole backend</h2>
+            <p>
+              <code>marlin add</code> adds the module, its config keys and the code to start from, and{' '}
+              <code>marlin remove</code> takes them out again. These are some of them.
+            </p>
+          </div>
+          <div className={styles.batteries}>
+            {batteries.map((b) => (
+              <div key={b.group} className={styles.reveal}>
+                <h3 className={styles.batteryGroup}>{b.group}</h3>
+                <ul className={styles.batteryList}>
+                  {b.items.map(([command, text, to]) => (
+                    <li key={command}>
+                      <Doc to={to} className={styles.battery}>
+                        <code>{command}</code>
+                        <span>{text}</span>
+                      </Doc>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </Stop>
 
         <section className={styles.section} aria-labelledby="open">
           <div className="container">

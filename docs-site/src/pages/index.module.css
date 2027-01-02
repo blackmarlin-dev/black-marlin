@@ -178,8 +178,8 @@
 
 .heroTitle {
   margin: 0 0 1.5rem;
-  max-width: 14ch;
-  font-size: clamp(2.6rem, 6.4vw, 5.4rem);
+  max-width: 16ch;
+  font-size: clamp(2.4rem, 5.2vw, 4.4rem);
   font-weight: 650;
   line-height: 1.02;
   letter-spacing: -0.035em;
@@ -636,231 +636,66 @@
   color: var(--lp-faint);
 }
 
-/* --------------------------------------------------------------------------------- build */
-
-.refused {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.refused li {
-  position: relative;
-  padding: 0.55rem 0 0.55rem 1.75rem;
-  border-top: 1px solid var(--lp-line);
-  color: var(--lp-text);
-}
-
-/* A small cross before each item, drawn with two bars. */
-.refused li::before,
-.refused li::after {
-  content: '';
-  position: absolute;
-  left: 0.2rem;
-  top: 1.15rem;
-  width: 0.7rem;
-  height: 2px;
-  background: var(--lp-danger);
-  transform: rotate(45deg);
-}
-
-.refused li::after {
-  transform: rotate(-45deg);
-}
-
-/* Hovering a refused item turns its cross a quarter, like a stamp coming down. */
-.refused li::before,
-.refused li::after {
-  transition: transform 250ms var(--marlin-ease);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .refused li:hover::before {
-    transform: rotate(135deg);
-  }
-
-  .refused li:hover::after {
-    transform: rotate(45deg);
-  }
-}
-
-.errorPanel {
-  position: relative;
-  min-width: 0;
-}
-
-.splitBuild {
-  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
-}
-
-.errorPanel :global(pre) {
-  font-size: 0.78rem;
-  background-color: var(--lp-code-bg) !important;
-}
-
-/* Not the tint the page gives inline code. */
-.errorPanel :global(pre code) {
-  background: transparent;
-}
-
-.errorPanel::before {
-  content: '';
-  position: absolute;
-  inset: 8% -4%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--lp-danger) 18%, transparent), transparent);
-  filter: blur(24px);
-  pointer-events: none;
-}
-
-/* Below the screen at first, the error waits without its glow; when it arrives it strikes. */
-.errorPanel::before {
-  transition: opacity 700ms var(--marlin-ease);
-}
-
-.errorPanel[data-state='waiting']::before {
-  opacity: 0;
-}
-
-.errorPanel[data-state='struck'] :global(.theme-code-block) {
-  animation: strike 480ms var(--marlin-ease);
-}
-
-@keyframes strike {
-  20% {
-    transform: translateX(-6px);
-  }
-  40% {
-    transform: translateX(5px);
-  }
-  60% {
-    transform: translateX(-3px);
-  }
-  80% {
-    transform: translateX(1.5px);
-  }
-}
-
-/* The code block sets its theme's colours inline, so only !important reaches past them; `.page`
-   outranks the site's dark-theme border rule for code blocks. */
-.page .errorPanel :global(.theme-code-block) {
-  --prism-background-color: var(--lp-code-bg) !important;
-  position: relative;
-  margin: 0;
-  border: 1px solid var(--lp-line);
-  border-left: 3px solid var(--lp-danger);
-  box-shadow: none;
-}
-
-/* ------------------------------------------------------------------------------ terminal */
-
-.terminal {
-  margin: 0;
-  min-width: 0;
-  border: 1px solid #1f2a3d;
-  border-radius: var(--marlin-radius);
-  background: #060a12;
-  box-shadow: 0 30px 80px -40px var(--lp-glow);
-  overflow: hidden;
-}
-
-.terminal :focus-visible {
-  outline-color: #7aa4ff;
-}
-
-.terminalBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.3rem 0.5rem 0.3rem 1rem;
-  border-bottom: 1px solid #1f2a3d;
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.8125rem;
-  color: #9aa5b5;
-}
-
-.terminalButton {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0 0.75rem;
-  border: none;
-  border-radius: var(--marlin-radius);
-  background: transparent;
-  color: #9aa5b5;
-  font: inherit;
-  cursor: pointer;
-}
-
-.terminalButton:hover {
-  color: #e6ebf2;
-  background: #111a2b;
-}
-
-.caret {
-  display: inline-block;
-  width: 0.55em;
-  height: 1.1em;
-  margin-left: 1px;
-  vertical-align: text-bottom;
-  background: #7aa4ff;
-  animation: blink 1s steps(1) infinite;
-}
-
-@keyframes blink {
-  50% {
-    opacity: 0;
-  }
-}
-
-.terminalBody {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 1.1rem 1.25rem 0.4rem;
-  border-radius: 0;
-  background: transparent;
-  color: #e6ebf2;
-  font-size: 0.8125rem;
-  line-height: 1.7;
-  white-space: pre;
-  overflow-x: auto;
-}
-
 .prompt {
   color: #7aa4ff;
   user-select: none;
 }
 
-.command {
-  color: #ffffff;
-  font-weight: 600;
+/* --------------------------------------------------------------------------------- tour */
+
+/* Each stop's number sits at the end of its depth label. */
+.depthStop {
+  margin-left: auto;
+  color: var(--lp-faint);
+  font-variant-numeric: tabular-nums;
 }
 
-.output {
-  color: #9aa5b5;
+/* An anchor jump lands the stop below the floating navbar. */
+.stop {
+  scroll-margin-top: 4rem;
 }
 
-/* ------------------------------------------------------------------------------- dev ui */
-
-.screenshot {
-  position: relative;
-  margin: 0;
+.splitTour {
+  grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+  align-items: start;
 }
 
-.screenshot::before {
-  content: '';
-  position: absolute;
-  inset: 10% 6% -6%;
-  background: var(--lp-glow);
-  filter: blur(60px);
-  pointer-events: none;
-}
-
-.screenshot img {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--lp-line-strong);
+.mapPanel {
+  padding: 0.5rem;
+  border: 1px solid var(--lp-line);
   border-radius: calc(var(--marlin-radius) * 2);
+  background: var(--lp-panel);
+  backdrop-filter: blur(8px);
+}
+
+.stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: clamp(1.25rem, 3vw, 2.5rem);
+  align-items: start;
+}
+
+.splitWide {
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+}
+
+.setup {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  align-items: start;
+  margin-bottom: 1.25rem;
+}
+
+.note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--lp-faint);
 }
 
 /* ----------------------------------------------------------------------------- batteries */
@@ -1079,7 +914,10 @@
   .heroGrid,
   .split,
   .splitReverse,
-  .splitBuild {
+  .splitTour,
+  .splitWide,
+  .duo,
+  .setup {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1133,8 +971,7 @@
   .light::before,
   .light::after,
   .surface path,
-  .pulse,
-  .caret {
+  .pulse {
     animation: none;
   }
 
@@ -1143,8 +980,6 @@
   .primary,
   .primaryArrow,
   .copy,
-  .refused li::before,
-  .refused li::after,
   .page .battery code {
     transition: none;
   }
