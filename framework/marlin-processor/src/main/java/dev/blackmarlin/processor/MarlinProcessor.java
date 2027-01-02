@@ -31,6 +31,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
@@ -2420,8 +2421,14 @@ public final class MarlinProcessor extends AbstractProcessor {
                             paramChecks = true;
                         }
                     } else if (body != null) {
-                        expr = ctxVar + ".body(" + literal + ")";
-                        bodyType = erasureOrPrimitive(type);
+                        boolean generic = type instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty();
+                        // A generic body such as List<Line> is read through a type reference, so Jackson sees the
+                        // item type; the metadata keeps the full type, as it does for return types.
+                        String fullType = type.toString().replaceAll("@[\\w.]+(\\([^)]*\\))?\\s*", "");
+                        expr = generic
+                            ? ctxVar + ".body(new tools.jackson.core.type.TypeReference<" + fullType + ">() {})"
+                            : ctxVar + ".body(" + literal + ")";
+                        bodyType = generic ? fullType : erasureOrPrimitive(type);
                         if (processingEnv.getTypeUtils().asElement(type) instanceof TypeElement record
                             && record.getKind() == ElementKind.RECORD && floatWarned.add(record.getQualifiedName().toString())) {
                             MoneyTypes.warnFloats(processingEnv, record);
@@ -2431,10 +2438,11 @@ public final class MarlinProcessor extends AbstractProcessor {
                             fail(parameter, "Put constraints on the fields of " + simple(bodyType) + ", not on the @Body parameter."
                                 + " The body is always required.");
                         }
-                        boolean generic = type instanceof DeclaredType declared && !declared.getTypeArguments().isEmpty();
-                        if (generic) {
-                            String shown = type.toString().replaceAll("\\b[a-z]\\w*\\.", "");   // List<Line>, without packages
-                            fail(parameter, "@Body " + shown + " isn't supported yet. Wrap it in a record, for example"
+                        TypeElement validated = generic ? validatedArgument((DeclaredType) type, v) : null;
+                        if (validated != null) {
+                            String shown = fullType.replaceAll("\\b[a-z]\\w*\\.", "");   // List<Line>, without packages
+                            fail(parameter, "@Body " + shown + " holds " + validated.getSimpleName() + ", which has constraints,"
+                                + " and the items of a generic body aren't validated yet. Wrap them in a record, for example"
                                 + " `record " + capitalize(parameter.getSimpleName().toString()) + "(" + shown + " items)`.");
                         }
                         TypeElement record = type.getKind() == TypeKind.DECLARED
@@ -4691,6 +4699,25 @@ public final class MarlinProcessor extends AbstractProcessor {
             }
         }
         return false;
+    }
+
+    /** A record with constraints among a generic body's type arguments, at any depth, or null. */
+    private static TypeElement validatedArgument(DeclaredType type, Validation v) {
+        for (TypeMirror argument : type.getTypeArguments()) {
+            TypeMirror t = argument instanceof WildcardType wildcard && wildcard.getExtendsBound() != null
+                ? wildcard.getExtendsBound() : argument;
+            if (!(t instanceof DeclaredType declared)) {
+                continue;
+            }
+            if (declared.asElement().getKind() == ElementKind.RECORD && v.needsValidator((TypeElement) declared.asElement())) {
+                return (TypeElement) declared.asElement();
+            }
+            TypeElement nested = validatedArgument(declared, v);
+            if (nested != null) {
+                return nested;
+            }
+        }
+        return null;
     }
 
     private static String capitalize(String name) {

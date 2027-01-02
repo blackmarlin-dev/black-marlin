@@ -827,7 +827,25 @@ fn route_body(route: &Value) -> String {
         Some("application/x-www-form-urlencoded") => "form",
         _ => "JSON",
     };
-    format!("{kind} {}", simple(body))
+    format!("{kind} {}", simple_type(body))
+}
+
+/// A Java type without its packages, generics included: `java.util.List<shop.Line>` is `List<Line>`.
+pub fn simple_type(name: &str) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    for c in name.chars().chain(std::iter::once('\0')) {
+        if c.is_alphanumeric() || c == '_' || c == '$' || c == '.' {
+            word.push(c);
+            continue;
+        }
+        out.push_str(simple(&word));
+        word.clear();
+        if c != '\0' {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Who may call a route, as the processor summarised it: PUBLIC, "signed in", "roles ADMIN or SUPPORT",
@@ -1509,6 +1527,11 @@ mod tests {
         assert_eq!(route_body(&json!({ "body": "shop.NewPost", "bodyMedia": "multipart/form-data" })), "multipart NewPost");
         assert_eq!(route_body(&json!({ "body": "shop.SignIn", "bodyMedia": "application/x-www-form-urlencoded" })), "form SignIn");
         assert_eq!(route_body(&json!({ "body": "shop.Old" })), "JSON Old", "metadata from before forms");
+        assert_eq!(route_body(&json!({ "body": "java.util.List<shop.Line>", "bodyMedia": "application/json" })), "JSON List<Line>");
+        assert_eq!(
+            route_body(&json!({ "body": "java.util.Map<java.lang.String,java.util.List<shop.Line>>" })),
+            "JSON Map<String,List<Line>>"
+        );
         assert_eq!(route_body(&json!({ "body": null })), "");
         assert_eq!(route_body(&json!({ "body": null, "events": true })), "-> event stream");
     }

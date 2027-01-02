@@ -190,6 +190,12 @@ public interface Context {
     /** The JSON body as a type. A missing or invalid body fails with 400. */
     <T> T body(Class<T> type);
 
+    /**
+     * The JSON body as a generic type, such as {@code List<Line>}. A missing or invalid body fails
+     * with 400.
+     */
+    <T> T body(tools.jackson.core.type.TypeReference<T> type);
+
     // ------------------------------------------------------------ response
 
     Context status(int status);

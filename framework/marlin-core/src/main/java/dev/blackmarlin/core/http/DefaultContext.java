@@ -506,6 +506,25 @@ final class DefaultContext implements Context {
 
     @Override
     public <T> T body(Class<T> type) {
+        String text = jsonBodyText();
+        try {
+            return Json.read(text, type);
+        } catch (JsonException e) {
+            throw HttpStatusException.badRequest("Invalid request body: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public <T> T body(tools.jackson.core.type.TypeReference<T> type) {
+        String text = jsonBodyText();
+        try {
+            return Json.read(text, type);
+        } catch (JsonException e) {
+            throw HttpStatusException.badRequest("Invalid request body: " + e.getMessage());
+        }
+    }
+
+    private String jsonBodyText() {
         // HTML forms can't send JSON content types, so this also stops forms on other sites posting
         // a JSON-shaped text/plain body with the user's cookies.
         Optional<String> contentType = header("Content-Type");
@@ -517,11 +536,7 @@ final class DefaultContext implements Context {
         if (text.isBlank()) {
             throw HttpStatusException.badRequest("A JSON request body is required");
         }
-        try {
-            return Json.read(text, type);
-        } catch (JsonException e) {
-            throw HttpStatusException.badRequest("Invalid request body: " + e.getMessage());
-        }
+        return text;
     }
 
     @Override

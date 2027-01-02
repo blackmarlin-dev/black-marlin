@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **HTTP:** `@Body` takes a list or a map, such as `@Body List<NewOrder> orders`: the item type
+  reaches the JSON reader through `ctx.body(TypeReference)`, new on `Context`, and the metadata,
+  OpenAPI and the TypeScript client carry the full type. A generic body whose items have
+  constraints still fails the build, naming the record to wrap them in.
 - **CLI:** `marlin db sync` runs the Postgres the app runs. Without `--image` it takes
   `marlin.test.postgres.image`, then the Postgres image in the app's compose file (its folder or a
   folder above, up to the repository root; pgvector, PostGIS and TimescaleDB images count), then

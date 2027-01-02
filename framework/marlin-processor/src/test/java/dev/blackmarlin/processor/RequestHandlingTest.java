@@ -217,16 +217,29 @@ class RequestHandlingTest {
     }
 
     @Test
-    void genericBody() {
-        app("@Post public void create(@Body List<String> names) {}")
-            .assertError("@Body List<String> isn't supported yet", "`record Names(List<String> items)`");
+    void aGenericBodyIsReadThroughATypeReference() {
+        Compilation c = app("@Post public void create(@Body List<Line> lines) {}\n"
+            + "@Post(\"/tags\") public void tag(@Body Map<String, List<String>> tags) {}",
+            "Line", "public record Line(String sku, int quantity) {}");
+        c.assertSucceeded();
+        String wiring = c.generatedSource("shop.AppModule_Wiring");
+        assertTrue(wiring.contains(".body(new tools.jackson.core.type.TypeReference<java.util.List<shop.Line>>() {})"), wiring);
+        assertTrue(wiring.contains("TypeReference<java.util.Map<java.lang.String,java.util.List<java.lang.String>>>() {})"), wiring);
+        String metadata = c.resource("META-INF/marlin/marlin-metadata.json");
+        assertTrue(metadata.contains("\"body\":\"java.util.List<shop.Line>\""), metadata);
     }
 
     @Test
     void aValidatedListBodyIsOneError() {
         Compilation c = app("@Post public void create(@Body List<Line> lines) {}", "Line", "public record Line(@NotBlank String sku) {}");
-        c.assertError("@Body List<Line> isn't supported yet", "`record Lines(List<Line> items)`");
+        c.assertError("@Body List<Line> holds Line, which has constraints", "`record Lines(List<Line> items)`");
         assertEquals(1, c.errors().size(), c.errors().toString());
+    }
+
+    @Test
+    void aValidatedRecordDeepInAGenericBodyIsAnError() {
+        app("@Post public void create(@Body Map<String, List<Line>> lines) {}", "Line", "public record Line(@NotBlank String sku) {}")
+            .assertError("holds Line, which has constraints");
     }
 
     @Test

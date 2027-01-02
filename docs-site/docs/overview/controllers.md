@@ -213,6 +213,21 @@ public User create(@Body CreateUserRequest request) {
 
 See [Validation & parameter binding](validation-and-binding.md) for the full list of validation constraints.
 
+A body can also be a list or a map of records, for a route that takes many at once:
+
+```java
+@Post("/bulk")
+@Status(201)
+public List<User> createAll(@Body List<NewUser> users) {
+    return users.stream().map(this.users::create).toList();
+}
+```
+
+The item type reaches the JSON reader, so each item arrives as a `NewUser`, and OpenAPI and the
+TypeScript client describe the body as an array of them. The items of a generic body aren't
+validated yet: when `NewUser` has constraints, the build fails and says to wrap the list in a
+record, such as `record NewUsers(List<NewUser> items)`, whose items are checked.
+
 ## Telling clients what a change refreshes
 
 The TypeScript client's [query cache](../apis/query-cache.md#what-refreshes-after-a-change)
@@ -421,6 +436,14 @@ HelloController.java:24: error: @Param("nme") doesn't match the path /hello/{nam
 ```text
 HelloController.java:24: error: Parameter name of helloTo needs @Param, @Query, @Header,
   @Body or @Form, a parameter annotation such as @CurrentUser, or must be a Context.
+```
+
+**A list or map body holds a record with constraints.** Wrap it in a record:
+
+```text
+error: @Body List<NewOrder> holds NewOrder, which has constraints, and the items of a
+  generic body aren't validated yet. Wrap them in a record, for example
+  `record Orders(List<NewOrder> items)`.
 ```
 
 **A route method is private or static:**

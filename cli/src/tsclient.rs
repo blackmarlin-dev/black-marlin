@@ -1729,6 +1729,22 @@ mod tests {
     }
 
     #[test]
+    fn a_list_body_is_an_array_of_its_records() {
+        let meta = json!({
+            "routes": [{
+                "method": "POST", "path": "/orders/bulk", "handler": "app.OrdersController#bulk", "module": "app.AppModule",
+                "params": [], "body": "java.util.List<app.NewOrder>", "bodyMedia": "application/json",
+                "returns": null, "status": 204, "idempotent": null
+            }],
+            "schemas": { "app.NewOrder": [{ "name": "sku", "type": "java.lang.String", "required": true }] },
+            "enums": {}
+        });
+        let files = generate(&meta, "app", Bindings::default()).unwrap();
+        let all: String = files.iter().map(|(_, code)| code.as_str()).collect();
+        assert!(all.contains("bulk: Call<{ body: S.NewOrder[] }, void>;"), "{all}");
+    }
+
+    #[test]
     fn sign_in_routes_are_found_by_their_types_wherever_they_are() {
         let route = |method: &str, path: &str, handler: &str, body: Value, returns: Value| json!({
             "method": method, "path": path, "handler": format!("app.LoginController#{handler}"), "module": "app.LoginModule",

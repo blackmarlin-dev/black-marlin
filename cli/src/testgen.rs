@@ -1047,6 +1047,13 @@ fn controller_tests(meta: &Value, controller: &str, notes: &mut Vec<String>) -> 
             blocker = blocker.or(Some(format!("TestClient sends forms with POST only; send this {method} yourself")));
         }
         let body = body_type.and_then(|b| body_type_helper(meta, b, &mut helpers, &mut imports, &mut blocker));
+        if let (Some(b), None) = (body_type, &body) {
+            // A generic body such as List<Line> has no record schema to fill in.
+            blocker = blocker.or(Some(format!(
+                "its body is {}, which the generator can't fill in; build one and send it yourself",
+                crate::metadata::simple_type(b)
+            )));
+        }
         if form {
             imports.insert("dev.blackmarlin.testing.TestClient".into());
         }
@@ -1420,6 +1427,19 @@ mod tests {
         // A rule needs data: the success test starts disabled, with the reason.
         assert!(source.contains("@Disabled(\"OwnsOrder decides with data the generator can't see: sign in as a caller it allows\")\n    void removeNoteAnswers204"), "{source}");
         assert!(source.contains(".delete(\"/orders/\" + UUID.randomUUID().toString() + \"/notes/\" + 1)"), "{source}");
+    }
+
+    #[test]
+    fn a_generic_body_starts_disabled_with_the_reason() {
+        let mut m = meta();
+        m["routes"].as_array_mut().unwrap().push(json!({
+            "method": "POST", "path": "/orders/bulk", "handler": "com.acme.orders.controller.OrdersController#bulk",
+            "access": { "public": true }, "params": [],
+            "body": "java.util.List<com.acme.orders.CreateOrder>", "bodyMedia": "application/json",
+            "returns": "void", "status": 204 }));
+        let class = controller_tests(&m, "com.acme.orders.controller.OrdersController", &mut Vec::new()).unwrap();
+        let source = render(&class);
+        assert!(source.contains("@Disabled(\"its body is List<CreateOrder>, which the generator can't fill in; build one and send it yourself\")\n    void bulkAnswers204"), "{source}");
     }
 
     #[test]
