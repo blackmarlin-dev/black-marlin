@@ -599,6 +599,26 @@ final class ChatStore {
             ChatStore::reportRow, openOnly, Sql.typed(tenant, "varchar"), Sql.typed(tenant, "varchar"));
     }
 
+    /**
+     * A page of reports after the one at ({@code afterAt}, {@code afterId}): open ones oldest first,
+     * resolved ones or every one newest first. {@code open} is true, false, or null for every one.
+     */
+    List<Report> reportPage(Boolean open, Instant afterAt, UUID afterId, int limit, String tenant) {
+        boolean oldestFirst = Boolean.TRUE.equals(open);
+        String status = open == null ? "" : open ? " and r.resolved_at is null" : " and r.resolved_at is not null";
+        String after = afterAt == null ? "" : oldestFirst ? " and (r.created_at, r.id) > (?, ?)" : " and (r.created_at, r.id) < (?, ?)";
+        String order = oldestFirst ? " order by r.created_at, r.id" : " order by r.created_at desc, r.id desc";
+        List<Object> params = new ArrayList<>();
+        if (afterAt != null) {
+            params.add(afterAt);
+            params.add(afterId);
+        }
+        params.add(Sql.typed(tenant, "varchar"));
+        params.add(Sql.typed(tenant, "varchar"));
+        return db.query(REPORT + " where true" + status + after + TENANT + order + " fetch first " + limit + " rows only",
+            ChatStore::reportRow, params.toArray());
+    }
+
     void resolve(UUID id, String moderator, String resolution, Instant at) {
         db.update("update chat_reports set resolved_at = ?, resolved_by = ?, resolution = ? where id = ?", at, moderator,
             resolution, id);

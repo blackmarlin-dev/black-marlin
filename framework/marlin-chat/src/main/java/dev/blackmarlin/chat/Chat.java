@@ -22,10 +22,12 @@ import dev.blackmarlin.storage.PresignedUpload;
 import dev.blackmarlin.storage.Storage;
 import dev.blackmarlin.storage.StorageException;
 import dev.blackmarlin.storage.StoredObject;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1066,6 +1068,46 @@ public final class Chat implements Lifecycle {
             throw HttpStatusException.badRequest("limit is " + size + "; ask for 1 to " + REPORTS_MAX + " reports.");
         }
         return store.reports(open == null || open, size, tenant()).stream().map(this::view).toList();
+    }
+
+    /**
+     * A page of reports for moderators, such as the admin screen's: open ones oldest first, or
+     * with {@code open} false the resolved ones and with null every one, newest first. The caller
+     * must be a moderator.
+     *
+     * @param limit how many, 1 to 200
+     * @param after the {@code next} of the page before, or null for the first
+     */
+    public ReportPage reportPage(Boolean open, int limit, String after) {
+        if (limit < 1 || limit > REPORTS_MAX) {
+            throw HttpStatusException.badRequest("limit is " + limit + "; ask for 1 to " + REPORTS_MAX + " reports.");
+        }
+        Instant afterAt = null;
+        UUID afterId = null;
+        if (after != null) {
+            try {
+                String[] parts = new String(Base64.getUrlDecoder().decode(after), StandardCharsets.UTF_8).split("\\|", 2);
+                afterAt = Instant.parse(parts[0]);
+                afterId = UUID.fromString(parts[1]);
+            } catch (RuntimeException e) {
+                throw HttpStatusException.badRequest("after isn't the next of a page of reports. Pass the page's next as"
+                    + " it came, or leave it out for the first page.");
+            }
+        }
+        List<Report> rows = store.reportPage(open, afterAt, afterId, limit + 1, tenant());
+        List<Report> page = rows.subList(0, Math.min(rows.size(), limit));
+        String next = null;
+        if (rows.size() > limit) {
+            Report last = page.getLast();
+            next = Base64.getUrlEncoder().withoutPadding().encodeToString((last.createdAt() + "|" + last.id())
+                .getBytes(StandardCharsets.UTF_8));
+        }
+        return new ReportPage(page.stream().map(this::view).toList(), next);
+    }
+
+    /** One report with the message as it is now and its earlier texts, for a moderator. */
+    public Optional<ReportView> reportById(UUID reportId) {
+        return store.reportById(reportId, tenant()).map(this::view);
     }
 
     /**

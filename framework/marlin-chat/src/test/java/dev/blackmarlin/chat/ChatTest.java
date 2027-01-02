@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.blackmarlin.chat.Conversation.Role;
@@ -21,7 +22,9 @@ import dev.blackmarlin.testing.TestUser;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -771,6 +774,41 @@ class ChatTest {
         assertEquals(409, again.status(), again.body());
         assertTrue(Arrays.stream(app.client().as(moderator).get("/chat/reports").json(ReportView[].class))
             .noneMatch(r -> r.report().id().equals(first.id())), "no longer open");
+    }
+
+    @Test
+    void reportsPageByCursorOpenOnesOldestFirst() {
+        TestUser ada = user("ada");
+        TestUser bob = user("bob");
+        UUID id = direct(ada, bob).id();
+        List<UUID> made = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            ChatMessage message = send(ada, id, "p-" + i, "rude " + i);
+            made.add(app.client().as(bob).post("/chat/conversations/" + id + "/messages/" + message.id() + "/report",
+                Map.of("reason", "spam")).json(Report.class).id());
+        }
+        Chat chat = app.get(Chat.class);
+        List<UUID> seen = new ArrayList<>();
+        String after = null;
+        do {
+            ReportPage page = chat.reportPage(true, 2, after);
+            assertTrue(page.reports().size() <= 2);
+            page.reports().forEach(r -> seen.add(r.report().id()));
+            after = page.next();
+        } while (after != null);
+        assertEquals(seen.size(), new HashSet<>(seen).size(), "no report twice");
+        List<UUID> ours = seen.stream().filter(made::contains).toList();
+        assertEquals(made, ours, "oldest first");
+
+        chat.resolve("mod", made.getFirst(), new ResolveReport("no action", false));
+        assertTrue(chat.reportPage(false, 200, null).reports().stream().anyMatch(r -> r.report().id().equals(made.getFirst())));
+        assertTrue(chat.reportPage(true, 200, null).reports().stream().noneMatch(r -> r.report().id().equals(made.getFirst())));
+        assertEquals("spam", chat.reportById(made.get(1)).orElseThrow().report().reason());
+        assertTrue(chat.reportById(UUID.randomUUID()).isEmpty());
+
+        HttpStatusException bad = assertThrows(HttpStatusException.class, () -> chat.reportPage(true, 2, "nonsense"));
+        assertEquals(400, bad.status());
+        assertEquals(400, assertThrows(HttpStatusException.class, () -> chat.reportPage(null, 0, null)).status());
     }
 
     @Test
