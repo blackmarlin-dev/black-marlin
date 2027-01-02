@@ -54,7 +54,7 @@ a developer's machine.
 | --- | --- |
 | Java | 25 or later. The framework uses final language features only, no preview APIs |
 | HTTP server | Helidon WebServer 4 (the default), or the JDK's built-in server for tests and small tools |
-| Database | PostgreSQL. Tests and the schema check use `postgres:17-alpine` by default; `--image` picks the version you run |
+| Database | PostgreSQL. Tests use `postgres:17-alpine` unless `marlin.test.postgres.image` names another; the schema check follows that, then your compose file |
 | Deployment | Any JVM host. `marlin add docker` and `marlin add kubernetes` write the files |
 
 ## Governance

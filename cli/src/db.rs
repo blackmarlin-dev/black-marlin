@@ -5,7 +5,7 @@
 
 use std::cmp::Ordering;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -115,7 +115,65 @@ fn docker(args: &[&str]) -> Result<std::process::Output> {
     Command::new("docker").args(args).output().context("couldn't run docker. Install Docker, or put it on PATH")
 }
 
-pub fn sync(project: &Project, image: &str) -> Result<Output> {
+/// The compose files `db sync` looks in for the app's Postgres image.
+const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+
+/// The Postgres image the app's compose file runs: from the project folder, or a folder above it
+/// up to the repository root (an app in `backend/` with compose.yaml beside it). With the file,
+/// shown relative to the project.
+pub fn compose_image(project: &Project) -> Option<(String, String)> {
+    let mut dir: PathBuf = project.root.clone();
+    for up in 0..4 {
+        for name in COMPOSE_FILES {
+            let Ok(text) = std::fs::read_to_string(dir.join(name)) else { continue };
+            if let Some(image) = postgres_image(&text) {
+                return Some((image, format!("{}{name}", "../".repeat(up))));
+            }
+        }
+        if dir.join(".git").exists() || !dir.pop() {
+            break;
+        }
+    }
+    None
+}
+
+/// The first Postgres image in a compose file: `postgres:16`, or one built on it that migrations
+/// may need for an extension (pgvector, PostGIS, TimescaleDB). Images from variables are skipped.
+fn postgres_image(compose: &str) -> Option<String> {
+    compose.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("image:")?.trim().trim_matches(|c| c == '"' || c == '\'');
+        let repository = value.split(['@', ':']).next().unwrap_or_default();
+        let name = repository.rsplit('/').next().unwrap_or_default();
+        let postgres = matches!(name, "postgres" | "postgis" | "pgvector") || name.starts_with("timescaledb");
+        (postgres && !value.contains("${")).then(|| value.to_string())
+    })
+}
+
+/// `--image` when given, else the image the app's tests use (`marlin.test.postgres.image`), else
+/// the compose file's Postgres, else [`DEFAULT_IMAGE`]; with where it came from, for the summary.
+fn chosen_image(project: &Project, image: Option<&str>) -> (String, Option<String>) {
+    if let Some(image) = image {
+        return (image.to_string(), None);
+    }
+    let profile = ["src/main/resources", "config"].iter()
+        .any(|d| project.root.join(d).join("application-test.yml").exists())
+        .then_some("test");
+    let tests = crate::config_cmd::run(project, profile).ok().and_then(|out| {
+        let values = out.json["values"].as_array()?.clone();
+        values.iter().find(|r| r["key"] == "marlin.test.postgres.image")?["value"].as_str().map(str::to_string)
+    });
+    if let Some(image) = tests.filter(|i| !i.contains("${")) {
+        return (image, Some("marlin.test.postgres.image".into()));
+    }
+    match compose_image(project) {
+        Some((image, file)) => (image, Some(file)),
+        None => (DEFAULT_IMAGE.to_string(), None),
+    }
+}
+
+pub fn sync(project: &Project, image: Option<&str>) -> Result<Output> {
+    let (image, from) = chosen_image(project, image);
+    let image = image.as_str();
     let dir = project.resources().join("db/migration");
     let migrations = read_migrations(&dir)?;
     if migrations.is_empty() {
@@ -188,11 +246,12 @@ pub fn sync(project: &Project, image: &str) -> Result<Output> {
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, serde_json::to_string_pretty(&document)? + "\n")?;
     let mut text = format!(
-        "Wrote {}: {tables} {} from {} {} ({image}).",
+        "Wrote {}: {tables} {} from {} {} ({image}{}).",
         project.relative(&file),
         plural(tables, "table"),
         migrations.len(),
-        plural(migrations.len(), "migration")
+        plural(migrations.len(), "migration"),
+        from.as_ref().map(|f| format!(", from {f}")).unwrap_or_default()
     );
     if !queries.is_empty() {
         text.push_str(&format!("\nPostgres described {} @Query {}.", queries.len(), if queries.len() == 1 { "method" } else { "methods" }));
@@ -205,7 +264,7 @@ pub fn sync(project: &Project, image: &str) -> Result<Output> {
     }
     text.push_str("\nCommit db/schema.json. Run marlin db sync again after changing a migration or a @Query.");
     Ok(Output::new(
-        json!({ "schema": project.relative(&file), "tables": tables, "migrations": migrations.len(), "queries": queries.len(), "failingQueries": failing, "wiredBuild": wired }),
+        json!({ "schema": project.relative(&file), "image": image, "tables": tables, "migrations": migrations.len(), "queries": queries.len(), "failingQueries": failing, "wiredBuild": wired }),
         text,
     ))
 }
@@ -439,6 +498,44 @@ mod tests {
 
     fn files(list: &[Migration]) -> Vec<&str> {
         list.iter().map(|m| m.file.as_str()).collect()
+    }
+
+    #[test]
+    fn finds_the_postgres_image_in_a_compose_file() {
+        let compose = "services:\n  redis:\n    image: redis:7\n  postgres:\n    image: \"postgres:16\"\n    ports: [\"55440:5432\"]\n";
+        assert_eq!(postgres_image(compose).as_deref(), Some("postgres:16"));
+        assert_eq!(postgres_image("  db:\n    image: pgvector/pgvector:pg16\n").as_deref(), Some("pgvector/pgvector:pg16"));
+        assert_eq!(postgres_image("    image: docker.io/library/postgres@sha256:abc\n").as_deref(), Some("docker.io/library/postgres@sha256:abc"));
+        assert_eq!(postgres_image("    image: timescale/timescaledb:latest-pg16\n").as_deref(), Some("timescale/timescaledb:latest-pg16"));
+        assert_eq!(postgres_image("    image: postgres:${PG_VERSION}\n"), None);
+        assert_eq!(postgres_image("    image: mysql:8\n    image: my-postgres-exporter:1\n"), None);
+    }
+
+    #[test]
+    fn looks_for_compose_up_to_the_repository_root() {
+        let repo = std::env::temp_dir().join(format!("marlin-db-compose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        let app = repo.join("backend");
+        std::fs::create_dir_all(app.join("src/main/java/com/acme/shop")).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(app.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        let project = Project::load(&app).unwrap();
+        assert_eq!(compose_image(&project), None);
+        assert_eq!(chosen_image(&project, None), (DEFAULT_IMAGE.to_string(), None));
+
+        std::fs::write(repo.join("compose.yaml"), "services:\n  postgres:\n    image: postgres:16\n").unwrap();
+        assert_eq!(chosen_image(&project, None), ("postgres:16".to_string(), Some("../compose.yaml".to_string())));
+        assert_eq!(chosen_image(&project, Some("postgres:15")), ("postgres:15".to_string(), None), "--image wins");
+
+        // The app's own file comes first.
+        std::fs::write(app.join("docker-compose.yml"), "services:\n  db:\n    image: postgis/postgis:17-3.5\n").unwrap();
+        assert_eq!(compose_image(&project), Some(("postgis/postgis:17-3.5".to_string(), "docker-compose.yml".to_string())));
+
+        // The tests' image comes before compose: the snapshot should match what the tests run.
+        std::fs::create_dir_all(app.join("src/main/resources")).unwrap();
+        std::fs::write(app.join("src/main/resources/application.yml"), "marlin:\n  test:\n    postgres:\n      image: postgres:15-alpine\n").unwrap();
+        assert_eq!(chosen_image(&project, None), ("postgres:15-alpine".to_string(), Some("marlin.test.postgres.image".to_string())));
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

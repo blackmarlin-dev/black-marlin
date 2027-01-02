@@ -470,9 +470,12 @@ enum ConfigAction {
 enum DbAction {
     /// Apply the migrations to a throwaway Postgres in Docker and write db/schema.json. Commit it.
     Sync {
-        /// The Postgres image; match the one your tests and production use.
-        #[arg(long, default_value = db::DEFAULT_IMAGE)]
-        image: String,
+        /// The Postgres image; match the one your tests and production use. Without it, the
+        /// tests' marlin.test.postgres.image, else the postgres (or pgvector, PostGIS, TimescaleDB)
+        /// image in the app's compose file, from its folder up to the repository root, else
+        /// postgres:17-alpine.
+        #[arg(long)]
+        image: Option<String>,
     },
 }
 
@@ -891,7 +894,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<Option<Output>> {
         Command::Db { action } => {
             let project = project::Project::find(dir.as_deref())?;
             match action {
-                DbAction::Sync { image } => db::sync(&project, &image).map(Some),
+                DbAction::Sync { image } => db::sync(&project, image.as_deref()).map(Some),
             }
         }
         Command::Graph { format } => match project::Project::find(dir.as_deref()) {

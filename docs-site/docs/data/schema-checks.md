@@ -69,9 +69,17 @@ error: db/schema.json is out of date: V7__add_refunds.sql is new. Run `marlin db
   then commit db/schema.json.
 ```
 
-Use `--image postgres:16-alpine` to sync against the version you run in production; the default
-is `postgres:17-alpine`. Without `db/schema.json` nothing is checked, and the build works as it
-always has.
+Sync runs the Postgres your app runs. Without `--image`, it takes the image your tests use
+(`marlin.test.postgres.image`), then the Postgres image in your compose file (in the app's folder
+or a folder above it, up to the repository root), then `postgres:17-alpine`. Images built on
+Postgres count, such as `pgvector/pgvector:pg16` or `postgis/postgis`, so migrations that create
+their extensions work. The summary names the image and where it came from:
+
+```text
+Wrote db/schema.json: 26 tables from 7 migrations (postgres:16, from ../compose.yaml).
+```
+
+Without `db/schema.json` nothing is checked, and the build works as it always has.
 
 ## Drafting migrations
 

@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **CLI:** `marlin db sync` runs the Postgres the app runs. Without `--image` it takes
+  `marlin.test.postgres.image`, then the Postgres image in the app's compose file (its folder or a
+  folder above, up to the repository root; pgvector, PostGIS and TimescaleDB images count), then
+  `postgres:17-alpine`, and the summary says which.
 - **Data:** `@StoredLowercase(ExecutionState.class)` on any class of the app stores an enum by
   its constants' lowercase names (`WAITING_HUMAN` as `waiting_human`), for enums that can't carry
   `@Stored` because they live in a library or a framework-free module (ADR 0102). Repositories,
