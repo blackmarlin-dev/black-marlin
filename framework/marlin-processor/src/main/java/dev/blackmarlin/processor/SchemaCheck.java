@@ -1121,7 +1121,7 @@ final class SchemaCheck {
         if (!(env.getTypeUtils().asElement(m.type()) instanceof TypeElement t) || t.getKind() != ElementKind.ENUM) {
             return List.of();
         }
-        Optional<StoredEnums.Info> stored = StoredEnums.info(t);
+        Optional<StoredEnums.Info> stored = StoredEnums.info(env, t);
         if (stored.isPresent()) {
             return stored.get().literals();
         }
@@ -1195,7 +1195,7 @@ final class SchemaCheck {
         TypeElement element = (TypeElement) declared.asElement();
         if (element.getKind() == ElementKind.ENUM) {
             // A @Stored enum whose values are all numbers is stored as one (ADR 0030).
-            return StoredEnums.info(element).filter(StoredEnums.Info::numeric).isPresent()
+            return StoredEnums.info(env, element).filter(StoredEnums.Info::numeric).isPresent()
                 ? List.of("smallint", "integer", "bigint") : TEXT;
         }
         String name = element.getQualifiedName().toString();

@@ -3,12 +3,16 @@ package dev.blackmarlin.processor;
 import java.io.IOException;
 import java.io.Writer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -17,15 +21,25 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 
 /**
- * Enums whose constants carry {@code @Stored("P")} (ADR 0030): what each constant stores, the
- * build checks, and the generated {@code <Enum>_Stored} mapping that repositories call.
+ * Enums whose constants carry {@code @Stored("P")} (ADR 0030), or that the app names in
+ * {@code @StoredLowercase} (ADR 0102): what each constant stores, the build checks, and the
+ * generated {@code <Enum>_Stored} mapping that repositories call.
  */
 final class StoredEnums {
 
     static final String STORED = "dev.blackmarlin.data.Stored";
+    static final String LOWERCASE = "dev.blackmarlin.data.StoredLowercase";
+
+    /**
+     * The enums each compilation stores by lowercase name, from {@code @StoredLowercase}. Keyed by
+     * the compilation, since the lookups below are static and a build can compile several apps.
+     */
+    private static final Map<ProcessingEnvironment, Set<String>> LOWERCASE_ENUMS =
+        Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * An enum with stored values.
@@ -35,8 +49,10 @@ final class StoredEnums {
      * @param numeric   whether every value is a whole number, stored as one
      * @param constants the constants, in order
      * @param codes     their values, in the same order
+     * @param lowercase whether the values are the names in lowercase, from {@code @StoredLowercase}
      */
-    record Info(TypeElement type, String mapping, boolean numeric, List<String> constants, List<String> codes) {
+    record Info(TypeElement type, String mapping, boolean numeric, List<String> constants, List<String> codes,
+                boolean lowercase) {
 
         /** The column type a migration draft gives it. */
         String sqlType() {
@@ -57,15 +73,19 @@ final class StoredEnums {
         this.env = env;
     }
 
-    /** The stored values of {@code type}, or empty when it isn't an enum with {@code @Stored} constants. */
+    /**
+     * The stored values of {@code type}, or empty when it isn't an enum with {@code @Stored}
+     * constants or named in {@code @StoredLowercase}.
+     */
     static Optional<Info> info(ProcessingEnvironment env, TypeMirror type) {
         if (!(env.getTypeUtils().asElement(type) instanceof TypeElement element) || element.getKind() != ElementKind.ENUM) {
             return Optional.empty();
         }
-        return info(element);
+        return info(env, element);
     }
 
-    static Optional<Info> info(TypeElement element) {
+    static Optional<Info> info(ProcessingEnvironment env, TypeElement element) {
+        boolean lowercase = LOWERCASE_ENUMS.getOrDefault(env, Set.of()).contains(element.getQualifiedName().toString());
         List<String> constants = new ArrayList<>();
         List<String> codes = new ArrayList<>();
         boolean any = false;
@@ -73,8 +93,9 @@ final class StoredEnums {
             if (e.getKind() != ElementKind.ENUM_CONSTANT) {
                 continue;
             }
-            String code = value(e);
-            constants.add(e.getSimpleName().toString());
+            String name = e.getSimpleName().toString();
+            String code = lowercase ? name.toLowerCase(Locale.ROOT) : value(e);
+            constants.add(name);
             codes.add(code);
             any |= code != null;
         }
@@ -83,7 +104,67 @@ final class StoredEnums {
         }
         boolean numeric = codes.stream().allMatch(c -> c != null && c.matches("-?(0|[1-9][0-9]{0,8})"));
         return Optional.of(new Info(element, mappingName(element), numeric, List.copyOf(constants),
-            codes.stream().map(c -> c == null ? "" : c).toList()));
+            codes.stream().map(c -> c == null ? "" : c).toList(), lowercase));
+    }
+
+    /**
+     * Records the enums a {@code @StoredLowercase} class names, for this compilation.
+     *
+     * @return problems to report on {@code declaring}: an enum with {@code @Stored} constants too
+     */
+    static List<String> storeLowercase(ProcessingEnvironment env, Element declaring) {
+        List<String> problems = new ArrayList<>();
+        for (AnnotationMirror a : declaring.getAnnotationMirrors()) {
+            if (!((TypeElement) a.getAnnotationType().asElement()).getQualifiedName().contentEquals(LOWERCASE)) {
+                continue;
+            }
+            for (AnnotationValue v : a.getElementValues().values()) {
+                if (!(v.getValue() instanceof List<?> classes)) {
+                    continue;
+                }
+                for (Object c : classes) {
+                    if (!(((AnnotationValue) c).getValue() instanceof DeclaredType type)
+                        || !(type.asElement() instanceof TypeElement element)) {
+                        continue;
+                    }
+                    boolean annotated = element.getEnclosedElements().stream()
+                        .anyMatch(e -> e.getKind() == ElementKind.ENUM_CONSTANT && value(e) != null);
+                    if (annotated) {
+                        String simple = element.getSimpleName().toString();
+                        problems.add(simple + " is named in @StoredLowercase, but its constants have @Stored values too."
+                            + " An enum has one stored form: remove " + simple + ".class from @StoredLowercase, or the"
+                            + " @Stored values.");
+                        continue;
+                    }
+                    LOWERCASE_ENUMS.computeIfAbsent(env, e -> ConcurrentHashMap.newKeySet())
+                        .add(element.getQualifiedName().toString());
+                }
+            }
+        }
+        return problems;
+    }
+
+    /** The enums {@code declaring}'s {@code @StoredLowercase} names that were recorded. */
+    static List<TypeElement> lowercaseEnums(ProcessingEnvironment env, Element declaring) {
+        Set<String> names = LOWERCASE_ENUMS.getOrDefault(env, Set.of());
+        List<TypeElement> enums = new ArrayList<>();
+        for (AnnotationMirror a : declaring.getAnnotationMirrors()) {
+            if (!((TypeElement) a.getAnnotationType().asElement()).getQualifiedName().contentEquals(LOWERCASE)) {
+                continue;
+            }
+            for (AnnotationValue v : a.getElementValues().values()) {
+                if (v.getValue() instanceof List<?> classes) {
+                    for (Object c : classes) {
+                        if (((AnnotationValue) c).getValue() instanceof DeclaredType type
+                            && type.asElement() instanceof TypeElement element
+                            && names.contains(element.getQualifiedName().toString())) {
+                            enums.add(element);
+                        }
+                    }
+                }
+            }
+        }
+        return enums;
     }
 
     /** {@code com.acme.OrderStatus_Stored}; a nested {@code Order.Status} gives {@code Order_Status_Stored}. */
@@ -196,7 +277,9 @@ final class StoredEnums {
             s.append("package ").append(pkg).append(";\n\n");
         }
         s.append("import javax.annotation.processing.Generated;\n\n");
-        s.append("/**\n * What {@link ").append(enumType).append("} stores, from its {@code @Stored} values. Generated by Black\n")
+        s.append("/**\n * What {@link ").append(enumType).append("} stores, from ")
+            .append(info.lowercase() ? "{@code @StoredLowercase}: each name in lowercase" : "its {@code @Stored} values")
+            .append(". Generated by Black\n")
             .append(" * Marlin; repositories use it. In a hand-written Db query, pass {@code code(value)}: Db sends enums by name.\n */\n");
         s.append("@Generated(\"dev.blackmarlin.processor.MarlinProcessor\")\n");
         s.append("public final class ").append(simple).append(" {\n\n");
@@ -249,7 +332,8 @@ final class StoredEnums {
             s.append("            throw new dev.blackmarlin.data.DataException(\"Column \" + ")
                 .append(column.equals("int") ? "row.getMetaData().getColumnLabel(column)" : "column")
                 .append(" + \" holds \" + value + \", which no ").append(enumSimple)
-                .append(" constant is stored as. Add the constant with @Stored, or fix the row.\", e);\n");
+                .append(" constant is stored as. Add the constant").append(info.lowercase() ? "" : " with @Stored")
+                .append(", or fix the row.\", e);\n");
             s.append("        }\n    }\n\n");
         }
         s.setLength(s.length() - 1);

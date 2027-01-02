@@ -563,7 +563,7 @@ final class RepositoryGenerator {
         if (!(env.getTypeUtils().asElement(type) instanceof TypeElement element) || element.getKind() != ElementKind.ENUM) {
             return null;
         }
-        return StoredEnums.info(element).map(StoredEnums.Info::codes).orElseGet(() -> element.getEnclosedElements().stream()
+        return StoredEnums.info(env, element).map(StoredEnums.Info::codes).orElseGet(() -> element.getEnclosedElements().stream()
             .filter(e -> e.getKind() == ElementKind.ENUM_CONSTANT).map(e -> e.getSimpleName().toString()).toList());
     }
 
@@ -893,7 +893,7 @@ final class RepositoryGenerator {
         TypeElement element = (TypeElement) declared.asElement();
         String name = element.getQualifiedName().toString();
         if (element.getKind() == ElementKind.ENUM) {
-            Optional<StoredEnums.Info> stored = StoredEnums.info(element);
+            Optional<StoredEnums.Info> stored = StoredEnums.info(env, element);
             if (stored.isPresent()) {
                 String mapping = stored.get().mapping();
                 return new Codec(mapping + ".read(row, %c)", mapping + ".code(%v)", stored.get().sqlType(), mapping + ".codes(%v)");
@@ -3050,7 +3050,7 @@ final class RepositoryGenerator {
             }
             TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
             if (element.getKind() == ElementKind.ENUM) {
-                return StoredEnums.info(element).filter(StoredEnums.Info::numeric).isPresent() ? "integer" : "character varying";
+                return StoredEnums.info(env, element).filter(StoredEnums.Info::numeric).isPresent() ? "integer" : "character varying";
             }
             return switch (element.getQualifiedName().toString()) {
                 case "java.lang.String" -> "character varying";

@@ -216,6 +216,20 @@ List<OrderStatus> statuses = db.query(
 
 `OrderStatus_Stored` also has `of(code)`, `codes(collection)` for an `any(?)` array, and `CODES`.
 
+**Enums you can't annotate.** An enum from a library, or from a domain module kept free of
+frameworks, can't carry `@Stored`. Name it in `@StoredLowercase` on any class of the app, and each
+constant is stored as its name in lowercase: `WAITING_HUMAN` as `waiting_human`.
+
+```java
+@StoredLowercase(ExecutionState.class)
+@Table("stage_executions")
+public record StageExecution(@Id UUID id, ExecutionState state) {
+}
+```
+
+The build writes `ExecutionState_Stored` and runs the same checks. An enum keeps one stored form,
+so one named there can't also have `@Stored` constants.
+
 **Moving a column from names to codes.** `marlin g migration` drafts the column and its check for
 new tables and columns. It can't convert a column that already holds names, because the schema
 snapshot doesn't record check constraints. Write that migration yourself; adapt the constraint name

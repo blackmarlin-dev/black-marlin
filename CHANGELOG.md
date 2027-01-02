@@ -5,6 +5,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **Data:** `@StoredLowercase(ExecutionState.class)` on any class of the app stores an enum by
+  its constants' lowercase names (`WAITING_HUMAN` as `waiting_human`), for enums that can't carry
+  `@Stored` because they live in a library or a framework-free module (ADR 0102). Repositories,
+  queries, `select()` and the schema check use the mapping, as for `@Stored`.
 - **CLI:** `marlin g entity --from-table` adds `@Version` to a `version` integer or bigint column
   with `default 0`, and `@TenantId` to a `tenant_id` column even before the app provides
   `Tenants` (the build then names the provider). A `version` without a default stays plain.

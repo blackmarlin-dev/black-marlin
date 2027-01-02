@@ -172,4 +172,89 @@ class StoredEnumsTest {
             """, null, null)
             .assertError("OrderStatus.PENDING is stored as \" \".", "Use a value without spaces at the ends");
     }
+
+    // ---------------------------------------------------------------- @StoredLowercase (ADR 0102)
+
+    private static final String STATE = """
+        package domain;
+
+        public enum RunState {
+            PENDING("pending"),
+            WAITING_HUMAN("waiting_human");
+
+            private final String wire;
+
+            RunState(String wire) {
+                this.wire = wire;
+            }
+
+            public String wire() {
+                return wire;
+            }
+        }
+        """;
+
+    private static final String RUN = """
+        @StoredLowercase(domain.RunState.class)
+        @Table("runs")
+        public record Run(@Id UUID id, domain.RunState state) {
+        }
+        """;
+
+    private static final String RUNS = """
+        @Repository
+        public interface Runs extends CrudRepository<Run, UUID> {
+
+            List<Run> findByState(domain.RunState state);
+        }
+        """;
+
+    private static Compilation compileRuns(String state, String run) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("domain.RunState", state);
+        sources.put("shop.Run", IMPORTS + run);
+        sources.put("shop.Runs", IMPORTS + RUNS);
+        return Compilation.compile(sources);
+    }
+
+    @Test
+    void anEnumWithoutMarlinIsStoredByItsLowercaseNames() throws Exception {
+        Compilation compilation = compileRuns(STATE, RUN);
+        compilation.assertSucceeded();
+        String mapping = compilation.generatedSource("domain.RunState_Stored");
+        assertTrue(mapping.contains("from {@code @StoredLowercase}: each name in lowercase"), mapping);
+        assertTrue(mapping.contains("case WAITING_HUMAN -> \"waiting_human\";"), mapping);
+        String impl = compilation.generatedSource("shop.Runs_Impl");
+        assertTrue(impl.contains("domain.RunState_Stored.read(row, "), impl);
+        assertTrue(impl.contains("domain.RunState_Stored.code(state)"), "findByState: " + impl);
+        Class<?> state = compilation.load("domain.RunState");
+        assertEquals("waiting_human", compilation.load("domain.RunState_Stored").getMethod("code", state)
+            .invoke(null, state.getField("WAITING_HUMAN").get(null)));
+    }
+
+    @Test
+    void anEnumHasOneStoredForm() {
+        String annotated = """
+            package domain;
+
+            public enum RunState {
+                @dev.blackmarlin.data.Stored("P") PENDING,
+                @dev.blackmarlin.data.Stored("W") WAITING_HUMAN
+            }
+            """;
+        compileRuns(annotated, RUN).assertError(
+            "RunState is named in @StoredLowercase, but its constants have @Stored values too.",
+            "remove RunState.class from @StoredLowercase, or the @Stored values.");
+    }
+
+    @Test
+    void lowercaseNamesMustDiffer() {
+        String clash = """
+            package domain;
+
+            public enum RunState { OPEN, Open }
+            """;
+        compileRuns(clash, RUN).assertError("RunState.OPEN and RunState.Open are all stored as \"open\"",
+            "Give each its own value.");
+    }
 }

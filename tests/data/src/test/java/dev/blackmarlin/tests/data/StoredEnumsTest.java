@@ -9,6 +9,8 @@ import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Slice;
 import dev.blackmarlin.testing.MarlinTest;
 import dev.blackmarlin.tests.data.app.DataTestModule;
+import dev.blackmarlin.tests.data.app.Run;
+import dev.blackmarlin.tests.data.app.Runs;
 import dev.blackmarlin.tests.data.app.Ticket;
 import dev.blackmarlin.tests.data.app.Ticket.Priority;
 import dev.blackmarlin.tests.data.app.Ticket.State;
@@ -16,6 +18,8 @@ import dev.blackmarlin.tests.data.app.Ticket_;
 import dev.blackmarlin.tests.data.app.Ticket_Priority_Stored;
 import dev.blackmarlin.tests.data.app.Ticket_State_Stored;
 import dev.blackmarlin.tests.data.app.Tickets;
+import dev.blackmarlin.tests.data.app.shared.RunState;
+import dev.blackmarlin.tests.data.app.shared.RunState_Stored;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -31,6 +35,7 @@ class StoredEnumsTest {
     @BeforeEach
     void empty(Db db) {
         db.update("delete from tickets");
+        db.update("delete from runs");
     }
 
     private static List<String> titles(List<Ticket> tickets) {
@@ -123,5 +128,18 @@ class StoredEnumsTest {
             db.update("delete from tickets");
             db.update("alter table tickets add constraint tickets_state_check check (state in ('O', 'W', 'C'))");
         }
+    }
+
+    @Test
+    void anEnumWithoutMarlinIsStoredByItsLowercaseNames(Runs runs, Db db) {
+        Run waiting = runs.insert(new Run(null, "review", RunState.WAITING_HUMAN));
+        runs.insert(new Run(null, "build", RunState.SUCCEEDED));
+        assertEquals("waiting_human", db.queryOne("select state from runs where name = 'review'",
+            row -> row.getString(1)).orElseThrow(), "the check constraint allows only lowercase names");
+        assertEquals(waiting, runs.getById(waiting.id()));
+        assertEquals(List.of("review"), runs.findByStateIn(List.of(RunState.WAITING_HUMAN, RunState.PENDING)).stream()
+            .map(Run::name).toList());
+        assertEquals(1L, db.queryOne("select count(*) from runs where state = ?",
+            row -> row.getLong(1), RunState_Stored.code(RunState.SUCCEEDED)).orElseThrow());
     }
 }
