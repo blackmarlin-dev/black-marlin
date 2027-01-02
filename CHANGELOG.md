@@ -5,6 +5,9 @@ All notable changes to Black Marlin are recorded here. Versions follow
 
 ## Unreleased
 
+- **CLI:** `marlin g entity --from-table` adds `@Version` to a `version` integer or bigint column
+  with `default 0`, and `@TenantId` to a `tenant_id` column even before the app provides
+  `Tenants` (the build then names the provider). A `version` without a default stays plain.
 - **Admin:** marlin-admin, an admin panel from entities (ADR 0098, phase 1). An `@Admin` class
   names a `@Table` record, its list's columns and the text columns to search, under its own
   `@Roles` or `@Permission`; the build checks each name and writes the screen and its

@@ -203,7 +203,9 @@ creates the record is listed first, and nothing changes without `--force`.
 For a table that exists already, `marlin g entity --from-table transactions` writes the record
 from `db/schema.json`, the snapshot [`marlin db sync`](../data/schema-checks.md) writes. A column
 whose name isn't the field's in snake_case gets `@Column`, and a `character varying(80)` column
-becomes `string(80)`.
+becomes `string(80)`. A `version` integer column with `default 0` gets `@Version`, and a
+`tenant_id` column gets `@TenantId`; if the app has no `Tenants` yet, the build names the
+provider to add. A `version` without a default is a number the app sets, and stays plain.
 
 ## Testing
 

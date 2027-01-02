@@ -497,12 +497,14 @@ fn drop_unused_imports(text: &str, removed: &str) -> String {
 }
 
 /// A table from db/schema.json as fields: its table name, the specs, each field's `@Column` and
-/// whether it's the id, and notes on what was left out.
+/// whether it's the id, whether the table is split by tenant (a tenant_id column), and notes on
+/// what was left out.
 #[derive(Debug)]
 pub(super) struct FromTable {
     pub table: String,
     pub specs: Vec<Spec>,
     pub columns: Vec<(Option<String>, bool)>,
+    pub tenants: bool,
     pub notes: Vec<String>,
 }
 
@@ -571,12 +573,17 @@ pub(super) fn from_table(project: &Project, wanted: &str) -> Result<FromTable> {
         };
         let field = fields::camel(name);
         let is_id = pk.first() == Some(&name);
+        // A version counter starting at 0 is an optimistic lock; a version without a default, such
+        // as a workflow's version number, is data.
+        let default = c["default"].as_str().unwrap_or_default().trim_matches('\'');
+        let version = name == "version" && matches!(ty, "integer" | "bigint") && c["nullable"] != true && default == "0";
         specs.push(Spec {
             name: field.clone(),
             ty: short.to_string(),
             optional: c["nullable"] == true && !is_id,
             unique: unique.iter().any(|u| u == name) && !is_id,
             index: indexed.iter().any(|i| i == name) && !is_id,
+            version,
             ..Spec::default()
         });
         let column = (names::snake(&field) != name).then(|| name.to_string());
@@ -593,7 +600,8 @@ pub(super) fn from_table(project: &Project, wanted: &str) -> Result<FromTable> {
     if others > 0 {
         notes.push("the table has indexes on several columns or partial ones: `marlin g migration --list-undeclared` lists them, to declare with @Index".into());
     }
-    Ok(FromTable { table: want_name.to_string(), specs, columns, notes })
+    let tenants = specs.iter().any(|s| s.name == "tenantId");
+    Ok(FromTable { table: want_name.to_string(), specs, columns, tenants, notes })
 }
 
 #[cfg(test)]
@@ -679,5 +687,37 @@ mod tests {
         assert_eq!(read.columns, [(None, true), (None, false), (None, false), (Some("Total2".into()), false)]);
         assert!(read.notes.iter().any(|n| n.contains("shape (point)")), "{:?}", read.notes);
         assert!(from_table(&p, "invoices").unwrap_err().to_string().contains("has no table invoices; it has orders"));
+    }
+
+    #[test]
+    fn a_tables_version_counter_and_tenant_get_their_annotations() {
+        let root = std::env::temp_dir().join(format!("marlin-from-table-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("db")).unwrap();
+        std::fs::create_dir_all(root.join("src/main/java/com/acme/shop")).unwrap();
+        std::fs::write(root.join("marlin.yml"), "name: shop\nbase-package: com.acme.shop\n").unwrap();
+        let column = |name: &str, ty: &str, default: Option<&str>| json!({ "name": name, "type": ty, "enum": false, "nullable": false, "default": default });
+        let schema = json!({ "tables": [
+            { "schema": "public", "name": "runs", "primaryKey": ["id"], "unique": [], "indexes": [], "foreignKeys": [],
+              "columns": [column("id", "uuid", None), column("tenant_id", "uuid", None), column("version", "integer", Some("0"))] },
+            { "schema": "public", "name": "releases", "primaryKey": ["id"], "unique": [], "indexes": [], "foreignKeys": [],
+              "columns": [column("id", "uuid", None), column("version", "integer", None)] }] });
+        std::fs::write(root.join("db/schema.json"), schema.to_string()).unwrap();
+        let p = Project::load(&root).unwrap();
+        let runs = from_table(&p, "runs").unwrap();
+        assert!(runs.tenants);
+        let app = fields::AppTypes::default();
+        let r = fields::Resolve { owner: "Run", target: Target::Sql, app: &app, allow_missing: false, nested: false, enum_package: "x" };
+        let list = fields::resolve(&runs.specs, &r).unwrap();
+        let stored = fields::Role::Stored { sql: true, plain: false, tenants: runs.tenants };
+        let texts: Vec<String> = list.iter().map(|f| fields::component(f, stored).text).collect();
+        assert_eq!(texts, ["@Id UUID id", "@TenantId UUID tenantId", "@Version int version"]);
+        // A version with no default is a number the app sets, such as a release's.
+        let releases = from_table(&p, "releases").unwrap();
+        assert!(!releases.tenants);
+        let list = fields::resolve(&releases.specs, &r).unwrap();
+        let stored = fields::Role::Stored { sql: true, plain: false, tenants: false };
+        assert_eq!(fields::component(&list[1], stored).text, "int version");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

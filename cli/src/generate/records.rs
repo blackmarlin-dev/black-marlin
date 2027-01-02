@@ -200,6 +200,7 @@ pub(super) fn plan_record(
     let mut specs = Vec::new();
     let mut table = names::snake(&names::plural(&names::singular(&args.name)));
     let mut columns = Vec::new();
+    let mut table_tenants = false;
     if let Some(from) = &args.from_table {
         if store != Some(Store::Sql) {
             bail!("--from-table reads db/schema.json, which is for a SQL database: run `marlin add postgres` first");
@@ -208,6 +209,7 @@ pub(super) fn plan_record(
         table = read.table;
         specs = read.specs;
         columns = read.columns;
+        table_tenants = read.tenants;
         plan.notes.extend(read.notes);
     }
     for f in &args.fields {
@@ -223,7 +225,9 @@ pub(super) fn plan_record(
             f.java = f.boxed.clone();
         }
     }
-    let tenants = store.is_some() && uses_tenants(project);
+    // A table with a tenant_id column is split by tenant even before the app provides Tenants:
+    // the build then names the provider to add.
+    let tenants = store.is_some() && (table_tenants || uses_tenants(project));
     let mut imports = BTreeSet::new();
     let mut annotations = Vec::new();
     let mut doc = None;

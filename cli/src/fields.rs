@@ -23,6 +23,8 @@ pub struct Spec {
     pub unique: bool,
     pub index: bool,
     pub default: Option<String>,
+    /// An optimistic-lock counter read from a table (`--from-table`): `@Version` on an int too.
+    pub version: bool,
 }
 
 /// What the record is for. It decides the Java types (a `url` is a `String` in a table) and which
@@ -109,6 +111,8 @@ pub struct Field {
     pub column: Option<String>,
     /// `ref(Customer)`: the entity this field points at.
     pub reference: Option<Reference>,
+    /// `@Version` whatever its width: a table's `version` counter that starts at 0.
+    pub version: bool,
 }
 
 /// The entity a `ref(...)` field points at.
@@ -826,6 +830,7 @@ pub fn resolve(specs: &[Spec], r: &Resolve) -> Result<Vec<Field>> {
             id: name == "id",
             column: None,
             reference: t.reference,
+            version: spec.version,
         };
         if field.reference.is_some() && r.target != Target::Mongo && !field.name.ends_with("Id") {
             // The row holds the key: customer becomes customerId, the customer_id column.
@@ -971,12 +976,13 @@ fn check_default(f: &Field, value: &str) -> Result<()> {
 // ---------------------------------------------------------------- conventions
 
 /// The marlin-data or marlin-mongo annotation a field gets from its name (ADR 0070): createdAt
-/// and updatedAt instants, a long version, an optional deletedAt instant, and tenantId.
+/// and updatedAt instants, a long version (or a table's int counter), an optional deletedAt
+/// instant, and tenantId.
 pub fn convention(f: &Field, tenants: bool) -> Option<&'static str> {
     match f.name.as_str() {
         "createdAt" if f.base == Base::Instant => Some("CreatedAt"),
         "updatedAt" if f.base == Base::Instant => Some("UpdatedAt"),
-        "version" if f.base == Base::Long => Some("Version"),
+        "version" if f.base == Base::Long || f.version => Some("Version"),
         "deletedAt" if f.base == Base::Instant && f.optional => Some("DeletedAt"),
         "tenantId" if tenants => Some("TenantId"),
         _ => None,
