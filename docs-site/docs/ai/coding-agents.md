@@ -1,25 +1,41 @@
 ---
-title: Coding agents and the Marlin MCP server
+title: Coding agents, the Marlin skill and MCP server
 ---
 
-# Coding agents and the Marlin MCP server
+# Coding agents, the Marlin skill and MCP server
 
 Coding agents such as Claude Code, Codex and Cursor work better on a Black Marlin project than on
 most, because the build already knows what they need to ask: every route and who may call it,
 the module graph, the config and the contracts between services. Black Marlin hands that to them
-three ways:
+four ways:
 
 - **`AGENTS.md`**, which `marlin new` writes into every app: the commands, and the conventions an
   agent must keep, such as never marking a route `@Public` to make an error go away.
 - **`marlin mcp`**, an MCP server over stdio that serves the CLI's inspection and generation
   commands as tools, with structured results read from `marlin-metadata.json`.
 - **`--json`** on every inspection command, for agents and scripts that run commands instead.
+- **The `marlin` skill**, a Claude Code plugin with the same conventions for any project, which
+  also connects `marlin mcp`.
 
 To run agents inside your app, see [AI agents, tool calling and MCP servers](agentic.md).
 
 ## Quick start
 
-Register the server with your agent. For Claude Code:
+In Claude Code, install the `marlin` plugin. It brings the skill, which loads when you work on a
+Black Marlin app or ask about one, and connects `marlin mcp` in each project:
+
+```bash
+claude plugin marketplace add blackmarlin-dev/skills
+claude plugin install marlin@blackmarlin
+```
+
+The skill covers the commands, the rules the build enforces, which battery to add for a need,
+data, security and tests, with Spring Boot and NestJS equivalents. It describes the release it's
+versioned with; the app's own `AGENTS.md` wins where the two differ. Agents that read skill
+folders, such as Codex and Cursor, can use the skill from
+[blackmarlin-dev/skills](https://github.com/blackmarlin-dev/skills) too.
+
+To register only the server, for Claude Code:
 
 ```bash
 claude mcp add marlin -- marlin mcp
