@@ -7,14 +7,14 @@ import dev.blackmarlin.data.Db;
 import dev.blackmarlin.data.Tenants;
 
 @Module(providers = {Orders.class, Events.class, Notes.class, Books.class, Chapters.class, Memos.class, Customers.class,
-    Tickets.class, TagSeeder.class, Payments.class, Drafts.class},
+    Tickets.class, TagSeeder.class, Payments.class, Drafts.class, Profiles.class},
     controllers = {NotesController.class, BooksController.class, MemosController.class, CustomersController.class,
         PaymentsController.class})
 public final class DataTestModule {
 
     private static final String SCHEMA = """
         drop table if exists orders, events, notes, chapters, covers, book_notes, book_reviews, book_tags, tags, books, authors, memos, customers,
-            tickets, payments, drafts, marlin_audit_log;
+            tickets, payments, drafts, profiles, marlin_audit_log;
         create table orders (
             id uuid primary key,
             reference text not null constraint orders_reference_key unique,
@@ -75,6 +75,11 @@ public final class DataTestModule {
             created_by text,
             updated_by text,
             deleted_at timestamptz);
+        create table profiles (
+            id uuid primary key,
+            settings jsonb,
+            addresses jsonb,
+            secrets bytea);
         create table customers (
             id uuid primary key,
             name text not null,

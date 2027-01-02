@@ -776,12 +776,12 @@ final class RepositoryGenerator {
                                  BiConsumer<Element, String> fail) {
         String at = q(where);
         if (json) {
-            if (type instanceof DeclaredType declared && declared.getTypeArguments().isEmpty()) {
-                return new Codec("dev.blackmarlin.data.Columns.decryptJson(row, %c, " + at + ", " + type + ".class)",
+            if (type instanceof DeclaredType) {
+                return new Codec("dev.blackmarlin.data.Columns.decryptJson(row, %c, " + at + ", " + jsonType(type) + ")",
                     "dev.blackmarlin.data.Sql.encrypt(dev.blackmarlin.data.Sql.json(%v), " + at + ")", null);
             }
-            fail.accept(element, what + " is @Json, so its type must be a plain class or record, not " + type
-                + ". Wrap the list or map in a record.");
+            fail.accept(element, what + " is @Json, so its type must be a class, record, list or map, not " + type
+                + ". Wrap it in a record.");
             return null;
         }
         if (type.toString().equals("java.lang.String")) {
@@ -795,6 +795,17 @@ final class RepositoryGenerator {
         fail.accept(element, what + " is @Encrypt, which takes a String, byte[] or @Json component, not " + type
             + ". Store it as a String, or mark it @Json.");
         return null;
+    }
+
+    /**
+     * The argument that tells Jackson what a @Json component reads as: {@code Address.class} for a
+     * plain type, or a type reference for a generic one such as {@code Map<String, Object>}.
+     */
+    private static String jsonType(TypeMirror type) {
+        if (((DeclaredType) type).getTypeArguments().isEmpty()) {
+            return type + ".class";
+        }
+        return "new tools.jackson.core.type.TypeReference<" + type + ">() {}";
     }
 
     /** How a type is read and written, or null after reporting that it isn't supported. */
@@ -819,12 +830,12 @@ final class RepositoryGenerator {
             return moneyCodec(code);
         }
         if (json) {
-            if (type instanceof DeclaredType declared && declared.getTypeArguments().isEmpty()) {
-                return new Codec("dev.blackmarlin.data.Columns.json(row, %c, " + type + ".class)",
+            if (type instanceof DeclaredType) {
+                return new Codec("dev.blackmarlin.data.Columns.json(row, %c, " + jsonType(type) + ")",
                     "dev.blackmarlin.data.Sql.json(%v)", null);
             }
-            fail.accept(element, where + " is @Json, so its type must be a plain class or record, not " + type
-                + ". Wrap the list or map in a record.");
+            fail.accept(element, where + " is @Json, so its type must be a class, record, list or map, not " + type
+                + ". Wrap it in a record.");
             return null;
         }
         Optional<StoredEnums.Info> stored = StoredEnums.info(env, type);

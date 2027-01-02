@@ -58,6 +58,13 @@ public final class Columns {
         return value == null ? null : dev.blackmarlin.core.json.Json.read(value, type);
     }
 
+    /** A jsonb column read as a generic type, such as {@code Map<String, Object>} or {@code List<Line>}. */
+    public static <T> T json(ResultSet row, String column, tools.jackson.core.type.TypeReference<T> type)
+        throws SQLException {
+        String value = row.getString(column);
+        return value == null ? null : dev.blackmarlin.core.json.Json.read(value, type);
+    }
+
     /** An int column that may be null. */
     public static Integer integer(ResultSet row, String column) throws SQLException {
         int value = row.getInt(column);
@@ -110,6 +117,13 @@ public final class Columns {
         return json == null ? null : dev.blackmarlin.core.json.Json.read(json, type);
     }
 
+    /** {@link #decryptJson(ResultSet, String, String, Class)} for a generic type. */
+    public static <T> T decryptJson(ResultSet row, String column, String where,
+                                    tools.jackson.core.type.TypeReference<T> type) throws SQLException {
+        String json = decryptString(row, column, where);
+        return json == null ? null : dev.blackmarlin.core.json.Json.read(json, type);
+    }
+
     /** {@link #decryptString(ResultSet, String, String)} by position. */
     public static String decryptString(ResultSet row, int column, String where) throws SQLException {
         byte[] plain = decrypt(row, column, where);
@@ -124,6 +138,13 @@ public final class Columns {
 
     /** {@link #decryptJson(ResultSet, String, String, Class)} by position. */
     public static <T> T decryptJson(ResultSet row, int column, String where, Class<T> type) throws SQLException {
+        String json = decryptString(row, column, where);
+        return json == null ? null : dev.blackmarlin.core.json.Json.read(json, type);
+    }
+
+    /** {@link #decryptJson(ResultSet, int, String, Class)} for a generic type. */
+    public static <T> T decryptJson(ResultSet row, int column, String where,
+                                    tools.jackson.core.type.TypeReference<T> type) throws SQLException {
         String json = decryptString(row, column, where);
         return json == null ? null : dev.blackmarlin.core.json.Json.read(json, type);
     }

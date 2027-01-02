@@ -89,7 +89,7 @@ public record Order(
 | `@TenantId` | The row's tenant; see [multi-tenancy](#multi-tenancy). |
 | `@DeletedAt` | Soft delete; see [soft delete](#soft-delete). |
 | `@CreatedBy`, `@UpdatedBy` | Who added and last changed the row; see [who changed a row](#who-changed-a-row). |
-| `@Json` | Stored as `jsonb` with the app's Jackson mapper. |
+| `@Json` | Stored as `jsonb` with the app's Jackson mapper: a record or class, or a list or map of them, such as `Map<String, Object>` for free-form JSON. |
 
 Column types: `String`, `UUID`, numbers and their boxes, `boolean`, `BigDecimal`, `Instant`,
 `OffsetDateTime`, `LocalDate`, `LocalDateTime`, `LocalTime`, `byte[]`, enums (stored by name as

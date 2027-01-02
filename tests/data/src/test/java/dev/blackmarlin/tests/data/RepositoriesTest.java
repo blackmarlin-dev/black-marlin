@@ -18,6 +18,8 @@ import dev.blackmarlin.tests.data.app.Events;
 import dev.blackmarlin.tests.data.app.Order;
 import dev.blackmarlin.tests.data.app.Order.Status;
 import dev.blackmarlin.tests.data.app.Orders;
+import dev.blackmarlin.tests.data.app.Profile;
+import dev.blackmarlin.tests.data.app.Profiles;
 import dev.blackmarlin.testing.MarlinTest;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -70,6 +72,23 @@ class RepositoriesTest {
             imported, null));
         assertEquals(imported, upserted.createdAt());
         assertTrue(orders.upsert(Order.of("C-2", "di@example.com", Status.NEW, "5.00")).createdAt().isAfter(before));
+    }
+
+    @Test
+    void jsonColumnsReadAsMapsAndLists(Profiles profiles) {
+        var settings = new java.util.LinkedHashMap<String, Object>();
+        settings.put("theme", "dark");
+        settings.put("pageSize", 50L);
+        settings.put("beta", java.util.List.of("search"));
+        var addresses = java.util.List.of(new Order.Address("1 Main St", "Lagos"), new Order.Address("2 Bay Rd", "Accra"));
+
+        Profile saved = profiles.insert(new Profile(null, settings, addresses, java.util.Map.of("pin", "4242")));
+        Profile read = profiles.findById(saved.id()).orElseThrow();
+
+        assertEquals(settings, read.settings());
+        assertEquals(addresses, read.addresses(), "list items read as records, not maps");
+        assertEquals(java.util.Map.of("pin", "4242"), read.secrets());
+        assertEquals(null, profiles.insert(new Profile(null, null, null, null)).settings());
     }
 
     @Test

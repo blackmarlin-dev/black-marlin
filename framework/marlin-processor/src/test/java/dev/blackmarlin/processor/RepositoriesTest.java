@@ -285,6 +285,15 @@ class RepositoriesTest {
     }
 
     @Test
+    void jsonComponentsCanBeListsAndMaps() {
+        // A jsonb column read as free-form JSON or a list of records, as `marlin g entity` writes for
+        // `json` fields and `--from-table` writes for jsonb columns.
+        entity("@Table(\"orders\") public record Order(@Id UUID id, @Json Map<String, Object> extra,"
+                + " @Json List<Line> lines) { public record Line(String sku, int quantity) {} }")
+            .assertSucceeded();
+    }
+
+    @Test
     void versionMustBeANumber() {
         compile(
             "AppModule", "@Module(providers = Orders.class) public final class AppModule {}",
@@ -456,8 +465,6 @@ class RepositoriesTest {
             .assertError("Order.created is set by the database clock, so it must be an Instant or OffsetDateTime");
         entity("@Table(\"orders\") public record Order(@Id UUID id, @TenantId Instant tenant) {}")
             .assertError("Order.tenant is @TenantId, so it must be a String, UUID or Long");
-        entity("@Table(\"orders\") public record Order(@Id UUID id, @Json List<String> extra) {}")
-            .assertError("Order.extra is @Json, so its type must be a plain class or record", "Wrap the list or map in a record");
         compile(
             "AppModule", "@Module(providers = Orders.class) public final class AppModule {}",
             "Order", "@Table(\"orders\") public record Order(@Id List<String> id) {}",

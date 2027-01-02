@@ -75,6 +75,10 @@ All notable changes to Black Marlin are recorded here. Versions follow
 - **Docs:** the docs moved to [docs.blackmarlin.dev](https://docs.blackmarlin.dev), and
   blackmarlin.dev is the landing page. Links to `blackmarlin.dev/docs/...` still reach the same
   page, and `curl -fsSL https://blackmarlin.dev/install.sh | sh` is unchanged.
+- **Data:** `@Json` components can be lists and maps, such as `@Json Map<String, Object>` for
+  free-form JSON or `@Json List<Line>`, encrypted or not. The build refused them before, although
+  `marlin g entity` writes `@Json Map<String, Object>` for `json` fields and `--from-table` for
+  jsonb columns, and an unannotated map was told to add `@Json`.
 
 ## 0.1.0 (2027-01-01)
 
